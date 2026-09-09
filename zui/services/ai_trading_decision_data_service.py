@@ -123,6 +123,16 @@ def _load_selected_plan(
         errors.append("ai_execution_selection_execution_date_mismatch")
     if str(selection.get("selection_source") or "") != selection_source:
         errors.append("ai_execution_selection_source_mismatch")
+    epoch_payload = _read_json_dict(research_root / "accounts" / "A" / "account_epoch.json")
+    expected_epoch_id = str(_dict_or_empty(epoch_payload).get("epoch_id") or "").strip()
+    selection_epoch_id = str(selection.get("account_epoch_id") or "").strip()
+    seed_date = str(_dict_or_empty(epoch_payload).get("seed_as_of_date") or "").strip()
+    if expected_epoch_id and (
+        selection_epoch_id != expected_epoch_id
+        and seed_date
+        and plan_date >= seed_date
+    ):
+        errors.append("ai_execution_selection_account_epoch_mismatch")
     if request_id and str(selection.get("request_id") or "") != request_id:
         errors.append("ai_execution_selection_request_id_mismatch")
     if ai_input_fingerprint and str(selection.get("ai_input_fingerprint") or "") != ai_input_fingerprint:
@@ -251,6 +261,8 @@ def _resolve_fallback_selection_status(
         "as_of_date": as_of_date,
         "research_only": True,
         "selection_source": "fallback",
+        "source_lane": "F_RAW",
+        "base_plan_source": "formal_F_raw_projection",
         "ai_call_valid": False,
         "fallback_used": True,
         "blockers": ["ai_call_not_validated_fallback_used"],

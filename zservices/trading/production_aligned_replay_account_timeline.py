@@ -703,6 +703,7 @@ def prepare_rolling_research_account(
     output_root: Path,
     first_day: str,
     lane_id: str,
+    copy_event_prefix: bool = True,
 ) -> JsonDict:
     """Create or safely resume the one-time seed used in a replay lane."""
     assert_isolated_research_account_root(account_root=output_root)
@@ -728,7 +729,7 @@ def prepare_rolling_research_account(
         raise ValueError("rolling_research_account_initial_snapshot_missing")
     initial_cash = _float_or_zero(source_snapshot.get("cash"))
     initial_value = _float_or_zero(source_snapshot.get("current_portfolio_value"))
-    if initial_cash <= 0.0 or initial_value <= 0.0:
+    if initial_cash < 0.0 or initial_value <= 0.0:
         raise ValueError("rolling_research_account_initial_cash_invalid")
     source_evidence = _dict_or_empty(source_snapshot.get("evidence"))
     source_evidence_path = str(source_evidence.get("source") or "")
@@ -743,6 +744,8 @@ def prepare_rolling_research_account(
         f"research_{normalized_lane.lower()}_{str(first_day).replace('-', '')}_"
         f"{seed_state_digest[:12]}"
     )
+    if not copy_event_prefix:
+        epoch_id += "_snapshot_v1"
     research_identity: JsonDict = {
         "source": ROLLING_RESEARCH_SEED_SOURCE,
         "lane_id": normalized_lane,
@@ -758,6 +761,8 @@ def prepare_rolling_research_account(
     ) and (source_root / "account_epoch.json").is_file()
     validated_source_epoch: JsonDict = {}
     cloned_seed_events: list[JsonDict] = []
+    if not copy_event_prefix and not source_has_provenance:
+        raise ValueError("rolling_research_snapshot_seed_requires_formal_provenance")
     if source_has_provenance:
         validated_source_epoch, cloned_seed_events = _validated_seed_event_prefix(
             seed_account_root=seed_account_root,
@@ -824,9 +829,23 @@ def prepare_rolling_research_account(
     history_dir = output_root / "account_snapshot_history"
     reset_at = str(source_epoch.get("reset_at") or "").strip()
     initial_capital = _float_or_zero(source_epoch.get("initial_capital"))
-    if not source_has_provenance:
+    if not source_has_provenance or not copy_event_prefix:
         reset_at = f"{first_day}T00:00:00+08:00"
         initial_capital = float(initial_value)
+    snapshot_seed_fields: JsonDict = {}
+    if not copy_event_prefix:
+        state = _seed_account_state(source_snapshot)
+        snapshot_seed_fields = {
+            "seed_mode": "snapshot_v1",
+            "initial_state": state,
+            "initial_state_digest": _digest_payload(state),
+            "initial_state_source": {
+                "snapshot_path": source_path.as_posix(),
+                "snapshot_sha256": _file_sha256(source_path),
+                "epoch_id": str(validated_source_epoch.get("epoch_id") or ""),
+                "events_sha256": str(source_snapshot.get("source_events_sha256") or ""),
+            },
+        }
     _write_json_atomic(
         output_root / "account_epoch.json",
         {
@@ -840,9 +859,10 @@ def prepare_rolling_research_account(
             "seed_source_epoch_id": str(source_epoch.get("epoch_id") or ""),
             "seed_as_of_date": str(first_day),
             "research_only": True,
+            **snapshot_seed_fields,
         },
     )
-    if source_has_provenance:
+    if source_has_provenance and copy_event_prefix:
         AccountLedger(
             paths=AccountLedgerPaths(base_dir=output_root)
         ).append_events_atomically(cloned_seed_events)

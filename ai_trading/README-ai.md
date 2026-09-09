@@ -148,7 +148,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - `runtime/accounts/{R,A}/`：隔离账户 epoch、事件账本和 exact-date 快照。
 - `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前的 A 四席历史只读保留，不得改写成统一账户历史。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
 - 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；日常 R/A 隔离账户只能写各自账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
-- `runtime/plans/R/`：R 轨完整 RAW 研究计划。
+- `runtime/plans/R/`：生产 F 同日冻结的完整 RAW 研究只读投影；A fallback 仅在 A 独立账户上对该 F RAW 做确定性订单编译。
 - `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后业务计划（当前发布边界为非正式），不是静态研究报告。
 - `runtime/execution_selections/A/`：次日一次性 A 轨选择。
 - `runtime/execution_market_snapshots/`：R/A 共同使用的不可变执行行情事实。

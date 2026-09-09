@@ -822,13 +822,15 @@ def _modification_attribution(
         r_returns = _finite_float_list(r_metrics.get("daily_returns"))
         modified_days = [index for index, row in enumerate(selection_rows) if _dict_or_empty(row.get("modified_by_trader")).get(trader) is True]
         discovery_rows = [_list_or_empty(_dict_or_empty(row.get("executed_ai_discovery_symbols_by_trader")).get(trader)) for row in selection_rows]
-        correct = sum(1 for index in modified_days if a_returns[index] > r_returns[index])
-        wrong = sum(1 for index in modified_days if a_returns[index] < r_returns[index])
+        raw_available = len(r_returns) == len(selection_rows) == len(a_returns)
+        correct = sum(1 for index in modified_days if a_returns[index] > r_returns[index]) if raw_available else None
+        wrong = sum(1 for index in modified_days if a_returns[index] < r_returns[index]) if raw_available else None
         result[trader] = {
             "modified_day_count": len(modified_days),
             "ai_minus_raw_positive_day_count": correct,
             "ai_minus_raw_negative_day_count": wrong,
-            "ai_minus_raw_flat_day_count": len(modified_days) - correct - wrong,
+            "ai_minus_raw_flat_day_count": len(modified_days) - correct - wrong if correct is not None and wrong is not None else None,
+            "raw_return_attribution_status": "available" if raw_available else "unavailable_f_raw_diagnostic_only",
             "ai_discovery_executed_day_count": sum(1 for symbols in discovery_rows if symbols),
             "ai_discovery_executed_symbol_count": sum(len(symbols) for symbols in discovery_rows),
         }
@@ -843,6 +845,9 @@ def _metric_views(
 ) -> tuple[JsonDict, JsonDict]:
     metrics_by_lane: JsonDict = {}
     for lane in _LANES:
+        if lane == "R":
+            metrics_by_lane[lane] = {"status": "unavailable_f_raw_diagnostic_only"}
+            continue
         snapshots = snapshots_by_lane[lane]
         lane_metrics: JsonDict = {
             "team": _lane_metrics(
@@ -862,6 +867,9 @@ def _metric_views(
         metrics_by_lane[lane] = lane_metrics
     comparisons: JsonDict = {}
     for label, left_lane, right_lane in (("A-F", "A", "F"), ("F-R", "F", "R"), ("A-R", "A", "R")):
+        if "status" in _dict_or_empty(metrics_by_lane.get(right_lane)):
+            comparisons[label] = {"status": "unavailable_f_raw_diagnostic_only"}
+            continue
         comparisons[label] = {
             key: _comparison(
                 _dict_or_empty(_dict_or_empty(metrics_by_lane[left_lane]).get(key)),
@@ -1118,54 +1126,45 @@ def build_ai_trading_decision_forward_evaluation(
         research_root=research_root,
         formal_account_root=formal_account_root,
     )
-    lane_roots = {"F": formal, "R": research / "accounts" / "R", "A": research / "accounts" / "A"}
-    r_days = _snapshot_days(lane_roots["R"])
-    a_days = _snapshot_days(lane_roots["A"])
-    if not r_days or r_days != a_days:
-        return {
-            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
-            "status": "unavailable",
-            "reasons": ["r_a_account_days_missing_or_misaligned"],
-            "research_only": True,
-            "write_performed": False,
-        }
-    if outcome_cutoff is not None:
-        r_days = [day for day in r_days if day <= outcome_cutoff]
-        a_days = [day for day in a_days if day <= outcome_cutoff]
-        if len(r_days) < 2 or r_days != a_days:
-            return {
-                "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
-                "status": "unavailable",
-                "reasons": ["outcome_end_date_has_no_complete_r_a_window"],
-                "research_only": True,
-                "write_performed": False,
-            }
-    formal_days = set(_snapshot_days(formal))
-    missing_formal = [day for day in r_days if day not in formal_days]
-    if missing_formal:
-        return {
-            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
-            "status": "unavailable",
-            "reasons": [f"formal_account_days_missing:{','.join(missing_formal)}"],
-            "research_only": True,
-            "write_performed": False,
-        }
-    r_epoch = _read_json(lane_roots["R"] / "account_epoch.json") or {}
+    lane_roots = {"F": formal, "A": research / "accounts" / "A"}
     a_epoch = _read_json(lane_roots["A"] / "account_epoch.json") or {}
-    r_seed_date = str(r_epoch.get("seed_as_of_date") or "")
-    a_seed_date = str(a_epoch.get("seed_as_of_date") or "")
+    seed_date = str(a_epoch.get("seed_as_of_date") or "")
     if (
-        str(r_epoch.get("lane_id") or "") != "R"
-        or str(a_epoch.get("lane_id") or "") != "A"
-        or r_epoch.get("research_only") is not True
+        str(a_epoch.get("lane_id") or "") != "A"
         or a_epoch.get("research_only") is not True
-        or not str(r_epoch.get("seed_state_digest") or "")
-        or str(r_epoch.get("seed_state_digest")) != str(a_epoch.get("seed_state_digest"))
-        or not r_seed_date
-        or r_seed_date != a_seed_date
+        or not str(a_epoch.get("seed_state_digest") or "")
+        or not seed_date
     ):
         raise ValueError("ai_forward_evaluation_seed_identity_invalid")
-    all_outcomes = r_days[1:]
+    a_days = [
+        day for day in _snapshot_days(lane_roots["A"])
+        if day >= seed_date and (outcome_cutoff is None or day <= outcome_cutoff)
+    ]
+    formal_days = set(_snapshot_days(formal))
+    missing_formal = [day for day in a_days if day not in formal_days]
+    if not a_days or a_days[0] != seed_date or missing_formal:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "reasons": [
+                f"formal_account_days_missing:{','.join(missing_formal)}"
+                if missing_formal else "a_epoch_seed_snapshot_missing"
+            ],
+            "research_only": True,
+            "write_performed": False,
+        }
+    # Never bridge a missing A day by intersecting dates; such a window would
+    # hide a missing execution and attribute a multi-day return to one plan.
+    missing_a = sorted(day for day in formal_days if seed_date <= day <= a_days[-1] and day not in a_days)
+    if missing_a:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "reasons": [f"a_account_days_missing:{','.join(missing_a)}"],
+            "research_only": True,
+            "write_performed": False,
+        }
+    all_outcomes = a_days[1:]
     outbox_by_request_id, outbox_request_ids_by_plan_day = _outbox_index(research)
     try:
         selection_rows = _selection_rows(
@@ -1204,7 +1203,7 @@ def build_ai_trading_decision_forward_evaluation(
         }
     try:
         policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
-            account_days=r_days,
+            account_days=a_days,
             selection_rows=selection_rows,
         )
     except _ForwardEvaluationUnavailable as exc:
@@ -1242,9 +1241,9 @@ def build_ai_trading_decision_forward_evaluation(
         outcomes = outcomes[:first_invalid_index]
     dates = [preroll, *outcomes]
     snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
-    seed_snapshots_by_lane = {lane: _load_snapshots(root, [r_days[0]]) for lane, root in lane_roots.items()}
+    seed_snapshots_by_lane = {lane: _load_snapshots(root, [seed_date]) for lane, root in lane_roots.items()}
     for trader in _TRADERS:
-        initial_values = {lane: _snapshot_value(seed_snapshots_by_lane[lane][r_days[0]], trader)[0] for lane in _LANES}
+        initial_values = {lane: _snapshot_value(seed_snapshots_by_lane[lane][seed_date], trader)[0] for lane in ("F", "A")}
         if max(initial_values.values()) - min(initial_values.values()) > 1e-6:
             raise ValueError(f"ai_forward_evaluation_preroll_value_mismatch:{trader}")
     metrics_by_lane, comparisons = _metric_views(
@@ -1294,7 +1293,7 @@ def build_ai_trading_decision_forward_evaluation(
         "technical_valid_day_count": technical_valid_count,
         "technical_coverage_ratio": (float(technical_valid_count / outcome_count) if outcome_count else None),
         "future_leakage_zero": all(row.get("leakage_safe") is True for row in segment_selections),
-        "seed_state_digest": str(r_epoch.get("seed_state_digest") or ""),
+        "seed_state_digest": str(a_epoch.get("seed_state_digest") or ""),
         "metrics_by_lane": metrics_by_lane,
         "comparisons": comparisons,
         "modification_attribution_by_trader": modification,

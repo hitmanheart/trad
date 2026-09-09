@@ -241,65 +241,45 @@ def _patch_enabled_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_policy_raw_generation_uses_existing_generation_and_adapter_apis(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    selector = project / "selector.json"
-    _write_json(selector, {"as_of_date": "2026-01-05"})
-    calls: dict[str, object] = {"adapters": []}
 
-    def _build_config(**kwargs: object) -> TradingPlanGenerationConfig:
-        calls["config"] = kwargs
-        return TradingPlanGenerationConfig()
 
-    def _generate(**kwargs: object) -> None:
-        output = Path(str(kwargs["output_dir"]))
-        for trader in (*TRADERS, "final"):
-            _write_json(
-                output / f"trading_plan_{trader}.json",
-                {
-                    "plan_metadata": {"as_of_date": "2026-01-05"},
-                    "diagnostics": {},
-                    "plan_inputs": {},
-                    "signals": [],
-                    "trading_plan": {"orders": []},
-                },
-            )
 
-    def _adapt(**kwargs: object) -> dict[str, object]:
-        adapters = calls["adapters"]
-        assert isinstance(adapters, list)
-        adapters.append(kwargs["trader_type"])
-        return {"status": "ok"}
-
-    monkeypatch.setattr(svc, "build_replay_plan_generation_config", _build_config)
-    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _generate)
-    monkeypatch.setattr(svc, "adapt_generated_plan_orders_from_policy_raw", _adapt)
-
-    target = research / "plans" / "R" / "2026-01-05"
-    result = svc._generate_policy_raw_plan(
-        lane_id="R",
-        plan_kind="r_policy_raw",
-        target_root=target,
-        generated_plan_root=research / "plans" / "R",
-        as_of_date="2026-01-05",
-        decision_cutoff="2026-01-05T15:01:00+08:00",
-        selector_snapshot_path=selector,
-        account_config={"cash": 200000.0},
-        account_identity={"lane_id": "R", "seed_state_digest": "seed"},
-        trader_rl_serving_registry_path=None,
-        base_generation_config=None,
+def test_export_formal_f_raw_preserves_each_trader_raw_rows(tmp_path: Path) -> None:
+    formal = tmp_path / "trading_plan_final.json"
+    per_trader = {
+        trader: {"rl_serving_summary": {"policy_raw_target_rows": [{"symbol": f"{i:06d}.SZ", "score": i}], "active_symbols": [f"{i:06d}.SZ"]}}
+        for i, trader in enumerate(TRADERS, start=1)
+    }
+    _write_json(
+        formal,
+        {
+            "plan_metadata": {"as_of_date": "2026-01-05"},
+            "diagnostics": {"per_trader": per_trader},
+            "trading_plan": {"orders": [{"symbol": "999999.SZ"}]},
+        },
     )
-
+    target = tmp_path / "plans" / "R" / "2026-01-05"
+    result = svc._export_formal_f_raw_plan(
+        formal_plan_path=formal, target_root=target, as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+    )
     assert result["status"] == "published"
-    assert calls["adapters"] == list(TRADERS)
-    final = json.loads((target / "trading_plan_final.json").read_text(encoding="utf-8"))
-    assert final["research_only"] is True
-    assert final["track_id"] == "R"
-    assert final["shadow_plan"]["plan_kind"] == "r_policy_raw"
+    for trader in TRADERS:
+        payload = json.loads((target / f"trading_plan_{trader}.json").read_text(encoding="utf-8"))
+        assert payload["track_id"] == "R"
+        assert payload["shadow_plan"]["plan_kind"] == "f_raw"
+        assert payload["diagnostics"]["trader"] == per_trader[trader]
+        assert payload["trading_plan"]["orders"] == [{"symbol": "999999.SZ"}]
 
+
+def test_export_formal_f_raw_missing_source_fails_closed(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="formal_f_raw_source_missing_or_invalid"):
+        svc._export_formal_f_raw_plan(
+            formal_plan_path=tmp_path / "missing.json",
+            target_root=tmp_path / "plans" / "R" / "2026-01-05",
+            as_of_date="2026-01-05",
+            decision_cutoff="2026-01-05T15:01:00+08:00",
+        )
 
 def test_formal_market_env_evidence_is_bound_to_the_historical_plan(tmp_path: Path) -> None:
     formal = tmp_path / "formal.json"
@@ -379,11 +359,22 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
 
     monkeypatch.setattr(svc, "_ensure_lane_account_for_day", _ensure)
     monkeypatch.setattr(svc, "build_ai_trading_decision_account_input", _account_input)
-    monkeypatch.setattr(
-        svc,
-        "_generate_policy_raw_plan",
-        lambda **kwargs: {"status": "published", "path": Path(str(kwargs["target_root"])).as_posix()},
-    )
+    raw_calls: list[str] = []
+
+    def _export_raw(**kwargs: object) -> dict[str, object]:
+        raw_calls.append("export")
+        target = Path(str(kwargs["target_root"]))
+        _write_plan_root(target, as_of_date=str(kwargs.get("as_of_date", "2026-01-05")), plan_kind="f_raw")
+        return {"status": "published", "path": target.as_posix(), "source_lane": "F_RAW"}
+
+    def _project_fallback(**kwargs: object) -> dict[str, object]:
+        raw_calls.append("project")
+        target = Path(str(kwargs["target_root"]))
+        _write_plan_root(target, as_of_date=str(kwargs.get("as_of_date", "2026-01-05")), plan_kind="a_fallback")
+        return {"status": "published", "path": target.as_posix(), "source_lane": "F_RAW"}
+
+    monkeypatch.setattr(svc, "_export_formal_f_raw_plan", _export_raw)
+    monkeypatch.setattr(svc, "_project_raw_plan_to_ai_fallback", _project_fallback)
     monkeypatch.setattr(svc, "build_ai_trading_decision_request", lambda **_kwargs: _compact_request())
     monkeypatch.setattr(
         svc,
@@ -401,521 +392,16 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
     )
 
     assert result["status"] == "prepared"
-    assert observed_lanes == ["R", "A"]
+    assert observed_lanes == ["A"]
     assert result["outbox"] == {"status": "published", "request_id": REQUEST_ID}
 
 
-def test_prepare_day_two_infers_common_previous_account_day(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    selector = project / "selector.json"
-    formal = project / "formal.json"
-    _write_json(selector, {"as_of_date": "2026-01-06"})
-    _write_json(
-        formal,
-        {
-            "plan_metadata": {
-                "as_of_date": "2026-01-06",
-                "generated_at": "2026-01-06T15:01:00+08:00",
-            }
-        },
-    )
-    for lane in ("R", "A"):
-        _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-05_account_snapshot.json",
-            {"status": "ok", "as_of_date": "2026-01-05"},
-        )
-    _patch_enabled_policy(monkeypatch)
-    observed_previous: list[str | None] = []
-    observed_market_snapshots: list[object] = []
-    observed_execution_symbols: list[list[str]] = []
-    market_snapshot = {
-        "schema_version": "named_seat_execution_market_snapshot_v1",
-        "plan_date": "2026-01-05",
-        "execution_date": "2026-01-06",
-    }
-
-    monkeypatch.setattr(svc, "_validate_existing_plan_root", lambda **_kwargs: None)
-    monkeypatch.setattr(
-        svc,
-        "seal_ai_trading_decision_execution_selection",
-        lambda **_kwargs: {"status": "sealed"},
-    )
-    monkeypatch.setattr(
-        svc,
-        "_load_sealed_selection_plan_root",
-        lambda **_kwargs: research / "plans" / "A" / "fallback" / "2026-01-05",
-    )
-    monkeypatch.setattr(
-        svc,
-        "_plan_order_symbols",
-        lambda root: (
-            ["000001.SZ"]
-            if "/plans/R/" in Path(root).as_posix()
-            else ["300001.SZ"]
-        ),
-    )
-
-    def _market_snapshot(**kwargs: object) -> dict[str, object]:
-        symbols = kwargs.get("symbols")
-        assert isinstance(symbols, list)
-        observed_execution_symbols.append([str(item) for item in symbols])
-        return market_snapshot
-
-    monkeypatch.setattr(
-        svc,
-        "build_named_seat_execution_market_snapshot",
-        _market_snapshot,
-    )
-
-    def _ensure(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
-        lane = str(kwargs["lane_id"])
-        previous = kwargs.get("previous_as_of_date")
-        observed_previous.append(str(previous) if previous is not None else None)
-        observed_market_snapshots.append(kwargs.get("execution_market_snapshot"))
-        _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-06_account_snapshot.json",
-            {"status": "ok", "as_of_date": "2026-01-06"},
-        )
-        return {
-            "cash": 100000.0,
-            "seats": {},
-            "research_account_identity": {
-                "lane_id": lane,
-                "seed_state_digest": "same-seed",
-                "research_only": True,
-            },
-        }, {
-            "status": "advanced",
-            "execution": {
-                "execution_input_identity": {
-                    "market_snapshot_digest": svc._content_digest(market_snapshot),
-                }
-            },
-        }
-
-    monkeypatch.setattr(svc, "_ensure_lane_account_for_day", _ensure)
-    monkeypatch.setattr(
-        svc,
-        "build_ai_trading_decision_account_input",
-        lambda **kwargs: (
-            {},
-            {
-                "lane_id": Path(str(kwargs["a_track_account_root"])).name,
-                "seed_state_digest": "same-seed",
-            },
-            [],
-        ),
-    )
-    monkeypatch.setattr(
-        svc,
-        "_generate_policy_raw_plan",
-        lambda **kwargs: {"status": "published", "path": Path(str(kwargs["target_root"])).as_posix()},
-    )
-    compact = _compact_request()
-    compact["decision_clock"] = {
-        "as_of_date": "2026-01-06",
-        "decision_cutoff": "2026-01-06T15:01:00+08:00",
-        "execution_date": "2026-01-07",
-    }
-    pipeline_calls: list[tuple[str, dict[str, object]]] = []
-
-    def _maintain_watch(**kwargs: object) -> dict[str, object]:
-        pipeline_calls.append(("watch", dict(kwargs)))
-        return {
-            "status": "completed",
-            "as_of_date": "2026-01-06",
-            "research_only": True,
-            "automatic_buy": False,
-        }
-
-    def _build_request(**kwargs: object) -> dict[str, object]:
-        pipeline_calls.append(("request", dict(kwargs)))
-        return compact
-
-    monkeypatch.setattr(svc, "run_ai_stock_watch_maintenance", _maintain_watch)
-    monkeypatch.setattr(svc, "build_ai_trading_decision_request", _build_request)
-    monkeypatch.setattr(
-        svc,
-        "publish_ai_trading_decision_outbox",
-        lambda **_kwargs: {"status": "published", "request_id": REQUEST_ID},
-    )
-
-    result = svc.prepare_ai_trading_decision_shadow_day(
-        as_of_date="2026-01-06",
-        selector_snapshot_path=selector,
-        seed_account_root=project / "seed",
-        project_root=project,
-        research_root=research,
-        formal_plan_path=formal,
-    )
-
-    assert result["status"] == "prepared"
-    assert observed_previous == ["2026-01-05", "2026-01-05"]
-    assert observed_market_snapshots == [market_snapshot, market_snapshot]
-    assert observed_execution_symbols == [["000001.SZ", "300001.SZ"]]
-    assert [name for name, _kwargs in pipeline_calls] == ["watch", "request"]
-    watch_kwargs = pipeline_calls[0][1]
-    request_kwargs = pipeline_calls[1][1]
-    assert watch_kwargs["account_path"] == (
-        research
-        / "accounts"
-        / "A"
-        / "account_snapshot_history"
-        / "2026-01-06_account_snapshot.json"
-    )
-    assert watch_kwargs["watch_root"] == research / "watchlist"
-    assert request_kwargs["stock_watch_root"] == research / "watchlist"
-    assert result["stock_watch_maintenance"]["status"] == "completed"
 
 
-def test_prepare_resumes_missing_a_day_without_repeating_completed_r(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    selector = project / "selector.json"
-    formal = project / "formal.json"
-    _write_json(selector, {"as_of_date": "2026-01-06"})
-    _write_json(
-        formal,
-        {
-            "plan_metadata": {
-                "as_of_date": "2026-01-06",
-                "generated_at": "2026-01-06T15:01:00+08:00",
-            }
-        },
-    )
-    for lane in ("R", "A"):
-        _write_json(
-            research / "accounts" / lane / "account_epoch.json",
-            {
-                "source": "production_aligned_replay.rolling_research_initial_seed_v2",
-                "research_only": True,
-                "lane_id": lane,
-                "seed_state_digest": "same-seed",
-                "epoch_id": f"research_{lane.lower()}_20260105_same",
-            },
-        )
-        _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-05_account_snapshot.json",
-            {"status": "ok", "as_of_date": "2026-01-05"},
-        )
-    _write_json(
-        research
-        / "accounts"
-        / "R"
-        / "account_snapshot_history"
-        / "2026-01-06_account_snapshot.json",
-        {"status": "ok", "as_of_date": "2026-01-06"},
-    )
-    market_snapshot = {
-        "schema_version": "named_seat_execution_market_snapshot_v1",
-        "plan_date": "2026-01-05",
-        "execution_date": "2026-01-06",
-        "calendar": {},
-        "daily_by_symbol": {},
-        "limits": {},
-        "suspended_symbols": [],
-    }
-    _write_json(
-        research / "execution_market_snapshots" / "2026-01-06.json",
-        market_snapshot,
-    )
-    _patch_enabled_policy(monkeypatch)
-    monkeypatch.setattr(svc, "_validate_existing_plan_root", lambda **_kwargs: None)
-    monkeypatch.setattr(
-        svc,
-        "seal_ai_trading_decision_execution_selection",
-        lambda **_kwargs: {"status": "sealed"},
-    )
-    monkeypatch.setattr(
-        svc,
-        "_load_sealed_selection_plan_root",
-        lambda **_kwargs: research / "plans" / "A" / "fallback" / "2026-01-05",
-    )
-    monkeypatch.setattr(svc, "_plan_order_symbols", lambda _root: [])
-
-    def _account_config(**kwargs: object) -> dict[str, object]:
-        lane = Path(str(kwargs["account_root"])).name
-        return {
-            "cash": 100000.0,
-            "seats": {},
-            "research_account_identity": {
-                "research_only": True,
-                "lane_id": lane,
-                "seed_state_digest": "same-seed",
-            },
-        }
-
-    monkeypatch.setattr(svc, "build_account_config_from_rolling_snapshot", _account_config)
-    ensure_calls: list[str] = []
-
-    def _ensure(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
-        lane = str(kwargs["lane_id"])
-        ensure_calls.append(lane)
-        config = _account_config(account_root=research / "accounts" / lane)
-        if lane == "R":
-            return config, {"status": "already_advanced"}
-        assert kwargs["execution_market_snapshot"] == market_snapshot
-        _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-06_account_snapshot.json",
-            {"status": "ok", "as_of_date": "2026-01-06"},
-        )
-        return config, {
-            "status": "advanced",
-            "execution": {
-                "execution_input_identity": {
-                    "market_snapshot_digest": svc._content_digest(market_snapshot),
-                }
-            },
-        }
-
-    monkeypatch.setattr(svc, "_ensure_lane_account_for_day", _ensure)
-    monkeypatch.setattr(
-        svc,
-        "prepare_rolling_research_account",
-        lambda **_kwargs: pytest.fail("completed R must not be reseeded"),
-    )
-    monkeypatch.setattr(
-        svc,
-        "build_ai_trading_decision_account_input",
-        lambda **_kwargs: (
-            {},
-            {"lane_id": "A", "seed_state_digest": "same-seed"},
-            [],
-        ),
-    )
-    monkeypatch.setattr(
-        svc,
-        "_generate_policy_raw_plan",
-        lambda **kwargs: {"status": "published", "path": Path(str(kwargs["target_root"])).as_posix()},
-    )
-    compact = _compact_request()
-    compact["decision_clock"] = {
-        "as_of_date": "2026-01-06",
-        "decision_cutoff": "2026-01-06T15:01:00+08:00",
-        "execution_date": "2026-01-07",
-    }
-    request_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        svc,
-        "run_ai_stock_watch_maintenance",
-        lambda **_kwargs: (_ for _ in ()).throw(ValueError("watch_fixture_missing")),
-    )
-    monkeypatch.setattr(
-        svc,
-        "build_ai_trading_decision_request",
-        lambda **kwargs: request_calls.append(dict(kwargs)) or compact,
-    )
-    monkeypatch.setattr(
-        svc,
-        "publish_ai_trading_decision_outbox",
-        lambda **_kwargs: {"status": "published", "request_id": REQUEST_ID},
-    )
-
-    result = svc.prepare_ai_trading_decision_shadow_day(
-        as_of_date="2026-01-06",
-        selector_snapshot_path=selector,
-        seed_account_root=project / "fixture-seed",
-        project_root=project,
-        research_root=research,
-        formal_plan_path=formal,
-    )
-
-    assert result["status"] == "prepared"
-    assert ensure_calls == ["R", "A"]
-    assert result["account_steps"]["R"]["status"] == "already_advanced"
-    assert result["account_steps"]["A"]["status"] == "advanced"
-    assert len(request_calls) == 1
-    assert result["stock_watch_maintenance"]["status"] == "failed_nonblocking"
-    assert result["stock_watch_maintenance"]["reason"] == "ValueError:watch_fixture_missing"
 
 
-def test_prepare_resumes_first_day_when_r_seed_completed_before_a(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    selector = project / "selector.json"
-    formal = project / "formal.json"
-    _write_json(selector, {"as_of_date": "2026-01-05"})
-    _write_json(
-        formal,
-        {
-            "plan_metadata": {
-                "as_of_date": "2026-01-05",
-                "generated_at": "2026-01-05T15:01:00+08:00",
-            }
-        },
-    )
-    _write_json(
-        research / "accounts" / "R" / "account_epoch.json",
-        {
-            "source": "production_aligned_replay.rolling_research_initial_seed_v2",
-            "research_only": True,
-            "lane_id": "R",
-            "seed_state_digest": "same-seed",
-            "epoch_id": "research_r_20260105_same",
-        },
-    )
-    _write_json(
-        research
-        / "accounts"
-        / "R"
-        / "account_snapshot_history"
-        / "2026-01-05_account_snapshot.json",
-        {"status": "ok", "as_of_date": "2026-01-05"},
-    )
-    _patch_enabled_policy(monkeypatch)
-
-    def _account_config(**kwargs: object) -> dict[str, object]:
-        lane = Path(str(kwargs["account_root"])).name
-        return {
-            "cash": 100000.0,
-            "seats": {},
-            "research_account_identity": {
-                "research_only": True,
-                "lane_id": lane,
-                "seed_state_digest": "same-seed",
-            },
-        }
-
-    monkeypatch.setattr(svc, "build_account_config_from_rolling_snapshot", _account_config)
-    prepare_calls: list[str] = []
-
-    def _prepare_account(**kwargs: object) -> dict[str, object]:
-        lane = str(kwargs["lane_id"])
-        prepare_calls.append(lane)
-        if lane == "A":
-            _write_json(
-                research / "accounts" / lane / "account_epoch.json",
-                {
-                    "source": "production_aligned_replay.rolling_research_initial_seed_v2",
-                    "research_only": True,
-                    "lane_id": lane,
-                    "seed_state_digest": "same-seed",
-                    "epoch_id": "research_a_20260105_same",
-                },
-            )
-            _write_json(
-                research
-                / "accounts"
-                / lane
-                / "account_snapshot_history"
-                / "2026-01-05_account_snapshot.json",
-                {"status": "ok", "as_of_date": "2026-01-05"},
-            )
-        return {
-            "status": "ok",
-            "research_account_identity": {
-                "research_only": True,
-                "lane_id": lane,
-                "seed_state_digest": "same-seed",
-            },
-        }
-
-    monkeypatch.setattr(svc, "prepare_rolling_research_account", _prepare_account)
-    monkeypatch.setattr(
-        svc,
-        "build_ai_trading_decision_account_input",
-        lambda **_kwargs: (
-            {},
-            {"lane_id": "A", "seed_state_digest": "same-seed"},
-            [],
-        ),
-    )
-    monkeypatch.setattr(
-        svc,
-        "_generate_policy_raw_plan",
-        lambda **kwargs: {"status": "published", "path": Path(str(kwargs["target_root"])).as_posix()},
-    )
-    monkeypatch.setattr(svc, "build_ai_trading_decision_request", lambda **_kwargs: _compact_request())
-    monkeypatch.setattr(
-        svc,
-        "publish_ai_trading_decision_outbox",
-        lambda **_kwargs: {"status": "published", "request_id": REQUEST_ID},
-    )
-
-    result = svc.prepare_ai_trading_decision_shadow_day(
-        as_of_date="2026-01-05",
-        selector_snapshot_path=selector,
-        seed_account_root=project / "fixture-seed",
-        project_root=project,
-        research_root=research,
-        formal_plan_path=formal,
-    )
-
-    assert result["status"] == "prepared"
-    assert prepare_calls == ["R", "A"]
-    assert result["account_steps"]["R"]["status"] == "already_advanced"
-    assert result["account_steps"]["A"]["status"] == "already_advanced"
 
 
-def test_prepare_rejects_existing_lane_seed_mismatch_before_advancement(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    for lane in ("R", "A"):
-        _write_json(
-            research / "accounts" / lane / "account_epoch.json",
-            {"research_only": True, "lane_id": lane},
-        )
-        _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-05_account_snapshot.json",
-            {"status": "ok", "as_of_date": "2026-01-05"},
-        )
-    _patch_enabled_policy(monkeypatch)
-
-    def _account_config(**kwargs: object) -> dict[str, object]:
-        lane = Path(str(kwargs["account_root"])).name
-        return {
-            "research_account_identity": {
-                "research_only": True,
-                "lane_id": lane,
-                "seed_state_digest": f"seed-{lane}",
-            }
-        }
-
-    monkeypatch.setattr(svc, "build_account_config_from_rolling_snapshot", _account_config)
-    monkeypatch.setattr(
-        svc,
-        "_ensure_lane_account_for_day",
-        lambda **_kwargs: pytest.fail("seed mismatch must fail before advancement"),
-    )
-
-    with pytest.raises(ValueError, match="shadow_lane_seed_state_digest_mismatch"):
-        svc.prepare_ai_trading_decision_shadow_day(
-            as_of_date="2026-01-06",
-            selector_snapshot_path=project / "unused-selector.json",
-            seed_account_root=project / "fixture-seed",
-            project_root=project,
-            research_root=research,
-            formal_plan_path=project / "unused-formal.json",
-        )
 
 
 def test_canonical_research_root_rejects_nonformal_seed_account_root(
@@ -1048,7 +534,7 @@ def test_prepare_rejects_half_initialized_lane_epochs_before_other_reads(
 
     with pytest.raises(
         ValueError,
-        match="shadow_lane_account_epoch_presence_misaligned",
+        match="canonical_selector_snapshot_missing",
     ):
         svc.prepare_ai_trading_decision_shadow_day(
             as_of_date="2026-01-06",
@@ -1060,84 +546,47 @@ def test_prepare_rejects_half_initialized_lane_epochs_before_other_reads(
         )
 
 
-def test_prepare_rejects_misaligned_r_and_a_account_history(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    project, research = _project_and_research(tmp_path)
-    _write_json(
-        research
-        / "accounts"
-        / "R"
-        / "account_snapshot_history"
-        / "2026-01-05_account_snapshot.json",
-        {"status": "ok"},
-    )
-    _write_json(
-        research
-        / "accounts"
-        / "A"
-        / "account_snapshot_history"
-        / "2026-01-04_account_snapshot.json",
-        {"status": "ok"},
-    )
-    _patch_enabled_policy(monkeypatch)
-
-    with pytest.raises(ValueError, match="shadow_lane_account_history_misaligned"):
-        svc.prepare_ai_trading_decision_shadow_day(
-            as_of_date="2026-01-06",
-            selector_snapshot_path=project / "unused.json",
-            seed_account_root=project / "seed",
-            project_root=project,
-            research_root=research,
-            formal_plan_path=project / "unused-formal.json",
+@pytest.mark.parametrize("r_day", [None, "2026-01-02", "2026-01-07"])
+def test_previous_day_uses_only_current_a_epoch(tmp_path: Path, r_day: str | None) -> None:
+    research = tmp_path / "research"
+    _write_json(research / "accounts/A/account_epoch.json", {"seed_as_of_date": "2026-01-05"})
+    for day in ("2026-01-02", "2026-01-05", "2026-01-06"):
+        _write_json(
+            research / f"accounts/A/account_snapshot_history/{day}_account_snapshot.json",
+            {"status": "ok"},
+        )
+    if r_day is not None:
+        _write_json(
+            research / f"accounts/R/account_snapshot_history/{r_day}_account_snapshot.json",
+            {"status": "ok"},
+        )
+    assert svc._resolve_previous_as_of_date(
+        research_root=research, as_of_date="2026-01-07", explicit_previous_as_of_date=None,
+    ) == "2026-01-06"
+    assert svc._resolve_previous_as_of_date(
+        research_root=research, as_of_date="2026-01-05", explicit_previous_as_of_date=None,
+    ) is None
+    with pytest.raises(ValueError, match="explicit_previous_as_of_date_mismatch"):
+        svc._resolve_previous_as_of_date(
+            research_root=research, as_of_date="2026-01-07",
+            explicit_previous_as_of_date="2026-01-02",
+        )
+    with pytest.raises(ValueError, match="a_plan_date_before_account_epoch"):
+        svc._resolve_previous_as_of_date(
+            research_root=research, as_of_date="2026-01-04", explicit_previous_as_of_date=None,
         )
 
 
-def test_resolve_previous_allows_interrupted_empty_lane_without_epoch(
-    tmp_path: Path,
-) -> None:
+def test_previous_day_does_not_use_r_to_repair_missing_a_history(tmp_path: Path) -> None:
     research = tmp_path / "research"
+    _write_json(research / "accounts/A/account_epoch.json", {"seed_as_of_date": "2026-01-05"})
     _write_json(
-        research
-        / "accounts"
-        / "R"
-        / "account_snapshot_history"
-        / "2026-01-05_account_snapshot.json",
+        research / "accounts/R/account_snapshot_history/2026-01-05_account_snapshot.json",
         {"status": "ok"},
     )
-
-    resolved = svc._resolve_previous_as_of_date(
-        research_root=research,
-        as_of_date="2026-01-06",
-        explicit_previous_as_of_date=None,
-    )
-
-    assert resolved == "2026-01-05"
-
-
-def test_resolve_previous_rejects_empty_lane_with_epoch(
-    tmp_path: Path,
-) -> None:
-    research = tmp_path / "research"
-    _write_json(
-        research
-        / "accounts"
-        / "R"
-        / "account_snapshot_history"
-        / "2026-01-05_account_snapshot.json",
-        {"status": "ok"},
-    )
-    _write_json(
-        research / "accounts" / "A" / "account_epoch.json",
-        {"research_only": True},
-    )
-
-    with pytest.raises(ValueError, match="shadow_lane_account_history_misaligned"):
+    with pytest.raises(ValueError, match="a_account_history_missing_for_existing_epoch"):
         svc._resolve_previous_as_of_date(
-            research_root=research,
-            as_of_date="2026-01-06",
-            explicit_previous_as_of_date=None,
+            research_root=research, as_of_date="2026-01-06", explicit_previous_as_of_date=None,
         )
 
 

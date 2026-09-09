@@ -125,6 +125,7 @@ def _humanize_ai_research_blocker(value: object) -> str:
         "ai_validated_bundle_missing_or_invalid": "AI 校验后的业务材料缺失或无效",
         "ai_execution_selection_missing_or_invalid": "该计划日没有可验证的 A 轨执行封存记录",
         "ai_fallback_selection_conflict": "该计划日存在冲突的 A 轨连续性计划记录",
+        "ai_execution_selection_account_epoch_mismatch": "执行封存属于旧 A 账户 epoch，不能用于当前账户",
     }
     if code in labels:
         return labels[code]
@@ -315,7 +316,7 @@ def render_ai_trading_decision_comparison_panel(
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
         st.warning(
-            f"A 轨计划日={plan_date}、执行日={execution_date} 使用 A 轨原始计划；"
+            f"A 轨计划日={plan_date}、执行日={execution_date} 使用生产 F RAW 在 A 账户上的确定性投影；"
             "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
         )
     elif research_view.get("enabled") is not True or status != "ready":

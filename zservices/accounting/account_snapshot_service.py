@@ -408,8 +408,12 @@ def _build_seat_holdings_from_events(
     reset_day: date | None = None,
     allowed_seat_ids: Sequence[str] | None = None,
     aggregate_to_seat_id: str | None = None,
+    initial_lots: SeatLotsBySymbol | None = None,
 ) -> tuple[SeatHoldingsBySymbol, list[str]]:
-    seat_lots_by_symbol: SeatLotsBySymbol = {}
+    seat_lots_by_symbol: SeatLotsBySymbol = {
+        symbol: {seat: [dict(lot) for lot in lots] for seat, lots in seats.items()}
+        for symbol, seats in (initial_lots or {}).items()
+    }
     missing_fees_event_ids: list[str] = []
     for ev in _events_in_time_order(events or []):
         if not isinstance(ev, dict):
@@ -556,6 +560,97 @@ class AccountSnapshotService:
             return None
         reset_day = _try_parse_date(reset_at[:10])
         return reset_day
+
+    def _load_snapshot_seed(
+        self, *, as_of_day: date,
+    ) -> tuple[dict[str, float], SeatLotsBySymbol] | None:
+        """Read initial facts frozen in a research epoch, never a mutable last snapshot."""
+        epoch = _load_account_epoch(self.paths.base_dir) or {}
+        if epoch.get("seed_mode") != "snapshot_v1":
+            if "initial_state" in epoch:
+                raise ValueError("account_snapshot_seed_mode_missing")
+            return None
+        if epoch.get("research_only") is not True or str(epoch.get("lane_id")) != "A":
+            raise ValueError("account_snapshot_seed_formal_forbidden")
+        if self.paths.base_dir.resolve() == AccountSnapshotPaths.default().base_dir.resolve():
+            raise ValueError("account_snapshot_seed_formal_forbidden")
+        seed = _dict_or_empty(epoch.get("initial_state"))
+        digest = hashlib.sha256(
+            json.dumps(seed, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if not seed or digest != str(epoch.get("initial_state_digest") or ""):
+            raise ValueError("account_snapshot_seed_digest_mismatch")
+        seed_day = _try_parse_date(str(seed.get("as_of_date") or ""))
+        if (
+            seed_day is None or seed_day > as_of_day
+            or seed_day.isoformat() != str(epoch.get("seed_as_of_date") or "")
+            or seed_day.isoformat() != str(epoch.get("reset_at") or "")[:10]
+        ):
+            raise ValueError("account_snapshot_seed_date_invalid")
+        source = _dict_or_empty(epoch.get("initial_state_source"))
+        if (
+            not str(source.get("snapshot_path") or "")
+            or not str(source.get("snapshot_sha256") or "")
+            or not str(source.get("events_sha256") or "")
+            or str(source.get("epoch_id") or "") != str(epoch.get("seed_source_epoch_id") or "")
+            or not str(epoch.get("seed_source_epoch_id") or "")
+        ):
+            raise ValueError("account_snapshot_seed_source_invalid")
+
+        def number(value: object) -> float:
+            if isinstance(value, bool) or not isinstance(value, (float, int)):
+                raise ValueError("account_snapshot_seed_number_invalid")
+            result = float(value)
+            if not math.isfinite(result) or result < 0.0:
+                raise ValueError("account_snapshot_seed_number_invalid")
+            return result
+
+        cash: dict[str, float] = {}
+        lots: SeatLotsBySymbol = {}
+        seats = _dict_or_empty(seed.get("seats"))
+        if set(seats) != set(_formal_seat_ids()):
+            raise ValueError("account_snapshot_seed_seats_invalid")
+        for seat_id, raw_seat in seats.items():
+            seat = _dict_or_empty(raw_seat)
+            target_seat = self.aggregate_to_seat_id or seat_id
+            if target_seat not in self._seat_ids():
+                raise ValueError("account_snapshot_seed_seat_invalid")
+            cash[target_seat] = cash.get(target_seat, 0.0) + number(seat.get("cash"))
+            for symbol, raw_position in _dict_or_empty(seat.get("positions")).items():
+                position = _dict_or_empty(raw_position)
+                raw_lots = _list_or_empty(position.get("purchase_lots"))
+                if not raw_lots:
+                    raise ValueError("account_snapshot_seed_lots_missing")
+                total, locked, cost = 0.0, 0.0, 0.0
+                for raw_lot in raw_lots:
+                    lot = _dict_or_empty(raw_lot)
+                    day = _try_parse_date(str(lot.get("buy_date") or ""))
+                    quantity, price = number(lot.get("quantity")), number(lot.get("cost_price"))
+                    if (
+                        day is None or day > seed_day or quantity <= 0 or price <= 0
+                        or str(lot.get("seat_id")) != seat_id
+                        or str(lot.get("owner_trader")) != seat_id
+                    ):
+                        raise ValueError("account_snapshot_seed_lot_invalid")
+                    _append_seat_buy_lot(
+                        lots, symbol=symbol, owner_trader=target_seat, seat_id=target_seat,
+                        quantity=quantity, price=price, buy_date=day,
+                    )
+                    total += quantity
+                    locked += quantity if day == seed_day else 0.0
+                    cost += quantity * price
+                if (
+                    abs(total - number(position.get("shares_total"))) > 1e-6
+                    or abs(locked - number(position.get("locked_shares_today"))) > 1e-6
+                    or abs(total - locked - number(position.get("sellable_shares"))) > 1e-6
+                    or abs(cost / total - number(position.get("avg_cost"))) > 1e-6
+                ):
+                    raise ValueError("account_snapshot_seed_lot_totals_mismatch")
+        if abs(sum(cash.values()) - number(seed.get("cash"))) > 1e-6:
+            raise ValueError("account_snapshot_seed_cash_mismatch")
+        if abs(number(seed.get("current_portfolio_value")) - number(epoch.get("initial_capital"))) > 1e-6:
+            raise ValueError("account_snapshot_seed_capital_mismatch")
+        return cash, lots
 
     def _ssot_source(self, path: Path) -> str:
         """Identify the ledger or account root actually owned by this service."""
@@ -765,6 +860,10 @@ class AccountSnapshotService:
             as_of_day=target_day
         )
         expected_epoch_id = str(epoch_evidence.get("epoch_id") or "")
+        try:
+            snapshot_seed = self._load_snapshot_seed(as_of_day=target_day)
+        except ValueError as exc:
+            return str(exc)
         if require_provenance and (
             not expected_epoch_id
             or reset_day is None
@@ -792,6 +891,12 @@ class AccountSnapshotService:
             return "account_snapshot_source_event_count_invalid"
         if actual_count != len(active_events):
             return "account_snapshot_source_event_count_mismatch"
+        if (
+            not active_events and snapshot_seed is None
+            and epoch_evidence.get("research_only") is True
+            and bool(_dict_or_empty(snapshot.get("positions")))
+        ):
+            return "account_snapshot_initial_state_missing"
         if str(snapshot.get("source_events_sha256") or "") != _events_sha256(active_events):
             return "account_snapshot_source_events_sha256_mismatch"
         return None
@@ -941,6 +1046,16 @@ class AccountSnapshotService:
                 "unassigned_cash": float(max(0.0, float(initial_capital) - per_seat_cash * seat_count)),
             }
         missing_fees: list[str] = []
+        initial_lots: SeatLotsBySymbol = {}
+        try:
+            snapshot_seed = self._load_snapshot_seed(as_of_day=d)
+        except ValueError as exc:
+            out["status"] = "error"
+            reasons.append(str(exc))
+            return out
+        if snapshot_seed is not None:
+            seat_cash_by_id, initial_lots = snapshot_seed
+            seat_seed_evidence["source"] = "research_epoch_snapshot_seed_v1"
         processed_event_count = 0
         active_events: list[Mapping[str, object]] = []
 
@@ -955,6 +1070,10 @@ class AccountSnapshotService:
                 continue
             if dt.date() > d:
                 continue
+            if snapshot_seed is not None and reset_day is not None and dt.date() <= reset_day:
+                out["status"] = "error"
+                reasons.append("account_snapshot_seed_event_before_cutover")
+                return out
             active_events.append(ev)
 
             typ = str(ev.get("type") or "")
@@ -1055,6 +1174,7 @@ class AccountSnapshotService:
                 reset_day=reset_day,
                 allowed_seat_ids=self._event_seat_ids(),
                 aggregate_to_seat_id=self.aggregate_to_seat_id,
+                initial_lots=initial_lots,
             )
         except ValueError as exc:
             out["status"] = "no_data"

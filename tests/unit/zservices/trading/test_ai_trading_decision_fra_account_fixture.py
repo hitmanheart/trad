@@ -294,6 +294,132 @@ def _empty_seats() -> dict[str, object]:
     }
 
 
+def test_architecture_migration_requires_formal_snapshot_provenance(tmp_path: Path) -> None:
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    account_root = tmp_path / "accounts" / "A"
+    with pytest.raises(ValueError, match="snapshot_seed_requires_formal_provenance"):
+        prepare_rolling_research_account(
+            seed_account_root=seed_root, output_root=account_root,
+            first_day="2026-01-05", lane_id="A", copy_event_prefix=False,
+        )
+    assert not account_root.exists()
+
+
+def _snapshot_seed_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, AccountSnapshotService]:
+    class Prices:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"close": [10.0, 10.0]},
+                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        lambda: Prices(),
+    )
+    formal = tmp_path / "formal"
+    formal.mkdir()
+    (formal / "account_epoch.json").write_text(json.dumps({
+        "schema_version": 1, "epoch_id": "formal_seed",
+        "reset_at": "2026-01-02", "initial_capital": 200000.0,
+    }), encoding="utf-8")
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=formal))
+    ledger.append_event({
+        "event_id": "formal_seed_buy", "type": "fill",
+        "event_time": "2026-01-05T09:30:00+08:00",
+        "payload": {
+            "symbol": "000001.SZ", "side": "buy", "quantity": 100.0,
+            "price": 10.0, "fees_total": 1.0, "owner_trader": "stable",
+            "seat_id": "stable", "policy_scope": "seat",
+        },
+    })
+    formal_service = AccountSnapshotService(
+        ledger=ledger, snapshot_paths=AccountSnapshotPaths(base_dir=formal),
+    )
+    assert formal_service.try_build_account_config(as_of_date="2026-01-05") is not None
+    root = tmp_path / "research/accounts/A"
+    prepare_rolling_research_account(
+        seed_account_root=formal, output_root=root, first_day="2026-01-05",
+        lane_id="A", copy_event_prefix=False,
+    )
+    return root, AccountSnapshotService(
+        ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=root)),
+        snapshot_paths=AccountSnapshotPaths(base_dir=root),
+        seat_ids=("A",), aggregate_to_seat_id="A",
+    )
+
+
+def test_snapshot_seed_survives_next_day_and_sell_without_copying_fills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, reducer = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    assert (root / "account_events.jsonl").read_text(encoding="utf-8") == ""
+    day_one = reducer._try_build_snapshot(as_of_date="2026-01-05")
+    day_two = reducer._try_build_snapshot(as_of_date="2026-01-06")
+    for snapshot in (day_one, day_two):
+        assert snapshot["status"] == "ok"
+        assert snapshot["cash"] == pytest.approx(198999.0)
+        assert snapshot["current_portfolio_value"] == pytest.approx(199999.0)
+        assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
+    assert day_one["positions"]["000001.SZ"]["sellable_shares"] == 0.0
+    assert day_one["positions"]["000001.SZ"]["locked_shares_today"] == 100.0
+    assert day_two["positions"]["000001.SZ"]["sellable_shares"] == 100.0
+    reducer.ledger.append_event({
+        "event_id": "a_sell_seed_lot", "type": "fill",
+        "event_time": "2026-01-06T09:30:00+08:00",
+        "payload": {
+            "symbol": "000001.SZ", "side": "sell", "quantity": 100.0,
+            "price": 10.0, "fees_total": 1.0, "owner_trader": "A",
+            "seat_id": "A", "policy_scope": "global",
+        },
+    })
+    sold = reducer._try_build_snapshot(as_of_date="2026-01-06")
+    assert sold["status"] == "ok"
+    assert sold["cash"] == pytest.approx(199998.0)
+    assert sold["positions"] == {}
+    assert sold["source_event_count"] == 1
+    assert reducer._try_build_snapshot(as_of_date="2026-01-06") == sold
+
+
+def test_old_zero_event_position_snapshot_is_not_a_valid_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, reducer = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    snapshot = reducer._try_build_snapshot(as_of_date="2026-01-05")
+    path = root / "account_epoch.json"
+    epoch = json.loads(path.read_text(encoding="utf-8"))
+    epoch.pop("initial_state")
+    epoch.pop("seed_mode")
+    path.write_text(json.dumps(epoch), encoding="utf-8")
+    assert reducer.validate_snapshot_provenance(
+        snapshot=snapshot, as_of_date="2026-01-05", require_provenance=True,
+    ) == "account_snapshot_initial_state_missing"
+
+
+@pytest.mark.parametrize("failure", ["digest", "missing_lots", "formal"])
+def test_snapshot_seed_rejects_corrupt_or_formal_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    root, reducer = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    path = root / "account_epoch.json"
+    epoch = json.loads(path.read_text(encoding="utf-8"))
+    if failure == "digest":
+        epoch["initial_state_digest"] = "bad"
+    elif failure == "missing_lots":
+        epoch["initial_state"]["seats"]["stable"]["positions"]["000001.SZ"]["purchase_lots"] = []
+        epoch["initial_state_digest"] = account_timeline._digest_payload(epoch["initial_state"])
+    else:
+        epoch["research_only"] = False
+    path.write_text(json.dumps(epoch), encoding="utf-8")
+    snapshot = reducer._try_build_snapshot(as_of_date="2026-01-06")
+    assert snapshot["status"] == "error"
+    assert any("account_snapshot_seed" in reason for reason in snapshot["reasons"])
+    assert reducer.ledger.load_events() == []
+
+
 def _write_seed(seed_root: Path) -> None:
     history = seed_root / "account_snapshot_history"
     history.mkdir(parents=True)

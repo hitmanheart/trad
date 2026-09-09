@@ -312,6 +312,44 @@ def _resolve(project: Path, research: Path, formal: Path) -> dict[str, object]:
     )
 
 
+def test_f_a_evaluation_does_not_read_retired_r_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(
+        research=research, formal=formal, outcome_count=1,
+        lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
+        modified_traders={"stable"},
+    )
+    original = svc._load_snapshots
+
+    def read(root: Path, dates: list[str]) -> dict[str, dict[str, object]]:
+        assert root != research / "accounts/R", "R has no current account consumer"
+        return original(root, dates)
+
+    monkeypatch.setattr(svc, "_load_snapshots", read)
+    result = _resolve(project, research, formal)
+    assert result["comparisons"]["A-F"]["team"]["total_return_after_fee"] == 0.0
+    assert result["comparisons"]["A-R"]["status"] == "unavailable_f_raw_diagnostic_only"
+    assert result["modification_attribution_by_trader"]["stable"]["ai_minus_raw_positive_day_count"] is None
+
+
+@pytest.mark.parametrize("missing_lane", ["A", "F"])
+def test_f_a_missing_day_cannot_be_hidden_by_intersection(
+    tmp_path: Path, missing_lane: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    a_root = research / "accounts/A"
+    for day in ("2026-01-05", "2026-01-06", "2026-01-07"):
+        for lane, root in (("A", a_root), ("F", formal)):
+            if lane == missing_lane and day == "2026-01-06":
+                continue
+            _write_snapshot(root, day, {trader: 50000.0 for trader in TRADERS})
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert any("account_days_missing:2026-01-06" in reason for reason in result["reasons"])
+
+
 def test_preroll_only_is_collecting_without_fake_outcome(tmp_path: Path) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     seed = {trader: 50_000.0 for trader in TRADERS}

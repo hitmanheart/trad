@@ -44,13 +44,11 @@ from zservices.trading.production_aligned_replay_account_timeline import (
 )
 from zservices.trading.replay.index_service import (
     adapt_generated_plan_orders_from_policy_raw,
-    build_plan_inputs_for_snapshot,
     build_replay_plan_generation_config,
 )
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_executable_orders_from_signals,
-    generate_trading_plan_for_date,
 )
 
 JsonDict = dict[str, object]
@@ -200,36 +198,25 @@ def _resolve_previous_as_of_date(
     as_of_date: str,
     explicit_previous_as_of_date: str | None,
 ) -> str | None:
-    histories = {
-        lane_id: _account_history_days(
-            research_root=research_root,
-            lane_id=lane_id,
-            before_date=as_of_date,
-        )
-        for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
-    }
-    if histories[RAW_TRACK_ID] != histories[AI_TRACK_ID]:
-        # A process can be interrupted after one lane has been initialized but
-        # before the second lane is created.  That partial write is safe to
-        # repair only when the missing lane has neither history nor an epoch;
-        # any existing epoch would make the state ambiguous and must remain a
-        # hard error.  Two non-empty, different histories are never inferred.
-        non_empty = [lane_id for lane_id, days in histories.items() if days]
-        empty = [lane_id for lane_id, days in histories.items() if not days]
-        if len(non_empty) != 1 or len(empty) != 1:
-            raise ValueError("shadow_lane_account_history_misaligned")
-        missing_lane = empty[0]
-        missing_epoch = (
-            research_root / "accounts" / missing_lane / "account_epoch.json"
-        )
-        if missing_epoch.exists():
-            raise ValueError("shadow_lane_account_history_misaligned")
-        histories[missing_lane] = list(histories[non_empty[0]])
-    latest = {
-        lane_id: values[-1] if values else None
-        for lane_id, values in histories.items()
-    }
-    resolved = latest[RAW_TRACK_ID]
+    """Advance only the current A epoch; R is a plan projection, not an account."""
+    epoch = _read_json_dict(
+        research_root / "accounts" / AI_TRACK_ID / "account_epoch.json"
+    ) or {}
+    seed_day = str(epoch.get("seed_as_of_date") or "")
+    if seed_day and as_of_date < seed_day:
+        raise ValueError("a_plan_date_before_account_epoch")
+    days = _account_history_days(
+        research_root=research_root,
+        lane_id=AI_TRACK_ID,
+        before_date=as_of_date,
+    )
+    if seed_day:
+        days = [day for day in days if day >= seed_day]
+    resolved = days[-1] if days else None
+    if seed_day == as_of_date:
+        if explicit_previous_as_of_date is not None:
+            raise ValueError("a_seed_day_cannot_advance_previous_epoch")
+        return None
     if (
         explicit_previous_as_of_date is not None
         and resolved is not None
@@ -239,6 +226,8 @@ def _resolve_previous_as_of_date(
             "explicit_previous_as_of_date_mismatch:"
             f"explicit={explicit_previous_as_of_date}:automatic={resolved}"
         )
+    if epoch and resolved is None:
+        raise ValueError("a_account_history_missing_for_existing_epoch")
     return explicit_previous_as_of_date if resolved is None else resolved
 
 
@@ -371,6 +360,7 @@ def _tag_generated_plan_root(
                 "decision_cutoff": decision_cutoff,
                 "plan_type": "research_shadow",
                 "evaluation_track_id": lane_id,
+                "account_epoch_id": str(account_identity.get("epoch_id") or ""),
             }
         )
         payload.update(
@@ -408,64 +398,107 @@ def _remove_abandoned_staging_directory(*, staging_root: Path, target_root: Path
     shutil.rmtree(staging_root)
 
 
-def _generate_policy_raw_plan(
+
+
+def _export_formal_f_raw_plan(*, formal_plan_path: Path, target_root: Path, as_of_date: str, decision_cutoff: str) -> JsonDict:
+    """Freeze the production plan payload as the research F_RAW source.
+
+    The payload already contains diagnostics/per_trader/rl_serving_summary,
+    including complete policy_raw_target_rows. No research-account generation
+    is performed here; this is an immutable, provenance-preserving export.
+    """
+    if target_root.exists():
+        _validate_existing_plan_root(plan_root=target_root, lane_id=RAW_TRACK_ID, as_of_date=as_of_date, plan_kind="f_raw")
+        return {"status": "exists", "path": target_root.as_posix(), "content_digest": _plan_root_digest(target_root)}
+    payload = _read_json_dict(formal_plan_path)
+    if payload is None:
+        raise ValueError("formal_f_raw_source_missing_or_invalid")
+    source_metadata = _dict_or_empty(payload.get("plan_metadata"))
+    source_date = str(source_metadata.get("as_of_date") or "")
+    if source_date and source_date != as_of_date:
+        raise ValueError("formal_f_raw_source_date_mismatch")
+    source_cutoff = str(source_metadata.get("decision_cutoff") or "")
+    if source_cutoff and source_cutoff != decision_cutoff:
+        raise ValueError("formal_f_raw_source_cutoff_mismatch")
+    source_shadow = _dict_or_empty(payload.get("shadow_plan"))
+    source_shadow_date = str(source_shadow.get("as_of_date") or "")
+    if source_shadow_date and source_shadow_date != as_of_date:
+        raise ValueError("formal_f_raw_source_shadow_date_mismatch")
+    staging_root = target_root.with_name(f".{target_root.name}.FRAW.staging")
+    _remove_abandoned_staging_directory(staging_root=staging_root, target_root=target_root)
+    staging_root.mkdir(parents=True, exist_ok=False)
+    try:
+        for name in ["trading_plan_final.json", *[f"trading_plan_{trader}.json" for trader in _TRADERS]]:
+            exported = dict(payload)
+            trader_name = name.removeprefix("trading_plan_").removesuffix(".json")
+            diagnostics = _dict_or_empty(exported.get("diagnostics"))
+            per_trader = _dict_or_empty(diagnostics.get("per_trader"))
+            if trader_name in per_trader:
+                diagnostics["trader"] = per_trader[trader_name]
+            if trader_name in _TRADERS:
+                serving = _dict_or_empty(per_trader.get(trader_name)).get("rl_serving_summary")
+                serving = _dict_or_empty(serving)
+                if not isinstance(serving.get("policy_raw_target_rows"), list) or not isinstance(serving.get("active_symbols"), list):
+                    raise ValueError(f"formal_f_raw_rows_missing:{trader_name}")
+            exported["diagnostics"] = diagnostics
+            metadata = _dict_or_empty(exported.get("plan_metadata"))
+            metadata.update({"source_lane": "F_RAW", "source_formal_plan": formal_plan_path.as_posix(), "as_of_date": as_of_date, "decision_cutoff": decision_cutoff})
+            exported.update(
+                {
+                    "research_only": True,
+                    "track_id": RAW_TRACK_ID,
+                    "plan_metadata": metadata,
+                    "shadow_plan": {
+                        "schema_version": AI_SHADOW_PLAN_SCHEMA_VERSION,
+                        "as_of_date": as_of_date,
+                        "lane_id": RAW_TRACK_ID,
+                        "plan_kind": "f_raw",
+                        "immutable": True,
+                    },
+                }
+            )
+            _write_json_atomic(staging_root / name, exported)
+        _publish_staged_directory(staging_root=staging_root, target_root=target_root)
+    finally:
+        if staging_root.exists() and not target_root.exists():
+            _remove_abandoned_staging_directory(staging_root=staging_root, target_root=target_root)
+    return {"status": "published", "path": target_root.as_posix(), "content_digest": _plan_root_digest(target_root)}
+
+
+def _project_raw_plan_to_ai_fallback(
     *,
-    lane_id: str,
-    plan_kind: str,
+    source_root: Path,
     target_root: Path,
-    generated_plan_root: Path,
     as_of_date: str,
     decision_cutoff: str,
-    selector_snapshot_path: Path,
     account_config: Mapping[str, object],
     account_identity: Mapping[str, object],
-    trader_rl_serving_registry_path: str | None,
-    market_env_evidence_override: Mapping[str, object] | None = None,
     base_generation_config: TradingPlanGenerationConfig | None,
 ) -> JsonDict:
+    """Project the production-aligned R RAW plan onto the A account.
+
+    This deliberately reuses the frozen R RAW/trader outputs and only rebuilds
+    executable orders against A's independent cash/holdings/T+1 state.
+    """
     if target_root.exists():
         _validate_existing_plan_root(
             plan_root=target_root,
-            lane_id=lane_id,
+            lane_id=AI_TRACK_ID,
             as_of_date=as_of_date,
-            plan_kind=plan_kind,
+            plan_kind="a_fallback",
         )
-        return {
-            "status": "exists",
-            "path": target_root.as_posix(),
-            "content_digest": _plan_root_digest(target_root),
-        }
-    staging_root = target_root.with_name(f".{target_root.name}.{lane_id}.staging")
-    _remove_abandoned_staging_directory(
-        staging_root=staging_root,
-        target_root=target_root,
-    )
-    staging_root.mkdir(parents=True, exist_ok=False)
+        return {"status": "exists", "path": target_root.as_posix(), "content_digest": _plan_root_digest(target_root)}
+    if not source_root.exists():
+        raise ValueError("a_fallback_raw_source_missing")
+    staging_root = target_root.with_name(f".{target_root.name}.A.staging")
+    _remove_abandoned_staging_directory(staging_root=staging_root, target_root=target_root)
+    shutil.copytree(source_root, staging_root)
     try:
         generation_config = build_replay_plan_generation_config(
-            generated_plan_root=generated_plan_root,
-            trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+            generated_plan_root=staging_root,
             evaluation_seat_allocation_mode="equal_seat",
             evaluation_target_source="policy_raw_seat_local",
-            market_env_evidence_override=market_env_evidence_override,
             base_config=base_generation_config,
-        )
-        generate_trading_plan_for_date(
-            as_of_date=as_of_date,
-            trader_types=["default", *_TRADERS],
-            account_config=dict(account_config),
-            output_dir=staging_root.as_posix(),
-            plan_inputs=build_plan_inputs_for_snapshot(
-                selector_snapshot_path,
-                ["default", *_TRADERS],
-                research_experiment_flags={
-                    "evaluation_target_source": "policy_raw_seat_local",
-                    "research_only": True,
-                    "track_id": lane_id,
-                },
-            ),
-            config=generation_config,
-            prefer_governed_output=False,
         )
         for trader in _TRADERS:
             adapt_generated_plan_orders_from_policy_raw(
@@ -476,26 +509,81 @@ def _generate_policy_raw_plan(
                 generation_config=generation_config,
                 evaluation_target_source="policy_raw_seat_local",
             )
+        # The frozen F final file is provenance only; its executable orders
+        # are bound to the F account and must never become A orders.  Build the
+        # A aggregate from the already adapted per-trader plans.
+        final_path = staging_root / "trading_plan_final.json"
+        final_payload = _read_json_dict(final_path)
+        if final_payload is None:
+            raise ValueError("a_fallback_final_plan_invalid")
+        aggregate_orders: list[JsonDict] = []
+        aggregate_signals: list[JsonDict] = []
+        seen_order_keys: set[tuple[str, str, str, str]] = set()
+        seen_signal_keys: set[tuple[str, str]] = set()
+        for trader in _TRADERS:
+            trader_payload = _read_json_dict(staging_root / f"trading_plan_{trader}.json")
+            if trader_payload is None:
+                raise ValueError(f"a_fallback_trader_plan_invalid:{trader}")
+            for raw_order in _list_or_empty(_dict_or_empty(trader_payload.get("trading_plan")).get("orders")):
+                order = _dict_or_empty(raw_order)
+                key = (
+                    str(order.get("symbol") or order.get("asset_id") or ""),
+                    str(order.get("side") or order.get("action") or ""),
+                    str(order.get("owner_trader") or trader),
+                    str(order.get("seat_id") or trader),
+                )
+                if key not in seen_order_keys:
+                    seen_order_keys.add(key)
+                    aggregate_orders.append(order)
+            for raw_signal in _list_or_empty(trader_payload.get("signals")):
+                signal = _dict_or_empty(raw_signal)
+                signal_key = (str(signal.get("symbol") or ""), str(signal.get("owner_trader") or trader))
+                if signal_key not in seen_signal_keys:
+                    seen_signal_keys.add(signal_key)
+                    aggregate_signals.append(signal)
+        final_plan = _dict_or_empty(final_payload.get("trading_plan"))
+        final_plan["orders"] = aggregate_orders
+        final_plan["status"] = "success" if aggregate_orders else "no_orders"
+        final_plan["source"] = "f_raw_a_account_projection_v1"
+        final_payload["trading_plan"] = final_plan
+        final_payload["signals"] = aggregate_signals
+        final_metadata = _dict_or_empty(final_payload.get("plan_metadata"))
+        final_metadata.update(
+            {
+                "source_lane": "F_RAW",
+                "base_plan_source": "formal_F_raw_projection",
+                "a_account_projection": True,
+            }
+        )
+        final_payload["plan_metadata"] = final_metadata
+        _write_json_atomic(final_path, final_payload)
+        for path in _plan_files(staging_root):
+            payload = _read_json_dict(path)
+            if payload is None:
+                raise ValueError(f"a_fallback_raw_plan_invalid:{path.name}")
+            metadata = _dict_or_empty(payload.get("plan_metadata"))
+            metadata.update(
+                {
+                    "source_lane": "F_RAW",
+                    "base_plan_source": "formal_F_raw_projection",
+                    "source_plan_root": source_root.as_posix(),
+                }
+            )
+            payload["plan_metadata"] = metadata
+            _write_json_atomic(path, payload)
         _tag_generated_plan_root(
             plan_root=staging_root,
-            lane_id=lane_id,
+            lane_id=AI_TRACK_ID,
             as_of_date=as_of_date,
-            plan_kind=plan_kind,
+            plan_kind="a_fallback",
             decision_cutoff=decision_cutoff,
             account_identity=account_identity,
         )
         _publish_staged_directory(staging_root=staging_root, target_root=target_root)
     finally:
         if staging_root.exists() and not target_root.exists():
-            _remove_abandoned_staging_directory(
-                staging_root=staging_root,
-                target_root=target_root,
-            )
-    return {
-        "status": "published",
-        "path": target_root.as_posix(),
-        "content_digest": _plan_root_digest(target_root),
-    }
+            _remove_abandoned_staging_directory(staging_root=staging_root, target_root=target_root)
+    return {"status": "published", "path": target_root.as_posix(), "content_digest": _plan_root_digest(target_root)}
 
 
 def _selection_path(*, research_root: Path, execution_date: str) -> Path:
@@ -608,6 +696,8 @@ def seal_ai_trading_decision_execution_selection(
     if execution_day <= plan_day:
         raise ValueError("execution_date_must_follow_plan_date")
     selection_path = _selection_path(research_root=research, execution_date=execution_day)
+    a_epoch = _read_json_dict(research / "accounts" / AI_TRACK_ID / "account_epoch.json")
+    a_epoch_id = str(_dict_or_empty(a_epoch).get("epoch_id") or "").strip()
 
     fallback_root = research / "plans" / AI_TRACK_ID / "fallback" / plan_day
     _validate_existing_plan_root(
@@ -720,6 +810,8 @@ def seal_ai_trading_decision_execution_selection(
         "policy_version": selected_identity.get("policy_version"),
         "immutable": True,
     }
+    if a_epoch_id:
+        receipt["account_epoch_id"] = a_epoch_id
     # A prior finalizer may have sealed the same fallback before the next
     # prepare call advances the rolling account.  The prepare-side seal has
     # no request id, while the finalizer's immutable receipt does.  Treat
@@ -765,6 +857,15 @@ def _load_sealed_selection_plan_root(
     receipt = _read_json_dict(path)
     if receipt is None:
         raise ValueError("a_execution_selection_missing_or_invalid")
+    epoch = _read_json_dict(research_root / "accounts" / AI_TRACK_ID / "account_epoch.json")
+    expected_epoch_id = str(_dict_or_empty(epoch).get("epoch_id") or "").strip()
+    seed_day = str(_dict_or_empty(epoch).get("seed_as_of_date") or "")
+    receipt_epoch = str(receipt.get("account_epoch_id") or "")
+    if expected_epoch_id and (
+        receipt_epoch not in {"", expected_epoch_id}
+        or (not receipt_epoch and seed_day and str(receipt.get("plan_date") or "") >= seed_day)
+    ):
+        raise ValueError("a_execution_selection_account_epoch_mismatch")
     if (
         str(receipt.get("status") or "") != "sealed"
         or receipt.get("research_only") is not True
@@ -855,6 +956,9 @@ def _ensure_lane_account_for_day(
             output_root=account_root,
             first_day=as_of_date if previous_as_of_date is None else previous_as_of_date,
             lane_id=lane_id,
+            # Architecture migration starts A from one verified formal snapshot;
+            # it must not copy the formal event prefix into the independent A ledger.
+            copy_event_prefix=False,
         )
     if snapshot_path.is_file():
         if lane_id == AI_TRACK_ID and previous_as_of_date is not None:
@@ -954,14 +1058,18 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         ).is_file()
         for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
     }
+    lane_current_presence[RAW_TRACK_ID] = (research / "plans" / RAW_TRACK_ID / day).is_dir()
     lane_epoch_presence = {
         lane_id: (
             research / "accounts" / lane_id / "account_epoch.json"
         ).is_file()
         for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
     }
+    lane_epoch_presence[RAW_TRACK_ID] = True
     existing_identities: dict[str, JsonDict] = {}
     for lane_id, epoch_exists in lane_epoch_presence.items():
+        if lane_id == RAW_TRACK_ID:
+            continue
         if not epoch_exists:
             continue
         identity_day = day if lane_current_presence[lane_id] else previous_day
@@ -986,36 +1094,6 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     }
     if len(existing_seed_digests) > 1:
         raise ValueError("shadow_lane_seed_state_digest_mismatch")
-    if len(set(lane_epoch_presence.values())) > 1:
-        existing_lane = next(
-            lane_id for lane_id, exists in lane_epoch_presence.items() if exists
-        )
-        missing_lane = next(
-            lane_id for lane_id, exists in lane_epoch_presence.items() if not exists
-        )
-        missing_history = _account_history_days(
-            research_root=research,
-            lane_id=missing_lane,
-            before_date=day,
-        )
-        recoverable_partial_lane = (
-            previous_day is not None
-            and not lane_current_presence[missing_lane]
-            and not missing_history
-            and not (research / "accounts" / missing_lane / "account_epoch.json").exists()
-        )
-        if (
-            (previous_day is not None or not lane_current_presence[existing_lane])
-            and not recoverable_partial_lane
-        ):
-            raise ValueError("shadow_lane_account_epoch_presence_misaligned")
-        if not recoverable_partial_lane:
-            prepare_rolling_research_account(
-                seed_account_root=seed_root,
-                output_root=research / "accounts" / existing_lane,
-                first_day=day,
-                lane_id=existing_lane,
-            )
     selector_path = _resolve_path(project_root=project, value=selector_snapshot_path)
     if not selector_path.is_file():
         raise ValueError("canonical_selector_snapshot_missing")
@@ -1024,20 +1102,10 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         value=formal_plan_path or f"reports/trader_plans/{day}/trading_plan_final.json",
     )
     cutoff = _formal_decision_cutoff(formal_plan_path=formal_path, as_of_date=day)
-    market_env_evidence = _formal_market_env_evidence(
-        formal_plan_path=formal_path,
-        as_of_date=day,
-    )
-
     shared_execution_market_snapshot: JsonDict | None = None
-    if previous_day is not None and not all(lane_current_presence.values()):
-        r_prior_plan_root = research / "plans" / RAW_TRACK_ID / previous_day
-        _validate_existing_plan_root(
-            plan_root=r_prior_plan_root,
-            lane_id=RAW_TRACK_ID,
-            as_of_date=previous_day,
-            plan_kind="r_policy_raw",
-        )
+    # Only the A account advances from its prior A selection.  R is a
+    # read-only F_RAW projection and must never be an execution dependency.
+    if previous_day is not None and not lane_current_presence[AI_TRACK_ID]:
         seal_ai_trading_decision_execution_selection(
             project_root=project,
             research_root=research,
@@ -1049,10 +1117,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             plan_date=previous_day,
             execution_date=day,
         )
-        execution_symbols = sorted(
-            set(_plan_order_symbols(r_prior_plan_root))
-            | set(_plan_order_symbols(a_prior_plan_root))
-        )
+        execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)))
         market_snapshot_path = _execution_market_snapshot_path(
             research_root=research,
             execution_date=day,
@@ -1061,7 +1126,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         if shared_execution_market_snapshot is None:
             if market_snapshot_path.exists():
                 raise ValueError("shadow_execution_market_snapshot_invalid")
-            if any(lane_current_presence.values()):
+            if lane_current_presence[AI_TRACK_ID]:
                 raise ValueError("shadow_partial_day_execution_market_snapshot_missing")
             shared_execution_market_snapshot = build_named_seat_execution_market_snapshot(
                 symbols=execution_symbols,
@@ -1077,6 +1142,18 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     account_steps: dict[str, JsonDict] = {}
     account_identities: dict[str, JsonDict] = {}
     for lane_id in (RAW_TRACK_ID, AI_TRACK_ID):
+        if lane_id == RAW_TRACK_ID:
+            # R is now a read-only F RAW projection.  It has no rolling
+            # account and must never advance or regenerate a research ledger.
+            account_configs[lane_id] = {"research_only": True, "source_lane": "F_RAW"}
+            account_steps[lane_id] = {"status": "f_raw_only", "source_lane": "F_RAW"}
+            account_identities[lane_id] = {
+                "research_only": True,
+                "lane_id": RAW_TRACK_ID,
+                "epoch_id": "formal_f_raw",
+                "seed_state_digest": "formal_f_raw",
+            }
+            continue
         config, account_step = _ensure_lane_account_for_day(
             project_root=project,
             research_root=research,
@@ -1112,10 +1189,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             ):
                 raise ValueError("shadow_account_input_invalid:R:research_identity_invalid")
         account_identities[lane_id] = identity
-    if not all(
-        _account_snapshot_path(research / "accounts" / lane_id, day).is_file()
-        for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
-    ):
+    if not _account_snapshot_path(research / "accounts" / AI_TRACK_ID, day).is_file():
         raise ValueError("shadow_lane_current_account_snapshot_misaligned")
     if shared_execution_market_snapshot is not None:
         market_snapshot_digests = {
@@ -1130,16 +1204,12 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
             if str(account_steps[lane_id].get("status") or "") == "advanced"
         }
-        if (
-            not market_snapshot_digests
-            or "" in market_snapshot_digests
+        if market_snapshot_digests and (
+            "" in market_snapshot_digests
             or market_snapshot_digests != {_content_digest(shared_execution_market_snapshot)}
         ):
             raise ValueError("shadow_lane_execution_market_snapshot_identity_mismatch")
-    if account_identities[RAW_TRACK_ID].get("seed_state_digest") != account_identities[AI_TRACK_ID].get(
-        "seed_state_digest"
-    ):
-        raise ValueError("shadow_lane_seed_state_digest_mismatch")
+    # R has no account seed; only A owns a rolling account after migration.
 
     stock_watch_root = research / "watchlist"
     try:
@@ -1161,32 +1231,19 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             "reason": f"{type(exc).__name__}:{exc}",
         }
 
-    r_plan = _generate_policy_raw_plan(
-        lane_id=RAW_TRACK_ID,
-        plan_kind="r_policy_raw",
+    r_plan = _export_formal_f_raw_plan(
+        formal_plan_path=formal_path,
         target_root=research / "plans" / RAW_TRACK_ID / day,
-        generated_plan_root=research / "plans" / RAW_TRACK_ID,
         as_of_date=day,
         decision_cutoff=cutoff,
-        selector_snapshot_path=selector_path,
-        account_config=account_configs[RAW_TRACK_ID],
-        account_identity=account_identities[RAW_TRACK_ID],
-        trader_rl_serving_registry_path=trader_rl_serving_registry_path,
-        market_env_evidence_override=market_env_evidence,
-        base_generation_config=base_generation_config,
     )
-    a_fallback = _generate_policy_raw_plan(
-        lane_id=AI_TRACK_ID,
-        plan_kind="a_fallback",
+    a_fallback = _project_raw_plan_to_ai_fallback(
+        source_root=research / "plans" / RAW_TRACK_ID / day,
         target_root=research / "plans" / AI_TRACK_ID / "fallback" / day,
-        generated_plan_root=research / "plans" / AI_TRACK_ID / "fallback",
         as_of_date=day,
         decision_cutoff=cutoff,
-        selector_snapshot_path=selector_path,
         account_config=account_configs[AI_TRACK_ID],
         account_identity=account_identities[AI_TRACK_ID],
-        trader_rl_serving_registry_path=trader_rl_serving_registry_path,
-        market_env_evidence_override=market_env_evidence,
         base_generation_config=base_generation_config,
     )
     compact_request = build_ai_trading_decision_request(
