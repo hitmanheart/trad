@@ -136,7 +136,7 @@ def _compact_request() -> dict[str, object]:
         "preflight": {"status": "ready", "blockers": [], "warnings": []},
         "leakage_guard": {
             "status": "passed",
-            "allowlist_version": "ai_trading_decision_model_input_allowlist_v6",
+            "allowlist_version": "ai_trading_decision_model_input_allowlist_v7",
             "forbidden_paths": [],
         },
         "source_paths": {},
@@ -203,7 +203,10 @@ def _response() -> dict[str, object]:
                     "target_position_seat_local": 0.20,
                     "comfortable_buy_price": None,
                     "reason_codes": ["selector_support", "raw_override"],
-                    "evidence_refs": [f"/model_input/traders/{trader}/selector_topn/0"],
+                    "evidence_refs": [
+                        f"/model_input/traders/{trader}/selector_topn/0",
+                        f"/model_input/traders/{trader}/policy_raw_target_rows/1",
+                    ],
                 },
             ],
             "abstain_reason": None,
@@ -239,7 +242,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     _write_json(
         policy_path,
         {
-            "schema_version": "ai_trading_decision_policy_v3",
+            "schema_version": "ai_trading_decision_policy_v4",
             "enabled": True,
             "policy_version": "fixture-policy-v1",
             "transport": "codex_cli",
@@ -250,7 +253,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
             "provider_requires_openai_auth": False,
             "model": "fixture-model",
             "reasoning_effort": "high",
-            "expected_cli_version": "codex-cli fixture",
+            "tested_cli_version": "codex-cli 0.154.0",
             "timeout_seconds": 30,
             "max_attempts": 2,
             "premarket_timezone": "Asia/Shanghai",
@@ -275,20 +278,64 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     return project_root, policy_path, project_root / "ai_trading" / "test" / "exchange"
 
 
+def _incident_recovery(research_root: Path) -> dict[str, object]:
+    stable = {
+        "schema_version": "ai_trading_decision_prepare_incident_v1",
+        "status": "failed",
+        "research_only": True,
+        "stage": "shadow_prepare",
+        "as_of_date": "2026-08-26",
+        "error_type": "ValueError",
+        "error": "shadow_plan_identity_invalid:trading_plan_explorer.json",
+        "source": "scheduler_trader_plan_export",
+        "formal_plan_path": "reports/trader_plans/2026-08-26/trading_plan_final.json",
+        "trace_id": "fixture-trace",
+    }
+    incident_id = exchange._content_digest(stable)
+    relative = Path("incidents") / "prepare" / "2026-08-26" / f"{incident_id}.json"
+    path = research_root / relative
+    _write_json(
+        path,
+        {
+            **stable,
+            "incident_id": incident_id,
+            "observed_at": "2026-08-26T12:14:43+00:00",
+        },
+    )
+    return {
+        "schema_version": "ai_trading_decision_incident_recovery_v1",
+        "mode": "authorized_rerun",
+        "incident_id": incident_id,
+        "incident_sha256": _file_sha256(path),
+        "incident_path": relative.as_posix(),
+        "failure_stage": "shadow_prepare",
+        "failure_reason": stable["error"],
+        "failure_observed_at": "2026-08-26T12:14:43+00:00",
+        "as_of_date": "2026-08-26",
+        "alpha_eligible": False,
+    }
+
+
 def _publish_and_inbox(
     *,
     project_root: Path,
     policy_path: Path,
     research_root: Path,
     response: Mapping[str, object],
+    compact_request: Mapping[str, object] | None = None,
     runner_status: str = "success",
     exit_code: int | None = 0,
+    incident_recovery: Mapping[str, object] | None = None,
+    started_at: str = "2026-08-27T00:20:00+00:00",
+    finished_at: str = "2026-08-27T00:21:00+00:00",
+    recovery_kind: str = "",
 ) -> str:
     published = publish_ai_trading_decision_outbox(
-        compact_request=_compact_request(),
+        compact_request=compact_request or _compact_request(),
         project_root=project_root,
         policy_path=policy_path,
         research_root=research_root,
+        incident_recovery=incident_recovery,
     )
     request_id = str(published["request_id"])
     envelope = _dict(
@@ -318,14 +365,14 @@ def _publish_and_inbox(
             "request_id": request_id,
             "status": runner_status,
             "attempt": 1,
-            "started_at": "2026-08-27T00:20:00+00:00",
-            "finished_at": "2026-08-27T00:21:00+00:00",
+            "started_at": started_at,
+            "finished_at": finished_at,
             "exit_code": exit_code,
             "failure_reason": "" if runner_status == "success" else runner_status,
             "outbox_sha256": envelope["outbox_sha256"],
             "outbox_file_sha256": _file_sha256(outbox_path),
             "response_file_sha256": _file_sha256(response_path),
-            "cli_version": "codex-cli fixture",
+            "cli_version": "codex-cli 0.154.0",
             "provider": "fixture-provider",
             "provider_base_url": "https://provider.example/v1",
             "provider_wire_api": "responses",
@@ -362,6 +409,20 @@ def _publish_and_inbox(
             ],
             "workspace_mode": "minimal_request_bundle_v1",
             "attempt_history": [],
+            "recovery_mode": (
+                "authorized_rerun" if incident_recovery else "normal"
+            ),
+            "recovery_kind": recovery_kind,
+            "incident_id": (
+                str(incident_recovery.get("incident_id") or "")
+                if incident_recovery
+                else ""
+            ),
+            "incident_sha256": (
+                str(incident_recovery.get("incident_sha256") or "")
+                if incident_recovery
+                else ""
+            ),
         },
     )
     return request_id
@@ -401,7 +462,7 @@ def test_same_policy_identity_can_publish_on_different_days(tmp_path: Path) -> N
     assert len(list((research / "outbox").glob("atd_*.json"))) == 2
 
 
-def test_same_policy_version_rejects_bundle_drift_without_new_outbox(tmp_path: Path) -> None:
+def test_same_policy_version_bundle_change_publishes_new_exact_identity(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     publish_ai_trading_decision_outbox(
         compact_request=_compact_request(),
@@ -413,21 +474,46 @@ def test_same_policy_version_rejects_bundle_drift_without_new_outbox(tmp_path: P
     skill_path = project / "ai_trading/skills/stock-discovery/SKILL.md"
     skill_path.write_text(skill_path.read_text(encoding="utf-8") + "\nfixture drift\n", encoding="utf-8")
 
-    with pytest.raises(
-        ValueError,
-        match="ai_trading_decision_policy_version_identity_drift",
-    ):
-        publish_ai_trading_decision_outbox(
-            compact_request=_compact_request_for_day(
-                as_of_date="2026-08-27",
-                execution_date="2026-08-28",
-            ),
-            project_root=project,
-            policy_path=policy,
-            research_root=research,
-        )
+    result = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request_for_day(
+            as_of_date="2026-08-27",
+            execution_date="2026-08-28",
+        ),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
 
-    assert {path.name for path in (research / "outbox").glob("atd_*.json")} == before
+    after = {path.name for path in (research / "outbox").glob("atd_*.json")}
+    assert result["status"] == "published"
+    assert len(after - before) == 1
+
+
+def test_same_policy_version_policy_content_change_publishes_new_exact_identity(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    first = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+    policy_payload = _dict(json.loads(policy.read_text(encoding="utf-8")))
+    policy_payload["reasoning_effort"] = "medium"
+    _write_json(policy, policy_payload)
+
+    second = publish_ai_trading_decision_outbox(
+        compact_request=_compact_request(),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+
+    assert first["status"] == "published"
+    assert second["status"] == "published"
+    assert first["request_id"] != second["request_id"]
+    assert len(list((research / "outbox").glob("atd_*.json"))) == 2
 
 
 def test_policy_version_upgrade_allows_new_bundle_identity(tmp_path: Path) -> None:
@@ -500,6 +586,72 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
     evidence = _dict(manifest["research_evidence"])
     assert evidence["status"] == "local_only"
     assert evidence["external_evidence_count"] == 0
+    assert not (
+        project
+        / "ai_trading"
+        / "runtime"
+        / "event-risk"
+        / "scan_receipts"
+        / "2026-08-26.json"
+    ).exists()
+
+
+def test_validated_response_records_due_scan_only_with_observed_tool_activity(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    compact = _compact_request()
+    model_input = _dict(compact["model_input"])
+    evidence = _dict(model_input["evidence"])
+    evidence["event_risk"] = {
+        "status": "no_matching_events",
+        "scan_due": True,
+        "events": [],
+    }
+    model_input["evidence"] = evidence
+    compact["model_input"] = model_input
+    compact["ai_input_fingerprint"] = calculate_ai_input_fingerprint(
+        decision_clock=_dict(compact["decision_clock"]),
+        upstream_identity_refs=_dict(compact["upstream_identity_refs"]),
+        model_input=model_input,
+    )
+    response = _response()
+    response["ai_input_fingerprint"] = compact["ai_input_fingerprint"]
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/scan",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-26T20:00:00+08:00",
+            "fact": "A dated market fact observed during the bounded scan.",
+            "symbols": [],
+            "event": None,
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        compact_request=compact,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+    receipt = _dict(
+        json.loads(
+            (
+                project
+                / "ai_trading"
+                / "runtime"
+                / "event-risk"
+                / "scan_receipts"
+                / "2026-08-26.json"
+            ).read_text(encoding="utf-8")
+        )
+    )
+    assert receipt["request_id"] == request_id
 
 
 @pytest.mark.parametrize("historical_marker", [None, False, True])
@@ -856,6 +1008,65 @@ def test_runner_outside_premarket_window_is_rejected(
 
     assert result["status"] == "rejected"
     assert expected_error in _list(result["errors"])
+
+
+def test_authorized_rerun_after_deadline_is_validated_but_alpha_ineligible(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    recovery = _incident_recovery(research)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+        incident_recovery=recovery,
+        started_at="2026-08-28T02:00:00+00:00",
+        finished_at="2026-08-28T02:01:00+00:00",
+        recovery_kind="authorized_rerun",
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+    manifest = _dict(
+        json.loads(
+            (
+                research
+                / "history"
+                / "2026-08-26"
+                / request_id
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+    )
+    assert manifest["decision_timing"] == "authorized_rerun"
+    assert manifest["alpha_eligible"] is False
+    assert _dict(manifest["incident_recovery"])["incident_id"] == recovery["incident_id"]
+
+
+def test_incident_recovery_requires_matching_runner_identity(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    recovery = _incident_recovery(research)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+        incident_recovery=recovery,
+        started_at="2026-08-27T01:11:00+00:00",
+        finished_at="2026-08-27T01:12:00+00:00",
+        recovery_kind="authorized_rerun",
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["incident_id"] = "c" * 64
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "runner_incident_id_mismatch" in _list(result["errors"])
 
 
 def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:

@@ -20,6 +20,8 @@ import pytest
 def _paper_report_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
     import pandas as pd
 
+    import zservices.trading.trading_plan_offline_evaluation_service as report_service
+
     class _DataManager:
         def get_stock_data(self, symbol: str, *args: object, **kwargs: object) -> pd.DataFrame:
             _ = symbol, args, kwargs
@@ -46,6 +48,16 @@ def _paper_report_market_data(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
         lambda _day: set(),
+    )
+    # Official replay values held positions at each evaluation day.  Keep the
+    # fixture explicit so tests exercise the production completeness check.
+    monkeypatch.setattr(
+        report_service,
+        "_load_close_price_map_for_symbol",
+        lambda **_kwargs: {
+            "2025-01-02": 10.0,
+            "2025-01-03": 10.0,
+        },
     )
 
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths

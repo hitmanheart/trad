@@ -36,6 +36,9 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     assert "market-research" not in text
     assert "trading-decision" not in text
     assert '[string]$CodexCommand = "codex.cmd"' in text
+    assert "Assert-CodexExecCapabilities" in text
+    assert "retro_codex_cli_capability_missing" in text
+    assert "expected_cli_version" not in text
 
 
 def test_retro_registration_supports_system_and_current_user() -> None:
@@ -57,6 +60,9 @@ def test_retro_registration_supports_system_and_current_user() -> None:
     assert 'Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"' in text
     assert "Get-CodexCliVersion" in text
     assert "ai_trading_decision_policy.json" in text
-    assert "codex_cli_version_mismatch" in text
+    assert "Assert-CodexExecCapabilities" in text
+    assert "retro_codex_cli_capability_missing" in text
+    assert "tested_cli_version" in text
+    assert "expected_cli_version" not in text
     assert "codex_command = $codex" in text
     assert "codex_version = $codexVersion" in text

@@ -118,11 +118,11 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 每日三个决策 skill 在同一个 runner 内串行协作，固定顺序为 `stock-discovery -> market-research -> trading-decision`，复用同一 request、schema、validator、研究账户和 Windows 任务。stock-watch 由同一个日级 shadow prepare 在 A exact-date 账户形成后、request 冻结前 best-effort 维护；失败只形成 warning/gap，不注册独立任务。prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 并按既有任务重试，避免 R/A 账户半日写入。禁止为 MCP、WebSearch、新模型或新 skill 复制第二套 AI 业务链。
 
-自 v15 设计、由 v17 正式起窗的质量漏斗只收紧这条既有链：AI 先决定组合风险和现金占用，再做四席候选横向淘汰；四席合并后每日最多 3 个唯一标的增加 A 账户暴露，允许 0 个。任何新增或加仓都必须有舒适买入价、至少两类独立证据、反例/失效依据，并明显优于现金和被放弃的候选。v17 同时修复 Responses 严格 schema 的空值字段表达，语义仍不变；舒适价仅展示，A 轨仍按 T+1 真实开盘执行。
+自 v15 设计、由 v17 正式起窗的质量漏斗只收紧这条既有链：AI 先决定组合风险和现金占用，再做四席候选横向比较；不设每日增加标的数量上限。市场、股票、板块、资金、事件、账户、下行、相关性、流动性、换手和现金机会成本只是常见维度，不是封闭清单；AI 必须先盘点冻结输入与显式缺口，并按对排序、仓位、风险、流动性、换手和现金选择的实际影响使用全部相关可得证据，决定集中、分散或保持现金。任何新增或加仓都必须有舒适买入价、至少两类独立证据、反例/失效依据，并明显优于现金和被放弃的候选。v17 同时修复 Responses 严格 schema 的空值字段表达，语义仍不变；舒适价仅展示，A 轨仍按 T+1 真实开盘执行。
 
-晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。成功或终态失败后立即封存 validated/fallback selection，迟到结果不得改写已封存执行。
+晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。成功或终态失败后立即封存 validated/fallback selection。已确认系统故障并获得人工临时授权时，同一执行日内可对冻结 request 补跑一次；补跑仍使用原 `09:10` 证据截止，复用正常 validator、`validated` 计划和开盘执行器。若当天 A 轨已按 fallback 记账，只允许在它仍是最新执行日时先完整归档原 selection、当天账本段和快照，再用 AI validated 计划及冻结开盘行情重放当天 A 账户；若原行情快照未覆盖 validated 计划的实际订单股票，只能在 AI response 已验证封存后补齐这些股票的执行日行情。补齐快照随同一事务归档，失败恢复原快照，重试复用归档副本，且执行日行情绝不进入 AI 输入。正式 F 账户不受影响。归档 `prepared` 表示事务可能中断；下次同 request 会先核验归档身份与全部原文件摘要、恢复 fallback 状态，再走同一补跑路径。只有归档 `applied` 且 validated 计划、selection、行情摘要和账户 provenance 全部一致时才视为幂等成功。补跑结果在 A 轨中作为实际生效计划和账本事实展示，但因事后运行固定 `alpha_eligible=false`，不进入无偏前瞻 AI 样本。系统不再生成单独的故障恢复建议计划。
 
-当前 Codex CLI 不使用已移除的原生 `search_tool` 与 `--search` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具完成。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
+当前 Codex CLI 不使用已移除的原生 `search_tool` 与 `--search` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具完成。policy 的 `tested_cli_version` 只记录最后验证过的 CLI 版本，不作为精确版本锁；runner 与任务注册入口在启动前通过 `codex exec --help` 核验实际所需参数，缺少能力时关闭式失败，并在 receipt 留存实际版本。v19 要求每席先把 RAW、账户、selector 和 discovery 的重叠输入按股票合并为唯一决策行；v20 取消固定新增股票数量，改由证据、统一账户风险、现金机会成本和相对优势决定，同时要求每个 reason code 引用匹配的数据类别。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
 
 ## 5. 学习闭环
 
@@ -145,12 +145,14 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - `runtime/outbox/`：可信 compact request。
 - `runtime/inbox/`：不可信模型响应、runner/validator/finalizer receipt 和单次临时 workspace。
 - `runtime/history/`：通过 Docker validator 的不可变响应、目标和 manifest。
-- `runtime/accounts/{R,A}/`：隔离账户 epoch、事件账本和 exact-date 快照。
-- `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前的 A 四席历史只读保留，不得改写成统一账户历史。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
-- 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；日常 R/A 隔离账户只能写各自账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
-- `runtime/plans/R/`：生产 F 同日冻结的完整 RAW 研究只读投影；A fallback 仅在 A 独立账户上对该 F RAW 做确定性订单编译。
+- `runtime/accounts/A/`：A 轨独立账户 epoch、事件账本和 exact-date 快照；R 不再拥有运行时账户。迁移前 R 账户只在下述一次性 legacy 清理门满足前保留，且从不作为运行时账户读取。
+- `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前的 A 四席历史不得改写成统一账户历史，只在下述一次性 legacy 清理门满足前保留。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
+- 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；A 隔离账户只能写自身账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。R 为 F_RAW 只读投影，无账户预算或收益账本。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
+- `runtime/plans/R/`：生产 F 同日冻结的完整 RAW 研究只读投影；每份投影固定并复核正式 F 文件摘要。A fallback 由 `ai_trading_decision_fallback_compiler.py` 按股票合并四席目标，并仅在 A 独立统一账户上调用一次订单构建器；其来源摘要、编译器版本、生成配置和账户上限共同构成复用身份，任一变化都隔离旧目录并重建。四席 fallback 文件只保留来源与归因，不各自生成订单或重复占用 A 现金。
 - `runtime/plans/A/{fallback,validated}/`：A 轨保底与验证后业务计划（当前发布边界为非正式），不是静态研究报告。
+- 一次性 legacy 清理门：下列固定目录不是当前入口，resolver、调度和评价均不得读取。只有首个 v20 计划已在执行日形成 `validated` selection、计划与 UI 闭合，并在后续 A 账户快照中完成该执行日账本推进后，才允许现场复核“全部位于 `runtime/`、Git 未跟踪、无消费者”并永久删除：`runtime/accounts/A_invalid_seed_legacy_20260908_ebbc12b2bb0f/`、`runtime/accounts/A_legacy_20260902_2f61eb0440bc/`、`runtime/accounts/A_legacy_pre_snapshot_v1_20260909/`、`runtime/accounts/R_legacy_pre_fraw_20260908/`、`runtime/execution_selections/A/legacy/`、`runtime/plans/A_legacy/`、`runtime/plans/R_legacy/`、`runtime/plans/A/fallback_legacy/`、`runtime/plans/A/fallback/.2026-09-10.invalid/`。条件不满足或清单外路径一律不得删除；删除后必须复核当前 A 账户、v19/v20 selection、计划与 UI 仍可读取。
 - `runtime/execution_selections/A/`：次日一次性 A 轨选择。
+  旧 snapshot-seed 选择记录若仅缺少 `_snapshot_v1` 后缀，按已知迁移兼容口径只读接受；新记录始终写完整 epoch 身份，其他不匹配仍失败关闭。
 - `runtime/execution_market_snapshots/`：R/A 共同使用的不可变执行行情事实。
 - `runtime/watchlist/`：唯一关注股 store 与 exact-date 日报告；不保存仓位、订单或自动买入状态。
 - `runtime/_tmp/`：日常主机注册/运行校验等一次性运维暂存；不属于决策、账户或收益证据来源。终态文件须先核对是否承担审计价值，再按明确授权清理；不得被新消费者读取。
@@ -175,7 +177,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - policy、模型、盘前窗口和开关：`config/ai_trading_decision_policy.json`
 - 输出机器契约：`config/schemas/trading_decision_v1.schema.json`
 - Windows 注册入口：`tools/windows/register_ai_trading_decision_task.ps1`
-- 日级 SYSTEM 任务固定在交易日盘前 `06:30` 起按默认 20 分钟间隔尝试（`06:30/06:50/07:10/07:30/07:50/08:10/08:30/08:50/09:00`），截止仍为 `09:10`；固定时刻避免下午重注册把次日首轮也推迟到下午。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。若传统计划在早晨补跑完成，下一次尚未截止的触发会读取其实际完成时间对应的新冻结输入；`09:10` 后不再改写当天执行选择。
+- 日级 SYSTEM 任务固定在交易日盘前 `06:30` 起按默认 20 分钟间隔尝试（`06:30/06:50/07:10/07:30/07:50/08:10/08:30/08:50/09:00`），截止仍为 `09:10`；固定时刻避免下午重注册把次日首轮也推迟到下午。每次普通领取前先由同一 Docker producer 按交易日历和 canonical F/selector 幂等确保当日已有当前 policy/bundle outbox，因而昨晚 prepare 失败或盘前升版不会让任务只看旧 request 后空跑；已封存、非交易日或输入错误均关闭式停止，不重跑 F。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。若传统计划在早晨补跑完成，下一次尚未截止的触发会读取其实际完成时间对应的新冻结输入；`09:10` 后不再改写当天执行选择。
 - Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
@@ -200,7 +202,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 前瞻评价中，`inbox/<request_id>/validator_receipt.json` 的 `status` 是当前有效性的权威依据；即使旧 `history/<date>/<request_id>/manifest.json` 仍写着 `validated`，只要当前 validator receipt 为 `rejected` 或缺失，该日只能标记为无效/不可用，不能进入 AI 有效样本、A-F/A-R 归因或规则晋级。
 
-同一 `policy_version` 必须绑定同一完整评价身份（policy 内容、transport/provider/model/reasoning 和 skill/reference/schema bundle）。producer 发现同版本身份变化时拒绝发布新 outbox，要求显式升级 policy version；前瞻评价发现历史漂移时返回结构化 `unavailable`，保留冲突摘要且不混算、不改写历史、不计入 5/20/60 日证据。该状态只阻断归因窗口，不自动否定其他 policy version 下已独立验证并封存的当日 A 轨选择，也不得触发模型补跑。
+`policy_version` 用于人类识别重大策略发布；每个 request 还冻结 policy 内容、transport/provider/model/reasoning 和 skill/reference/schema bundle 的完整摘要。内容变化会自然形成新 request，producer 不因忘记同步升级 `policy_version` 阻断当天调用；前瞻评价按完整身份摘要自动开始新连续段，不混算、不改写旧段。人工授权补跑只能复用同一冻结本地输入，外部证据截止仍为原执行日 `09:10`，且固定 `alpha_eligible=false`。
 
 自动化职责保持最小：日级任务自动运行 discovery、research、decision、stock-watch 维护和 A 轨封存；周/月任务只生成归因与改进候选；`offline-research` 保持问题驱动的按需任务。没有明确研究问题时自动扫描产业和交易方法，会增加噪声、成本和追热点偏差，因此不做定时任务。
 

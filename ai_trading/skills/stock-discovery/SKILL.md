@@ -1,6 +1,6 @@
 ---
 name: stock-discovery
-description: Select a tightly bounded set of A-track AI-business additions from each trad seat's frozen local rank 21-28 candidates. A is a continuous independent business track with a non-formal release boundary; use only before market-research and trading-decision, never for market-wide scans, formal plans, training, or writes.
+description: Compare A-track AI-business additions from each trad seat's frozen local rank 21-28 candidates. A is a continuous independent business track with a non-formal release boundary; use only before market-research and trading-decision, never for market-wide scans, formal plans, training, or writes.
 ---
 
 # Stock Discovery
@@ -14,7 +14,7 @@ description: Select a tightly bounded set of A-track AI-business additions from 
 1. Confirm the request is `ready` and all four seat inputs are present. Treat each seat's `discovery_candidates` as the complete discovery boundary.
 2. For each seat, compare only its supplied rank `21..28` candidates using selector rank/score, `avg_amount_60d`, `float_mv_billion`, `return_20d`, `volatility_20d`, the seat style profile, account state, and any local evidence already projected for those symbols. Use the seat's Top20, RAW intent, current holdings, and cash only as opportunity-cost baselines; never nominate from outside `discovery_candidates`.
 3. Prefer candidates whose liquidity, volatility, price stage, and downside profile fit the seat. A nomination must have a clear incremental case over the seat's marginal Top20/RAW alternative, keeping an existing holding, and holding cash. Reject a candidate when that superiority is not evidenced, evidence is missing or internally inconsistent, the structure is materially damaged without current confirmation, the candidate is excessively crowded or volatile for that seat, or it duplicates current exposure.
-4. Nominate at most one discovery symbol per seat and at most two seat-symbol nominations across all four seats. Selecting none is valid and preferred whenever the relative advantage is weak or ambiguous; rank alone and "worth researching" are insufficient.
+4. Do not use a fixed nomination count. Nominate every discovery symbol whose incremental case is strong enough to justify the limited downstream research budget and unified-account opportunity cost; selecting none, one, or several is valid. Rank alone and "worth researching" are insufficient.
 5. Pass nominations only as context for the following `market-research` and `trading-decision` steps. A discovery nomination is not a target or order. A final positive target for it must include the `ai_discovery` reason code and a concrete evidence reference to that seat's `discovery_candidates` row.
 
 ## Hard boundaries

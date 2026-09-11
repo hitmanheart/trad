@@ -11,6 +11,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from zui.services import ai_trading_decision_data_service as data_service
 from zui.services.ai_trading_decision_data_service import (
     resolve_ai_trading_decision_research_view_for_date,
 )
@@ -154,7 +155,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
     _write_json(
         policy_path,
         {
-            "schema_version": "ai_trading_decision_policy_v3",
+            "schema_version": "ai_trading_decision_policy_v4",
             "enabled": True,
             "policy_version": "policy-v1",
         },
@@ -237,7 +238,12 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         "as_of_date": AS_OF_DATE,
         "ai_input_fingerprint": FINGERPRINT,
         "compact_request": compact_request,
+        "policy": {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "policy_version": "policy-v1",
+        },
     }
+    outbox["policy_sha256"] = _digest(outbox["policy"])
     outbox["outbox_sha256"] = _digest(outbox)
     _write_json(research_root / "outbox" / f"{REQUEST_ID}.json", outbox)
 
@@ -309,6 +315,97 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert _dict(result["technical_difference"])["status"] == "ready"
 
 
+def test_current_policy_upgrade_does_not_hide_sealed_historical_plan(
+    tmp_path: Path,
+) -> None:
+    policy_path, _ = _seed_valid_bundle(tmp_path)
+    current_policy = _dict(json.loads(policy_path.read_text(encoding="utf-8")))
+    current_policy["policy_version"] = "policy-v2"
+    _write_json(policy_path, current_policy)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    assert result["policy_version"] == "policy-v1"
+
+
+def test_historical_plan_rejects_tampered_frozen_policy(tmp_path: Path) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    outbox_path = research_root / "outbox" / f"{REQUEST_ID}.json"
+    outbox = _dict(json.loads(outbox_path.read_text(encoding="utf-8")))
+    frozen_policy = _dict(outbox["policy"])
+    frozen_policy["policy_version"] = "policy-v2"
+    outbox["policy"] = frozen_policy
+    outbox["policy_sha256"] = "invalid"
+    outbox.pop("outbox_sha256")
+    outbox["outbox_sha256"] = _digest(outbox)
+    _write_json(outbox_path, outbox)
+    manifest_path = research_root / "history" / AS_OF_DATE / REQUEST_ID / "manifest.json"
+    manifest = _dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+    manifest["outbox_sha256"] = outbox["outbox_sha256"]
+    _write_json(manifest_path, manifest)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert "ai_outbox_policy_version_mismatch" in result["blockers"]
+    assert "ai_outbox_policy_sha256_invalid" in result["blockers"]
+
+
+def test_technical_difference_gap_does_not_hide_validated_plan(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _seed_valid_bundle(tmp_path)
+    monkeypatch.setattr(
+        data_service,
+        "build_ai_trading_decision_technical_difference_view_model",
+        lambda **_: {
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "performance_evidence": False,
+            "blockers": ["policy_raw_holding_incomplete:stable:000001.SZ"],
+            "rows": [],
+        },
+    )
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    assert result["enabled"] is True
+    assert result["selection_source"] == "validated"
+    assert result["target_rows"]
+    assert _dict(result["selected_plan"])["track_id"] == "A"
+    technical = _dict(result["technical_difference"])
+    assert technical["status"] == "unavailable"
+    assert technical["blockers"] == ["policy_raw_holding_incomplete:stable:000001.SZ"]
+    assert "ai_technical_difference_unavailable" not in result.get("blockers", [])
+
+
+def test_exact_date_authorized_rerun_uses_normal_validated_plan(
+    tmp_path: Path,
+) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    candidate_root = research_root / "history" / AS_OF_DATE / REQUEST_ID
+    manifest_path = candidate_root / "manifest.json"
+    manifest = _dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+    manifest["decision_timing"] = "authorized_rerun"
+    manifest["alpha_eligible"] = False
+    manifest["incident_recovery"] = {
+        "mode": "authorized_rerun",
+        "incident_id": "c" * 64,
+    }
+    _write_json(manifest_path, manifest)
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    assert result["selection_source"] == "validated"
+    assert result["decision_timing"] == "authorized_rerun"
+    assert result["alpha_eligible"] is False
+    assert _dict(result["selected_plan"])["track_id"] == "A"
+
+
 def test_resolver_rejects_outbox_that_no_longer_matches_manifest(tmp_path: Path) -> None:
     _, research_root = _seed_valid_bundle(tmp_path)
     outbox_path = research_root / "outbox" / f"{REQUEST_ID}.json"
@@ -345,6 +442,57 @@ def test_resolver_never_uses_previous_date_history(tmp_path: Path) -> None:
 
     assert result["status"] == "unavailable"
     assert result["blockers"] == ["ai_exact_date_history_missing"]
+
+
+def test_resolver_reports_prepared_but_unsealed_fallback(tmp_path: Path) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    _write_json(
+        policy_path,
+        {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "enabled": True,
+            "policy_version": "policy-v1",
+        },
+    )
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {
+                "as_of_date": AS_OF_DATE,
+                "lane_id": "A",
+                "plan_kind": "a_fallback",
+            },
+            "trading_plan": {
+                "source": "f_raw_unified_a_account_projection_v1",
+                "orders": [],
+            },
+        },
+    )
+    _write_json(
+        research_root / "outbox" / f"{REQUEST_ID}.json",
+        {
+            "request_id": REQUEST_ID,
+            "compact_request": {
+                "decision_clock": {
+                    "as_of_date": AS_OF_DATE,
+                    "execution_date": "2026-08-27",
+                }
+            },
+        },
+    )
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "prepared_unsealed"
+    assert result["execution_date"] == "2026-08-27"
+    assert result["blockers"] == ["ai_fallback_prepared_selection_unsealed"]
+    assert "selected_plan" not in result
 
 
 def test_disabled_policy_hides_research_view(tmp_path: Path) -> None:

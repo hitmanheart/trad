@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
+import json
 import logging
 from pathlib import Path
 
@@ -152,6 +154,7 @@ def test_ai_shadow_explicit_research_inputs_are_forwarded(
 
 
 def test_ai_shadow_prepare_failure_does_not_escape_helper(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.preflight import (
@@ -169,13 +172,121 @@ def test_ai_shadow_prepare_failure_does_not_escape_helper(
         "prepare_ai_trading_decision_shadow_day",
         lambda **_kwargs: (_ for _ in ()).throw(OSError("disk unavailable")),
     )
-    task = _task()
+    monkeypatch.chdir(tmp_path)
+    task = _task(
+        extra={
+            "ai_trading_decision_research_root": "ai_trading/test/incident",
+        }
+    )
 
     _call(task)
 
     result = task.metadata["ai_trading_decision_shadow"]
     assert result["status"] == "failed"
     assert result["error"] == "disk unavailable"
+    incident_path = Path(str(result["incident_path"]))
+    assert str(result["incident_id"]) == incident_path.stem
+    assert result["incident_sha256"] == hashlib.sha256(
+        incident_path.read_bytes()
+    ).hexdigest()
+    payload = json.loads(incident_path.read_text(encoding="utf-8"))
+    assert payload == {
+        "as_of_date": "2026-08-26",
+        "error": "disk unavailable",
+        "error_type": "OSError",
+        "formal_plan_path": "reports/trader_plans/2026-08-26/trading_plan_final.json",
+        "incident_id": result["incident_id"],
+        "observed_at": payload["observed_at"],
+        "research_only": True,
+        "schema_version": "ai_trading_decision_prepare_incident_v1",
+        "source": "scheduler_trader_plan_export",
+        "stage": "shadow_prepare",
+        "status": "failed",
+        "trace_id": "trace-ai-shadow",
+    }
+
+    _call(task)
+
+    repeated = task.metadata["ai_trading_decision_shadow"]
+    assert repeated["incident_id"] == result["incident_id"]
+    assert repeated["incident_path"] == result["incident_path"]
+    assert repeated["incident_sha256"] == result["incident_sha256"]
+    assert len(list(incident_path.parent.glob("*.json"))) == 1
+
+
+def test_ai_shadow_input_unavailable_persists_recovery_incident(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.preflight import (
+        ai_trading_decision_exchange_service as exchange,
+        ai_trading_decision_shadow_service as shadow,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        exchange,
+        "load_ai_trading_decision_policy",
+        lambda **_kwargs: {"enabled": True, "policy_version": "enabled-v1"},
+    )
+    monkeypatch.setattr(
+        shadow,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: {
+            "status": "input_unavailable",
+            "blockers": ["a_account_snapshot_missing"],
+        },
+    )
+    task = _task(
+        extra={
+            "ai_trading_decision_research_root": "ai_trading/test/incident",
+        }
+    )
+
+    _call(task)
+
+    result = task.metadata["ai_trading_decision_shadow"]
+    assert result["status"] == "input_unavailable"
+    incident_path = Path(str(result["incident_path"]))
+    payload = json.loads(incident_path.read_text(encoding="utf-8"))
+    assert payload["stage"] == "shadow_prepare"
+    assert payload["error"] == (
+        "shadow_prepare_input_unavailable:a_account_snapshot_missing"
+    )
+
+
+def test_ai_shadow_prepare_success_does_not_write_incident(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.preflight import (
+        ai_trading_decision_exchange_service as exchange,
+        ai_trading_decision_shadow_service as shadow,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        exchange,
+        "load_ai_trading_decision_policy",
+        lambda **_kwargs: {"enabled": True, "policy_version": "enabled-v1"},
+    )
+    monkeypatch.setattr(
+        shadow,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: {"status": "prepared", "request_id": "atd_request"},
+    )
+    task = _task(
+        extra={
+            "ai_trading_decision_research_root": "ai_trading/test/incident",
+        }
+    )
+
+    _call(task)
+
+    result = task.metadata["ai_trading_decision_shadow"]
+    assert result["status"] == "prepared"
+    assert "incident_id" not in result
+    assert not (tmp_path / "ai_trading/test/incident/incidents").exists()
 
 
 def test_ai_shadow_non_formal_root_never_loads_policy(

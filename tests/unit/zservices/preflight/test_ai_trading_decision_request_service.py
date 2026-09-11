@@ -659,6 +659,81 @@ def test_public_account_input_reuses_compact_request_identity_rules(tmp_path: Pa
     assert account_inputs == {trader: _dict(_dict(trader_inputs[trader])["account"]) for trader in TRADERS}
 
 
+def test_public_account_input_projects_unified_a_account_to_all_style_agents(
+    tmp_path: Path,
+) -> None:
+    account_root = tmp_path / "ai_trading" / "runtime" / "accounts" / "A"
+    snapshot_path = (
+        account_root
+        / "account_snapshot_history"
+        / "2026-09-09_account_snapshot.json"
+    )
+    _write_json(
+        account_root / "account_epoch.json",
+        {
+            "epoch_id": "a-unified-v1",
+            "research_only": True,
+            "lane_id": "A",
+            "seed_state_digest": "seed-digest-a",
+        },
+    )
+    _write_json(
+        snapshot_path,
+        {
+            "as_of_date": "2026-09-09",
+            "status": "ok",
+            "epoch_id": "a-unified-v1",
+            "source_event_count": 1,
+            "source_events_sha256": "events-digest-v1",
+            "cash": 91065.403,
+            "positions": {"002050.SZ": {"shares": 400.0}},
+            "seats": {
+                "A": {
+                    "cash": 91065.403,
+                    "positions": {
+                        "002050.SZ": {
+                            "shares_total": 400.0,
+                            "sellable_shares": 400.0,
+                            "locked_shares_today": 0.0,
+                            "avg_cost": 35.5771,
+                        }
+                    },
+                },
+                **{trader: {"cash": 0.0, "positions": {}} for trader in TRADERS},
+            },
+            "evidence": {
+                "research_only": True,
+                "lane_id": "A",
+                "seed_state_digest": "seed-digest-a",
+            },
+        },
+    )
+
+    account_inputs, identity, blockers = build_ai_trading_decision_account_input(
+        project_root=tmp_path,
+        a_track_account_root=account_root,
+        a_track_account_snapshot_path=snapshot_path,
+        as_of_date="2026-09-09",
+        account_snapshot_validator=_AccountValidator(),
+    )
+
+    assert blockers == []
+    assert identity["account_scope"] == "unified_a_account"
+    expected = {
+        "cash": 91065.403,
+        "positions": [
+            {
+                "symbol": "002050.SZ",
+                "shares_total": 400.0,
+                "sellable_shares": 400.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 35.5771,
+            }
+        ],
+    }
+    assert account_inputs == {trader: expected for trader in TRADERS}
+
+
 def test_public_account_input_fails_closed_for_missing_snapshot(tmp_path: Path) -> None:
     account_inputs, account_identity, blockers = build_ai_trading_decision_account_input(
         project_root=tmp_path,
@@ -732,6 +807,7 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     assert stock_behavior["volume_ratio_10v10"] == 1.15
     price_position = _dict(stable_evidence["price_position"])
     assert price_position == {
+        "last_close": 10.1,
         "return_5d": round(1.01**5 - 1.0, 10),
         "return_10d": round(1.01**10 - 1.0, 10),
         "return_20d": round(1.01**20 - 1.0, 10),
@@ -783,7 +859,7 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     ]
     assert first["leakage_guard"] == {
         "status": "passed",
-        "allowlist_version": "ai_trading_decision_model_input_allowlist_v6",
+        "allowlist_version": "ai_trading_decision_model_input_allowlist_v7",
         "forbidden_paths": [],
     }
     evidence_refs = _dict(_dict(first["upstream_identity_refs"])["evidence_sources"])

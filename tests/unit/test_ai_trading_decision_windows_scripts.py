@@ -14,31 +14,32 @@ def _root() -> Path:
 
 
 def test_host_runner_restores_explicit_codex_user_context() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
-    assert '[string]$CodexHome = $env:CODEX_HOME' in text
-    assert '[string]$UserProfilePath = $env:USERPROFILE' in text
+    assert "[string]$CodexHome = $env:CODEX_HOME" in text
+    assert "[string]$UserProfilePath = $env:USERPROFILE" in text
     assert '[string]$CodexCommand = "codex.cmd"' in text
     assert "codex_command_absolute_required_for_system" in text
     assert "$script:ResolvedCodexCommand = Resolve-CodexExecutable" in text
     assert "Get-CodexCliVersion -Executable $script:ResolvedCodexCommand" in text
+    assert "Get-MissingCodexExecCapabilities" in text
+    assert 'FailureReason "cli_capability_missing"' in text
+    assert "expected_cli_version" not in text
     assert "$processInfo.FileName = $script:ResolvedCodexCommand" in text
     assert "$env:USERPROFILE = $resolvedUserProfile" in text
     assert "$script:SourceCodexHome = $resolvedCodexHome" in text
     assert '$processInfo.Environment["CODEX_HOME"] = $script:EphemeralCodexHome' in text
     assert "$processInfo.Environment.Clear()" in text
     assert 'Join-Path $inboxDirectory "runner_codex_home"' in text
-    assert 'Remove-Item -LiteralPath $script:WorkspaceRoot -Recurse -Force' in text
+    assert "Remove-Item -LiteralPath $script:WorkspaceRoot -Recurse -Force" in text
     assert "Remove-EphemeralDirectory -Path $script:EphemeralCodexHome" in text
     assert '"finalize", "--request-id", $script:SelectedRequestId' in text
     assert '"compose", "exec", "-T", "app"' in text
     assert '"Global\\trad_ai_' in text
     assert "ai_trading\\runtime" in text
     assert "ai_trading\\test" in text
-    assert '[switch]$RetryFailed' in text
-    assert 'runner_receipt.previous.' in text
+    assert "[switch]$RetryFailed" in text
+    assert "runner_receipt.previous." in text
     assert "runtime_data\\task_requests" not in text
     assert "runtime_data\\test" not in text
     assert "$resolvedResearchRoot -ne $defaultResearchRoot" in text
@@ -46,9 +47,7 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
 
 
 def test_host_runner_has_only_daily_or_test_roots_and_no_clock_bypass() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
     assert "HistoricalReplay" not in text
     assert "historical_replay" not in text
@@ -57,15 +56,13 @@ def test_host_runner_has_only_daily_or_test_roots_and_no_clock_bypass() -> None:
     assert 'throw "ai_research_root_not_isolated:$resolvedResearchRoot"' in text
     assert "$premarketState = Get-PremarketWindowState" in text
     assert "$attemptWindow = Get-PremarketWindowState" in text
-    assert '$externalEvidenceDeadline = $attemptDeadline.ToString("o")' in text
+    assert '$externalEvidenceDeadline = ([DateTimeOffset]$attemptWindow.evidence_deadline).ToString("o")' in text
 
 
 def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
-    assert '[string]$AllProxy = $env:ALL_PROXY' in text
+    assert "[string]$AllProxy = $env:ALL_PROXY" in text
     assert '@("http", "https", "socks5", "socks5h")' in text
     assert 'throw "all_proxy_userinfo_forbidden"' in text
     assert '-EnvironmentKey "ALL_PROXY"' in text
@@ -81,24 +78,22 @@ def test_host_runner_scopes_proxy_and_stdin_to_codex_child() -> None:
 
 
 def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
     assert "Resolve-CodexProviderConfig" in text
     assert "provider_identity_mismatch" in text
     assert "provider_credential_missing" in text
     assert "provider_credential_user_sid_missing" in text
-    assert 'ai_trading_user_environment.ps1' in text
+    assert "ai_trading_user_environment.ps1" in text
     assert "Get-AiTradingUserEnvironmentValue" in text
     assert '@("User", "Machine")' not in text
     assert "disable_response_storage = true" in text
-    assert '$processInfo.Environment[$providerEnvironmentKey] = $providerCredential' in text
+    assert "$processInfo.Environment[$providerEnvironmentKey] = $providerCredential" in text
     assert "Test-PolicySnapshotMatch" in text
     assert "Convert-ToCanonicalJson" in text
     assert "outbox_policy_identity_mismatch" in text
     assert "$script:PolicyCompactJson" in text
-    assert 'runner_retry_receipt.json' in text
+    assert "runner_retry_receipt.json" in text
     assert '"retryable_failure"' in text
     assert "$script:MaxRetryCycles = 3" in text
     assert '"retry_cycles_exhausted:$finalFailure"' in text
@@ -110,7 +105,7 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert '"--search"' not in text
     assert "allowlisted MCP" in text
     assert '"--json"' in text
-    assert text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.index('"--output-last-message"')
+    assert text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.rindex('"--output-last-message"')
     assert "Update-ToolActivitySummary" in text
     assert '$script:ToolActivityStatus = "none_observed"' in text
     assert '$script:ToolActivityStatus = "not_observed"' not in text
@@ -126,22 +121,47 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "mcp_enabled_tools_sha256" in text
     assert '"--ignore-user-config"' not in text
     assert "ANTHROPIC" not in text
-    assert "Test-Path -LiteralPath $outboxDirectory -PathType Container" in text
-    assert '"reason":"no_pending_ai_trading_decision_outbox"' in text
     assert "function Write-IdleStatus" in text
-    assert 'ai_trading_decision_shadow_status_v1' in text
-    assert 'decision_shadow_last.json' in text
-    assert "$stalePolicyRequestCount = 0" in text
-    assert "no_current_policy_ai_trading_decision_outbox" in text
-    assert "Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $candidateOutbox.policy" in text
-    assert "Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8 | ConvertFrom-Json" in text
+    assert "ai_trading_decision_shadow_status_v1" in text
+    assert "decision_shadow_last.json" in text
+    assert '"ensure-current-outbox", "--execution-date", $ExecutionDate' in text
     assert "Get-Content -Raw -LiteralPath $script:OutboxPath -Encoding UTF8 | ConvertFrom-Json" in text
 
 
+def test_host_runner_consumes_only_exact_request_returned_by_ensure() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
+
+    ensure_call = "$ensureRaw = Invoke-DockerEnsureCurrentOutbox -ExecutionDate $currentExecutionDate"
+    exact_read = "Get-Content -Raw -LiteralPath $script:OutboxPath -Encoding UTF8 | ConvertFrom-Json"
+    assert ensure_call in text
+    assert "$ensureResult = $ensureRaw | ConvertFrom-Json" in text
+    assert "$ensureStatus = [string]$ensureResult.status" in text
+    assert '$ensureStatus -eq "prepared"' in text
+    assert "$ensuredRequestId = [string]$ensureResult.outbox.request_id" in text
+    assert "$ensuredRequestId -notmatch '^atd_[0-9a-f]{32}$'" in text
+    assert 'Join-Path $outboxDirectory "$ensuredRequestId.json"' in text
+    assert text.index(ensure_call) < text.index(exact_read)
+    assert "Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $script:Outbox.policy" in text
+    assert 'Get-ChildItem -LiteralPath $outboxDirectory -Filter "atd_*.json"' not in text
+    assert "Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8 | ConvertFrom-Json" not in text
+
+
+def test_host_runner_does_not_scan_old_outboxes_when_ensure_is_retryable() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
+
+    retryable_branch = '$ensureStatus -in @(\"busy\", \"input_unavailable\")'
+    retryable_error = 'throw "ensure_current_outbox_retryable:$ensureStatus"'
+    assert retryable_branch in text
+    assert retryable_error in text
+    assert text.index(retryable_branch) < text.index(retryable_error)
+    assert "$stalePolicyRequestCount" not in text
+    assert "$currentPolicyRequestCount" not in text
+    assert "$candidateExecutionDate" not in text
+    assert "no_current_policy_ai_trading_decision_outbox" not in text
+
+
 def test_host_runner_keeps_only_redacted_failure_classification() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
     for reason in (
         "network_unavailable",
@@ -157,18 +177,14 @@ def test_host_runner_keeps_only_redacted_failure_classification() -> None:
 
 
 def test_forward_evaluation_cli_exposes_bounded_outcome_date() -> None:
-    text = (
-        _root() / "tools/show_ai_trading_decision_forward_evaluation.py"
-    ).read_text(encoding="utf-8")
+    text = (_root() / "tools/show_ai_trading_decision_forward_evaluation.py").read_text(encoding="utf-8")
 
     assert '"--outcome-end-date"' in text
     assert "outcome_end_date=args.outcome_end_date" in text
 
 
 def test_host_runner_enforces_one_premarket_window_before_codex_start() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
     for policy_field in (
         "premarket_timezone",
@@ -183,43 +199,50 @@ def test_host_runner_enforces_one_premarket_window_before_codex_start() -> None:
     assert "Get-PremarketWindowState" in text
     assert "attemptTimeoutMilliseconds" in text
     assert "($attemptDeadline - $attemptNow).TotalMilliseconds" in text
-    assert text.index('status -eq "before_window"') < text.index(
-        "$script:ResolvedCodexCommand = Resolve-CodexExecutable"
-    )
-    assert text.index('status -eq "deadline_elapsed"') < text.rindex(
-        "$process.Start()"
-    )
+    assert text.index('status -eq "before_window"') < text.index("$script:ResolvedCodexCommand = Resolve-CodexExecutable")
+    assert text.index('status -eq "deadline_elapsed"') < text.rindex("$process.Start()")
+
+
+def test_host_runner_requires_explicit_authorized_rerun_request() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
+
+    assert '[Alias("IncidentRecovery")][switch]$AuthorizedRerun' in text
+    assert "authorized_rerun_requires_explicit_request_id" in text
+    assert "authorized_rerun_switch_required" in text
+    assert "authorized_rerun_outbox_required" in text
+    assert '"authorized_rerun"' in text
+    assert '"execution_recovery"' not in text
+    assert '"advisory_recovery"' not in text
+    assert "$attemptWindow.evidence_deadline" in text
 
 
 def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
     assert "frozen at the local decision cutoff $localDecisionCutoff" in text
     assert "already occurred by this call start $startedAt" in text
     assert "explicit premarket deadline $externalEvidenceDeadline" in text
     assert "Do not wait for, predict, or promise future facts." in text
-    assert (
-        "evidence_time no later than compact_request.model_input.decision_context.decision_cutoff"
-        not in text
-    )
+    assert "evidence_time no later than compact_request.model_input.decision_context.decision_cutoff" not in text
     assert "Use `$stock-discovery first, then `$market-research, then `$trading-decision" in text
     assert "The fixed traders path segment is mandatory" in text
     assert "/model_input/traders/trend/..." in text
     assert "never /model_input/trend/..." in text
     assert "the only seat keys are stable, trend, opportunistic, and explorer" in text
-    assert "each seat's sum of positive target_position_seat_local values is at most 0.8" in text
+    assert "each seat's sum across the final unique emitted symbols is at most 0.8" in text
     assert "each individual value is at most 0.4" in text
+    assert "first build one map keyed by symbol" in text
+    assert (
+        "every current holding and every positive RAW target appears exactly once per seat"
+        in text
+    )
 
 
 def test_registration_uses_one_bounded_research_task() -> None:
-    text = (_root() / "tools/windows/register_ai_trading_decision_task.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/register_ai_trading_decision_task.ps1").read_text(encoding="utf-8")
 
     assert 'TaskName = "trad-ai-trading-decision-shadow"' in text
-    assert '[ValidateRange(5, 1440)][int]$IntervalMinutes = 20' in text
+    assert "[ValidateRange(5, 1440)][int]$IntervalMinutes = 20" in text
     assert 'DockerBootstrapTaskName = "trad-ai-docker-desktop-bootstrap"' in text
     assert 'New-ScheduledTaskPrincipal -UserId "SYSTEM"' in text
     assert "-MultipleInstances IgnoreNew" in text
@@ -231,7 +254,10 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert '"-DockerCommand"' in text
     assert "Get-CodexCliVersion -Executable $resolvedCodexCommand" in text
     assert 'Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"' in text
-    assert "codex_cli_version_mismatch" in text
+    assert "Assert-CodexExecCapabilities" in text
+    assert "codex_cli_capability_missing" in text
+    assert "tested_cli_version" in text
+    assert "expected_cli_version" not in text
     assert "codex_version = $resolvedCodexVersion" in text
     assert '"-AllProxy"' not in text
     assert "$AllProxy" not in text
@@ -255,19 +281,15 @@ def test_registration_uses_one_bounded_research_task() -> None:
 
 
 def test_host_runner_defaults_to_current_codex_path_entrypoint() -> None:
-    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(
-        encoding="utf-8"
-    )
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
     assert '[string]$CodexCommand = "codex.cmd"' in text
     assert '$processInfo.Environment["HOME"] = $script:ResolvedUserProfile' in text
-    assert '$process.StandardInput.BaseStream.Write(' in text
-    assert 'runner_stderr_attempt-$attempt.txt' in text
+    assert "$process.StandardInput.BaseStream.Write(" in text
+    assert "runner_stderr_attempt-$attempt.txt" in text
 
 
 def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:
-    text = (
-        _root() / "tools/windows/run_ai_trading_docker_bootstrap_host.ps1"
-    ).read_text(encoding="utf-8")
+    text = (_root() / "tools/windows/run_ai_trading_docker_bootstrap_host.ps1").read_text(encoding="utf-8")
 
     assert "desktop status" in text
     assert "desktop start --timeout 180" in text
@@ -279,9 +301,7 @@ def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:
 
 
 def test_system_user_environment_loader_is_temporary_and_user_scoped() -> None:
-    text = (
-        _root() / "tools/windows/ai_trading_user_environment.ps1"
-    ).read_text(encoding="utf-8")
+    text = (_root() / "tools/windows/ai_trading_user_environment.ps1").read_text(encoding="utf-8")
 
     assert 'foreach ($scope in @("Process", "User"))' in text
     assert '"Registry::HKEY_USERS\\$UserSid\\Environment"' in text

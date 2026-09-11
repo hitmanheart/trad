@@ -17,6 +17,7 @@ SKILLS_ROOT = PROJECT_ROOT / "ai_trading" / "skills"
 STOCK_DISCOVERY_ROOT = SKILLS_ROOT / "stock-discovery"
 MARKET_RESEARCH_ROOT = SKILLS_ROOT / "market-research"
 TRADING_DECISION_ROOT = SKILLS_ROOT / "trading-decision"
+PERFORMANCE_RETRO_ROOT = SKILLS_ROOT / "performance-retro"
 TRADERS = {"stable", "trend", "opportunistic", "explorer"}
 
 
@@ -135,23 +136,35 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     discovery_skill = (STOCK_DISCOVERY_ROOT / "SKILL.md").read_text(encoding="utf-8")
     market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")
     decision_skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    performance_skill = (PERFORMANCE_RETRO_ROOT / "SKILL.md").read_text(encoding="utf-8")
     evidence_policy = (TRADING_DECISION_ROOT / "references" / "evidence-policy.md").read_text(encoding="utf-8")
     output_contract = (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(encoding="utf-8")
 
     assert "rank `21..28`" in discovery_skill
-    assert "at most one discovery symbol per seat" in discovery_skill
-    assert "at most two seat-symbol nominations" in discovery_skill
+    assert "Do not use a fixed nomination count" in discovery_skill
     assert "Do not browse, call MCP" in discovery_skill
     assert "no more than 12 symbols" in market_skill
     assert "external_evidence" in market_skill
     assert "Do not read other local runtime files" in market_skill
+    assert "common examples, not an exhaustive checklist" in market_skill
+    assert "allocate the bounded research budget by expected decision impact" in market_skill
     assert "Do not produce targets" in market_skill
     assert "Do not perform additional browsing or MCP calls" in decision_skill
+    assert "read-only calculations, comparisons, statistics, and counterexample checks" in decision_skill
+    assert "examples, not an exhaustive checklist" in decision_skill
+    assert "Use all supplied relevant evidence" in decision_skill
+    assert "Do not impose a fixed count on positive discovery targets" in decision_skill
+    assert "matching evidence category" in decision_skill
+    assert "Do not read other local runtime files" in decision_skill
+    assert "recurring decision-relevant gaps belong in `performance-retro`" in decision_skill
+    assert "existing upstream compact-request producer" in performance_skill
     assert "Return only the `trading_decision_v1` structure" in decision_skill
     assert "Copy every symbol exactly as supplied" in decision_skill
+    assert "build one symbol-keyed map" in decision_skill
+    assert "an input occurrence is not a separate target" in decision_skill
     assert "deterministic self-check" in decision_skill
     assert "Copy each target symbol byte-for-byte" in output_contract
-    assert "Emit no duplicate target rows" in output_contract
+    assert "Build the final seat output as a symbol-keyed map" in output_contract
     assert "/external_evidence/<index>" in evidence_policy
 
 
@@ -165,7 +178,7 @@ def test_daily_skills_define_the_quality_funnel_without_a_new_score_contract() -
     assert "cash only as opportunity-cost baselines" in discovery_skill
     assert "historical background as the sole positive catalyst" in market_skill
     assert "cannot independently justify new exposure" in source_policy
-    assert "at most three unique symbols may increase account exposure" in decision_skill
+    assert "Do not impose a fixed count of exposure increases" in decision_skill
     assert "Every target that increases exposure must include it" in decision_skill
     assert "A RAW zero-to-positive change must include `raw_override`" in decision_skill
     assert "quality_score" not in _property_names(schema)

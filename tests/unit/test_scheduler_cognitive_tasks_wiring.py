@@ -30,7 +30,11 @@ def test_cognitive_tasks_registered_in_task_defs_and_handlers() -> None:
 def test_daily_workflow_contains_p0_and_p1_sidecar_tasks() -> None:
     scheduler = DataUpdateScheduler()
     scheduler_any = cast(Any, scheduler)
-    scheduler_any._create_daily_workflow()
+    scheduler_any._create_daily_workflow(
+        as_of_date="2099-12-31",
+        workflow_id="daily_workflow_20991231_cognitive_test",
+        force=True,
+    )
 
     pending = cast(dict[str, DataUpdateTask], scheduler_any.pending_workflow_tasks)
     assert any(task_id.endswith("_market_env_regime_similarity") for task_id in pending)

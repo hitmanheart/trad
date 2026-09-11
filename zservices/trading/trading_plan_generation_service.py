@@ -978,6 +978,7 @@ def build_executable_orders_from_signals(
     seat_state_snapshot: Mapping[str, object] | None = None,
     risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
+    frozen_price_by_symbol: Mapping[str, object] | None = None,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
@@ -993,6 +994,11 @@ def build_executable_orders_from_signals(
         seat_state_snapshot=dict(seat_state_snapshot) if isinstance(seat_state_snapshot, Mapping) else None,
         risk_hard_limits=dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None,
         enable_rebalance=enable_rebalance,
+        frozen_price_by_symbol=(
+            dict(frozen_price_by_symbol)
+            if isinstance(frozen_price_by_symbol, Mapping)
+            else None
+        ),
     )
 
 

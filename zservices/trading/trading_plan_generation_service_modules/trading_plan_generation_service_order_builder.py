@@ -434,6 +434,7 @@ def _build_executable_orders_from_signals(
     seat_state_snapshot: Mapping[str, object] | None = None,
     risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
+    frozen_price_by_symbol: Mapping[str, object] | None = None,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Build executable A-share orders (100-share lots) from replayable signals.
 
@@ -479,14 +480,17 @@ def _build_executable_orders_from_signals(
         diag["reason"] = f"import_error: {exc}"
         return [], cast(ExecutableOrdersDiagnostics, diag)
 
-    try:
-        dm = get_unified_data_manager()
-        dm_reason = "ok"
-    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
-        dm = None
-        dm_reason = f"data_manager_load_error: {exc}"
+    dm = None
+    if frozen_price_by_symbol is not None:
+        dm_reason = "frozen_price_by_symbol"
+    else:
+        try:
+            dm = get_unified_data_manager()
+            dm_reason = "ok"
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
+            dm_reason = f"data_manager_load_error: {exc}"
     diag["data_manager"] = {"reason": dm_reason}
-    if dm is None:
+    if dm is None and frozen_price_by_symbol is None:
         diag["reason"] = "data_manager_missing"
         return [], cast(ExecutableOrdersDiagnostics, diag)
     explicit_seat_context = _resolve_explicit_seat_planning_context(
@@ -501,7 +505,15 @@ def _build_executable_orders_from_signals(
     latest_market_data: MarketSnapshot = {}
     missing_price: list[str] = []
     for sym in syms:
-        p = try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        p = (
+            _safe_float(frozen_price_by_symbol.get(sym))
+            if frozen_price_by_symbol is not None
+            else try_get_last_close_price(
+                data_manager=dm,
+                symbol=str(sym),
+                as_of_date=str(as_of_date),
+            )
+        )
         if p is None or p <= 0.0:
             missing_price.append(str(sym))
             continue

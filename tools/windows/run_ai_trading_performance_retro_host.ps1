@@ -40,6 +40,23 @@ function Get-CodexCliVersion {
     return $version
 }
 
+function Assert-CodexExecCapabilities {
+    param([Parameter(Mandatory = $true)][string]$Executable)
+    $helpText = (& $Executable exec --help 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($helpText)) {
+        throw "retro_codex_exec_help_probe_failed"
+    }
+    $required = @(
+        "-C", "--model", "--config", "--disable", "--output-schema",
+        "--ephemeral", "--sandbox", "--ignore-rules", "--skip-git-repo-check",
+        "--output-last-message"
+    )
+    $missing = @($required | Where-Object { -not $helpText.Contains($_) })
+    if ($missing.Count -gt 0) {
+        throw "retro_codex_cli_capability_missing:$($missing -join ',')"
+    }
+}
+
 function Get-TomlStringSetting {
     param([string]$Text, [string]$Name)
     $match = [regex]::Match($Text, '(?m)^\s*' + [regex]::Escape($Name) + '\s*=\s*"([^"]+)"\s*(?:#.*)?$')
@@ -102,9 +119,7 @@ $policy = Get-Content -Raw -LiteralPath $resolvedPolicyPath -Encoding UTF8 | Con
 $resolvedCodex = Resolve-Executable -Value $CodexCommand
 $resolvedDocker = Resolve-Executable -Value $DockerCommand
 $cliVersion = Get-CodexCliVersion -Executable $resolvedCodex
-if ($cliVersion -ne [string]$policy.expected_cli_version) {
-    throw "retro_codex_cli_version_mismatch:$cliVersion"
-}
+Assert-CodexExecCapabilities -Executable $resolvedCodex
 $resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
 $script:ResolvedRetroUserProfile = $resolvedUserProfile
 $resolvedCodexHome = (Resolve-Path -LiteralPath $CodexHome).Path

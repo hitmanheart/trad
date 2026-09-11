@@ -40,7 +40,7 @@ JsonRows = list[JsonDict]
 
 AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v3"
 AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v3"
-AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v6"
+AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v7"
 AI_TRACK_ID = "A"
 
 _MARKET_ENV_FIELDS: tuple[str, ...] = (
@@ -137,6 +137,7 @@ _STOCK_BEHAVIOR_STATUS_FIELDS: tuple[str, ...] = (
     "source_window_end",
 )
 _PRICE_POSITION_FIELDS: tuple[str, ...] = (
+    "last_close",
     "return_5d",
     "return_10d",
     "return_20d",
@@ -685,7 +686,35 @@ def _build_account_input(
         blockers.append("account_snapshot_status_not_ok")
     seats = _dict_or_empty(account_snapshot.get("seats"))
     seat_inputs: JsonDict = {}
+    unified_a_seat = _dict_or_empty(seats.get(AI_TRACK_ID))
+    unified_a_input: JsonDict | None = None
+    if unified_a_seat:
+        unified_cash = _finite_number(unified_a_seat.get("cash"))
+        if unified_cash is None or unified_cash < 0.0:
+            blockers.append("account_unified_a_cash_invalid")
+        unified_positions = _dict_or_empty(unified_a_seat.get("positions"))
+        unified_position_rows: JsonRows = []
+        for symbol, raw_position in sorted(unified_positions.items()):
+            row = _dict_or_empty(raw_position)
+            unified_position_rows.append(
+                {
+                    "symbol": str(symbol),
+                    **_select_fields(row, _ACCOUNT_POSITION_FIELDS),
+                }
+            )
+        unified_a_input = {
+            "cash": unified_cash if unified_cash is not None else 0.0,
+            "positions": unified_position_rows,
+        }
     for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        if unified_a_input is not None:
+            # All four style agents inspect the same A-account facts.  The
+            # compiler merges their targets and consumes this cash only once.
+            seat_inputs[str(trader)] = {
+                "cash": unified_a_input["cash"],
+                "positions": list(_list_or_empty(unified_a_input["positions"])),
+            }
+            continue
         seat = _dict_or_empty(seats.get(trader))
         cash = _finite_number(seat.get("cash"))
         if cash is None or cash < 0.0:
@@ -715,6 +744,9 @@ def _build_account_input(
         "business_track": True,
         "release_boundary": "non_formal",
         "state_mode": "continuous_ai_business_account",
+        "account_scope": (
+            "unified_a_account" if unified_a_input is not None else "legacy_named_seats"
+        ),
         "account_root": _path_label(account_root, project_root=project_root),
         "account_snapshot_path": _path_label(
             account_snapshot_path,
@@ -1166,6 +1198,7 @@ def _load_price_position_evidence(
     changes_by_symbol: dict[str, dict[str, float]] = {
         symbol: {} for symbol in eligible_symbols
     }
+    last_close_by_symbol: dict[str, float] = {}
     source_ready = True
     for source_date, path in selected:
         observed_dates: set[str] = set()
@@ -1174,7 +1207,9 @@ def _load_price_position_evidence(
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
                 reader = csv.DictReader(stream)
                 fieldnames = {str(item) for item in (reader.fieldnames or [])}
-                if not {"trade_date", "symbol", "pct_chg"}.issubset(fieldnames):
+                if not {"trade_date", "symbol", "close", "pct_chg"}.issubset(
+                    fieldnames
+                ):
                     source_ready = False
                     break
                 for raw in reader:
@@ -1189,6 +1224,10 @@ def _load_price_position_evidence(
                     change_pct = _finite_number(_csv_scalar(raw.get("pct_chg")))
                     if change_pct is not None and change_pct > -100.0:
                         changes_by_symbol[symbol][row_date] = change_pct
+                    if source_date == as_of_date:
+                        close = _finite_number(_csv_scalar(raw.get("close")))
+                        if close is not None and close > 0.0:
+                            last_close_by_symbol[symbol] = close
         except (OSError, csv.Error, UnicodeError):
             source_ready = False
             break
@@ -1208,7 +1247,9 @@ def _load_price_position_evidence(
         projected = _build_price_position_row(
             [symbol_changes[source_date] for source_date in source_dates]
         )
-        if projected is not None:
+        last_close = last_close_by_symbol.get(symbol)
+        if projected is not None and last_close is not None:
+            projected["last_close"] = float(last_close)
             rows[symbol] = projected
     identity["status"] = "ready"
     identity["ready_symbol_count"] = len(rows)

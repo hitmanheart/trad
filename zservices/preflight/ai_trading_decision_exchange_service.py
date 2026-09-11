@@ -44,6 +44,7 @@ JsonDict = dict[str, object]
 AI_EXCHANGE_SCHEMA_VERSION = "ai_trading_decision_exchange_v1"
 AI_VALIDATOR_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_validator_receipt_v1"
 AI_RESEARCH_MANIFEST_SCHEMA_VERSION = "ai_trading_decision_research_manifest_v1"
+AI_INCIDENT_RECOVERY_MODE = "authorized_rerun"
 DEFAULT_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
 DEFAULT_RESEARCH_ROOT = Path("ai_trading/runtime")
 AI_TEST_ROOT = Path("ai_trading/test")
@@ -80,7 +81,7 @@ _POLICY_KEYS = frozenset(
         "provider_requires_openai_auth",
         "model",
         "reasoning_effort",
-        "expected_cli_version",
+        "tested_cli_version",
         "timeout_seconds",
         "max_attempts",
         "premarket_timezone",
@@ -149,28 +150,6 @@ def _outbox_evaluation_identity(payload: Mapping[str, object]) -> JsonDict:
     if any(not str(value) for value in identity.values()):
         raise ValueError("ai_trading_decision_outbox_identity_invalid")
     return identity
-
-
-def _assert_policy_version_identity_reuse_safe(
-    *, research_root: Path, candidate: Mapping[str, object]
-) -> None:
-    candidate_identity = _outbox_evaluation_identity(candidate)
-    policy_version = str(candidate_identity["policy_version"])
-    for path in sorted((research_root / "outbox").glob("atd_*.json")):
-        existing = _read_json_dict(path)
-        if existing is None:
-            continue
-        existing_policy = existing.get("policy")
-        if not isinstance(existing_policy, Mapping):
-            continue
-        if str(existing_policy.get("policy_version") or "") != policy_version:
-            continue
-        try:
-            existing_identity = _outbox_evaluation_identity(existing)
-        except ValueError as exc:
-            raise ValueError("ai_trading_decision_existing_policy_identity_invalid") from exc
-        if _canonical_json(existing_identity) != _canonical_json(candidate_identity):
-            raise ValueError("ai_trading_decision_policy_version_identity_drift")
 
 
 def _project_file(*, project_root: Path, relative_path: object) -> Path:
@@ -267,6 +246,107 @@ def _premarket_window(
     )
 
 
+def _incident_recovery_errors(
+    *,
+    envelope: Mapping[str, object],
+    compact: Mapping[str, object],
+) -> list[str]:
+    raw = envelope.get("incident_recovery")
+    if raw is None:
+        return []
+    if not isinstance(raw, Mapping):
+        return ["incident_recovery_identity_invalid"]
+    recovery = dict(raw)
+    required = {
+        "schema_version",
+        "mode",
+        "incident_id",
+        "incident_sha256",
+        "incident_path",
+        "failure_stage",
+        "failure_reason",
+        "failure_observed_at",
+        "as_of_date",
+        "alpha_eligible",
+    }
+    if set(recovery) != required:
+        return ["incident_recovery_identity_invalid"]
+    clock = compact.get("decision_clock")
+    decision_clock = dict(clock) if isinstance(clock, Mapping) else {}
+    if (
+        str(recovery.get("schema_version") or "")
+        != "ai_trading_decision_incident_recovery_v1"
+        or str(recovery.get("mode") or "") != AI_INCIDENT_RECOVERY_MODE
+        or str(recovery.get("failure_stage") or "") != "shadow_prepare"
+        or recovery.get("alpha_eligible") is not False
+        or str(recovery.get("as_of_date") or "")
+        != str(decision_clock.get("as_of_date") or "")
+        or not _SHA256_PATTERN.fullmatch(str(recovery.get("incident_id") or ""))
+        or not _SHA256_PATTERN.fullmatch(str(recovery.get("incident_sha256") or ""))
+        or not str(recovery.get("incident_path") or "").startswith(
+            "incidents/prepare/"
+        )
+        or _aware_iso_datetime(recovery.get("failure_observed_at")) is None
+        or not str(recovery.get("failure_reason") or "").strip()
+    ):
+        return ["incident_recovery_identity_invalid"]
+    return []
+
+
+def _incident_recovery_file_errors(
+    *,
+    research_root: Path,
+    envelope: Mapping[str, object],
+) -> list[str]:
+    raw = envelope.get("incident_recovery")
+    if raw is None:
+        return []
+    if not isinstance(raw, Mapping):
+        return ["incident_recovery_evidence_invalid"]
+    recovery = dict(raw)
+    relative = Path(str(recovery.get("incident_path") or ""))
+    if relative.is_absolute() or ".." in relative.parts:
+        return ["incident_recovery_evidence_path_invalid"]
+    path = research_root / relative
+    incident = _read_json_dict(path)
+    if incident is None:
+        return ["incident_recovery_evidence_missing_or_invalid"]
+    stable_content = {
+        field: incident.get(field)
+        for field in (
+            "schema_version",
+            "status",
+            "research_only",
+            "stage",
+            "as_of_date",
+            "error_type",
+            "error",
+            "source",
+            "formal_plan_path",
+            "trace_id",
+        )
+    }
+    incident_id = str(recovery.get("incident_id") or "")
+    if (
+        str(incident.get("schema_version") or "")
+        != "ai_trading_decision_prepare_incident_v1"
+        or str(incident.get("status") or "") != "failed"
+        or incident.get("research_only") is not True
+        or str(incident.get("stage") or "") != "shadow_prepare"
+        or str(incident.get("incident_id") or "") != incident_id
+        or str(incident.get("as_of_date") or "")
+        != str(recovery.get("as_of_date") or "")
+        or str(incident.get("error") or "")
+        != str(recovery.get("failure_reason") or "")
+        or str(incident.get("observed_at") or "")
+        != str(recovery.get("failure_observed_at") or "")
+        or _content_digest(stable_content) != incident_id
+        or _file_digest(path) != str(recovery.get("incident_sha256") or "")
+    ):
+        return ["incident_recovery_evidence_identity_invalid"]
+    return []
+
+
 def load_ai_trading_decision_policy(
     *,
     project_root: str | Path = ".",
@@ -280,7 +360,7 @@ def load_ai_trading_decision_policy(
         raise ValueError("ai_trading_decision_policy_invalid_json")
     if set(policy) != _POLICY_KEYS:
         raise ValueError("ai_trading_decision_policy_keys_invalid")
-    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v3":
+    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v4":
         raise ValueError("ai_trading_decision_policy_schema_invalid")
     if not isinstance(policy.get("enabled"), bool):
         raise ValueError("ai_trading_decision_policy_enabled_invalid")
@@ -292,7 +372,7 @@ def load_ai_trading_decision_policy(
         "provider_env_key",
         "model",
         "reasoning_effort",
-        "expected_cli_version",
+        "tested_cli_version",
         "output_schema_path",
         "premarket_timezone",
         "premarket_window_start",
@@ -560,6 +640,7 @@ def build_ai_trading_decision_outbox_envelope(
     compact_request: Mapping[str, object],
     project_root: str | Path = ".",
     policy_path: str | Path = DEFAULT_POLICY_PATH,
+    incident_recovery: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Build one deterministic immutable exchange envelope without writing it."""
     root = Path(project_root)
@@ -573,10 +654,13 @@ def build_ai_trading_decision_outbox_envelope(
     fingerprint = str(request.get("ai_input_fingerprint") or "")
 
     bundle = _policy_bundle(policy=policy, project_root=root)
+    policy_sha256 = _content_digest(policy)
     identity = {
         "ai_input_fingerprint": fingerprint,
         "policy_version": policy.get("policy_version"),
+        "policy_sha256": policy_sha256,
         "bundle_sha256": bundle.get("bundle_sha256"),
+        "incident_recovery": dict(incident_recovery or {}),
     }
     request_id = f"atd_{_content_digest(identity)[:32]}"
     decision_clock = request.get("decision_clock")
@@ -589,11 +673,19 @@ def build_ai_trading_decision_outbox_envelope(
         "as_of_date": str(decision_clock_value.get("as_of_date") or ""),
         "ai_input_fingerprint": fingerprint,
         "compact_request_sha256": _content_digest(request),
-        "policy_sha256": _content_digest(policy),
+        "policy_sha256": policy_sha256,
         "policy": _policy_snapshot(policy),
         "bundle": bundle,
         "compact_request": request,
     }
+    if incident_recovery is not None:
+        envelope["incident_recovery"] = dict(incident_recovery)
+        recovery_errors = _incident_recovery_errors(
+            envelope=envelope,
+            compact=request,
+        )
+        if recovery_errors:
+            raise ValueError(recovery_errors[0])
     envelope["outbox_sha256"] = _content_digest(envelope)
     return envelope
 
@@ -604,12 +696,14 @@ def publish_ai_trading_decision_outbox(
     project_root: str | Path = ".",
     policy_path: str | Path = DEFAULT_POLICY_PATH,
     research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    incident_recovery: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Atomically publish a ready envelope; same id with different content is rejected."""
     envelope = build_ai_trading_decision_outbox_envelope(
         compact_request=compact_request,
         project_root=project_root,
         policy_path=policy_path,
+        incident_recovery=incident_recovery,
     )
     root = _resolve_research_root(project_root=Path(project_root), research_root=research_root)
     path = root / "outbox" / f"{envelope['request_id']}.json"
@@ -630,10 +724,6 @@ def publish_ai_trading_decision_outbox(
             }
         if path.exists():
             raise ValueError("immutable_outbox_existing_invalid_json")
-        _assert_policy_version_identity_reuse_safe(
-            research_root=root,
-            candidate=envelope,
-        )
         _write_json_atomic(path, envelope)
         return {
             "status": "published",
@@ -743,7 +833,6 @@ def _runner_receipt_errors(
     expected = {
         "request_id": envelope.get("request_id"),
         "outbox_sha256": envelope.get("outbox_sha256"),
-        "cli_version": policy_snapshot.get("expected_cli_version"),
         "provider": policy_snapshot.get("provider"),
         "provider_base_url": policy_snapshot.get("provider_base_url"),
         "provider_wire_api": policy_snapshot.get("provider_wire_api"),
@@ -774,6 +863,10 @@ def _runner_receipt_errors(
     )
     window_start: datetime | None = None
     deadline: datetime | None = None
+    recovery_raw = envelope.get("incident_recovery")
+    incident_recovery = (
+        dict(recovery_raw) if isinstance(recovery_raw, Mapping) else None
+    )
     try:
         window_start, deadline = _premarket_window(
             policy=policy_snapshot,
@@ -785,10 +878,16 @@ def _runner_receipt_errors(
     finished_at = _aware_iso_datetime(receipt.get("finished_at"))
     if started_at is None:
         errors.append("runner_started_at_invalid")
-    elif window_start is not None and (
-        started_at < window_start or (deadline is not None and started_at > deadline)
-    ):
-        errors.append("runner_started_outside_premarket_window")
+    elif window_start is not None:
+        if incident_recovery is None and (
+            started_at < window_start
+            or (deadline is not None and started_at > deadline)
+        ):
+            errors.append("runner_started_outside_premarket_window")
+        elif incident_recovery is not None and (
+            started_at < window_start
+        ):
+            errors.append("runner_started_outside_incident_recovery_window")
     if finished_at is None:
         errors.append("runner_finished_at_invalid")
     elif (
@@ -796,8 +895,23 @@ def _runner_receipt_errors(
         and finished_at < started_at
     ):
         errors.append("runner_finished_before_started")
-    elif deadline is not None and finished_at > deadline:
+    elif incident_recovery is None and deadline is not None and finished_at > deadline:
         errors.append("runner_finished_after_premarket_deadline")
+    if incident_recovery is not None:
+        expected_kind = "authorized_rerun"
+        if str(receipt.get("recovery_mode") or "") != AI_INCIDENT_RECOVERY_MODE:
+            errors.append("runner_recovery_mode_mismatch")
+        if str(receipt.get("recovery_kind") or "") != expected_kind:
+            errors.append("runner_recovery_kind_mismatch")
+        if receipt.get("incident_id") != incident_recovery.get("incident_id"):
+            errors.append("runner_incident_id_mismatch")
+        if receipt.get("incident_sha256") != incident_recovery.get("incident_sha256"):
+            errors.append("runner_incident_sha256_mismatch")
+    if not re.fullmatch(
+        r"codex-cli [0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?",
+        str(receipt.get("cli_version") or ""),
+    ):
+        errors.append("runner_cli_version_invalid")
     for field, value in expected.items():
         if receipt.get(field) != value:
             errors.append(f"runner_{field}_mismatch")
@@ -1029,6 +1143,13 @@ def validate_and_publish_ai_trading_decision_response(
     if str(envelope.get("compact_request_sha256") or "") != _content_digest(compact):
         errors.append("compact_request_digest_mismatch")
     errors.extend(_compact_request_errors(compact))
+    errors.extend(_incident_recovery_errors(envelope=envelope, compact=compact))
+    errors.extend(
+        _incident_recovery_file_errors(
+            research_root=research,
+            envelope=envelope,
+        )
+    )
     if str(compact.get("ai_input_fingerprint") or "") != str(envelope.get("ai_input_fingerprint") or ""):
         errors.append("compact_request_envelope_fingerprint_mismatch")
 
@@ -1138,6 +1259,12 @@ def validate_and_publish_ai_trading_decision_response(
         return validation_receipt
 
     as_of_date = str(envelope.get("as_of_date") or "")
+    incident_recovery_raw = envelope.get("incident_recovery")
+    incident_recovery = (
+        dict(incident_recovery_raw)
+        if isinstance(incident_recovery_raw, Mapping)
+        else None
+    )
     manifest: JsonDict = {
         "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
         "status": "validated",
@@ -1169,6 +1296,9 @@ def validate_and_publish_ai_trading_decision_response(
         "bundle": envelope.get("bundle"),
         "formal_write_performed": False,
         "account_write_performed": False,
+        "decision_timing": "authorized_rerun" if incident_recovery is not None else "premarket",
+        "incident_recovery": incident_recovery or {},
+        "alpha_eligible": incident_recovery is None,
     }
     try:
         published_paths = _publish_validated_history(
@@ -1225,17 +1355,41 @@ def validate_and_publish_ai_trading_decision_response(
             validation_receipt = _validator_receipt(request_id=request_id, status="rejected", errors=rejection_errors, validated_at=validated_at)
             _write_json_atomic(validator_receipt_path, validation_receipt)
             return validation_receipt
-    try:
-        record_scan_receipt(
-            ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH,
-            request_id=request_id,
-            as_of_date=as_of_date,
-            observed_at=validated_at,
-        )
-    except (OSError, TypeError, ValueError):
-        # Scan receipt is observability only; never invalidate an otherwise
-        # valid AI decision because this non-trading file cannot be written.
-        pass
+    compact_model_input_raw = compact.get("model_input")
+    compact_model_input = (
+        dict(compact_model_input_raw)
+        if isinstance(compact_model_input_raw, Mapping)
+        else {}
+    )
+    compact_evidence_raw = compact_model_input.get("evidence")
+    compact_evidence = (
+        dict(compact_evidence_raw)
+        if isinstance(compact_evidence_raw, Mapping)
+        else {}
+    )
+    compact_event_risk_raw = compact_evidence.get("event_risk")
+    compact_event_risk = (
+        dict(compact_event_risk_raw)
+        if isinstance(compact_event_risk_raw, Mapping)
+        else {}
+    )
+    scan_was_observed = (
+        compact_event_risk.get("scan_due") is True
+        and tool_activity_status == "observed"
+        and tool_event_count > 0
+    )
+    if scan_was_observed:
+        try:
+            record_scan_receipt(
+                ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH,
+                request_id=request_id,
+                as_of_date=as_of_date,
+                observed_at=validated_at,
+            )
+        except (OSError, TypeError, ValueError):
+            # Scan receipt is observability only; never invalidate an otherwise
+            # valid AI decision because this non-trading file cannot be written.
+            pass
 
     root_manifest = {
         "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,

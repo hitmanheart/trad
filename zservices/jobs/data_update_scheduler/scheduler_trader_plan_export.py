@@ -1342,6 +1342,13 @@ def _prepare_ai_trading_decision_shadow_after_plan_export(
         metadata["status"] = "skipped"
         metadata["reason"] = "non_formal_plan_output_root"
         return
+    project_root = Path.cwd()
+    research_root_raw = task.metadata.get("ai_trading_decision_research_root")
+    research_root = (
+        str(research_root_raw)
+        if str(research_root_raw or "").strip()
+        else "ai_trading/runtime"
+    )
     try:
         from zservices.preflight.ai_trading_decision_exchange_service import (
             DEFAULT_POLICY_PATH,
@@ -1349,10 +1356,11 @@ def _prepare_ai_trading_decision_shadow_after_plan_export(
             load_ai_trading_decision_policy,
         )
         from zservices.preflight.ai_trading_decision_shadow_service import (
+            AI_SHADOW_PREPARE_STAGE,
+            persist_ai_trading_decision_prepare_incident,
             prepare_ai_trading_decision_shadow_day,
         )
 
-        project_root = Path.cwd()
         policy_path_raw = task.metadata.get("ai_trading_decision_policy_path")
         policy_path = (
             str(policy_path_raw)
@@ -1392,11 +1400,10 @@ def _prepare_ai_trading_decision_shadow_after_plan_export(
         market_breadth_path_raw = task.metadata.get(
             "ai_trading_decision_market_breadth_path"
         )
-        research_root_raw = task.metadata.get("ai_trading_decision_research_root")
         research_root = (
             str(research_root_raw)
             if str(research_root_raw or "").strip()
-            else DEFAULT_RESEARCH_ROOT
+            else DEFAULT_RESEARCH_ROOT.as_posix()
         )
         seed_account_root_raw = task.metadata.get(
             "ai_trading_decision_seed_account_root"
@@ -1429,9 +1436,63 @@ def _prepare_ai_trading_decision_shadow_after_plan_export(
             ),
         )
         metadata.update(prepared)
+        prepared_status = str(prepared.get("status") or "")
+        if prepared_status in {"failed", "input_unavailable"} and not prepared.get(
+            "outbox"
+        ):
+            blockers = prepared.get("blockers")
+            blocker_text = ",".join(
+                str(item).strip()
+                for item in blockers
+                if str(item).strip()
+            ) if isinstance(blockers, list) else ""
+            incident = persist_ai_trading_decision_prepare_incident(
+                project_root=project_root,
+                research_root=research_root,
+                as_of_date=str(as_of_date),
+                stage=AI_SHADOW_PREPARE_STAGE,
+                error=ValueError(
+                    f"shadow_prepare_{prepared_status}"
+                    + (f":{blocker_text}" if blocker_text else "")
+                ),
+                source="scheduler_trader_plan_export",
+                formal_plan_path=formal_plan_path,
+                trace_id=trace_id,
+            )
+            metadata["incident_id"] = str(incident.get("incident_id") or "")
+            metadata["incident_path"] = str(incident.get("incident_path") or "")
+            metadata["incident_sha256"] = str(incident.get("incident_sha256") or "")
     except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:
         metadata["status"] = "failed"
         metadata["error"] = str(exc)
+        try:
+            from zservices.preflight.ai_trading_decision_shadow_service import (
+                AI_SHADOW_PREPARE_STAGE,
+                persist_ai_trading_decision_prepare_incident,
+            )
+
+            incident = persist_ai_trading_decision_prepare_incident(
+                project_root=project_root,
+                research_root=research_root,
+                as_of_date=str(as_of_date),
+                stage=AI_SHADOW_PREPARE_STAGE,
+                error=exc,
+                source="scheduler_trader_plan_export",
+                formal_plan_path=formal_plan_path,
+                trace_id=trace_id,
+            )
+            metadata["incident_id"] = str(incident.get("incident_id") or "")
+            metadata["incident_path"] = str(incident.get("incident_path") or "")
+            metadata["incident_sha256"] = str(
+                incident.get("incident_sha256") or ""
+            )
+        except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as incident_exc:
+            logger.warning(
+                "[%s] AI research shadow 故障事件写入失败: %s",
+                trace_id,
+                incident_exc,
+                exc_info=True,
+            )
         logger.warning(
             "[%s] AI research shadow 准备失败（不影响正式计划）: %s",
             trace_id,
@@ -2009,6 +2070,16 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 "plan_files": len(plan_files),
                 "plan_paths": list(plan_files),
             }
+            # 研究侧 A 产物是正式计划的只读派生物；它不写正式账本或订单，
+            # 因此不能因本任务的 read_only 模式而静默跳过 prepare。
+            _prepare_ai_trading_decision_shadow_after_plan_export(
+                scheduler,
+                task=task,
+                trace_id=trace_id,
+                as_of_date=str(as_of_date),
+                output_root=output_root,
+                formal_plan_path=_resolve_current_formal_team_plan_file(plan_dir),
+            )
             return True
 
         _refresh_distribution_t_track_adjustment_after_plan_export(
@@ -2224,10 +2295,9 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 trace_id=trace_id,
                 logger=logger,
             )
-            if mode != "read_only":
-                _prepare_ai_trading_decision_shadow_after_plan_export(
-                    scheduler,
-                    task=task,
+            _prepare_ai_trading_decision_shadow_after_plan_export(
+                scheduler,
+                task=task,
                     trace_id=trace_id,
                     as_of_date=str(as_of_date),
                     output_root=output_root,
@@ -2269,10 +2339,9 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             total_value,
             summary_path,
         )
-        if mode != "read_only":
-            _prepare_ai_trading_decision_shadow_after_plan_export(
-                scheduler,
-                task=task,
+        _prepare_ai_trading_decision_shadow_after_plan_export(
+            scheduler,
+            task=task,
                 trace_id=trace_id,
                 as_of_date=str(as_of_date),
                 output_root=output_root,

@@ -215,6 +215,10 @@ def _seed_outcome(
                 "target_portfolio_sha256": _content_digest(target_portfolio),
             },
         )
+        _write_json(
+            research / "inbox" / request_id / "validator_receipt.json",
+            {"status": "validated", "request_id": request_id},
+        )
         selected_relative = validated_relative
         selected_root = validated_root
     else:
@@ -313,11 +317,14 @@ def _resolve(project: Path, research: Path, formal: Path) -> dict[str, object]:
 
 
 def test_f_a_evaluation_does_not_read_retired_r_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     _seed_days(
-        research=research, formal=formal, outcome_count=1,
+        research=research,
+        formal=formal,
+        outcome_count=1,
         lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
         modified_traders={"stable"},
     )
@@ -336,7 +343,8 @@ def test_f_a_evaluation_does_not_read_retired_r_account(
 
 @pytest.mark.parametrize("missing_lane", ["A", "F"])
 def test_f_a_missing_day_cannot_be_hidden_by_intersection(
-    tmp_path: Path, missing_lane: str,
+    tmp_path: Path,
+    missing_lane: str,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     a_root = research / "accounts/A"
@@ -398,9 +406,101 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     assert quality["buy_order_count"] == 4
     assert quality["sell_order_count"] == 0
     assert quality["comfortable_price_missing_buy_symbols"] == []
+    assert len(quality["target_decision_facts"]) == 4
     assert len(quality["buy_target_facts"]) == 4
     assert quality["adopted_external_evidence"] == []
     assert quality["referenced_external_evidence"] == []
+
+
+def test_unified_a_account_compares_team_without_fake_trader_returns(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    values["A"][1]["stable"] = 54_000.0
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+    a_root = research / "accounts" / "A"
+    for day in days:
+        path = a_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        snapshot["seats"] = {
+            "A": {"cash": snapshot["current_portfolio_value"], "positions": {}}
+        }
+        snapshot["seat_cash_by_id"] = {"A": snapshot["current_portfolio_value"]}
+        _write_json(path, snapshot)
+
+    result = _resolve(project, research, formal)
+
+    assert result["metrics_by_lane"]["A"]["team"]["total_return_after_fee"] == (
+        pytest.approx(0.02)
+    )
+    assert "stable" not in result["metrics_by_lane"]["A"]
+    assert result["comparisons"]["A-F"]["team"]["total_return_after_fee"] == (
+        pytest.approx(0.02)
+    )
+    assert "stable" not in result["comparisons"]["A-F"]
+    assert result["modification_attribution_by_trader"]["stable"]["modified_day_count"] == 1
+
+
+def test_decision_quality_preserves_zero_target_reasons_and_evidence(
+    tmp_path: Path,
+) -> None:
+    history = tmp_path / "history"
+    selected = tmp_path / "selected"
+    response = {
+        "external_evidence": [
+            {
+                "category": "market",
+                "source_url": "https://example.com/market",
+                "fact": "Risk appetite remains weak.",
+            }
+        ]
+    }
+    target = {
+        "portfolio_targets": [
+            {
+                "symbol": "600000.SH",
+                "target_position_account": 0.0,
+                "reason_codes": ["market_regime", "cash_opportunity_cost"],
+                "evidence_refs": ["/external_evidence/0"],
+                "source_traders": ["stable"],
+            }
+        ]
+    }
+    _write_json(history / "response.validated.json", response)
+    _write_json(history / "target_portfolio.json", target)
+    _write_json(selected / "trading_plan_final.json", {"trading_plan": {"orders": []}})
+
+    quality = svc._validated_decision_quality_facts(
+        history_root=history,
+        selected_root=selected,
+        manifest={
+            "response_sha256": svc._content_digest(response),
+            "target_portfolio_sha256": svc._content_digest(target),
+        },
+        ai_call_valid=True,
+    )
+
+    assert quality["buy_order_count"] == 0
+    assert quality["sell_order_count"] == 0
+    assert quality["target_decision_facts"] == [
+        {
+            "symbol": "600000.SH",
+            "target_position_account": 0.0,
+            "reason_codes": ["market_regime", "cash_opportunity_cost"],
+            "evidence_refs": ["/external_evidence/0"],
+            "source_traders": ["stable"],
+        }
+    ]
+    assert quality["referenced_external_evidence"][0]["fact"] == (
+        "Risk appetite remains weak."
+    )
 
 
 def test_nonempty_sealed_plan_without_matching_fill_is_excluded_from_outcomes(
@@ -414,9 +514,7 @@ def test_nonempty_sealed_plan_without_matching_fill_is_excluded_from_outcomes(
         outcome_count=1,
         lane_values=values,
     )
-    (research / "accounts" / "A" / "account_events.jsonl").write_text(
-        "", encoding="utf-8"
-    )
+    (research / "accounts" / "A" / "account_events.jsonl").write_text("", encoding="utf-8")
 
     result = _resolve(project, research, formal)
 
@@ -584,7 +682,7 @@ def test_rejected_revalidation_is_structured_unavailable_not_traceback(
     assert result["selection_evidence"][0]["ai_call_valid"] is False
 
 
-def test_fallback_with_multiple_same_day_outboxes_remains_visible_ambiguity(
+def test_anonymous_fallback_keeps_unselected_same_day_outboxes_audit_only(
     tmp_path: Path,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
@@ -602,11 +700,18 @@ def test_fallback_with_multiple_same_day_outboxes_remains_visible_ambiguity(
     duplicate["request_id"] = duplicate_request_id
     _write_json(research / "outbox" / f"{duplicate_request_id}.json", duplicate)
 
-    with pytest.raises(
-        ValueError,
-        match="ai_forward_evaluation_fallback_outbox_ambiguous:2026-01-05:count=2",
-    ):
-        _resolve(project, research, formal)
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "collecting"
+    assert result["outcome_valid_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
+    evidence = result["selection_evidence"][0]
+    assert evidence["request_id"] == ""
+    assert evidence["policy_version"] is None
+    assert evidence["evaluation_identity"]["identity_status"] == ("unavailable_fallback_without_request")
+    audit = {row["request_id"]: row for row in evidence["same_day_outbox_audit"]}
+    assert set(audit) == {original_path.stem, duplicate_request_id}
+    assert all(row["selected_for_execution"] is False for row in audit.values())
 
 
 def test_fallback_receipt_request_id_is_accepted_when_same_day_outbox_matches(
@@ -695,7 +800,48 @@ def test_technical_coverage_requires_valid_call_and_leakage_safe_clock(tmp_path:
     assert result["future_leakage_zero"] is False
 
 
-def test_same_policy_version_cannot_change_model_identity(tmp_path: Path) -> None:
+def test_authorized_rerun_becomes_preroll_for_later_premarket_outcome(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(2) for lane in ("F", "R", "A")}
+    values["A"][1]["stable"] = 60_000.0
+    values["A"][2]["stable"] = 66_000.0
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=2,
+        lane_values=values,
+    )
+    rerun_selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    rerun_selection = json.loads(rerun_selection_path.read_text(encoding="utf-8"))
+    rerun_selection["decision_timing"] = "authorized_rerun"
+    rerun_selection["alpha_eligible"] = False
+    _write_json(rerun_selection_path, rerun_selection)
+    rerun_manifest_path = research / "history" / days[0] / str(rerun_selection["request_id"]) / "manifest.json"
+    rerun_manifest = json.loads(rerun_manifest_path.read_text(encoding="utf-8"))
+    rerun_manifest["decision_timing"] = "authorized_rerun"
+    rerun_manifest["alpha_eligible"] = False
+    _write_json(rerun_manifest_path, rerun_manifest)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "collecting"
+    assert result["preroll_date"] == days[1]
+    assert result["outcome_dates"] == [days[2]]
+    assert result["outcome_day_count"] == 1
+    assert result["alpha_ineligible_outcome_dates"] == [days[1]]
+    assert result["metrics_by_lane"]["A"]["stable"]["total_return_after_fee"] == (pytest.approx(0.1))
+    assert result["selection_evidence"][0]["decision_timing"] == "premarket"
+    rerun_evidence = result["alpha_ineligible_selection_evidence"][0]
+    assert rerun_evidence["execution_date"] == days[1]
+    assert rerun_evidence["decision_timing"] == "authorized_rerun"
+    assert rerun_evidence["alpha_eligible"] is False
+
+
+def test_same_policy_version_model_identity_change_starts_new_segment(
+    tmp_path: Path,
+) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     values = {lane: _flat_values(2) for lane in ("F", "R", "A")}
     _seed_days(
@@ -708,16 +854,17 @@ def test_same_policy_version_cannot_change_model_identity(tmp_path: Path) -> Non
 
     result = _resolve(project, research, formal)
 
-    assert result["status"] == "unavailable"
-    assert result["reasons"] == ["ai_forward_evaluation_same_policy_identity_drift"]
+    assert result["status"] == "collecting"
     assert result["policy_version"] == "fixture-v1"
-    assert result["outcome_day_count"] == 2
-    assert "metrics_by_lane" not in result
-    assert "comparisons" not in result
-    assert "checkpoints" not in result
+    assert result["outcome_day_count"] == 1
+    assert len(result["selection_evidence"]) == 1
+    assert result["selection_evidence"][0]["evaluation_identity"]["model"] == "gpt-b"
+    assert "metrics_by_lane" in result
+    assert "comparisons" in result
+    assert "checkpoints" in result
 
 
-def test_same_policy_version_bundle_drift_is_unavailable_without_metrics(
+def test_same_policy_version_bundle_change_starts_new_segment(
     tmp_path: Path,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
@@ -732,13 +879,12 @@ def test_same_policy_version_bundle_drift_is_unavailable_without_metrics(
 
     result = _resolve(project, research, formal)
 
-    assert result["status"] == "unavailable"
-    assert result["reasons"] == ["ai_forward_evaluation_same_policy_identity_drift"]
-    assert result["outcome_day_count"] == 2
-    assert len(result["selection_evidence"]) == 2
-    assert "metrics_by_lane" not in result
-    assert "comparisons" not in result
-    assert "checkpoints" not in result
+    assert result["status"] == "collecting"
+    assert result["outcome_day_count"] == 1
+    assert len(result["selection_evidence"]) == 1
+    assert "metrics_by_lane" in result
+    assert "comparisons" in result
+    assert "checkpoints" in result
 
 
 def test_day_5_is_observation_only_even_when_a_loses_money(tmp_path: Path) -> None:
@@ -883,7 +1029,9 @@ def test_multiple_same_day_outboxes_follow_selection_request_and_keep_audit(
     }
 
 
-def test_day_60_does_not_accept_only_nineteen_valid_ai_days(tmp_path: Path) -> None:
+def test_day_60_is_not_due_after_validated_to_anonymous_fallback_identity_change(
+    tmp_path: Path,
+) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     values = {lane: _flat_values(60) for lane in ("F", "R", "A")}
     for index in range(1, 61):
@@ -898,11 +1046,11 @@ def test_day_60_does_not_accept_only_nineteen_valid_ai_days(tmp_path: Path) -> N
     )
 
     result = _resolve(project, research, formal)
-    stable = result["checkpoints"]["day_60"]["decisions_by_trader"]["stable"]
 
-    assert result["ai_call_valid_day_count"] == 19
-    assert stable["window_technical_ok"] is False
-    assert stable["rule_candidate_review_eligible"] is False
+    assert result["outcome_day_count"] == 41
+    assert result["ai_call_valid_day_count"] == 0
+    assert result["fallback_day_count"] == 41
+    assert result["checkpoints"]["day_60"]["status"] == "not_due"
 
 
 def test_day_60_requires_actual_ai_override_in_each_twenty_day_window(

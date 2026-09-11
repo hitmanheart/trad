@@ -2232,7 +2232,10 @@ class DataDownloadWebService:
             ssot_write.update({
                 "attempted": True,
                 "path": str(out).replace("\\", "/"),
-                "ok": False,
+                # Serialize the optimistic success state so the persisted diagnostic
+                # agrees with the normal successful write path.  The existence check
+                # below still narrows the in-memory result after the write.
+                "ok": True,
                 "error": None,
             })
             out.parent.mkdir(parents=True, exist_ok=True)

@@ -42,6 +42,24 @@ function Get-CodexCliVersion {
     return $version
 }
 
+function Assert-CodexExecCapabilities {
+    param([Parameter(Mandatory = $true)][string]$Executable)
+
+    $helpText = (& $Executable exec --help 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($helpText)) {
+        throw "codex_exec_help_probe_failed"
+    }
+    $required = @(
+        "-C", "--model", "--config", "--json", "--disable", "--output-schema",
+        "--ephemeral", "--sandbox", "--ignore-rules", "--skip-git-repo-check",
+        "--output-last-message"
+    )
+    $missing = @($required | Where-Object { -not $helpText.Contains($_) })
+    if ($missing.Count -gt 0) {
+        throw "codex_cli_capability_missing:$($missing -join ',')"
+    }
+}
+
 function Quote-TaskArgument {
     param([Parameter(Mandatory = $true)][string]$Value)
     if ($Value.Contains('"')) {
@@ -107,9 +125,9 @@ if (-not (Test-Path -LiteralPath $policyPath -PathType Leaf)) {
     throw "ai_trading_decision_policy_missing:$policyPath"
 }
 $policy = Get-Content -Raw -LiteralPath $policyPath | ConvertFrom-Json
-$expectedCliVersion = [string]$policy.expected_cli_version
-if ([string]::IsNullOrWhiteSpace($expectedCliVersion)) {
-    throw "ai_trading_decision_expected_cli_version_missing"
+$testedCliVersion = [string]$policy.tested_cli_version
+if ([string]::IsNullOrWhiteSpace($testedCliVersion)) {
+    throw "ai_trading_decision_tested_cli_version_missing"
 }
 
 $resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
@@ -118,9 +136,7 @@ $resolvedCodexCommand = Resolve-Executable -Configured $CodexCommand -Fallback "
 $resolvedDockerCommand = Resolve-Executable -Configured $DockerCommand -Fallback "docker.exe"
 $resolvedPowerShell = Resolve-Executable -Configured $PowerShellCommand -Fallback "pwsh.exe"
 $resolvedCodexVersion = Get-CodexCliVersion -Executable $resolvedCodexCommand
-if ($resolvedCodexVersion -ne $expectedCliVersion) {
-    throw "codex_cli_version_mismatch:$resolvedCodexVersion"
-}
+Assert-CodexExecCapabilities -Executable $resolvedCodexCommand
 $currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $resolvedUserSid = $currentIdentity.User.Value
 

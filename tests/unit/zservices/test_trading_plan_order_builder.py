@@ -31,6 +31,58 @@ def _float_or_zero(value: object) -> float:
     return 0.0
 
 
+def test_order_builder_uses_frozen_prices_without_loading_data_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(
+        m,
+        "get_unified_data_manager",
+        lambda: pytest.fail("frozen-price compilation must not load current market data"),
+    )
+    monkeypatch.setattr(
+        m,
+        "try_get_last_close_price",
+        lambda **_kwargs: pytest.fail("frozen-price compilation must not query current prices"),
+    )
+
+    orders, diagnostics = m.build_executable_orders_from_signals(
+        as_of_date="2026-01-05",
+        cfg=m.TradingPlanGenerationConfig(
+            total_value_default=100_000.0,
+            max_position_size=1.0,
+            enable_local_market_data_preflight=False,
+        ),
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol={},
+        signals={
+            "000001.SZ": {
+                "target_position": 0.2,
+                "owner_trader": "A",
+                "seat_id": "A",
+            }
+        },
+        seat_state_snapshot={
+            "seats": {
+                "A": {
+                    "owner_trader": "A",
+                    "status": "active",
+                    "cash": 100_000.0,
+                    "approved_buying_power": 100_000.0,
+                    "deployable_cash": 100_000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+        frozen_price_by_symbol={"000001.SZ": 10.0},
+    )
+
+    assert orders
+    assert diagnostics["data_manager"] == {"reason": "frozen_price_by_symbol"}
+
+
 def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (

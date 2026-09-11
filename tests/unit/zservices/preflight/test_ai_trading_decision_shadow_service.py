@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -18,9 +19,7 @@ TRADERS = ("stable", "trend", "opportunistic", "explorer")
 REQUEST_ID = "req-20260105-abcdef01"
 
 
-def test_daily_prepare_rejects_retired_root_before_lock_or_account_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_daily_prepare_rejects_retired_root_before_lock_or_account_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def unexpected_lock(**_kwargs: object) -> None:
         pytest.fail("retired root reached writable prepare")
 
@@ -35,9 +34,7 @@ def test_daily_prepare_rejects_retired_root_before_lock_or_account_writes(
         )
 
 
-def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(svc, "try_acquire_process_lock", lambda *, path: None)
     result = svc.prepare_ai_trading_decision_shadow_day(
         as_of_date="2026-01-05",
@@ -48,14 +45,268 @@ def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(
     )
     assert result["status"] == "busy"
     assert result["reason"] == "shadow_prepare_process_lock_busy"
-    assert result["lock_path"].endswith(
-        "ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock"
-    )
+    assert result["lock_path"].endswith("ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock")
 
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+class _EnsureCalendar:
+    def get_trading_dates(self, _start_date: str, _end_date: str) -> list[str]:
+        return ["2026-09-09", "2026-09-10", "2026-09-11"]
+
+
+def _ensure_policy() -> dict[str, object]:
+    return {
+        "enabled": True,
+        "premarket_timezone": "Asia/Shanghai",
+        "premarket_window_start": "06:30",
+        "premarket_deadline": "09:10",
+    }
+
+
+def test_ensure_current_outbox_reuses_daily_prepare_with_canonical_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans/2026-09-10/trading_plan_final.json"
+    selector = project / "runtime_data/stock_selection_history/2026-09-10_stock_selection_by_trader.json"
+    _write_json(formal_plan, {"plan_metadata": {"as_of_date": "2026-09-10"}})
+    _write_json(selector, {"as_of_date": "2026-09-10"})
+    captured: dict[str, object] = {}
+
+    def prepare(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        request_id = "atd_" + "1" * 32
+        _write_json(
+            research / "outbox" / f"{request_id}.json",
+            {
+                "request_id": request_id,
+                "compact_request": {"decision_clock": {"execution_date": "2026-09-11"}},
+            },
+        )
+        return {
+            "status": "prepared",
+            "outbox": {"status": "published", "request_id": request_id},
+        }
+
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(svc, "prepare_ai_trading_decision_shadow_day", prepare)
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "prepared"
+    assert result["execution_date"] == "2026-09-11"
+    assert result["ensure_current_outbox"] is True
+    assert Path(str(captured["formal_plan_path"])) == formal_plan
+    assert Path(str(captured["selector_snapshot_path"])) == selector
+    assert captured["as_of_date"] == "2026-09-10"
+
+
+def test_ensure_current_outbox_stops_at_existing_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    _write_json(
+        research / "execution_selections/A/2026-09-11.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "execution_date": "2026-09-11",
+        },
+    )
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("sealed execution must not prepare again"),
+    )
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "idle"
+    assert result["reason"] == "execution_selection_already_sealed"
+
+
+def test_ensure_current_outbox_does_not_prepare_after_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("deadline must stop prepare"),
+    )
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 1, 10, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "idle"
+    assert result["reason"] == "premarket_deadline_elapsed"
+
+
+def test_ensure_current_outbox_seals_existing_fallback_at_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans/2026-09-10/trading_plan_final.json"
+    decision_cutoff = "2026-09-10T12:00:00+00:00"
+    _write_json(
+        formal_plan,
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-09-10",
+                "generated_at": decision_cutoff,
+            }
+        },
+    )
+    raw_root = research / "plans" / "R" / "2026-09-10"
+    _write_plan_root(
+        raw_root,
+        as_of_date="2026-09-10",
+        plan_kind="f_raw",
+        lane_id="R",
+    )
+    formal_sha256 = svc._file_digest(formal_plan)
+    for path in svc._plan_files(raw_root):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["plan_metadata"] = {
+            "decision_cutoff": decision_cutoff,
+            "source_formal_plan_sha256": formal_sha256,
+        }
+        _write_json(path, payload)
+    fallback_root = research / "plans" / "A" / "fallback" / "2026-09-10"
+    _write_plan_root(
+        fallback_root,
+        as_of_date="2026-09-10",
+    )
+    fallback_final_path = fallback_root / "trading_plan_final.json"
+    fallback_final = json.loads(fallback_final_path.read_text(encoding="utf-8"))
+    fallback_final["plan_metadata"] = {
+        "decision_cutoff": decision_cutoff,
+        "source_plan_content_digest": svc._plan_root_digest(raw_root),
+    }
+    _write_json(fallback_final_path, fallback_final)
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("deadline must seal existing fallback without prepare"),
+    )
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 1, 10, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "idle"
+    assert result["reason"] == "premarket_deadline_fallback_sealed"
+    assert result["write_performed"] is True
+    selection = json.loads(
+        (research / "execution_selections" / "A" / "2026-09-11.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert selection["plan_date"] == "2026-09-10"
+    assert selection["execution_date"] == "2026-09-11"
+    assert selection["selection_source"] == "fallback"
+    assert selection["request_id"] is None
+
+
+def test_ensure_current_outbox_rejects_stale_fallback_at_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans/2026-09-10/trading_plan_final.json"
+    _write_json(
+        formal_plan,
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-09-10",
+                "generated_at": "2026-09-10T12:00:00+00:00",
+            }
+        },
+    )
+    _write_plan_root(
+        research / "plans" / "R" / "2026-09-10",
+        as_of_date="2026-09-10",
+        plan_kind="f_raw",
+        lane_id="R",
+    )
+    _write_plan_root(
+        research / "plans" / "A" / "fallback" / "2026-09-10",
+        as_of_date="2026-09-10",
+    )
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+
+    with pytest.raises(ValueError, match="deadline_f_raw_source_identity_invalid"):
+        svc.ensure_current_ai_trading_decision_outbox(
+            execution_date="2026-09-11",
+            project_root=project,
+            research_root=research,
+            calendar_service=_EnsureCalendar(),
+            now=datetime(2026, 9, 11, 1, 10, tzinfo=timezone.utc),
+        )
+
+    assert not (research / "execution_selections" / "A" / "2026-09-11.json").exists()
+
+
+def test_prepare_incident_written_by_scheduler_is_recoverable(
+    tmp_path: Path,
+) -> None:
+    incident = svc.persist_ai_trading_decision_prepare_incident(
+        project_root=tmp_path,
+        research_root=tmp_path / "ai_trading" / "test" / "research",
+        as_of_date="2026-08-26",
+        stage=svc.AI_SHADOW_PREPARE_STAGE,
+        error=ValueError("shadow_plan_identity_invalid:trading_plan_explorer.json"),
+        source="scheduler_trader_plan_export",
+        formal_plan_path="reports/trader_plans/2026-08-26/trading_plan_final.json",
+        trace_id="trace-recovery",
+    )
+
+    recovery = svc._load_incident_recovery_context(
+        research_root=tmp_path / "ai_trading" / "test" / "research",
+        as_of_date="2026-08-26",
+        incident_id=str(incident["incident_id"]),
+    )
+
+    assert recovery["failure_stage"] == svc.AI_SHADOW_PREPARE_STAGE
+    assert recovery["incident_sha256"] == incident["incident_sha256"]
 
 
 def _shadow_plan_payload(
@@ -64,12 +315,13 @@ def _shadow_plan_payload(
     as_of_date: str,
     plan_kind: str,
     request_id: str | None = None,
+    lane_id: str = "A",
 ) -> dict[str, object]:
     seat = trader if trader in TRADERS else "stable"
     shadow: dict[str, object] = {
         "schema_version": svc.AI_SHADOW_PLAN_SCHEMA_VERSION,
         "as_of_date": as_of_date,
-        "lane_id": "A",
+        "lane_id": lane_id,
         "plan_kind": plan_kind,
         "immutable": True,
     }
@@ -83,7 +335,7 @@ def _shadow_plan_payload(
         )
     return {
         "research_only": True,
-        "track_id": "A",
+        "track_id": lane_id,
         "shadow_plan": shadow,
         "plan_metadata": {
             "as_of_date": as_of_date,
@@ -128,6 +380,7 @@ def _write_plan_root(
     as_of_date: str = "2026-01-05",
     plan_kind: str = "a_fallback",
     request_id: str | None = None,
+    lane_id: str = "A",
 ) -> None:
     for trader in (*TRADERS, "final"):
         _write_json(
@@ -137,6 +390,7 @@ def _write_plan_root(
                 as_of_date=as_of_date,
                 plan_kind=plan_kind,
                 request_id=request_id,
+                lane_id=lane_id,
             ),
         )
 
@@ -172,7 +426,10 @@ def _compact_request() -> dict[str, object]:
             "decision_cutoff": "2026-01-05T15:01:00+08:00",
             "execution_date": "2026-01-06",
         },
-        "model_input": {"traders": traders},
+        "model_input": {
+            "traders": traders,
+            "evidence": {"symbols": {f"00000{index}.SZ": {"price_position": {"last_close": 10.0}} for index in range(1, len(TRADERS) + 1)}},
+        },
     }
 
 
@@ -202,7 +459,11 @@ def _target_plan() -> dict[str, object]:
     }
 
 
-def _write_validated_exchange_history(research: Path) -> None:
+def _write_validated_exchange_history(
+    research: Path,
+    *,
+    decision_timing: str = "premarket",
+) -> None:
     compact = _compact_request()
     target = _target_plan()
     _write_json(
@@ -225,6 +486,16 @@ def _write_validated_exchange_history(research: Path) -> None:
             "as_of_date": "2026-01-05",
             "ai_input_fingerprint": "a" * 64,
             "target_portfolio_sha256": svc._content_digest(target),
+            "decision_timing": decision_timing,
+            "alpha_eligible": decision_timing == "premarket",
+            "incident_recovery": (
+                {}
+                if decision_timing == "premarket"
+                else {
+                    "mode": "authorized_rerun",
+                    "incident_id": "b" * 64,
+                }
+            ),
         },
     )
     _write_json(
@@ -237,19 +508,18 @@ def _patch_enabled_policy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         svc,
         "load_ai_trading_decision_policy",
-        lambda **_kwargs: {"enabled": True, "policy_version": "policy-v1"},
+        lambda **_kwargs: {
+            "enabled": True,
+            "policy_version": "policy-v1",
+            "max_position_seat_local": 0.4,
+            "gross_exposure_seat_local": 0.8,
+        },
     )
-
-
-
 
 
 def test_export_formal_f_raw_preserves_each_trader_raw_rows(tmp_path: Path) -> None:
     formal = tmp_path / "trading_plan_final.json"
-    per_trader = {
-        trader: {"rl_serving_summary": {"policy_raw_target_rows": [{"symbol": f"{i:06d}.SZ", "score": i}], "active_symbols": [f"{i:06d}.SZ"]}}
-        for i, trader in enumerate(TRADERS, start=1)
-    }
+    per_trader = {trader: {"rl_serving_summary": {"policy_raw_target_rows": [{"symbol": f"{i:06d}.SZ", "score": i}], "active_symbols": [f"{i:06d}.SZ"]}} for i, trader in enumerate(TRADERS, start=1)}
     _write_json(
         formal,
         {
@@ -260,7 +530,9 @@ def test_export_formal_f_raw_preserves_each_trader_raw_rows(tmp_path: Path) -> N
     )
     target = tmp_path / "plans" / "R" / "2026-01-05"
     result = svc._export_formal_f_raw_plan(
-        formal_plan_path=formal, target_root=target, as_of_date="2026-01-05",
+        formal_plan_path=formal,
+        target_root=target,
+        as_of_date="2026-01-05",
         decision_cutoff="2026-01-05T15:01:00+08:00",
     )
     assert result["status"] == "published"
@@ -272,6 +544,99 @@ def test_export_formal_f_raw_preserves_each_trader_raw_rows(tmp_path: Path) -> N
         assert payload["trading_plan"]["orders"] == [{"symbol": "999999.SZ"}]
 
 
+def test_export_formal_f_raw_quarantines_stale_identity_and_rebuilds(tmp_path: Path) -> None:
+    formal = tmp_path / "trading_plan_final.json"
+    per_trader = {
+        trader: {
+            "rl_serving_summary": {
+                "policy_raw_target_rows": [{"symbol": f"{i:06d}.SZ", "score": i}],
+                "active_symbols": [f"{i:06d}.SZ"],
+            }
+        }
+        for i, trader in enumerate(TRADERS, start=1)
+    }
+    _write_json(
+        formal,
+        {
+            "plan_metadata": {"as_of_date": "2026-01-05"},
+            "diagnostics": {"per_trader": per_trader},
+            "trading_plan": {"orders": []},
+        },
+    )
+
+    target = tmp_path / "plans" / "R" / "2026-01-05"
+    _write_plan_root(target, as_of_date="2026-01-05", plan_kind="a_fallback")
+
+    result = svc._export_formal_f_raw_plan(
+        formal_plan_path=formal,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+    )
+
+    assert result["status"] == "published"
+    quarantine = target.with_name(".2026-01-05.invalid")
+    assert quarantine.is_dir()
+    assert (quarantine / "trading_plan_stable.json").is_file()
+    for trader in TRADERS:
+        payload = json.loads((target / f"trading_plan_{trader}.json").read_text(encoding="utf-8"))
+        assert payload["research_only"] is True
+        assert payload["track_id"] == "R"
+        assert payload["shadow_plan"]["as_of_date"] == "2026-01-05"
+        assert payload["shadow_plan"]["lane_id"] == "R"
+        assert payload["shadow_plan"]["plan_kind"] == "f_raw"
+
+
+def test_export_formal_f_raw_rebuilds_when_formal_content_changes(tmp_path: Path) -> None:
+    formal = tmp_path / "trading_plan_final.json"
+    per_trader = {
+        trader: {
+            "rl_serving_summary": {
+                "policy_raw_target_rows": [{"symbol": f"{i:06d}.SZ", "score": i}],
+                "active_symbols": [f"{i:06d}.SZ"],
+            }
+        }
+        for i, trader in enumerate(TRADERS, start=1)
+    }
+    _write_json(
+        formal,
+        {
+            "plan_metadata": {"as_of_date": "2026-01-05"},
+            "diagnostics": {"per_trader": per_trader},
+            "trading_plan": {"orders": []},
+        },
+    )
+    target = tmp_path / "plans" / "R" / "2026-01-05"
+    first = svc._export_formal_f_raw_plan(
+        formal_plan_path=formal,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+    )
+    unchanged = svc._export_formal_f_raw_plan(
+        formal_plan_path=formal,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+    )
+    formal_payload = json.loads(formal.read_text(encoding="utf-8"))
+    formal_payload["trading_plan"]["orders"] = [{"symbol": "600000.SH"}]
+    _write_json(formal, formal_payload)
+    rebuilt = svc._export_formal_f_raw_plan(
+        formal_plan_path=formal,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+    )
+
+    assert first["status"] == "published"
+    assert unchanged["status"] == "exists"
+    assert rebuilt["status"] == "published"
+    assert target.with_name(".2026-01-05.invalid").is_dir()
+    current = json.loads((target / "trading_plan_final.json").read_text(encoding="utf-8"))
+    assert current["trading_plan"]["orders"] == [{"symbol": "600000.SH"}]
+
+
 def test_export_formal_f_raw_missing_source_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="formal_f_raw_source_missing_or_invalid"):
         svc._export_formal_f_raw_plan(
@@ -280,6 +645,174 @@ def test_export_formal_f_raw_missing_source_fails_closed(tmp_path: Path) -> None
             as_of_date="2026-01-05",
             decision_cutoff="2026-01-05T15:01:00+08:00",
         )
+
+
+def test_f_raw_fallback_compiles_once_against_unified_a_account(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import ai_trading_decision_fallback_compiler as compiler
+
+    source = tmp_path / "plans" / "R" / "2026-01-05"
+    target = tmp_path / "plans" / "A" / "fallback" / "2026-01-05"
+    for trader in TRADERS:
+        target_position = 0.2 if trader == "stable" else 0.1
+        _write_json(
+            source / f"trading_plan_{trader}.json",
+            {
+                "plan_metadata": {},
+                "trading_plan": {"orders": [{"symbol": "600000.SH", "side": "sell"}]},
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": "000001.SZ",
+                                    "rl_target_position_seat_local": target_position,
+                                    "rl_current_position_seat_local": 0.0,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
+                        }
+                    }
+                },
+            },
+        )
+    _write_json(
+        source / "trading_plan_final.json",
+        {
+            "plan_metadata": {},
+            "trading_plan": {"orders": [{"symbol": "600000.SH", "side": "sell"}]},
+            "diagnostics": {},
+        },
+    )
+    calls: list[dict[str, object]] = []
+
+    def _build_orders(**kwargs: object) -> tuple[list[dict[str, object]], dict[str, object]]:
+        calls.append(dict(kwargs))
+        return [
+            {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "owner_trader": "A",
+                "seat_id": "A",
+            }
+        ], {"status": "success"}
+
+    monkeypatch.setattr(compiler, "build_executable_orders_from_signals", _build_orders)
+    result = svc._project_raw_plan_to_ai_fallback(
+        source_root=source,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+        account_config={
+            "as_of_date": "2026-01-05",
+            "total_value": 200000.0,
+            "cash": 100000.0,
+            "positions": {"600000.SH": {"shares": 300.0}},
+            "seats": {"A": {"cash": 100000.0, "positions": {}}},
+        },
+        account_identity={
+            "epoch_id": "a-unified-v1",
+            "seed_state_digest": "a" * 64,
+        },
+        base_generation_config=TradingPlanGenerationConfig(
+            max_position_size=0.3,
+            target_gross_exposure=0.8,
+        ),
+        max_position_account=0.4,
+        gross_exposure_account=0.8,
+    )
+
+    assert result["status"] == "published"
+    assert len(calls) == 1
+    assert calls[0]["shares_by_symbol"] == {"600000.SH": 300.0}
+    signals = calls[0]["signals"]
+    assert isinstance(signals, dict)
+    assert signals["000001.SZ"]["target_position_account"] == pytest.approx(0.2)
+    assert signals["000001.SZ"]["source_traders"] == ["stable"]
+    assert signals["600000.SH"]["target_position_account"] == 0.0
+    final = json.loads((target / "trading_plan_final.json").read_text(encoding="utf-8"))
+    assert final["trading_plan"]["source"] == "f_raw_unified_a_account_projection_v1"
+    assert final["plan_metadata"]["fallback_compiler_identity"]["compiler_version"] == (
+        "f_raw_unified_a_account_projection_v2"
+    )
+    assert final["trading_plan"]["orders"][0]["seat_id"] == "A"
+    for trader in TRADERS:
+        payload = json.loads((target / f"trading_plan_{trader}.json").read_text(encoding="utf-8"))
+        assert payload["trading_plan"]["orders"] == []
+        assert payload["trading_plan"]["status"] == "source_signals_only"
+
+    final["trading_plan"]["source"] = "legacy_four_seat_projection"
+    _write_json(target / "trading_plan_final.json", final)
+    rebuilt = svc._project_raw_plan_to_ai_fallback(
+        source_root=source,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+        account_config={
+            "as_of_date": "2026-01-05",
+            "total_value": 200000.0,
+            "cash": 100000.0,
+            "positions": {"600000.SH": {"shares": 300.0}},
+        },
+        account_identity={
+            "epoch_id": "a-unified-v1",
+            "seed_state_digest": "a" * 64,
+        },
+        base_generation_config=TradingPlanGenerationConfig(),
+        max_position_account=0.4,
+        gross_exposure_account=0.8,
+    )
+    assert rebuilt["status"] == "published"
+    assert len(calls) == 2
+    assert target.with_name(".2026-01-05.invalid").is_dir()
+
+    reused = svc._project_raw_plan_to_ai_fallback(
+        source_root=source,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+        account_config={
+            "as_of_date": "2026-01-05",
+            "total_value": 200000.0,
+            "cash": 100000.0,
+            "positions": {"600000.SH": {"shares": 300.0}},
+        },
+        account_identity={
+            "epoch_id": "a-unified-v1",
+            "seed_state_digest": "a" * 64,
+        },
+        base_generation_config=TradingPlanGenerationConfig(),
+        max_position_account=0.4,
+        gross_exposure_account=0.8,
+    )
+    assert reused["status"] == "exists"
+    assert len(calls) == 2
+
+    changed_config = svc._project_raw_plan_to_ai_fallback(
+        source_root=source,
+        target_root=target,
+        as_of_date="2026-01-05",
+        decision_cutoff="2026-01-05T15:01:00+08:00",
+        account_config={
+            "as_of_date": "2026-01-05",
+            "total_value": 200000.0,
+            "cash": 100000.0,
+            "positions": {"600000.SH": {"shares": 300.0}},
+        },
+        account_identity={
+            "epoch_id": "a-unified-v1",
+            "seed_state_digest": "a" * 64,
+        },
+        base_generation_config=TradingPlanGenerationConfig(max_orders_per_trader=4),
+        max_position_account=0.4,
+        gross_exposure_account=0.8,
+    )
+    assert changed_config["status"] == "published"
+    assert len(calls) == 3
+
 
 def test_formal_market_env_evidence_is_bound_to_the_historical_plan(tmp_path: Path) -> None:
     formal = tmp_path / "formal.json"
@@ -336,11 +869,7 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
         lane = str(kwargs["lane_id"])
         observed_lanes.append(lane)
         _write_json(
-            research
-            / "accounts"
-            / lane
-            / "account_snapshot_history"
-            / "2026-01-05_account_snapshot.json",
+            research / "accounts" / lane / "account_snapshot_history" / "2026-01-05_account_snapshot.json",
             {"status": "ok", "as_of_date": "2026-01-05"},
         )
         return {
@@ -396,12 +925,198 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
     assert result["outbox"] == {"status": "published", "request_id": REQUEST_ID}
 
 
+def test_prepare_real_exporter_quarantines_stale_r_and_publishes_real_outbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.preflight.ai_trading_decision_request_service import (
+        AI_INPUT_ALLOWLIST_VERSION,
+        AI_INPUT_SCHEMA_VERSION,
+        AI_REQUEST_SCHEMA_VERSION,
+        calculate_ai_input_fingerprint,
+    )
+    from zservices.trading import ai_trading_decision_fallback_compiler as compiler
 
+    project, research = _project_and_research(tmp_path)
+    repo_root = Path(__file__).resolve().parents[4]
+    policy = json.loads((repo_root / "config" / "ai_trading_decision_policy.json").read_text(encoding="utf-8"))
+    policy["enabled"] = True
+    policy_path = project / "config" / "ai_trading_decision_policy.json"
+    _write_json(policy_path, policy)
+    bundle_paths = [
+        *policy["skill_paths"],
+        *policy["reference_paths"],
+        policy["output_schema_path"],
+    ]
+    for relative_path in bundle_paths:
+        source = repo_root / str(relative_path)
+        target = project / str(relative_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
 
+    selector = project / "selector.json"
+    formal = project / "formal.json"
+    _write_json(selector, {"as_of_date": "2026-01-05"})
+    _write_json(
+        formal,
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-01-05",
+                "generated_at": "2026-01-05T15:01:00+08:00",
+            },
+            "diagnostics": {
+                "per_trader": {
+                    trader: {
+                        "rl_serving_summary": {
+                            "active_symbols": [f"00000{index}.SZ"],
+                            "policy_raw_target_rows": [
+                                {
+                                    "symbol": f"00000{index}.SZ",
+                                    "rl_target_position_seat_local": 0.0,
+                                    "rl_current_position_seat_local": 0.0,
+                                    "seat_to_account_position_scale": 0.25,
+                                }
+                            ],
+                        }
+                    }
+                    for index, trader in enumerate(TRADERS, start=1)
+                }
+            },
+            "trading_plan": {"orders": []},
+        },
+    )
+    stale_r = research / "plans" / "R" / "2026-01-05"
+    _write_plan_root(stale_r, plan_kind="a_fallback")
+    _write_json(
+        research / "accounts" / "A" / "account_snapshot_history" / "2026-01-05_account_snapshot.json",
+        {"status": "ok"},
+    )
 
+    account_config = {
+        "as_of_date": "2026-01-05",
+        "cash": 200_000.0,
+        "total_value": 200_000.0,
+        "positions": {},
+        "seats": {"A": {"cash": 200_000.0, "positions": {}}},
+        "research_account_identity": {
+            "research_only": True,
+            "lane_id": "A",
+            "epoch_id": "fixture-a-epoch",
+            "seed_state_digest": "fixture-seed",
+        },
+    }
+    monkeypatch.setattr(
+        svc,
+        "_ensure_lane_account_for_day",
+        lambda **_kwargs: (account_config, {"status": "already_advanced"}),
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_ai_trading_decision_account_input",
+        lambda **_kwargs: (
+            {},
+            {
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "fixture-a-epoch",
+                "seed_state_digest": "fixture-seed",
+            },
+            [],
+        ),
+    )
+    monkeypatch.setattr(
+        svc,
+        "run_ai_stock_watch_maintenance",
+        lambda **_kwargs: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        compiler,
+        "build_executable_orders_from_signals",
+        lambda **_kwargs: ([], {"status": "success"}),
+    )
+    decision_clock = {
+        "status": "ready",
+        "as_of_date": "2026-01-05",
+        "decision_cutoff": "2026-01-05T15:01:00+08:00",
+        "execution_date": "2026-01-06",
+        "blockers": [],
+    }
+    model_input = {
+        "decision_context": {
+            "as_of_date": "2026-01-05",
+            "decision_cutoff": "2026-01-05T15:01:00+08:00",
+            "execution_date": "2026-01-06",
+        },
+        "market": {"market_env": {}, "market_breadth": {"crosscheck": {}}},
+        "execution_contract": {"cost_model": {}},
+        "traders": {
+            trader: {
+                "selector_topn": [],
+                "discovery_candidates": [],
+                "policy_raw_target_rows": [],
+                "account": {"positions": []},
+                "eligible_symbols": [],
+                "style_profile": {},
+            }
+            for trader in TRADERS
+        },
+        "evidence": {
+            "as_of_date": "2026-01-05",
+            "sector_resonance": {},
+            "symbols": {},
+        },
+        "evidence_gaps": [],
+    }
+    compact_request = {
+        "schema_version": AI_REQUEST_SCHEMA_VERSION,
+        "input_schema_version": AI_INPUT_SCHEMA_VERSION,
+        "track_id": "A",
+        "research_only": True,
+        "write_performed": False,
+        "status": "ready",
+        "ai_input_fingerprint": calculate_ai_input_fingerprint(
+            decision_clock=decision_clock,
+            upstream_identity_refs={},
+            model_input=model_input,
+        ),
+        "decision_clock": decision_clock,
+        "upstream_identity_refs": {},
+        "model_input": model_input,
+        "preflight": {"status": "ready", "blockers": [], "warnings": []},
+        "leakage_guard": {
+            "status": "passed",
+            "allowlist_version": AI_INPUT_ALLOWLIST_VERSION,
+            "forbidden_paths": [],
+        },
+        "source_paths": {},
+    }
+    monkeypatch.setattr(
+        svc,
+        "build_ai_trading_decision_request",
+        lambda **_kwargs: compact_request,
+    )
 
+    result = svc.prepare_ai_trading_decision_shadow_day(
+        as_of_date="2026-01-05",
+        selector_snapshot_path=selector,
+        seed_account_root=project / "seed",
+        project_root=project,
+        research_root=research,
+        policy_path=policy_path,
+        formal_plan_path=formal,
+    )
 
-
+    assert result["status"] == "prepared"
+    assert stale_r.with_name(".2026-01-05.invalid").is_dir()
+    rebuilt = json.loads((stale_r / "trading_plan_stable.json").read_text(encoding="utf-8"))
+    assert rebuilt["shadow_plan"]["plan_kind"] == "f_raw"
+    assert result["plans"]["A"]["status"] == "published"
+    outbox = result["outbox"]
+    assert outbox["status"] == "published"
+    outbox_path = Path(str(outbox["path"]))
+    assert outbox_path.is_file()
+    envelope = json.loads(outbox_path.read_text(encoding="utf-8"))
+    assert envelope["compact_request"] == compact_request
 
 
 def test_canonical_research_root_rejects_nonformal_seed_account_root(
@@ -431,11 +1146,14 @@ def test_nondefault_nontest_research_root_rejects_fixture_seed_account_root(
     custom_research_root = project / "runtime_data" / "research" / "custom-shadow"
     formal_account_root = project / "runtime_data" / "accounting"
 
-    assert svc._resolve_seed_account_root(
-        project_root=project,
-        research_root=custom_research_root,
-        seed_account_root=formal_account_root,
-    ) == formal_account_root
+    assert (
+        svc._resolve_seed_account_root(
+            project_root=project,
+            research_root=custom_research_root,
+            seed_account_root=formal_account_root,
+        )
+        == formal_account_root
+    )
 
     with pytest.raises(ValueError, match="ai_shadow_canonical_seed_account_root_invalid"):
         svc._resolve_seed_account_root(
@@ -462,16 +1180,12 @@ def test_existing_lane_epoch_is_not_reseeded_from_later_formal_account_state(
         },
     )
     _write_json(
-        account_root
-        / "account_snapshot_history"
-        / "2026-01-07_account_snapshot.json",
+        account_root / "account_snapshot_history" / "2026-01-07_account_snapshot.json",
         {"status": "ok", "as_of_date": "2026-01-07"},
     )
     changed_formal_seed = project / "formal-account"
     _write_json(
-        changed_formal_seed
-        / "account_snapshot_history"
-        / "2026-01-07_account_snapshot.json",
+        changed_formal_seed / "account_snapshot_history" / "2026-01-07_account_snapshot.json",
         {"status": "ok", "as_of_date": "2026-01-07", "cash": 1.0},
     )
     monkeypatch.setattr(
@@ -560,20 +1274,33 @@ def test_previous_day_uses_only_current_a_epoch(tmp_path: Path, r_day: str | Non
             research / f"accounts/R/account_snapshot_history/{r_day}_account_snapshot.json",
             {"status": "ok"},
         )
-    assert svc._resolve_previous_as_of_date(
-        research_root=research, as_of_date="2026-01-07", explicit_previous_as_of_date=None,
-    ) == "2026-01-06"
-    assert svc._resolve_previous_as_of_date(
-        research_root=research, as_of_date="2026-01-05", explicit_previous_as_of_date=None,
-    ) is None
+    assert (
+        svc._resolve_previous_as_of_date(
+            research_root=research,
+            as_of_date="2026-01-07",
+            explicit_previous_as_of_date=None,
+        )
+        == "2026-01-06"
+    )
+    assert (
+        svc._resolve_previous_as_of_date(
+            research_root=research,
+            as_of_date="2026-01-05",
+            explicit_previous_as_of_date=None,
+        )
+        is None
+    )
     with pytest.raises(ValueError, match="explicit_previous_as_of_date_mismatch"):
         svc._resolve_previous_as_of_date(
-            research_root=research, as_of_date="2026-01-07",
+            research_root=research,
+            as_of_date="2026-01-07",
             explicit_previous_as_of_date="2026-01-02",
         )
     with pytest.raises(ValueError, match="a_plan_date_before_account_epoch"):
         svc._resolve_previous_as_of_date(
-            research_root=research, as_of_date="2026-01-04", explicit_previous_as_of_date=None,
+            research_root=research,
+            as_of_date="2026-01-04",
+            explicit_previous_as_of_date=None,
         )
 
 
@@ -586,7 +1313,9 @@ def test_previous_day_does_not_use_r_to_repair_missing_a_history(tmp_path: Path)
     )
     with pytest.raises(ValueError, match="a_account_history_missing_for_existing_epoch"):
         svc._resolve_previous_as_of_date(
-            research_root=research, as_of_date="2026-01-06", explicit_previous_as_of_date=None,
+            research_root=research,
+            as_of_date="2026-01-06",
+            explicit_previous_as_of_date=None,
         )
 
 
@@ -624,9 +1353,7 @@ def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: 
 
     assert first["selection_source"] == "validated"
     assert first["request_id"] == REQUEST_ID
-    assert first["selected_plan_path"] == (
-        f"plans/A/validated/2026-01-05/{REQUEST_ID}"
-    )
+    assert first["selected_plan_path"] == (f"plans/A/validated/2026-01-05/{REQUEST_ID}")
     assert first["write_status"] == "published"
     assert second["write_status"] == "exists"
 
@@ -666,10 +1393,45 @@ def test_execution_selection_loads_with_relative_project_root(
         execution_date="2026-01-06",
     )
 
-    assert sealed["selected_plan_path"] == (
-        f"plans/A/validated/2026-01-05/{REQUEST_ID}"
-    )
+    assert sealed["selected_plan_path"] == (f"plans/A/validated/2026-01-05/{REQUEST_ID}")
     assert selected.resolve() == validated.resolve()
+
+
+def test_execution_selection_accepts_legacy_snapshot_epoch_receipt(
+    tmp_path: Path,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    epoch_id = "research_a_20260105_abcdef123456_snapshot_v1"
+    _write_json(
+        research / "accounts" / "A" / "account_epoch.json",
+        {
+            "epoch_id": epoch_id,
+            "seed_as_of_date": "2026-01-05",
+        },
+    )
+    selected = research / "plans" / "A" / "fallback" / "2026-01-05"
+    _write_json(
+        research / "execution_selections" / "A" / "2026-01-06.json",
+        {
+            "account_epoch_id": epoch_id.removesuffix("_snapshot_v1"),
+            "execution_date": "2026-01-06",
+            "plan_date": "2026-01-05",
+            "immutable": True,
+            "research_only": True,
+            "status": "sealed",
+            "track_id": "A",
+            "selection_source": "fallback",
+            "selected_plan_path": "plans/A/fallback/2026-01-05",
+            "selected_plan_content_digest": svc._plan_root_digest(selected),
+        },
+    )
+    loaded = svc._load_sealed_selection_plan_root(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    assert loaded.resolve() == selected.resolve()
 
 
 def test_execution_selection_skips_stale_validated_artifact(tmp_path: Path) -> None:
@@ -828,14 +1590,7 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
         )
 
     monkeypatch.setattr(svc, "build_executable_orders_from_signals", _orders)
-    staging_root = (
-        research
-        / "plans"
-        / "A"
-        / "validated"
-        / "2026-01-05"
-        / f".{REQUEST_ID}.staging"
-    )
+    staging_root = research / "plans" / "A" / "validated" / "2026-01-05" / f".{REQUEST_ID}.staging"
     staging_root.mkdir(parents=True)
     (staging_root / "interrupted.tmp").write_text("partial", encoding="utf-8")
 
@@ -921,7 +1676,9 @@ def test_finalize_resumes_after_plan_publish_before_receipt(
     monkeypatch.setattr(svc, "_seal_selection_for_finalize", _interrupt_before_selection)
     with pytest.raises(RuntimeError, match="simulated_interruption_after_publish"):
         svc.finalize_ai_trading_decision_shadow_plan(
-            request_id=REQUEST_ID, project_root=project, research_root=research,
+            request_id=REQUEST_ID,
+            project_root=project,
+            research_root=research,
         )
 
     plan_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
@@ -932,7 +1689,9 @@ def test_finalize_resumes_after_plan_publish_before_receipt(
         (plan_root / "trading_plan_stable.json").write_text("{}", encoding="utf-8")
         with pytest.raises(ValueError, match="a_execution_selection_plan_content_changed"):
             svc.finalize_ai_trading_decision_shadow_plan(
-                request_id=REQUEST_ID, project_root=project, research_root=research,
+                request_id=REQUEST_ID,
+                project_root=project,
+                research_root=research,
             )
         return
     if seal_before_interrupt and tamper == "other_request":
@@ -940,17 +1699,23 @@ def test_finalize_resumes_after_plan_publish_before_receipt(
         selected["request_id"] = "req-20260105-other123"
         _write_json(selection_path, selected)
         result = svc.finalize_ai_trading_decision_shadow_plan(
-            request_id=REQUEST_ID, project_root=project, research_root=research,
+            request_id=REQUEST_ID,
+            project_root=project,
+            research_root=research,
         )
         assert result["status"] == "late_after_execution_seal"
         assert json.loads(selection_path.read_text(encoding="utf-8")) == selected
         assert svc._plan_root_digest(plan_root) == prior_digest
         return
     result = svc.finalize_ai_trading_decision_shadow_plan(
-        request_id=REQUEST_ID, project_root=project, research_root=research,
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
     )
     repeated = svc.finalize_ai_trading_decision_shadow_plan(
-        request_id=REQUEST_ID, project_root=project, research_root=research,
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
     )
 
     assert result["status"] == "materialized"
@@ -1093,10 +1858,7 @@ def test_finalize_rejection_reuses_existing_execution_selection(
     assert selection["selection_resolution"] == "already_sealed"
     assert selection["request_id"] == existing_request_id
     assert json.loads(selection_path.read_text(encoding="utf-8")) == original_selection
-    receipt = json.loads(
-        (research / "inbox" / rejected_request_id / "shadow_finalize_receipt.json")
-        .read_text(encoding="utf-8")
-    )
+    receipt = json.loads((research / "inbox" / rejected_request_id / "shadow_finalize_receipt.json").read_text(encoding="utf-8"))
     assert receipt["status"] == "validation_rejected"
     assert receipt["account_write_performed"] is False
 
@@ -1135,9 +1897,608 @@ def test_finalize_records_late_response_without_materializing_plan(
     assert result["status"] == "late_after_execution_seal"
     assert result["selection_exists"] is True
     assert result["account_write_performed"] is False
-    assert not (
-        research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
-    ).exists()
+    assert not (research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID).exists()
+
+
+def _patch_recovery_materialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {"status": "validated"},
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_replay_plan_generation_config",
+        lambda **_kwargs: TradingPlanGenerationConfig(),
+    )
+
+    def _payloads(**kwargs: object) -> dict[str, dict[str, object]]:
+        plan_kind = str(kwargs.get("plan_kind") or "a_validated")
+        return {
+            f"trading_plan_{trader}.json": _shadow_plan_payload(
+                trader=trader,
+                as_of_date="2026-01-05",
+                plan_kind=plan_kind,
+                request_id=REQUEST_ID,
+            )
+            for trader in (*TRADERS, "final")
+        }
+
+    monkeypatch.setattr(svc, "_build_validated_plan_payloads", _payloads)
+
+
+def _setup_authorized_rerun_account_state(
+    tmp_path: Path,
+    *,
+    include_fallback_fill: bool,
+) -> tuple[Path, Path, Path, Path]:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    target_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(target_root, plan_kind="a_validated", request_id=REQUEST_ID)
+    svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    account_root = research / "accounts" / "A"
+    history_root = account_root / "account_snapshot_history"
+    _write_json(history_root / "2026-01-05_account_snapshot.json", {"status": "ok"})
+    _write_json(
+        history_root / "2026-01-06_account_snapshot.json",
+        {"status": "ok", "old": True},
+    )
+    _write_json(account_root / "account_snapshot_last.json", {"status": "ok", "old": True})
+    old_event = {
+        "event_id": "old",
+        "event_time": "2026-01-06T09:30:00+08:00",
+        "type": "fill",
+        "payload": {
+            "source_plan_date": "2026-01-05",
+            "source_execution_date": "2026-01-06",
+            "source_plan_path": ("/app/ai_trading/runtime/plans/A/fallback/2026-01-05/trading_plan_final.json"),
+        },
+    }
+    ledger_text = json.dumps(old_event) + "\n" if include_fallback_fill else ""
+    (account_root / "account_events.jsonl").write_text(ledger_text, encoding="utf-8")
+    _write_json(
+        research / "execution_market_snapshots" / "2026-01-06.json",
+        {
+            "schema_version": "named_seat_execution_market_snapshot_v1",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "daily_by_symbol": {},
+            "limits": {},
+            "suspended_symbols": [],
+            "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+        },
+    )
+    return project, research, account_root, target_root
+
+
+def test_authorized_rerun_archives_and_replaces_latest_fallback_account_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    target_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(target_root, plan_kind="a_validated", request_id=REQUEST_ID)
+    svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = selection_path.read_bytes()
+    account_root = research / "accounts" / "A"
+    history_root = account_root / "account_snapshot_history"
+    _write_json(history_root / "2026-01-05_account_snapshot.json", {"status": "ok"})
+    _write_json(history_root / "2026-01-06_account_snapshot.json", {"status": "ok", "old": True})
+    _write_json(account_root / "account_snapshot_last.json", {"status": "ok", "old": True})
+    old_event = {
+        "event_id": "old",
+        "event_time": "2026-01-06T09:30:00+08:00",
+        "type": "fill",
+        "payload": {
+            "source_plan_date": "2026-01-05",
+            "source_execution_date": "2026-01-06",
+            "source_plan_path": "/app/ai_trading/runtime/plans/A/fallback/2026-01-05/trading_plan_final.json",
+        },
+    }
+    (account_root / "account_events.jsonl").write_text(
+        json.dumps(old_event) + "\n",
+        encoding="utf-8",
+    )
+    market_snapshot = {
+        "schema_version": "named_seat_execution_market_snapshot_v1",
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "daily_by_symbol": {},
+        "limits": {},
+        "suspended_symbols": [],
+        "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+    }
+    _write_json(
+        research / "execution_market_snapshots" / "2026-01-06.json",
+        market_snapshot,
+    )
+
+    def _replay(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        account = Path(str(kwargs["account_root"]))
+        new_event = {**old_event, "event_id": "new", "payload": {**old_event["payload"], "source_plan_path": str(target_root / "trading_plan_final.json")}}
+        (account / "account_events.jsonl").write_text(json.dumps(new_event) + "\n", encoding="utf-8")
+        _write_json(account / "account_snapshot_history" / "2026-01-06_account_snapshot.json", {"status": "ok", "new": True})
+        _write_json(account / "account_snapshot_last.json", {"status": "ok", "new": True})
+        return {}, {"appended_fill_count": 1}
+
+    monkeypatch.setattr(svc, "append_prior_plan_fills_and_build_next_account_config", _replay)
+    result = svc._apply_authorized_rerun(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID,
+        target_root=target_root,
+        compact_request=_compact_request(),
+        policy_version="policy-v1",
+        incident_recovery={"incident_id": "b" * 64},
+    )
+
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "validated"
+    assert selection["decision_timing"] == "authorized_rerun"
+    assert selection["alpha_eligible"] is False
+    assert selection["revision"] == 2
+    archive = research / selection["superseded_account_archive_path"]
+    assert (archive / "execution_selection.json").read_bytes() == original_selection
+    assert json.loads((archive / "execution_market_snapshot.json").read_text(encoding="utf-8")) == market_snapshot
+    assert json.loads((archive / "manifest.json").read_text(encoding="utf-8"))["status"] == "applied"
+    assert result["write_status"] == "superseded_fallback"
+
+
+def test_authorized_rerun_freezes_missing_execution_symbols_after_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=False)
+    stable_path = target_root / "trading_plan_stable.json"
+    stable_payload = json.loads(stable_path.read_text(encoding="utf-8"))
+    stable_payload["trading_plan"] = {
+        "status": "ready",
+        "orders": [{"symbol": "000001.SZ"}],
+    }
+    _write_json(stable_path, stable_payload)
+
+    monkeypatch.setattr(
+        svc,
+        "build_named_seat_execution_market_snapshot",
+        lambda **_kwargs: {
+            "schema_version": "named_seat_execution_market_snapshot_v1",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "daily_by_symbol": {
+                "000001.SZ": {
+                    "symbol": "000001.SZ",
+                    "open": 10.0,
+                    "high": 10.2,
+                    "low": 9.8,
+                    "close": 10.1,
+                    "volume": 1000.0,
+                    "previous_close": 9.9,
+                    "suspended_without_bar": False,
+                }
+            },
+            "limits": {"000001.SZ": {"up_limit": 10.89, "down_limit": 8.91}},
+            "suspended_symbols": [],
+            "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+        },
+    )
+    observed_market: dict[str, object] = {}
+
+    def _replay(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        observed_market.update(svc._dict_or_empty(kwargs.get("execution_market_snapshot")))
+        _write_json(
+            account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+            {"status": "ok", "new": True},
+        )
+        _write_json(
+            account_root / "account_snapshot_last.json",
+            {"status": "ok", "new": True},
+        )
+        return {}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        _replay,
+    )
+    result = svc._apply_authorized_rerun(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID,
+        target_root=target_root,
+        compact_request=_compact_request(),
+        policy_version="policy-v1",
+        incident_recovery={"incident_id": "b" * 64},
+    )
+
+    assert result["write_status"] == "superseded_fallback"
+    assert "000001.SZ" in svc._dict_or_empty(observed_market.get("daily_by_symbol"))
+    live_market_path = research / "execution_market_snapshots" / "2026-01-06.json"
+    live_market = json.loads(live_market_path.read_text(encoding="utf-8"))
+    assert "000001.SZ" in live_market["daily_by_symbol"]
+    archive = account_root / "revision_history" / "2026-01-06" / REQUEST_ID
+    archived_original = json.loads((archive / "execution_market_snapshot.json").read_text(encoding="utf-8"))
+    assert archived_original["daily_by_symbol"] == {}
+    assert json.loads((archive / "execution_market_snapshot.replay.json").read_text(encoding="utf-8")) == live_market
+    manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["execution_market_snapshot_supplemented_symbols"] == ["000001.SZ"]
+    assert manifest["execution_market_snapshot_replay_sha256"] == svc._file_digest(live_market_path)
+
+
+def test_authorized_rerun_rejects_missing_frozen_execution_market_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, _account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=False)
+    (research / "execution_market_snapshots" / "2026-01-06.json").unlink()
+
+    with pytest.raises(
+        ValueError,
+        match="authorized_rerun_frozen_market_snapshot_missing_or_invalid",
+    ):
+        svc._apply_authorized_rerun(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=target_root,
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
+
+
+def test_authorized_rerun_replaces_valid_zero_fill_fallback_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=False)
+
+    def _replay(**_kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        _write_json(
+            account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+            {"status": "ok", "new": True},
+        )
+        _write_json(account_root / "account_snapshot_last.json", {"status": "ok", "new": True})
+        return {}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "append_prior_plan_fills_and_build_next_account_config", _replay)
+    result = svc._apply_authorized_rerun(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID,
+        target_root=target_root,
+        compact_request=_compact_request(),
+        policy_version="policy-v1",
+        incident_recovery={"incident_id": "b" * 64},
+    )
+
+    selection = json.loads((research / "execution_selections" / "A" / "2026-01-06.json").read_text(encoding="utf-8"))
+    assert result["write_status"] == "superseded_fallback"
+    assert selection["selection_source"] == "validated"
+    assert selection["execution_market_snapshot_sha256"]
+    assert (account_root / "account_events.jsonl").read_text(encoding="utf-8") == ""
+    manifest = json.loads((account_root / "revision_history" / "2026-01-06" / REQUEST_ID / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["replaced_event_count"] == 0
+    assert set(manifest["original_file_sha256"]) == {
+        "account_events.jsonl",
+        "account_snapshot.json",
+        "account_snapshot_last.json",
+        "execution_selection.json",
+        "execution_market_snapshot.json",
+    }
+
+
+def test_authorized_rerun_rolls_back_then_allows_same_request_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    project, research, account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=True)
+    formal_sentinel = project / "runtime_data" / "accounting" / "sentinel.json"
+    _write_json(formal_sentinel, {"formal": True})
+    formal_sentinel_bytes = formal_sentinel.read_bytes()
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    tracked_paths = (
+        account_root / "account_events.jsonl",
+        account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+        account_root / "account_snapshot_last.json",
+        selection_path,
+    )
+    original_bytes = {path: path.read_bytes() for path in tracked_paths}
+
+    def _fail_after_partial_write(
+        **_kwargs: object,
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        (account_root / "account_events.jsonl").write_text("partial\n", encoding="utf-8")
+        _write_json(account_root / "account_snapshot_last.json", {"partial": True})
+        raise RuntimeError("injected_replay_failure")
+
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        _fail_after_partial_write,
+    )
+    kwargs = {
+        "research_root": research,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "request_id": REQUEST_ID,
+        "target_root": target_root,
+        "compact_request": _compact_request(),
+        "policy_version": "policy-v1",
+        "incident_recovery": {"incident_id": "b" * 64},
+    }
+    with pytest.raises(RuntimeError, match="injected_replay_failure"):
+        svc._apply_authorized_rerun(**kwargs)
+    assert all(path.read_bytes() == original_bytes[path] for path in tracked_paths)
+    assert formal_sentinel.read_bytes() == formal_sentinel_bytes
+    archive_manifest_path = account_root / "revision_history" / "2026-01-06" / REQUEST_ID / "manifest.json"
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))["status"] == "rolled_back"
+
+    def _succeed(**_kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        _write_json(
+            account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+            {"status": "ok", "retry": True},
+        )
+        _write_json(account_root / "account_snapshot_last.json", {"status": "ok", "retry": True})
+        return {}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "append_prior_plan_fills_and_build_next_account_config", _succeed)
+    retried = svc._apply_authorized_rerun(**kwargs)
+    assert retried["write_status"] == "superseded_fallback"
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))["status"] == "applied"
+    assert formal_sentinel.read_bytes() == formal_sentinel_bytes
+
+
+@pytest.mark.parametrize("failure_stage", ["selection", "applied_manifest"])
+def test_authorized_rerun_rolls_back_metadata_write_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_stage: str,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    project, research, account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=True)
+    formal_sentinel = project / "runtime_data" / "accounting" / "sentinel.json"
+    _write_json(formal_sentinel, {"formal": True})
+    formal_sentinel_bytes = formal_sentinel.read_bytes()
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    execution_snapshot_path = account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
+    tracked_paths = (
+        account_root / "account_events.jsonl",
+        execution_snapshot_path,
+        account_root / "account_snapshot_last.json",
+        selection_path,
+    )
+    original_bytes = {path: path.read_bytes() for path in tracked_paths}
+
+    def _replay(**_kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        _write_json(execution_snapshot_path, {"status": "ok", "new": True})
+        _write_json(account_root / "account_snapshot_last.json", {"status": "ok", "new": True})
+        return {}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "append_prior_plan_fills_and_build_next_account_config", _replay)
+    real_write_json_atomic = svc._write_json_atomic
+    injected = {"raised": False}
+
+    def _write_with_failure(path: Path, payload: dict[str, object]) -> None:
+        should_fail = (failure_stage == "selection" and path == selection_path and str(payload.get("selection_source") or "") == "validated") or (
+            failure_stage == "applied_manifest" and path.name == "manifest.json" and str(payload.get("status") or "") == "applied"
+        )
+        if should_fail and not injected["raised"]:
+            injected["raised"] = True
+            raise OSError(f"injected_{failure_stage}_write_failure")
+        real_write_json_atomic(path, payload)
+
+    monkeypatch.setattr(svc, "_write_json_atomic", _write_with_failure)
+    with pytest.raises(OSError, match=f"injected_{failure_stage}_write_failure"):
+        svc._apply_authorized_rerun(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=target_root,
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
+
+    assert injected["raised"] is True
+    assert all(path.read_bytes() == original_bytes[path] for path in tracked_paths)
+    assert formal_sentinel.read_bytes() == formal_sentinel_bytes
+    archive_manifest = json.loads((account_root / "revision_history" / "2026-01-06" / REQUEST_ID / "manifest.json").read_text(encoding="utf-8"))
+    assert archive_manifest["status"] == "rolled_back"
+
+
+def test_authorized_rerun_recovers_prepared_archive_after_hard_exit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = _setup_authorized_rerun_account_state(tmp_path, include_fallback_fill=True)
+    _write_validated_exchange_history(research, decision_timing="authorized_rerun")
+    ledger_path = account_root / "account_events.jsonl"
+    original_ledger = ledger_path.read_bytes()
+    real_write_text = svc.AtomicFileWriter.write_text
+    interrupted = {"raised": False}
+
+    def _hard_exit(
+        file_path: str | Path,
+        content: str,
+        encoding: str = "utf-8",
+        backup: bool = False,
+    ) -> None:
+        if Path(file_path) == ledger_path and not interrupted["raised"]:
+            interrupted["raised"] = True
+            real_write_text(file_path, "partial\n", encoding=encoding, backup=backup)
+            raise SystemExit("injected_hard_exit")
+        real_write_text(file_path, content, encoding=encoding, backup=backup)
+
+    monkeypatch.setattr(svc.AtomicFileWriter, "write_text", _hard_exit)
+    kwargs = {
+        "research_root": research,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "request_id": REQUEST_ID,
+        "target_root": target_root,
+        "compact_request": _compact_request(),
+        "policy_version": "policy-v1",
+        "incident_recovery": {"incident_id": "b" * 64},
+    }
+    with pytest.raises(SystemExit, match="injected_hard_exit"):
+        svc._apply_authorized_rerun(**kwargs)
+    assert ledger_path.read_text(encoding="utf-8") == "partial\n"
+    archive_manifest_path = account_root / "revision_history" / "2026-01-06" / REQUEST_ID / "manifest.json"
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))["status"] == "prepared"
+
+    monkeypatch.setattr(svc.AtomicFileWriter, "write_text", real_write_text)
+
+    def _succeed(**_kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        assert ledger_path.read_bytes() == b""
+        _write_json(
+            account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+            {"status": "ok", "recovered": True},
+        )
+        _write_json(
+            account_root / "account_snapshot_last.json",
+            {"status": "ok", "recovered": True},
+        )
+        return {}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "append_prior_plan_fills_and_build_next_account_config", _succeed)
+    recovered = svc._apply_authorized_rerun(**kwargs)
+    assert recovered["write_status"] == "superseded_fallback"
+    assert (account_root / "revision_history" / "2026-01-06" / REQUEST_ID / "account_events.jsonl").read_bytes() == original_ledger
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))["status"] == "applied"
+
+    repeated = svc._apply_authorized_rerun(**kwargs)
+    assert repeated["write_status"] == "exists"
+
+
+def test_prepare_and_authorized_rerun_share_the_same_process_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    observed_paths: list[str] = []
+
+    def _busy(*, path: str) -> None:
+        observed_paths.append(path)
+        return None
+
+    monkeypatch.setattr(svc, "try_acquire_process_lock", _busy)
+    prepare = svc.prepare_ai_trading_decision_shadow_day(
+        as_of_date="2026-01-05",
+        selector_snapshot_path=project / "unused.json",
+        seed_account_root=project / "unused-account",
+        project_root=project,
+        research_root=research,
+    )
+    assert prepare["status"] == "busy"
+    with pytest.raises(ValueError, match="authorized_rerun_account_lock_busy"):
+        svc._apply_authorized_rerun(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=research / "unused-plan",
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
+    assert len(observed_paths) == 2
+    assert Path(observed_paths[0]) == Path(observed_paths[1])
+
+
+def test_authorized_rerun_rejects_non_latest_account_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    target_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(target_root, plan_kind="a_validated", request_id=REQUEST_ID)
+    svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    history_root = research / "accounts" / "A" / "account_snapshot_history"
+    _write_json(history_root / "2026-01-05_account_snapshot.json", {"status": "ok"})
+    _write_json(history_root / "2026-01-06_account_snapshot.json", {"status": "ok"})
+    _write_json(history_root / "2026-01-07_account_snapshot.json", {"status": "ok"})
+    with pytest.raises(ValueError, match="authorized_rerun_requires_latest_execution_day"):
+        svc._apply_authorized_rerun(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=target_root,
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
 
 
 def test_research_root_outside_default_or_test_tree_is_rejected(tmp_path: Path) -> None:

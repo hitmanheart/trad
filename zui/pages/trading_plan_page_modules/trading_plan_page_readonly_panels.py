@@ -119,6 +119,9 @@ def _humanize_ai_research_blocker(value: object) -> str:
     code = str(value or "").strip()
     labels = {
         "ai_exact_date_history_missing": "未找到与本计划日严格对应的 A 轨历史记录",
+        "ai_fallback_prepared_selection_unsealed": (
+            "A 轨 fallback 已补建，但未在执行截止前封存；仅作迟到诊断，不能作为当日执行计划"
+        ),
         "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
         "ai_policy_disabled": "AI 决策规则当前未启用",
@@ -249,7 +252,11 @@ def _render_ai_plan_orders(
     style_order_rows: Callable[[JsonRows], object] | None,
 ) -> None:
     def _source_trader_text(row: JsonDict) -> str:
-        sources = [str(item).strip() for item in row.get("source_traders", []) if str(item).strip()]
+        sources = [
+            str(item).strip()
+            for item in _list_or_empty(row.get("source_traders"))
+            if str(item).strip()
+        ]
         if sources:
             return "A-" + "/".join(sources)
         return str(row.get("owner_trader_label") or row.get("owner_trader") or "-")
@@ -259,9 +266,11 @@ def _render_ai_plan_orders(
         value = row.get("comfortable_buy_price")
         if action not in {"买入", "新建仓", "增仓"} or value in {None, ""}:
             return "-"
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return "-"
         try:
             return f"{float(value):.2f}"
-        except (TypeError, ValueError, OverflowError):
+        except (ValueError, OverflowError):
             return "-"
 
     execution_date = str(research_view.get("execution_date") or research_view.get("as_of_date") or "-")
@@ -270,7 +279,8 @@ def _render_ai_plan_orders(
         execution_date_label = f"{parsed_execution_date.year}年{parsed_execution_date.month}月{parsed_execution_date.day}日"
     except ValueError:
         execution_date_label = execution_date
-    st.markdown(f"#### A轨今日计划订单 {execution_date_label}")
+    heading = "A轨今日计划订单"
+    st.markdown(f"#### {heading} {execution_date_label}")
     if order_rows:
         display_rows: JsonRows = [
             {
@@ -292,7 +302,10 @@ def _render_ai_plan_orders(
             hide_index=True,
             height=_table_height(len(display_rows)),
         )
-    elif str(research_view.get("status") or "").strip().lower() in {"ready", "fallback"}:
+    elif str(research_view.get("status") or "").strip().lower() in {
+        "ready",
+        "fallback",
+    }:
         st.info("A 轨今天计划订单为空：不买、不卖、不调仓。")
 
 
@@ -319,7 +332,16 @@ def render_ai_trading_decision_comparison_panel(
             f"A 轨计划日={plan_date}、执行日={execution_date} 使用生产 F RAW 在 A 账户上的确定性投影；"
             "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
         )
-    elif research_view.get("enabled") is not True or status != "ready":
+    elif status == "prepared_unsealed":
+        plan_date = str(research_view.get("as_of_date") or "-")
+        execution_date = str(research_view.get("execution_date") or "-")
+        st.info(
+            f"A 轨计划日={plan_date}、执行日={execution_date} 的 fallback 已生成；"
+            "当前尚未到执行日盘前窗口，AI 仍未运行，selection 尚未封存，暂不展示为可执行订单。"
+        )
+    elif research_view.get("enabled") is not True or status not in {
+        "ready",
+    }:
         blocker_codes = [
             str(item).strip()
             for item in _list_or_empty(research_view.get("blockers"))
@@ -365,7 +387,11 @@ def render_ai_trading_decision_comparison_panel(
             order_rows=order_rows,
             style_order_rows=style_order_rows,
         )
-        if status not in {"ready", "fallback"}:
+        if status not in {
+            "ready",
+            "fallback",
+            "prepared_unsealed",
+        }:
             st.info("A 轨同计划日没有可展示的已封存计划订单。")
 
     if status != "ready":
@@ -380,6 +406,17 @@ def render_ai_trading_decision_comparison_panel(
             "这里展示多席目标组合和 formal/RAW/AI 差异；目标行不是订单，"
             "RAW 不是第三套操作建议，本表也不构成收益证据。"
         )
+        if str(technical.get("status") or "").strip().lower() != "ready":
+            technical_blockers = [
+                str(item).strip()
+                for item in _list_or_empty(technical.get("blockers"))
+                if str(item).strip()
+            ]
+            detail = "；".join(technical_blockers) or "未提供具体原因"
+            st.warning(
+                "AI 主计划已通过验证并正常展示；formal / RAW / AI 技术差异仅为只读诊断，"
+                f"本次暂不可用：{detail}。"
+            )
         if technical_rows:
             st.dataframe(
                 [

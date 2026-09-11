@@ -184,8 +184,84 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
     warning = str(mock_st.warning.call_args.args[0])
     assert "计划日=2026-09-03" in warning
     assert "执行日=2026-09-04" in warning
-    assert "使用 A 轨原始计划" in warning
+    assert "使用生产 F RAW 在 A 账户上的确定性投影" in warning
     assert "该执行日没有 AI 参与" in warning
+
+
+def test_prepared_unsealed_view_explains_pending_premarket_seal() -> None:
+    mock_st = _streamlit_mock()
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view={
+            "status": "prepared_unsealed",
+            "enabled": False,
+            "as_of_date": "2026-09-10",
+            "execution_date": "2026-09-11",
+        },
+        account_readout={"status": "missing", "rows": []},
+        order_rows=[],
+        humanize_trader=str,
+    )
+
+    infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
+    assert any("fallback 已生成" in info for info in infos)
+    assert any("selection 尚未封存" in info for info in infos)
+
+
+def test_authorized_rerun_is_presented_as_today_ai_plan() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view.update(
+        {
+            "status": "ready",
+            "decision_timing": "authorized_rerun",
+            "alpha_eligible": False,
+            "as_of_date": "2026-09-09",
+            "execution_date": "2026-09-10",
+        }
+    )
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    assert "#### A轨今日计划订单 2026年9月10日" in markdowns
+    assert not mock_st.warning.called
+    assert mock_st.expander.called
+
+
+def test_ready_ai_plan_remains_visible_when_technical_diagnostic_is_unavailable() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["technical_difference"] = {
+        "status": "unavailable",
+        "research_only": True,
+        "write_performed": False,
+        "performance_evidence": False,
+        "blockers": ["policy_raw_holding_incomplete:stable:000001.SZ"],
+        "rows": [],
+    }
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=lambda value: f"席位:{value}",
+        load_stock_name_map_for_ui=lambda: {"000001.SZ": "平安银行"},
+    )
+
+    assert mock_st.dataframe.call_count == 2
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    assert any("AI 主计划已通过验证并正常展示" in warning for warning in warnings)
+    assert any("policy_raw_holding_incomplete:stable:000001.SZ" in warning for warning in warnings)
+    assert not any("没有可展示的已封存计划订单" in str(call.args[0]) for call in mock_st.info.call_args_list)
 
 
 def test_unavailable_view_humanizes_blocker_and_keeps_machine_code() -> None:

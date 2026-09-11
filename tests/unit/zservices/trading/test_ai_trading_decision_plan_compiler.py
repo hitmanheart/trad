@@ -107,7 +107,8 @@ def _response() -> dict[str, object]:
                     "target_position_seat_local": 0.20,
                     "reason_codes": ["selector_support", "raw_override"],
                     "evidence_refs": [
-                        f"/model_input/traders/{trader}/selector_topn/0"
+                        f"/model_input/traders/{trader}/selector_topn/0",
+                        f"/model_input/traders/{trader}/policy_raw_target_rows/1",
                     ],
                 },
             ],
@@ -163,9 +164,9 @@ def _add_discovery(
                 "symbol": symbol,
                 "target_position_seat_local": 0.1,
                 "reason_codes": (
-                    ["ai_discovery", "price_behavior"]
+                    ["ai_discovery"]
                     if include_reason
-                    else ["price_behavior"]
+                    else ["selector_support"]
                 ),
                 "evidence_refs": [
                     f"/model_input/traders/{trader}/discovery_candidates/{index}"
@@ -309,7 +310,7 @@ def test_compiler_accepts_bounded_discovery_and_marks_candidate_source() -> None
     assert target["candidate_source"] == "ai_discovery"
 
 
-def test_discovery_reason_and_per_seat_limit_fail_only_affected_seat() -> None:
+def test_discovery_reason_is_required_but_multiple_discoveries_are_allowed() -> None:
     request = _compact_request()
     response = _response()
     _add_discovery(
@@ -335,10 +336,8 @@ def test_discovery_reason_and_per_seat_limit_fail_only_affected_seat() -> None:
     assert "ai_discovery_reason_missing:300001.SZ" in _list(
         stable["rejection_reasons"]
     )
-    assert trend["decision_source"] == "policy_raw_fallback"
-    assert "seat_ai_discovery_limit_exceeded" in _list(
-        trend["rejection_reasons"]
-    )
+    assert trend["decision_source"] == "ai_trading_decision"
+    assert not _list(trend["rejection_reasons"])
     assert all(
         _dict(row)["candidate_source"] == "policy_raw_fallback"
         for row in _list(stable["targets"])
@@ -346,7 +345,25 @@ def test_discovery_reason_and_per_seat_limit_fail_only_affected_seat() -> None:
     assert _dict(seats["explorer"])["status"] == "accepted"
 
 
-def test_global_discovery_limit_falls_back_only_discovery_seats() -> None:
+def test_ready_seat_must_explicitly_decide_every_positive_raw_target() -> None:
+    request = _compact_request()
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    stable["targets"] = [_list(stable["targets"])[0]]
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    compiled = _dict(_dict(result["seats"])["stable"])
+    assert compiled["decision_source"] == "policy_raw_fallback"
+    assert "positive_policy_raw_target_missing:000002.SZ" in _list(
+        compiled["rejection_reasons"]
+    )
+
+
+def test_multiple_seats_can_accept_discovery_targets_when_risk_limits_hold() -> None:
     request = _compact_request()
     response = _response()
     for index, trader in enumerate(TRADERS[:3]):
@@ -362,11 +379,32 @@ def test_global_discovery_limit_falls_back_only_discovery_seats() -> None:
     seats = _dict(result["seats"])
     for trader in TRADERS[:3]:
         seat = _dict(seats[trader])
-        assert seat["decision_source"] == "policy_raw_fallback"
-        assert "global_ai_discovery_limit_exceeded" in _list(
-            seat["rejection_reasons"]
-        )
+        assert seat["decision_source"] == "ai_trading_decision"
+        assert not _list(seat["rejection_reasons"])
     assert _dict(seats["explorer"])["decision_source"] == "ai_trading_decision"
+
+
+def test_reason_code_requires_matching_evidence_category() -> None:
+    request = _compact_request()
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["reason_codes"] = ["holding_risk", "market_regime"]
+    targets[0]["evidence_refs"] = [
+        "/model_input/traders/stable/account/positions/0"
+    ]
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    stable_result = _dict(_dict(result["seats"])["stable"])
+    assert stable_result["decision_source"] == "policy_raw_fallback"
+    assert "target[0]:reason_evidence_mismatch:market_regime" in _list(
+        stable_result["rejection_reasons"]
+    )
 
 
 def test_partial_seat_falls_back_to_same_request_policy_raw() -> None:
@@ -454,6 +492,7 @@ def test_frozen_evidence_reference_is_allowed() -> None:
     decisions = _dict(response["decisions_by_trader"])
     stable = _dict(decisions["stable"])
     targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["reason_codes"] = ["price_behavior"]
     targets[0]["evidence_refs"] = [
         "/model_input/evidence/symbols/000001.SZ/stock_behavior/return_5d"
     ]
@@ -558,6 +597,7 @@ def test_compiler_accepts_cutoff_safe_external_evidence_for_matching_symbol() ->
     decisions = _dict(response["decisions_by_trader"])
     stable = _dict(decisions["stable"])
     targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["reason_codes"] = ["event_evidence"]
     targets[0]["evidence_refs"] = ["/external_evidence/0"]
     stable["targets"] = targets
     decisions["stable"] = stable

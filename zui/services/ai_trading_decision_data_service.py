@@ -278,13 +278,64 @@ def _resolve_fallback_selection_status(
     }
 
 
+def _resolve_unsealed_fallback_status(
+    *,
+    as_of_date: str,
+    research_root: Path,
+) -> JsonDict | None:
+    """Expose a prepared fallback without presenting it as an executable plan."""
+    fallback_root = research_root / "plans" / "A" / "fallback" / as_of_date
+    final = _read_json_dict(fallback_root / "trading_plan_final.json")
+    shadow = _dict_or_empty(_dict_or_empty(final).get("shadow_plan"))
+    plan = _dict_or_empty(_dict_or_empty(final).get("trading_plan"))
+    if (
+        str(shadow.get("as_of_date") or "") != as_of_date
+        or str(shadow.get("lane_id") or "") != "A"
+        or str(shadow.get("plan_kind") or "") != "a_fallback"
+        or str(plan.get("source") or "")
+        != "f_raw_unified_a_account_projection_v1"
+    ):
+        return None
+    matching_outboxes: list[tuple[Path, JsonDict]] = []
+    for path in sorted((research_root / "outbox").glob("atd_*.json")):
+        envelope = _read_json_dict(path)
+        compact = _dict_or_empty(_dict_or_empty(envelope).get("compact_request"))
+        clock = _dict_or_empty(compact.get("decision_clock"))
+        if str(clock.get("as_of_date") or "") == as_of_date:
+            matching_outboxes.append((path, _dict_or_empty(envelope)))
+    if len(matching_outboxes) != 1:
+        return None
+    outbox_path, outbox = matching_outboxes[0]
+    compact = _dict_or_empty(outbox.get("compact_request"))
+    clock = _dict_or_empty(compact.get("decision_clock"))
+    return {
+        "status": "prepared_unsealed",
+        "enabled": False,
+        "as_of_date": as_of_date,
+        "execution_date": str(clock.get("execution_date") or ""),
+        "research_only": True,
+        "source_lane": "F_RAW",
+        "base_plan_source": "formal_F_raw_projection",
+        "ai_call_valid": False,
+        "fallback_used": False,
+        "blockers": ["ai_fallback_prepared_selection_unsealed"],
+        "target_rows": [],
+        "technical_difference": {},
+        "request_id": str(outbox.get("request_id") or ""),
+        "source_paths": {
+            "fallback_plan": fallback_root.as_posix(),
+            "outbox": outbox_path.as_posix(),
+        },
+    }
+
+
 def _load_enabled_policy(path: Path) -> tuple[JsonDict | None, list[str]]:
     policy = _read_json_dict(path)
     if policy is None:
         return None, ["ai_policy_missing_or_invalid"]
     if policy.get("enabled") is not True:
         return None, ["ai_policy_disabled"]
-    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v3":
+    if str(policy.get("schema_version") or "") != "ai_trading_decision_policy_v4":
         return None, ["ai_policy_schema_invalid"]
     if not str(policy.get("policy_version") or "").strip():
         return None, ["ai_policy_version_missing"]
@@ -298,6 +349,7 @@ def _outbox_compact_request(
     as_of_date: str,
     fingerprint: str,
     expected_outbox_sha256: str,
+    expected_policy_version: str,
 ) -> tuple[JsonDict | None, list[str]]:
     envelope = _read_json_dict(path)
     if envelope is None:
@@ -321,6 +373,12 @@ def _outbox_compact_request(
         errors.append("ai_outbox_as_of_date_mismatch")
     if str(envelope.get("ai_input_fingerprint") or "") != fingerprint:
         errors.append("ai_outbox_fingerprint_mismatch")
+    frozen_policy = _dict_or_empty(envelope.get("policy"))
+    frozen_policy_sha256 = str(envelope.get("policy_sha256") or "")
+    if str(frozen_policy.get("policy_version") or "") != expected_policy_version:
+        errors.append("ai_outbox_policy_version_mismatch")
+    if not _SHA256_PATTERN.fullmatch(frozen_policy_sha256):
+        errors.append("ai_outbox_policy_sha256_invalid")
     compact = _dict_or_empty(envelope.get("compact_request"))
     clock = _dict_or_empty(compact.get("decision_clock"))
     if str(compact.get("status") or "") != "ready":
@@ -379,7 +437,6 @@ def _resolve_candidate(
     *,
     candidate_dir: Path,
     as_of_date: str,
-    policy: Mapping[str, object],
     research_root: Path,
     formal_plan: Mapping[str, object],
 ) -> tuple[JsonDict | None, list[str]]:
@@ -406,8 +463,9 @@ def _resolve_candidate(
         errors.append("ai_manifest_request_id_mismatch")
     if str(manifest.get("as_of_date") or "") != as_of_date:
         errors.append("ai_manifest_as_of_date_mismatch")
-    if str(manifest.get("policy_version") or "") != str(policy.get("policy_version") or ""):
-        errors.append("ai_manifest_policy_version_mismatch")
+    historical_policy_version = str(manifest.get("policy_version") or "").strip()
+    if not historical_policy_version:
+        errors.append("ai_manifest_policy_version_missing")
     if str(manifest.get("target_portfolio_sha256") or "") != _content_digest(target):
         errors.append("ai_target_digest_mismatch")
     if str(manifest.get("response_sha256") or "") != _content_digest(response):
@@ -448,6 +506,7 @@ def _resolve_candidate(
         as_of_date=as_of_date,
         fingerprint=fingerprint,
         expected_outbox_sha256=manifest_outbox_sha256,
+        expected_policy_version=historical_policy_version,
     )
     if compact is None:
         return None, outbox_errors
@@ -455,6 +514,8 @@ def _resolve_candidate(
     execution_date = str(compact_clock.get("execution_date") or "")
     if not _valid_iso_date(execution_date) or execution_date <= as_of_date:
         return None, ["ai_compact_request_execution_date_invalid"]
+    decision_timing = str(manifest.get("decision_timing") or "premarket")
+    alpha_eligible = manifest.get("alpha_eligible")
     selected_plan, selection, selected_plan_errors = _load_selected_plan(
         research_root=research_root,
         plan_date=as_of_date,
@@ -462,7 +523,7 @@ def _resolve_candidate(
         selection_source="validated",
         request_id=request_id,
         ai_input_fingerprint=fingerprint,
-        policy_version=str(policy.get("policy_version") or ""),
+        policy_version=historical_policy_version,
     )
     if selected_plan is None:
         return None, selected_plan_errors
@@ -472,9 +533,9 @@ def _resolve_candidate(
         validated_ai_response=response,
         compiler_target=target,
     )
-    if str(technical.get("status") or "") != "ready":
-        blockers = _string_list(technical.get("blockers")) or []
-        return None, ["ai_technical_difference_unavailable", *blockers]
+    # Technical difference is a nested, no-write research diagnostic. Its gaps
+    # remain visible to the page without invalidating the already validated AI
+    # target, sealed selection, or execution plan.
     target_rows, target_errors = _build_target_rows(target)
     if target_errors:
         return None, target_errors
@@ -484,10 +545,13 @@ def _resolve_candidate(
         "as_of_date": as_of_date,
         "request_id": request_id,
         "research_only": True,
-        "policy_version": policy.get("policy_version"),
+        "policy_version": historical_policy_version,
         "validated_at": manifest.get("validated_at"),
         "execution_date": execution_date,
         "selection_source": selection.get("selection_source"),
+        "decision_timing": decision_timing,
+        "alpha_eligible": alpha_eligible is not False,
+        "incident_recovery": _dict_or_empty(manifest.get("incident_recovery")),
         "ai_input_fingerprint": fingerprint,
         "diagnostics": _dict_or_empty(target.get("diagnostics")),
         "target_rows": target_rows,
@@ -531,10 +595,16 @@ def resolve_ai_trading_decision_research_view_for_date(
         as_of_date=requested_date,
         research_root=root,
     )
+    unsealed_fallback = _resolve_unsealed_fallback_status(
+        as_of_date=requested_date,
+        research_root=root,
+    )
     date_root = root / "history" / requested_date
     if not date_root.is_dir():
         if fallback is not None:
             return fallback
+        if unsealed_fallback is not None:
+            return unsealed_fallback
         return _unavailable(
             as_of_date=requested_date,
             blockers=["ai_exact_date_history_missing"],
@@ -545,7 +615,6 @@ def resolve_ai_trading_decision_research_view_for_date(
         candidate, errors = _resolve_candidate(
             candidate_dir=candidate_dir,
             as_of_date=requested_date,
-            policy=policy,
             research_root=root,
             formal_plan=formal_plan,
         )
@@ -556,6 +625,8 @@ def resolve_ai_trading_decision_research_view_for_date(
     if not candidates:
         if fallback is not None:
             return fallback
+        if unsealed_fallback is not None:
+            return unsealed_fallback
         return _unavailable(
             as_of_date=requested_date,
             blockers=observed_errors or ["ai_exact_date_validated_target_missing"],

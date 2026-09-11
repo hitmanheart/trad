@@ -158,10 +158,9 @@ def _validated_decision_quality_facts(
         str(row.get("symbol") or "").strip(): row for raw in _list_or_empty(target_portfolio.get("portfolio_targets")) if (row := _dict_or_empty(raw)) and str(row.get("symbol") or "").strip()
     }
     positive_target_symbols = sorted(symbol for symbol, row in target_rows.items() if (_finite_float(row.get("target_position_account")) or 0.0) > 0.0)
-    buy_target_facts: JsonRows = []
+    target_decision_facts: JsonRows = []
     referenced_external_indexes: set[int] = set()
-    for symbol in sorted(order_symbols["buy"]):
-        target = _dict_or_empty(target_rows.get(symbol))
+    for symbol, target in sorted(target_rows.items()):
         refs = [str(item) for item in _list_or_empty(target.get("evidence_refs"))]
         for ref in refs:
             prefix = "/external_evidence/"
@@ -171,6 +170,19 @@ def _validated_decision_quality_facts(
                 referenced_external_indexes.add(int(ref.removeprefix(prefix)))
             except ValueError:
                 continue
+        target_decision_facts.append(
+            {
+                "symbol": symbol,
+                "target_position_account": _finite_float(target.get("target_position_account")),
+                "reason_codes": [str(item) for item in _list_or_empty(target.get("reason_codes"))],
+                "evidence_refs": refs,
+                "source_traders": [str(item) for item in _list_or_empty(target.get("source_traders"))],
+            }
+        )
+    buy_target_facts: JsonRows = []
+    for symbol in sorted(order_symbols["buy"]):
+        target = _dict_or_empty(target_rows.get(symbol))
+        refs = [str(item) for item in _list_or_empty(target.get("evidence_refs"))]
         buy_target_facts.append(
             {
                 "symbol": symbol,
@@ -200,6 +212,7 @@ def _validated_decision_quality_facts(
         "sell_order_count": order_counts["sell"],
         "sell_order_symbols": sorted(order_symbols["sell"]),
         "comfortable_price_missing_buy_symbols": missing_prices,
+        "target_decision_facts": target_decision_facts,
         "buy_target_facts": buy_target_facts,
         "adopted_external_evidence": adopted_external_evidence,
         "referenced_external_evidence": referenced_external_evidence,
@@ -630,16 +643,12 @@ def _selection_rows(
                 outbox = _dict_or_empty(outbox_by_request_id.get(selection_request_id))
                 if not outbox:
                     raise ValueError(f"ai_forward_evaluation_selected_outbox_missing:{selection_request_id}")
-            elif len(same_day_request_ids) == 0:
-                # A fallback selection is still a valid F/R/A outcome sample
-                # when no AI request was created. Keep it visible while making
-                # the missing AI provenance explicit and non-usable.
+            else:
+                # The sealed selection is authoritative. Historical anonymous
+                # fallback days cannot acquire provenance by inference from
+                # one or more unselected same-day attempts.
                 fallback_without_request = True
                 outbox = {}
-            elif len(same_day_request_ids) != 1:
-                raise ValueError(f"ai_forward_evaluation_fallback_outbox_ambiguous:{plan_day}:count={len(same_day_request_ids)}")
-            else:
-                outbox = _dict_or_empty(outbox_by_request_id.get(same_day_request_ids[0]))
         outbox_request_id = str(outbox.get("request_id") or "")
         if not outbox_request_id and not fallback_without_request:
             raise ValueError(f"ai_forward_evaluation_outbox_missing:{plan_day}")
@@ -688,6 +697,8 @@ def _selection_rows(
             "tool_event_count": None,
         }
         decision_quality: JsonDict = {"status": "not_applicable_fallback"}
+        decision_timing = str(selection.get("decision_timing") or "")
+        alpha_eligible = True
         if source == "validated":
             compact = _dict_or_empty(outbox.get("compact_request"))
             fingerprint = str(compact.get("ai_input_fingerprint") or "")
@@ -702,6 +713,16 @@ def _selection_rows(
             validator_receipt = _read_json(research_root / "inbox" / outbox_request_id / "validator_receipt.json")
             validator_status = str(validator_receipt.get("status") or "") if validator_receipt is not None else ""
             manifest_payload = _dict_or_empty(manifest)
+            decision_timing = str(
+                manifest_payload.get("decision_timing")
+                or decision_timing
+                or "premarket"
+            )
+            alpha_eligible = (
+                manifest_payload.get("alpha_eligible") is not False
+                and selection.get("alpha_eligible") is not False
+                and decision_timing != "authorized_rerun"
+            )
             runner = _dict_or_empty(manifest_payload.get("runner_identity"))
             manifest_bundle = _dict_or_empty(manifest_payload.get("bundle"))
             manifest_identity_valid = (
@@ -714,18 +735,15 @@ def _selection_rows(
                 and str(runner.get("model") or "") == str(identity["model"])
                 and str(runner.get("reasoning_effort") or "") == str(identity["reasoning_effort"])
             )
-            # A later revalidation can legitimately mark an already sealed
-            # validated sample stale.  Keep the sample visible as an invalid
-            # AI call so the caller can report the exact gap; do not let it
-            # crash the whole read-only evaluation or count it as valid.
-            if validator_status == "rejected" and manifest_identity_valid:
+            # The current validator receipt is authoritative. Historical
+            # manifests without a receipt remain audit-only and cannot count
+            # as validated AI calls.
+            if validator_status != "validated" and manifest_identity_valid:
                 ai_call_valid = False
             elif not manifest_identity_valid or str(manifest_payload.get("status") or "") != "validated":
                 raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")
             else:
-                # Historical fixtures predating the receipt field remain
-                # readable; when a receipt exists it is authoritative.
-                ai_call_valid = validator_receipt is None or validator_status == "validated"
+                ai_call_valid = True
             research_evidence_attribution = _research_evidence_attribution(manifest_payload)
             decision_quality = _validated_decision_quality_facts(
                 history_root=history_root,
@@ -761,6 +779,8 @@ def _selection_rows(
                 "decision_quality": decision_quality,
                 "fallback_used": source == "fallback",
                 "technical_valid": ai_call_valid and outcome_valid,
+                "decision_timing": decision_timing or None,
+                "alpha_eligible": alpha_eligible,
                 "leakage_safe": leakage_safe,
                 "modified_by_trader": modified,
                 "executed_ai_discovery_symbols_by_trader": executed_discovery,
@@ -780,20 +800,41 @@ def _current_policy_segment(
     *,
     account_days: Sequence[str],
     selection_rows: Sequence[Mapping[str, object]],
-) -> tuple[str, str, list[str], JsonRows]:
+) -> tuple[str, str, list[str], JsonRows, JsonRows]:
     if not selection_rows:
-        return "", account_days[-1], [], []
+        return "", account_days[-1], [], [], []
     policy_version = str(selection_rows[-1].get("policy_version") or "")
+    identity_digest = str(selection_rows[-1].get("evaluation_identity_digest") or "")
+    if not identity_digest:
+        raise _ForwardEvaluationUnavailable("ai_forward_evaluation_identity_missing")
     start = len(selection_rows) - 1
-    while start > 0 and str(selection_rows[start - 1].get("policy_version") or "") == policy_version:
+    while (
+        start > 0
+        and str(selection_rows[start - 1].get("policy_version") or "") == policy_version
+        and str(selection_rows[start - 1].get("evaluation_identity_digest") or "")
+        == identity_digest
+    ):
         start -= 1
     segment_rows = [dict(row) for row in selection_rows[start:]]
-    identity_digests = {str(row.get("evaluation_identity_digest") or "") for row in segment_rows}
-    if "" in identity_digests or len(identity_digests) != 1:
-        raise _ForwardEvaluationUnavailable("ai_forward_evaluation_same_policy_identity_drift")
     outcomes = [str(row.get("execution_date") or "") for row in segment_rows]
     preroll = account_days[start]
-    return policy_version, preroll, outcomes, segment_rows
+    alpha_boundary_index = next(
+        (
+            index
+            for index in range(len(segment_rows) - 1, -1, -1)
+            if segment_rows[index].get("alpha_eligible") is False
+            or str(segment_rows[index].get("decision_timing") or "")
+            == "authorized_rerun"
+        ),
+        None,
+    )
+    alpha_ineligible_rows: JsonRows = []
+    if alpha_boundary_index is not None:
+        alpha_ineligible_rows = [dict(row) for row in segment_rows[: alpha_boundary_index + 1]]
+        preroll = outcomes[alpha_boundary_index]
+        segment_rows = segment_rows[alpha_boundary_index + 1 :]
+        outcomes = outcomes[alpha_boundary_index + 1 :]
+    return policy_version, preroll, outcomes, segment_rows, alpha_ineligible_rows
 
 
 def _comparison(left: Mapping[str, object], right: Mapping[str, object]) -> JsonDict:
@@ -857,25 +898,35 @@ def _metric_views(
                 trader=None,
             )
         }
-        for trader in _TRADERS:
-            lane_metrics[trader] = _lane_metrics(
-                snapshots=snapshots,
-                account_root=lane_roots[lane],
-                dates=dates,
-                trader=trader,
-            )
+        has_legacy_named_seats = all(
+            all(trader in _dict_or_empty(snapshot.get("seats")) for trader in _TRADERS)
+            for snapshot in snapshots.values()
+        )
+        if lane != "A" or has_legacy_named_seats:
+            for trader in _TRADERS:
+                lane_metrics[trader] = _lane_metrics(
+                    snapshots=snapshots,
+                    account_root=lane_roots[lane],
+                    dates=dates,
+                    trader=trader,
+                )
         metrics_by_lane[lane] = lane_metrics
     comparisons: JsonDict = {}
     for label, left_lane, right_lane in (("A-F", "A", "F"), ("F-R", "F", "R"), ("A-R", "A", "R")):
         if "status" in _dict_or_empty(metrics_by_lane.get(right_lane)):
             comparisons[label] = {"status": "unavailable_f_raw_diagnostic_only"}
             continue
+        left_metrics = _dict_or_empty(metrics_by_lane[left_lane])
+        right_metrics = _dict_or_empty(metrics_by_lane[right_lane])
+        comparable_keys = [
+            key for key in ("team", *_TRADERS) if key in left_metrics and key in right_metrics
+        ]
         comparisons[label] = {
             key: _comparison(
-                _dict_or_empty(_dict_or_empty(metrics_by_lane[left_lane]).get(key)),
-                _dict_or_empty(_dict_or_empty(metrics_by_lane[right_lane]).get(key)),
+                _dict_or_empty(left_metrics.get(key)),
+                _dict_or_empty(right_metrics.get(key)),
             )
-            for key in ("team", *_TRADERS)
+            for key in comparable_keys
         }
     return metrics_by_lane, comparisons
 
@@ -921,7 +972,8 @@ def _five_day_observations(window: Mapping[str, object]) -> JsonDict:
     coverage_ok = int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 5 and window.get("future_leakage_zero") is True
     result: JsonDict = {}
     for trader in _TRADERS:
-        a_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("A")).get(trader))
+        a_lane_metrics = _dict_or_empty(metrics_by_lane.get("A"))
+        a_metrics = _dict_or_empty(a_lane_metrics.get(trader) or a_lane_metrics.get("team"))
         modified = _dict_or_empty(modification.get(trader))
         modified_day_count = int(_finite_float(modified.get("modified_day_count")) or 0)
         result[trader] = {
@@ -955,7 +1007,21 @@ def _twenty_day_decisions(
     common_technical = (
         int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20 and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19 and window.get("future_leakage_zero") is True
     )
+    unified_a_account = not all(
+        trader in _dict_or_empty(metrics_by_lane.get("A")) for trader in _TRADERS
+    )
     for trader in _TRADERS:
+        modified_count = int(_finite_float(_dict_or_empty(modification.get(trader)).get("modified_day_count")) or 0)
+        if unified_a_account:
+            decisions[trader] = {
+                "decision": "unavailable_unified_account_threshold_not_preregistered",
+                "return_mcid": None,
+                "mdd_worsen_tolerance": None,
+                "technical_ok": common_technical and modified_count >= 3,
+                "modified_day_count": modified_count,
+                "preregistered_threshold_available": False,
+            }
+            continue
         limits = _PREREGISTERED_LIMITS[trader]
         delta = _dict_or_empty(af.get(trader))
         a_metrics = _dict_or_empty(_dict_or_empty(metrics_by_lane.get("A")).get(trader))
@@ -966,7 +1032,6 @@ def _twenty_day_decisions(
         worst_a = float(_finite_float(a_metrics.get("worst_day_return")) or 0.0)
         worst_f = float(_finite_float(f_metrics.get("worst_day_return")) or 0.0)
         worst_r = float(_finite_float(r_metrics.get("worst_day_return")) or 0.0)
-        modified_count = int(_finite_float(_dict_or_empty(modification.get(trader)).get("modified_day_count")) or 0)
         technical_ok = common_technical and modified_count >= 3
         mdd_improved = mdd_delta <= -limits[1]
         mdd_not_too_worse = mdd_delta <= limits[1]
@@ -991,7 +1056,8 @@ def _twenty_day_decisions(
 
 def _af_direction(window: Mapping[str, object], trader: str) -> str:
     comparisons = _dict_or_empty(window.get("comparisons"))
-    delta = _dict_or_empty(_dict_or_empty(comparisons.get("A-F")).get(trader))
+    af = _dict_or_empty(comparisons.get("A-F"))
+    delta = _dict_or_empty(af.get(trader) or af.get("team"))
     value = _finite_float(delta.get("total_return_after_fee")) or 0.0
     if value > 1e-12:
         return "positive"
@@ -1067,13 +1133,24 @@ def _fixed_checkpoints(
             selection_rows=selection_rows[:horizon],
         )
         aggregate_af = _dict_or_empty(_dict_or_empty(aggregate.get("comparisons")).get("A-F"))
+        unified_a_account = not all(
+            trader in _dict_or_empty(_dict_or_empty(aggregate.get("metrics_by_lane")).get("A"))
+            for trader in _TRADERS
+        )
         decisions: JsonDict = {}
         for trader in _TRADERS:
             directions = [_af_direction(window, trader) for window in windows[:required_windows]]
             modified_day_counts = [
                 int(_finite_float(_dict_or_empty(_dict_or_empty(window.get("modification_attribution_by_trader")).get(trader)).get("modified_day_count")) or 0) for window in windows[:required_windows]
             ]
-            aggregate_delta = float(_finite_float(_dict_or_empty(aggregate_af.get(trader)).get("total_return_after_fee")) or 0.0)
+            aggregate_delta = float(
+                _finite_float(
+                    _dict_or_empty(aggregate_af.get(trader) or aggregate_af.get("team")).get(
+                        "total_return_after_fee"
+                    )
+                )
+                or 0.0
+            )
             window_technical = all(
                 int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20
                 and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19
@@ -1084,7 +1161,8 @@ def _fixed_checkpoints(
             override_evidence_ok = all(count >= 3 for count in modified_day_counts)
             market_states = {str(value) for window in windows[:required_windows] for value in _list_or_empty(window.get("market_states")) if str(value)}
             market_state_ok = len(market_states) >= 2
-            criteria_met = window_technical and override_evidence_ok and directions_positive and aggregate_delta > 0.0 and market_state_ok
+            threshold_available = not unified_a_account
+            criteria_met = threshold_available and window_technical and override_evidence_ok and directions_positive and aggregate_delta > 0.0 and market_state_ok
             decisions[trader] = {
                 "criteria_met": criteria_met,
                 "window_directions": directions,
@@ -1094,6 +1172,7 @@ def _fixed_checkpoints(
                 "window_technical_ok": window_technical,
                 "market_state_count": len(market_states),
                 "market_state_ok": market_state_ok,
+                "preregistered_threshold_available": threshold_available,
                 "rule_candidate_review_eligible": criteria_met,
             }
         checkpoints[f"day_{horizon}"] = {
@@ -1202,7 +1281,13 @@ def build_ai_trading_decision_forward_evaluation(
             "selection_evidence": selection_rows,
         }
     try:
-        policy_version, preroll, outcomes, segment_selections = _current_policy_segment(
+        (
+            policy_version,
+            preroll,
+            outcomes,
+            segment_selections,
+            alpha_ineligible_selections,
+        ) = _current_policy_segment(
             account_days=a_days,
             selection_rows=selection_rows,
         )
@@ -1242,10 +1327,12 @@ def build_ai_trading_decision_forward_evaluation(
     dates = [preroll, *outcomes]
     snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
     seed_snapshots_by_lane = {lane: _load_snapshots(root, [seed_date]) for lane, root in lane_roots.items()}
-    for trader in _TRADERS:
-        initial_values = {lane: _snapshot_value(seed_snapshots_by_lane[lane][seed_date], trader)[0] for lane in ("F", "A")}
-        if max(initial_values.values()) - min(initial_values.values()) > 1e-6:
-            raise ValueError(f"ai_forward_evaluation_preroll_value_mismatch:{trader}")
+    initial_values = {
+        lane: _snapshot_value(seed_snapshots_by_lane[lane][seed_date], None)[0]
+        for lane in ("F", "A")
+    }
+    if max(initial_values.values()) - min(initial_values.values()) > 1e-6:
+        raise ValueError("ai_forward_evaluation_preroll_value_mismatch:team")
     metrics_by_lane, comparisons = _metric_views(
         lane_roots=lane_roots,
         snapshots_by_lane=snapshots_by_lane,
@@ -1277,6 +1364,10 @@ def build_ai_trading_decision_forward_evaluation(
         "outcome_dates": outcomes,
         "outcome_day_count": outcome_count,
         "observed_outcome_day_count": len(observed_segment_selections),
+        "alpha_ineligible_outcome_dates": [
+            str(row.get("execution_date") or "")
+            for row in alpha_ineligible_selections
+        ],
         "excluded_outcome_dates": [
             str(row.get("execution_date") or "") for row in excluded_selections
         ],
@@ -1299,6 +1390,7 @@ def build_ai_trading_decision_forward_evaluation(
         "modification_attribution_by_trader": modification,
         "checkpoints": checkpoints,
         "selection_evidence": segment_selections,
+        "alpha_ineligible_selection_evidence": alpha_ineligible_selections,
         "excluded_selection_evidence": excluded_selections,
         "metric_semantics": {
             "max_drawdown": "positive_loss_magnitude",

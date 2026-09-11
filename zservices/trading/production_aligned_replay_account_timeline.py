@@ -83,6 +83,27 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _build_account_snapshot_service(
+    *,
+    account_root: Path,
+    ledger: AccountLedger | None = None,
+    seat_ids: tuple[str, ...] | None = None,
+    aggregate_to_seat_id: str | None = None,
+) -> AccountSnapshotService:
+    """Centralize snapshot-service construction for replay account paths."""
+    resolved_ledger = ledger
+    if resolved_ledger is None:
+        resolved_ledger = AccountLedger(
+            paths=AccountLedgerPaths(base_dir=account_root),
+        )
+    return AccountSnapshotService(
+        ledger=resolved_ledger,
+        snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
+        seat_ids=seat_ids,
+        aggregate_to_seat_id=aggregate_to_seat_id,
+    )
+
+
 def _list_of_dicts(value: object) -> list[JsonDict]:
     if not isinstance(value, list):
         return []
@@ -264,9 +285,9 @@ def _validated_seed_event_prefix(
     source_root = _account_base_dir(seed_account_root)
     source_epoch = _read_json_dict(source_root / "account_epoch.json")
     source_ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=source_root))
-    source_service = AccountSnapshotService(
+    source_service = _build_account_snapshot_service(
+        account_root=source_root,
         ledger=source_ledger,
-        snapshot_paths=AccountSnapshotPaths(base_dir=source_root),
     )
     failure = source_service.validate_snapshot_provenance(
         snapshot=source_snapshot,
@@ -569,10 +590,7 @@ def validate_rolling_research_account_snapshot_provenance(
             return "account_fill_research_plan_missing"
         if actual_hash != str(payload.get("source_plan_sha256") or ""):
             return "account_fill_research_plan_hash_mismatch"
-    snapshot_service = AccountSnapshotService(
-        ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)),
-        snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
-    )
+    snapshot_service = _build_account_snapshot_service(account_root=account_root)
     return snapshot_service.validate_snapshot_provenance(
         snapshot=snapshot,
         as_of_date=as_of_date,
@@ -866,9 +884,8 @@ def prepare_rolling_research_account(
         AccountLedger(
             paths=AccountLedgerPaths(base_dir=output_root)
         ).append_events_atomically(cloned_seed_events)
-        snapshot_service = AccountSnapshotService(
-            ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=output_root)),
-            snapshot_paths=AccountSnapshotPaths(base_dir=output_root),
+        snapshot_service = _build_account_snapshot_service(
+            account_root=output_root,
         )
         if snapshot_service.try_build_account_config(as_of_date=first_day) is None:
             raise ValueError("rolling_research_account_seed_replay_not_ready")
@@ -1210,9 +1227,9 @@ def append_prior_plan_fills_and_build_next_account_config(
             }
         )
 
-    snapshot_service = AccountSnapshotService(
+    snapshot_service = _build_account_snapshot_service(
+        account_root=account_root,
         ledger=ledger,
-        snapshot_paths=AccountSnapshotPaths(base_dir=account_root),
         seat_ids=("A",) if unified_a_execution else None,
         aggregate_to_seat_id="A" if unified_a_execution else None,
     )

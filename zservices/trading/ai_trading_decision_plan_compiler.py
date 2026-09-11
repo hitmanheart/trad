@@ -276,6 +276,77 @@ def _evidence_ref_allowed_for_target(
     return any(reference == root or reference.startswith(f"{root}/") for root in allowed_roots)
 
 
+def _external_evidence_category(
+    *,
+    reference: str,
+    response: Mapping[str, object],
+) -> str:
+    if not reference.startswith("/external_evidence/"):
+        return ""
+    tokens = reference.split("/")
+    if len(tokens) < 3 or not tokens[2].isdigit():
+        return ""
+    evidence = response.get("external_evidence")
+    index = int(tokens[2])
+    if not isinstance(evidence, list) or index >= len(evidence):
+        return ""
+    return str(_dict_or_empty(evidence[index]).get("category") or "")
+
+
+def _reference_supports_reason(
+    *,
+    trader: str,
+    symbol: str,
+    reason: str,
+    reference: str,
+    response: Mapping[str, object],
+) -> bool:
+    seat_root = f"/model_input/traders/{trader}"
+    local_symbol_root = f"/model_input/evidence/symbols/{symbol}"
+    external_category = _external_evidence_category(
+        reference=reference,
+        response=response,
+    )
+    if reason in {"selector_support", "selector_coverage_limit"}:
+        return reference.startswith(f"{seat_root}/selector_topn/")
+    if reason == "ai_discovery":
+        return reference.startswith(f"{seat_root}/discovery_candidates/")
+    if reason in {"raw_confirm", "raw_override"}:
+        return reference.startswith(f"{seat_root}/policy_raw_target_rows/")
+    if reason == "holding_risk":
+        return reference.startswith(f"{seat_root}/account/positions/")
+    if reason == "cash_constraint":
+        return reference == f"{seat_root}/account" or reference.startswith(
+            f"{seat_root}/account/"
+        ) or reference.startswith("/model_input/execution_contract")
+    if reason == "market_regime":
+        return reference.startswith("/model_input/market/") or external_category in {
+            "market",
+            "macro",
+            "policy",
+        }
+    if reason == "sector_state":
+        return reference.startswith("/model_input/evidence/sector_resonance") or external_category == "sector"
+    if reason == "price_behavior":
+        return reference.startswith(f"{local_symbol_root}/price_position") or reference.startswith(
+            f"{local_symbol_root}/stock_behavior"
+        ) or reference.startswith(f"{local_symbol_root}/structure_intent") or external_category in {
+            "stock",
+            "funding",
+        }
+    if reason == "event_evidence":
+        return reference.startswith("/model_input/evidence/event_risk/events/") or external_category in {
+            "announcement",
+            "news",
+            "policy",
+        }
+    if reason == "evidence_gap":
+        return reference.startswith("/model_input/evidence_gaps")
+    if reason == "evidence_conflict":
+        return reference.startswith("/model_input/evidence") or bool(external_category)
+    return False
+
+
 def _response_envelope_errors(
     *,
     response: Mapping[str, object],
@@ -398,6 +469,19 @@ def _parse_ai_seat_targets(
             )
         ):
             errors.append(f"{prefix}:evidence_refs_invalid")
+        elif reason_codes is not None:
+            for reason in reason_codes:
+                if not any(
+                    _reference_supports_reason(
+                        trader=trader,
+                        symbol=symbol,
+                        reason=reason,
+                        reference=reference,
+                        response=response,
+                    )
+                    for reference in evidence_refs
+                ):
+                    errors.append(f"{prefix}:reason_evidence_mismatch:{reason}")
         if (
             symbol
             and position is not None
@@ -473,13 +557,26 @@ def _target_constraint_errors(
     target_symbols = {str(row.get("symbol") or "").strip() for row in targets}
     out_of_universe = sorted(target_symbols - eligible)
     missing_holdings = sorted(_held_symbols(trader_input) - target_symbols)
+    raw_rows = trader_input.get("policy_raw_target_rows")
+    positive_raw_symbols: set[str] = set()
+    if isinstance(raw_rows, list):
+        for item in raw_rows:
+            raw_row = _dict_or_empty(item)
+            symbol = str(raw_row.get("symbol") or "").strip()
+            position = _finite_float(raw_row.get("rl_target_position_seat_local"))
+            if symbol and position is not None and position > 0.0:
+                positive_raw_symbols.add(symbol)
+    missing_positive_raw = sorted(positive_raw_symbols - target_symbols)
     if out_of_universe:
         errors.append(f"target_universe_violation:{','.join(out_of_universe)}")
     if missing_holdings:
         errors.append(f"current_holding_target_missing:{','.join(missing_holdings)}")
+    if missing_positive_raw:
+        errors.append(
+            f"positive_policy_raw_target_missing:{','.join(missing_positive_raw)}"
+        )
     gross = 0.0
     discovery_symbols = _discovery_symbols(trader_input)
-    positive_discovery_count = 0
     for row in targets:
         position = _finite_float(row.get("target_position_seat_local"))
         if position is None:
@@ -490,15 +587,12 @@ def _target_constraint_errors(
         reason_codes = _string_list(row.get("reason_codes")) or []
         is_positive_discovery = symbol in discovery_symbols and position > 0.0
         if is_positive_discovery:
-            positive_discovery_count += 1
             if "ai_discovery" not in reason_codes:
                 errors.append(f"ai_discovery_reason_missing:{symbol}")
         elif "ai_discovery" in reason_codes:
             errors.append(f"ai_discovery_reason_invalid:{symbol}")
         if position > max_position_seat_local + 1e-12:
             errors.append(f"target_position_cap_exceeded:{row.get('symbol')}")
-    if positive_discovery_count > 1:
-        errors.append("seat_ai_discovery_limit_exceeded")
     if gross > gross_exposure_seat_local + 1e-12:
         errors.append("seat_gross_exposure_exceeded")
     return errors
@@ -729,7 +823,6 @@ def compile_ai_trading_decision_target_plan(
     trader_inputs: dict[str, JsonDict] = {}
     ai_targets_by_trader: dict[str, JsonRows] = {}
     seat_errors_by_trader: dict[str, list[str]] = {}
-    discovery_positive_by_trader: dict[str, int] = {}
 
     for trader in _TRADERS:
         trader_input = _request_trader_input(
@@ -762,29 +855,6 @@ def compile_ai_trading_decision_target_plan(
                 )
         ai_targets_by_trader[trader] = ai_targets
         seat_errors_by_trader[trader] = seat_errors
-        discovery_symbols = _discovery_symbols(trader_input)
-        discovery_positive_by_trader[trader] = sum(
-            1
-            for row in ai_targets
-            if str(row.get("symbol") or "") in discovery_symbols
-            and (_finite_float(row.get("target_position_seat_local")) or 0.0) > 0.0
-        )
-
-    valid_discovery_total = sum(
-        discovery_positive_by_trader[trader]
-        for trader in _TRADERS
-        if not seat_errors_by_trader[trader]
-    )
-    if valid_discovery_total > 2:
-        for trader in _TRADERS:
-            if (
-                not seat_errors_by_trader[trader]
-                and discovery_positive_by_trader[trader] > 0
-            ):
-                seat_errors_by_trader[trader].append(
-                    "global_ai_discovery_limit_exceeded"
-                )
-
     compiled_seats: JsonDict = {}
     accepted_ai = 0
     fallback_count = 0

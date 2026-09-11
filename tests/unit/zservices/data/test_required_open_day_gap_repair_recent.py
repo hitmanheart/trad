@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 import pytest
@@ -121,6 +122,9 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
     assert int(missing_after) == 0
     assert diag.get("missing_required_end_day_keys") == []
     assert ("stock_fundamental", "20260210", False) in core_calls
+    assert diag["ssot_write"]["ok"] is True
+    persisted = json.loads((tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json").read_text())
+    assert persisted["ssot_write"]["ok"] is True
 
 
 def test_repair_required_open_day_snapshot_gaps_offline_mode_skips(

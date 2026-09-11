@@ -128,6 +128,7 @@ def test_training_runtime_external_consumers_stay_explicitly_allowlisted() -> No
         ("zservices/preflight/held_action_formal_candidate_evidence_service.py", "zservices.training.held_action_shadow_shared"),
         ("zservices/preflight/held_action_score_report_service.py", "zservices.training.held_action_shadow_shared"),
         ("zservices/preflight/style_fit_shadow_report_service.py", "zservices.training.style_fit_shadow_training_service"),
+        ("zservices/trading/stock_selector_config_registry.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/trading/stock_selector_auto_promotion_service.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/trading/trading_plan_generation_service.py", "zservices.training.rl_serving_runtime"),
         ("zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py", "zservices.training.rl_serving_runtime"),
