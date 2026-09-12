@@ -61,6 +61,14 @@ def main() -> int:
             compact_request = build_ai_trading_decision_request(
                 as_of_date=str(args.as_of_date),
                 project_root=project_root,
+                a_track_account_root=research_root / "accounts" / "A",
+                a_track_account_snapshot_path=(
+                    research_root
+                    / "accounts"
+                    / "A"
+                    / "account_snapshot_history"
+                    / f"{args.as_of_date}_account_snapshot.json"
+                ),
             )
         result = publish_ai_trading_decision_outbox(
             compact_request=compact_request,

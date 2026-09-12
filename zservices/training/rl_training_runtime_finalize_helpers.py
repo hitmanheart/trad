@@ -255,6 +255,7 @@ def _finalize_completed_training_run(
                 kind="trader_rl_training",
                 stage="finish",
                 receipt_id=receipt_id,
+                root_dir=str(run_dir.parent.parent / "tmp" / "run_receipts"),
                 payload=receipt_payload,
             )
         except Exception as exc:  # noqa: BLE001 - see handle_completion_failure.
@@ -711,6 +712,7 @@ def _finalize_failed_training_run(
         kind="trader_rl_training",
         stage="exception",
         receipt_id=receipt_id,
+        root_dir=str(run_dir.parent.parent / "tmp" / "run_receipts"),
         payload=build_run_receipt_exception_payload_fn(
             run_id=run_id,
             trader_type=trader_type,

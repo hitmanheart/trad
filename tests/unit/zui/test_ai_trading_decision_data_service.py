@@ -495,6 +495,218 @@ def test_resolver_reports_prepared_but_unsealed_fallback(tmp_path: Path) -> None
     assert "selected_plan" not in result
 
 
+def test_resolver_accepts_legacy_snapshot_epoch_selection(tmp_path: Path) -> None:
+    policy_path, research_root = _seed_valid_bundle(tmp_path)
+    epoch_id = "research_a_20260826_abcdef123456_snapshot_v1"
+    _write_json(
+        research_root / "accounts" / "A" / "account_epoch.json",
+        {"epoch_id": epoch_id, "seed_as_of_date": AS_OF_DATE},
+    )
+    selection_path = research_root / "execution_selections" / "A" / "2026-08-27.json"
+    selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+    selection["account_epoch_id"] = epoch_id.removesuffix("_snapshot_v1")
+    _write_json(selection_path, selection)
+
+    result = resolve_ai_trading_decision_research_view_for_date(
+        as_of_date=AS_OF_DATE,
+        formal_plan=_formal_plan(),
+        policy_path=policy_path,
+        research_root=research_root,
+    )
+
+    assert result["status"] == "ready"
+    assert "ai_execution_selection_account_epoch_mismatch" not in result.get("blockers", [])
+
+
+def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Path) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    _write_json(
+        policy_path,
+        {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "enabled": True,
+            "policy_version": "policy-v1",
+        },
+    )
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {
+                "as_of_date": AS_OF_DATE,
+                "lane_id": "A",
+                "plan_kind": "a_fallback",
+            },
+            "trading_plan": {
+                "source": "f_raw_unified_a_account_projection_v1",
+                "orders": [],
+            },
+        },
+    )
+    first = {
+        "request_id": REQUEST_ID,
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": "2026-08-27",
+                "decision_cutoff": "2026-08-26T19:00:00+08:00",
+            }
+        },
+    }
+    second_id = "atd_" + "c" * 32
+    second = json.loads(json.dumps(first))
+    second["request_id"] = second_id
+    second["compact_request"]["decision_clock"]["decision_cutoff"] = "2026-08-26T20:00:00+08:00"
+    _write_json(research_root / "outbox" / f"{REQUEST_ID}.json", first)
+    _write_json(research_root / "outbox" / f"{second_id}.json", second)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "prepared_unsealed"
+    assert result["request_id"] == second_id
+    audit = {row["request_id"]: row for row in result["same_day_outbox_audit"]}
+    assert audit[second_id]["selected_for_diagnostic"] is True
+    assert audit[REQUEST_ID]["selected_for_diagnostic"] is False
+
+
+def test_resolver_keeps_equal_cutoff_outboxes_fail_closed(tmp_path: Path) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    _write_json(
+        policy_path,
+        {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "enabled": True,
+            "policy_version": "policy-v1",
+        },
+    )
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {"as_of_date": AS_OF_DATE, "lane_id": "A", "plan_kind": "a_fallback"},
+            "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
+        },
+    )
+    payload = {
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": "2026-08-27",
+                "decision_cutoff": "2026-08-26T19:00:00+08:00",
+            }
+        }
+    }
+    for request_id in (REQUEST_ID, "atd_" + "c" * 32):
+        item = json.loads(json.dumps(payload))
+        item["request_id"] = request_id
+        _write_json(research_root / "outbox" / f"{request_id}.json", item)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert result["blockers"] == ["ai_exact_date_history_missing"]
+
+
+def test_resolver_ignores_outbox_with_non_future_execution_date(tmp_path: Path) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    _write_json(
+        policy_path,
+        {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "enabled": True,
+            "policy_version": "policy-v1",
+        },
+    )
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {"as_of_date": AS_OF_DATE, "lane_id": "A", "plan_kind": "a_fallback"},
+            "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
+        },
+    )
+    _write_json(
+        research_root / "outbox" / f"{REQUEST_ID}.json",
+        {
+            "request_id": REQUEST_ID,
+            "compact_request": {
+                "decision_clock": {
+                    "as_of_date": AS_OF_DATE,
+                    "execution_date": AS_OF_DATE,
+                    "decision_cutoff": "2026-08-26T19:00:00+08:00",
+                }
+            },
+        },
+    )
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert result["blockers"] == ["ai_exact_date_history_missing"]
+
+
+def test_resolver_keeps_mismatched_execution_dates_fail_closed(tmp_path: Path) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    _write_json(
+        policy_path,
+        {
+            "schema_version": "ai_trading_decision_policy_v4",
+            "enabled": True,
+            "policy_version": "policy-v1",
+        },
+    )
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {"as_of_date": AS_OF_DATE, "lane_id": "A", "plan_kind": "a_fallback"},
+            "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
+        },
+    )
+    first = {
+        "request_id": REQUEST_ID,
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": "2026-08-27",
+                "decision_cutoff": "2026-08-26T19:00:00+08:00",
+            }
+        },
+    }
+    second_id = "atd_" + "c" * 32
+    second = json.loads(json.dumps(first))
+    second["request_id"] = second_id
+    second["compact_request"]["decision_clock"]["execution_date"] = "2026-08-28"
+    second["compact_request"]["decision_clock"]["decision_cutoff"] = "2026-08-26T20:00:00+08:00"
+    _write_json(research_root / "outbox" / f"{REQUEST_ID}.json", first)
+    _write_json(research_root / "outbox" / f"{second_id}.json", second)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert result["blockers"] == ["ai_exact_date_history_missing"]
+
+
 def test_disabled_policy_hides_research_view(tmp_path: Path) -> None:
     policy_path, _ = _seed_valid_bundle(tmp_path)
     policy = json.loads(policy_path.read_text(encoding="utf-8"))
@@ -560,6 +772,7 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
     assert result["enabled"] is False
     assert result["selection_source"] == "fallback"
     assert result["ai_call_valid"] is False
+    assert result["alpha_eligible"] is False
     assert result["fallback_used"] is True
     assert result["target_rows"] == []
     assert _dict(result["selected_plan"])["track_id"] == "A"

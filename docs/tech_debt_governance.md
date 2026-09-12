@@ -37,6 +37,27 @@
 
 ## 当前状态摘要
 
+### RL 训练回执必须跟随隔离 runtime_dir（2026-09-12）
+
+- 发现全量 Docker 测试曾把 `rl_training_runtime` 的开跑/结束/异常回执写入正式挂载的
+  `runtime_data/tmp/run_receipts`；回执中的 manifest/progress 路径实际指向
+  `/tmp/pytest-of-root`，属于测试生成物，不是正式训练事实。
+- `initialize_training_run_context` 与训练终态回收现在显式把回执根目录绑定到本次
+  `runtime_dir/tmp/run_receipts`；不改变训练、模型 registry、latest/history、账户或调度语义。
+- 已清理 32,537 个确认含 `pytest-of-root`/`pytest_debug` 路径的测试回执；`active_training_tasks.json`
+  为空且 scheduler 无训练进程。以后测试回执必须留在临时隔离目录，正式回执目录只保留实际运行记录。
+- 同步清理 6 个无消费者的旧测试/研究生成物（一次性 Explorer 脚本、4 个 Optuna pytest 日志、
+  2026-08-03 双 seed 研究配置）；仍有索引或消费者的 replay/fair25d/历史证据未删除。
+- Docker/app：回执隔离回归测试 2 passed；删除范围仅为上述测试生成文件，可按代码修复后重新生成验证。
+
+### 数据健康待处理请求保留 request_id（2026-09-12）
+
+- `run_ai_data_health_check.py` 原先在发现同日 margin 请求已排队时只返回
+  `status=already_pending` 和空 `request_id`，导致运维读板无法追踪实际 inbox 请求。
+- 现在保留原有日期集合兼容接口，并从 inbox/processing 文件名或请求体读取真实 request id；
+  仅改善 facts-only 可观测性，不改变去重、重试、下载、交易或训练语义。
+- Docker/app：数据健康单元测试 13 passed，Ruff、mypy 和 `git diff --check` 通过。
+
 ### 手工 RL 训练异常退出必须写终态报告（2026-09-07）
 
 - `run_rl_manual_compat_training.py` 原先在 KeyboardInterrupt 或顶层异常时只结束 progress/receipt，不写 `runtime_data/tmp/rl_manual_compat_training_last.json`；系统总览只读 report，因此旧成功报告可能继续被展示。

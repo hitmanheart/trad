@@ -133,6 +133,9 @@ function New-RetroTask {
 }
 
 $weeklyTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Saturday -At "10:20"
+# The Windows ScheduledTasks module has no monthly trigger parameter here.
+# Keep the Saturday trigger and let the monthly period guard make execution
+# idempotent for the previous complete calendar month.
 $monthlyTrigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek Saturday -At "11:30"
 $weeklyTask = New-RetroTask -Kind "weekly" -Trigger $weeklyTrigger
 $monthlyTask = New-RetroTask -Kind "monthly" -Trigger $monthlyTrigger

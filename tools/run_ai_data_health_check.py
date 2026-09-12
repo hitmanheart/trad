@@ -134,16 +134,16 @@ def _health_request_already_terminal(request_id: str) -> bool:
     )
 
 
-def _pending_margin_request_days(*, paths: object | None = None) -> set[str]:
-    """Return margin dates already queued but not yet terminally handled."""
+def _pending_margin_request_ids(*, paths: object | None = None) -> dict[str, str]:
+    """Return queued margin dates and their request ids before terminal handling."""
 
     from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
 
     resolved_paths = paths if isinstance(paths, TaskRequestPaths) else TaskRequestPaths.default()
-    pending: set[str] = set()
+    pending: dict[str, str] = {}
     for directory in (resolved_paths.inbox_dir, resolved_paths.processing_dir):
         try:
-            request_paths = list(directory.glob("*.json"))
+            request_paths = sorted(directory.glob("*.json"))
         except OSError:
             continue
         for request_path in request_paths:
@@ -163,8 +163,14 @@ def _pending_margin_request_days(*, paths: object | None = None) -> set[str]:
             extra_metadata = _json_dict(payload.get("extra_metadata"))
             day = str(payload.get("date") or extra_metadata.get("date") or "").replace("-", "")[:8]
             if len(day) == 8 and day.isdigit():
-                pending.add(day)
+                pending.setdefault(day, str(request.get("request_id") or request_path.stem))
     return pending
+
+
+def _pending_margin_request_days(*, paths: object | None = None) -> set[str]:
+    """Return margin dates already queued but not yet terminally handled."""
+
+    return set(_pending_margin_request_ids(paths=paths))
 
 
 def _submit_margin_repairs(*, mode: str, days: list[str]) -> dict[str, object]:
@@ -174,11 +180,17 @@ def _submit_margin_repairs(*, mode: str, days: list[str]) -> dict[str, object]:
         return {"status": "not_needed", "days": [], "requests": []}
     from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
-    pending_days = _pending_margin_request_days()
+    pending_request_ids = _pending_margin_request_ids()
     requests: list[dict[str, object]] = []
     for day in days:
-        if day in pending_days:
-            requests.append({"request_id": "", "status": "already_pending", "day": day})
+        if day in pending_request_ids:
+            requests.append(
+                {
+                    "request_id": pending_request_ids[day],
+                    "status": "already_pending",
+                    "day": day,
+                }
+            )
             continue
         request_id = f"ai-data-health-{mode}-margin-{day}-force"
         if _health_request_already_terminal(request_id):

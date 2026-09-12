@@ -262,7 +262,11 @@ class TestUnifiedSymbolIntegration:
 
         # Second call - should be cached
         result2 = self.service.get_stock_symbols(config)
-        assert result2.cached is True, "Second call should be cached"
+        # Empty results are deliberately not cached: caching an upstream
+        # outage would make a transient data failure look healthy.
+        assert result2.cached is bool(result1.symbols), (
+            "Non-empty results should be cached; empty results must remain uncached"
+        )
 
         # Verify data consistency between cached and non-cached results
         assert result1.symbol_type == result2.symbol_type

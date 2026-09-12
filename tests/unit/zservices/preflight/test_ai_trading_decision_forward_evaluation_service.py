@@ -448,6 +448,44 @@ def test_unified_a_account_compares_team_without_fake_trader_returns(
     assert result["modification_attribution_by_trader"]["stable"]["modified_day_count"] == 1
 
 
+def test_unified_a_account_ignores_empty_legacy_named_seat_placeholders(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+    )
+    a_root = research / "accounts" / "A"
+    for day in days:
+        path = a_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        snapshot["seats"] = {
+            "A": {
+                "cash": snapshot["current_portfolio_value"],
+                "positions": {},
+            },
+            **{trader: {"cash": 0.0, "positions": {}} for trader in TRADERS},
+        }
+        snapshot["seat_cash_by_id"] = {
+            "A": snapshot["current_portfolio_value"],
+            **{trader: 0.0 for trader in TRADERS},
+        }
+        _write_json(path, snapshot)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "collecting"
+    assert "stable" not in result["metrics_by_lane"]["A"]
+    assert result["metrics_by_lane"]["A"]["team"]["total_return_after_fee"] == (
+        pytest.approx(0.0)
+    )
+
+
 def test_decision_quality_preserves_zero_target_reasons_and_evidence(
     tmp_path: Path,
 ) -> None:
@@ -616,6 +654,7 @@ def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -
     assert result["ai_call_valid_day_count"] == 0
     assert result["fallback_day_count"] == 1
     assert result["selection_evidence"][0]["fallback_used"] is True
+    assert result["selection_evidence"][0]["alpha_eligible"] is False
 
 
 def test_fallback_without_same_day_outbox_remains_visible_without_ai_provenance(

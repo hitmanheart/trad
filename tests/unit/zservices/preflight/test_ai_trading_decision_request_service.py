@@ -10,12 +10,13 @@ import csv
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from zservices.preflight.ai_trading_decision_request_service import (
+    _resolve_structure_intent_source,
     build_ai_trading_decision_account_input,
     build_ai_trading_decision_request,
     validate_ai_model_input_allowlist,
@@ -76,6 +77,43 @@ def _content_digest(value: object) -> str:
 def _dict(value: object) -> dict[str, object]:
     assert isinstance(value, Mapping)
     return dict(value)
+
+
+def test_structure_intent_source_does_not_fallback_to_late_report(tmp_path: Path) -> None:
+    history_root = (
+        tmp_path
+        / "runtime_data"
+        / "tmp"
+        / "structure_intent_fullscope"
+        / "structure_intent_report_history"
+    )
+    report_path = history_root / "2026-08-28_late_structure_intent_report.json"
+    _write_json(
+        report_path,
+        {
+            "generated_at": "2026-08-28T10:00:00+08:00",
+            "status": "ready",
+            "results": {
+                "windows": [
+                    {
+                        "trade_date": "2026-08-28",
+                        "status": "ready",
+                        "symbol_scope": "stock_daily_symbols",
+                        "symbol_readout_map": {"000001.SZ": {"score": 1}},
+                    }
+                ]
+            },
+        },
+    )
+
+    path, payload = _resolve_structure_intent_source(
+        project_root=tmp_path,
+        as_of_date="2026-08-28",
+        decision_cutoff=datetime(2026, 8, 28, 9, 0, tzinfo=timezone(timedelta(hours=8))),
+    )
+
+    assert path is None
+    assert payload is None
 
 
 def _list(value: object) -> list[object]:

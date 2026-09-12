@@ -243,6 +243,7 @@ def test_ensure_current_outbox_seals_existing_fallback_at_deadline(
     assert selection["execution_date"] == "2026-09-11"
     assert selection["selection_source"] == "fallback"
     assert selection["request_id"] is None
+    assert selection["alpha_eligible"] is False
 
 
 def test_ensure_current_outbox_rejects_stale_fallback_at_deadline(

@@ -171,7 +171,7 @@ def test_submit_margin_repairs_skips_same_day_pending_request(
 
     assert result["status"] == "already_pending"
     assert result["requests"] == [
-        {"request_id": "", "status": "already_pending", "day": "20260828"}
+        {"request_id": "scheduler-retry", "status": "already_pending", "day": "20260828"}
     ]
 
 

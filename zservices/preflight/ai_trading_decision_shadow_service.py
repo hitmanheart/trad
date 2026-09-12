@@ -826,7 +826,17 @@ def _validated_plan_identity(plan_root: Path) -> JsonDict:
     if payload is None:
         raise ValueError("validated_shadow_final_plan_missing")
     shadow = _dict_or_empty(payload.get("shadow_plan"))
-    if payload.get("research_only") is not True or str(payload.get("track_id") or "") != AI_TRACK_ID or str(shadow.get("plan_kind") or "") != "a_validated":
+    request_id = str(shadow.get("request_id") or "").strip()
+    fingerprint = str(shadow.get("ai_input_fingerprint") or "").strip()
+    policy_version = str(shadow.get("policy_version") or "").strip()
+    if (
+        payload.get("research_only") is not True
+        or str(payload.get("track_id") or "") != AI_TRACK_ID
+        or str(shadow.get("plan_kind") or "") != "a_validated"
+        or not _REQUEST_ID_PATTERN.fullmatch(request_id)
+        or not _SHA256_PATTERN.fullmatch(fingerprint)
+        or not policy_version
+    ):
         raise ValueError("validated_shadow_plan_identity_invalid")
     return shadow
 
@@ -997,6 +1007,10 @@ def seal_ai_trading_decision_execution_selection(
         "request_id": selected_identity.get("request_id"),
         "ai_input_fingerprint": selected_identity.get("ai_input_fingerprint"),
         "policy_version": selected_identity.get("policy_version"),
+        # A fallback is a continuity plan, not an AI-valid decision.  Persist
+        # the distinction in every new immutable selection so downstream
+        # attribution cannot infer eligibility from a missing field.
+        "alpha_eligible": source == "validated",
         "immutable": True,
     }
     if a_epoch_id:

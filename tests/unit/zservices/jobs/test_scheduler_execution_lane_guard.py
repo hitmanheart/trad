@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, TypeGuard, cast
 
 import pytest
 
-from share.types import TaskStatus
+from share.types import DataType, TaskStatus
 from zservices.jobs.data_update_scheduler import research_iofast_runner, runner
 from zservices.jobs.data_update_scheduler.runner import execute_task, expire_timed_out_running_tasks, get_runnable_tasks
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -304,3 +304,173 @@ def test_retry_scheduling_persists_pending_state_before_timer(
     assert "next_retry_at" not in task.metadata
     assert list(scheduler.task_queues[TaskPriority.LOW]) == [task]
     assert scheduler.persisted == 2
+
+
+def test_retry_scope_targets_complete_blocking_daily_types_and_forces_download(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = DataUpdateTask(
+        task_id="retry-targeted-daily",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        max_retries=2,
+        error_message="daily_data_collection_incomplete: date=2026-09-11; failed_types=1",
+        metadata={
+            "download_mode": "daily",
+            "data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
+            "data_collection": {
+                "selected_data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
+                "blocking_failed_types": [DataType.CYQ_PERF.value],
+                "success": False,
+            },
+        },
+    )
+    scheduler = _Scheduler(task)
+    scheduler.config.enable_retry = True
+    scheduler.config.retry_delay = 30
+    timers: list[object] = []
+
+    class _Timer:
+        def __init__(self, _delay: object, _callback: object, *, args: list[object]) -> None:
+            timers.append(self)
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(runner.threading, "Timer", _Timer)
+
+    assert runner._handle_task_retry(_runner_host(scheduler), task) is True
+    assert task.metadata["data_types"] == [DataType.CYQ_PERF.value]
+    assert task.metadata["force_download"] is True
+    data_collection = task.metadata["data_collection"]
+    assert isinstance(data_collection, dict)
+    assert data_collection["retry_scope"] == [DataType.CYQ_PERF.value]
+    assert data_collection["retry_scope_source"] == "blocking_failed_types"
+    assert len(timers) == 1
+
+
+def test_retry_scope_falls_back_to_full_retry_for_unknown_or_incomplete_failure() -> None:
+    task = DataUpdateTask(
+        task_id="retry-conservative",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        metadata={
+            "download_mode": "daily",
+            "data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
+            "data_collection": {
+                "selected_data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
+                "blocking_failed_types": ["unknown_type"],
+                "success": False,
+            },
+        },
+        error_message="daily_data_collection_incomplete: date=2026-09-11; failed_types=1",
+    )
+    assert runner._prepare_reliable_daily_retry_scope(task) is None
+    assert task.metadata["data_types"] == [DataType.CYQ_PERF.value, DataType.THS_DAILY.value]
+    assert "force_download" not in task.metadata
+
+
+def test_retry_scope_rejects_explicit_empty_download_mode() -> None:
+    task = DataUpdateTask(
+        task_id="retry-empty-mode",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        metadata={
+            "download_mode": "",
+            "data_collection": {
+                "selected_data_types": [DataType.CYQ_PERF.value],
+                "blocking_failed_types": [DataType.CYQ_PERF.value],
+                "success": False,
+            },
+        },
+        error_message="daily_data_collection_incomplete: date=2026-09-11; failed_types=1",
+    )
+
+    assert runner._prepare_reliable_daily_retry_scope(task) is None
+
+
+def test_retry_scope_preserves_canonical_data_type_dependency_order() -> None:
+    task = DataUpdateTask(
+        task_id="retry-order",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        error_message="daily_data_collection_incomplete: date=2026-09-11; failed_types=2",
+        metadata={
+            "download_mode": "daily",
+            "data_types": [DataType.SHARE_CAPITAL.value, DataType.STOCK_FUNDAMENTAL.value],
+            "data_collection": {
+                "selected_data_types": [DataType.SHARE_CAPITAL.value, DataType.STOCK_FUNDAMENTAL.value],
+                "blocking_failed_types": [DataType.SHARE_CAPITAL.value, DataType.STOCK_FUNDAMENTAL.value],
+                "success": False,
+            },
+        },
+    )
+
+    scope = runner._prepare_reliable_daily_retry_scope(task)
+
+    assert scope == [DataType.STOCK_FUNDAMENTAL.value, DataType.SHARE_CAPITAL.value]
+    assert task.metadata["data_types"] == scope
+
+
+def test_retry_scope_rejects_stale_failure_without_daily_download_error() -> None:
+    task = DataUpdateTask(
+        task_id="retry-stale",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        error_message="preflight_data_not_ready",
+        metadata={
+            "download_mode": "daily",
+            "data_types": [DataType.CYQ_PERF.value],
+            "data_collection": {
+                "selected_data_types": [DataType.CYQ_PERF.value],
+                "blocking_failed_types": [DataType.CYQ_PERF.value],
+                "success": False,
+            },
+        },
+    )
+
+    assert runner._prepare_reliable_daily_retry_scope(task) is None
+    assert task.metadata["data_types"] == [DataType.CYQ_PERF.value]
+    assert "force_download" not in task.metadata
+
+
+def test_conservative_retry_restores_original_scope_after_targeted_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = DataUpdateTask(
+        task_id="retry-restore",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.LOW,
+        max_retries=2,
+        error_message="preflight_data_not_ready",
+        metadata={
+            "download_mode": "daily",
+            "data_types": [DataType.CYQ_PERF.value],
+            "force_download": True,
+            "data_collection": {
+                "retry_original_data_types": [
+                    DataType.SHARE_CAPITAL.value,
+                    DataType.STOCK_FUNDAMENTAL.value,
+                ],
+                "retry_original_force_download": False,
+            },
+        },
+    )
+    scheduler = _Scheduler(task)
+    scheduler.config.enable_retry = True
+    scheduler.config.retry_delay = 30
+
+    class _Timer:
+        def __init__(self, _delay: object, _callback: object, *, args: list[object]) -> None:
+            return None
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(runner.threading, "Timer", _Timer)
+    assert runner._handle_task_retry(_runner_host(scheduler), task) is True
+    assert task.metadata["data_types"] == [
+        DataType.STOCK_FUNDAMENTAL.value,
+        DataType.SHARE_CAPITAL.value,
+    ]
+    assert task.metadata["force_download"] is False

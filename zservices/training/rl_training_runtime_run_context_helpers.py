@@ -143,6 +143,7 @@ def initialize_training_run_context(
         kind="trader_rl_training",
         stage="start",
         receipt_id=receipt_id,
+        root_dir=str(runtime_dir / "tmp" / "run_receipts"),
         payload=build_run_receipt_start_payload_fn(
             run_id=run_id,
             trader_type=trader_type,

@@ -109,6 +109,7 @@ class TestDataSourceSymbolUnificationE2E:
         """E2E test: verify symbol format unification of BaostockLoader and AkshareLoader"""
         with (
             patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs,
+            patch.object(BaostockLoader, "_ensure_baostock_connection", return_value=True),
             patch("akshare.stock_zh_a_spot_em") as mock_spot,
             patch("akshare.stock_zh_a_hist") as mock_hist,
         ):
@@ -238,6 +239,7 @@ class TestDataSourceSymbolUnificationE2E:
         """E2E regression test: prevent symbol format regression to 6-digit format"""
         with (
             patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs,
+            patch.object(BaostockLoader, "_ensure_baostock_connection", return_value=True),
             patch("akshare.stock_zh_a_spot_em") as mock_spot,
         ):
             # Mock data setup

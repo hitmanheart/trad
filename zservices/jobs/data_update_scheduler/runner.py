@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from typing import Protocol, TypeAlias, cast, overload
 
 from share.tasks.task_scheduler import TaskContext
-from share.types import TaskStatus
+from share.types import DataType, TaskStatus
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.preflight.scheduler_preflight_guard.index_service import (
@@ -93,6 +93,114 @@ SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _prepare_reliable_daily_retry_scope(task: DataUpdateTask) -> list[str] | None:
+    """Promote a complete blocking-type report into a bounded daily retry.
+
+    A retry is targeted only when the failed type list is a non-empty, unique
+    subset of the original selected types.  Any malformed or missing lineage
+    keeps the conservative full retry behavior.
+    """
+    if task.task_type != DataUpdateTaskType.STOCK_PRICE:
+        return None
+    if not str(task.error_message or "").startswith("daily_data_collection_incomplete:"):
+        return None
+    metadata = task.metadata
+    if "download_mode" in metadata:
+        download_mode = metadata.get("download_mode")
+        if not isinstance(download_mode, str) or not download_mode.strip():
+            return None
+    else:
+        download_mode = "daily"
+    if download_mode.strip() != "daily":
+        return None
+    data_collection = metadata.get("data_collection")
+    if not isinstance(data_collection, dict):
+        return None
+    if data_collection.get("success") is not False:
+        return None
+    failed_raw = data_collection.get("blocking_failed_types")
+    selected_raw = data_collection.get("selected_data_types")
+    if not isinstance(failed_raw, list) or not isinstance(selected_raw, list):
+        return None
+    failed = [str(value).strip() for value in failed_raw]
+    selected = [str(value).strip() for value in selected_raw]
+    if not failed or any(not value for value in failed) or any(not value for value in selected):
+        return None
+    known_types = {data_type.value for data_type in DataType}
+    if (
+        len(set(failed)) != len(failed)
+        or len(set(selected)) != len(selected)
+        or any(value not in known_types for value in failed)
+        or any(value not in known_types for value in selected)
+    ):
+        return None
+    if not set(failed).issubset(set(selected)):
+        return None
+    try:
+        from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+
+        canonical_order = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return None
+    ordered_failed = [value for value in canonical_order if value in set(failed)]
+    if len(ordered_failed) != len(failed):
+        return None
+    original_raw = metadata.get("data_types")
+    if not isinstance(original_raw, list):
+        return None
+    original = [str(value).strip() for value in original_raw]
+    if (
+        not original
+        or len(set(original)) != len(original)
+        or any(value not in known_types for value in original)
+        or set(original) != set(selected)
+    ):
+        return None
+    original = [value for value in canonical_order if value in set(original)] + [
+        value for value in original if value not in canonical_order
+    ]
+    data_collection.setdefault("retry_original_data_types", original)
+    data_collection.setdefault(
+        "retry_original_force_download", bool(metadata.get("force_download", False))
+    )
+    metadata["data_types"] = ordered_failed
+    # A failed snapshot may already have a partial/empty file.  A targeted
+    # retry must force the provider call instead of treating that file as done.
+    metadata["force_download"] = True
+    data_collection["retry_scope"] = ordered_failed
+    data_collection["retry_scope_source"] = "blocking_failed_types"
+    data_collection["retry_scope_mode"] = "targeted"
+    return ordered_failed
+
+
+def _restore_full_daily_retry_scope(task: DataUpdateTask) -> None:
+    """Restore the original request after a targeted retry loses certainty."""
+    data_collection = task.metadata.get("data_collection")
+    if not isinstance(data_collection, dict):
+        return
+    original_raw = data_collection.get("retry_original_data_types")
+    if not isinstance(original_raw, list) or not original_raw:
+        return
+    original = [str(value).strip() for value in original_raw]
+    known_types = {data_type.value for data_type in DataType}
+    if any(not value or value not in known_types for value in original):
+        return
+    try:
+        from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+
+        canonical_order = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
+        original = [value for value in canonical_order if value in set(original)] + [
+            value for value in original if value not in canonical_order
+        ]
+    except (ImportError, AttributeError, TypeError, ValueError):
+        return
+    task.metadata["data_types"] = original
+    task.metadata["force_download"] = bool(
+        data_collection.get("retry_original_force_download", False)
+    )
+    data_collection["retry_scope_mode"] = "full_conservative"
 
 
 def _task_marked_timeout(task: DataUpdateTask) -> bool:
@@ -393,6 +501,9 @@ def _trigger_callbacks(
 def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> bool:
     """Return True if a retry was scheduled, False otherwise."""
     if scheduler.config.enable_retry and task.retry_count < task.max_retries:
+        retry_scope = _prepare_reliable_daily_retry_scope(task)
+        if retry_scope is None:
+            _restore_full_daily_retry_scope(task)
         task.retry_count += 1
         retry_scheduled_at = datetime.datetime.now(datetime.timezone.utc)
         next_retry_at = retry_scheduled_at + datetime.timedelta(
@@ -413,6 +524,12 @@ def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTa
             task.max_retries,
             scheduler.config.retry_delay,
         )
+        if retry_scope is not None:
+            scheduler.logger.info(
+                "每日数据任务采用定向重试: %s, data_types=%s",
+                task.task_id,
+                retry_scope,
+            )
         # Persist the pending retry immediately. Otherwise a failed task remains
         # visible as running until the timer fires, blocking health checks with a
         # stale snapshot and obscuring the actual retry state.

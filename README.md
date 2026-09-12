@@ -108,7 +108,7 @@
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
     - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。必需快照仍缺失时会明确停止，不生成输入不完整的计划。该启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期；是否成功以补洞 metadata 与业务产物共同判断，不把它伪装成标准 task history。current-incumbents policy RAW fair25d、formal-current downstream fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
-    - 代码加载保护：正式 `scheduler` 从镜像内 `/opt/trad_release` 加载代码；宿主工作区仍挂载到 `/app`，只用于保持既有相对/绝对 SSOT 路径与业务产物持久化。启动命令使用 `python -P`，且正式 `PYTHONPATH` 只包含 `/opt/trad_release`，禁止从可变工作区误导入代码。启动前会执行正式计划关键导入契约检查，失败即非零退出并由 Docker 重启，不进入任务调度。运行中心跳只读比较已加载镜像源码与宿主候选源码指纹；发现宿主已有未发布变更时显示 `reload_required`，但宿主源码不会被导入，也不会自动强杀正在执行的正式任务。发布完成后应在任务空闲时重建并受控重启唯一 `scheduler` 容器。
+    - 代码加载保护：正式 `scheduler` 从镜像内 `/opt/trad_release` 加载代码；宿主工作区仍挂载到 `/app`，只用于保持既有相对/绝对 SSOT 路径与业务产物持久化。启动命令使用 `python -P`，且正式 `PYTHONPATH` 只包含 `/opt/trad_release`，禁止从可变工作区误导入代码。启动前会执行正式计划关键导入契约检查，失败即非零退出并由 Docker 重启，不进入任务调度。运行中心跳只读比较已加载镜像源码与宿主候选源码指纹；发现宿主已有未发布变更时显示 `reload_required`，但宿主源码不会被导入，也不会自动强杀正在执行的正式任务。发布完成后应在任务空闲时重建并受控重启唯一 `scheduler` 容器；若本轮代码也会在 `scheduler_iofast` 执行，必须使用同一新镜像重建该空闲容器后再启动长跑。
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
       - 用途：给宿主机计划任务调用；若 `scheduler` 没在跑，则尝试启动，最多 2 次，失败写告警事实
       - 注意：这是宿主机补强，不是容器内自启动；容器没起来时，只能靠宿主机调度器拉起它
@@ -132,6 +132,7 @@
   - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。过披露期季报半成品不走该覆盖式路径，必须通过 scheduler 的单期 `quarterly_repair` 有界修复入口。
   - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在“下一交易日早盘后才稳定可得”的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现“空返回/空表”或交易所覆盖不完整，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空/不完整，再在同一早盘追加一次 `+1h` follow-up。下载器不会发布或覆盖交易所不完整的 partial 快照，已有 partial 会继续触发重试；请求中的 `YYYYMMDD` 日期会先规范为 ISO 再判断交易日。人话：不把上游半成品当成完整数据，等数据真正齐全后再发布。
   - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 状态检查与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链；调度器不会自动复制整卷，研究批次需显式调用 snapshotter 刷新。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
+  - 失败重试：若本次结果明确写出完整且合法的 `blocking_failed_types`（非空、无重复、均属于本次 `selected_data_types`），下一次 retry 只请求这些类型并强制重新下载，避免单一缺口重跑全部日更；若失败发生在下载结果形成前、类型清单缺失/异常或集合无法确认，则保守执行原全量重试。非 `margin` 定向重试成功后仍执行必要的快照复验、股性刷新和资产索引收尾；`margin`-only 延迟补拉保持原有隔离语义。
   - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
   - 股性派生层（`stock_behavior`）语义（发布级，确定性）

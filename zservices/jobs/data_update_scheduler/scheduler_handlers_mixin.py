@@ -1039,9 +1039,16 @@ class DataUpdateSchedulerHandlersMixin:
         today: str,
         trace_id: object | None,
         targeted_daily_retry: bool,
+        selected_daily_type_values: set[str],
         day_ok: bool,
     ) -> bool:
-        if targeted_daily_retry:
+        # Margin-only follow-ups are deliberately isolated from the regular
+        # snapshot repair chain.  Other targeted retries (for example a
+        # missing cyq_perf snapshot) must still re-run the required checks.
+        margin_only_retry = targeted_daily_retry and selected_daily_type_values <= {
+            DataType.MARGIN.value
+        }
+        if margin_only_retry:
             task.metadata["stock_daily_snapshot_gap_repair"] = {
                 "status": "skipped",
                 "reason": "targeted_daily_retry",
@@ -1103,8 +1110,12 @@ class DataUpdateSchedulerHandlersMixin:
         svc: _SchedulerDataDownloadServiceLike,
         today: str,
         targeted_daily_retry: bool,
+        selected_daily_type_values: set[str],
     ) -> None:
-        if targeted_daily_retry:
+        margin_only_retry = targeted_daily_retry and selected_daily_type_values <= {
+            DataType.MARGIN.value
+        }
+        if margin_only_retry:
             task.metadata["quarterly_refresh"] = {
                 "status": "skipped",
                 "reason": "targeted_daily_retry",
@@ -1138,6 +1149,12 @@ class DataUpdateSchedulerHandlersMixin:
 
     def _handle_stock_price_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理股票价格更新任务: %s", task.task_id)
+        # Failure lists describe the current download attempt only.  Clear
+        # stale values before any preflight/provider work so a retry that fails
+        # earlier cannot accidentally reuse an older targeted scope.
+        current_data_collection = _metadata_section(task, "data_collection")
+        current_data_collection.pop("blocking_failed_types", None)
+        current_data_collection.pop("non_blocking_failed_types", None)
         # Align scheduler download behavior with UI button flow:
         # - daily_workflow.data_collection: download today (incremental)
         # - weekly_redownload: force re-download last N trading days
@@ -1303,6 +1320,7 @@ class DataUpdateSchedulerHandlersMixin:
                 today=str(today),
                 trace_id=trace_id,
                 targeted_daily_retry=targeted_daily_retry,
+                selected_daily_type_values=selected_daily_type_values,
                 day_ok=day_ok,
             )
             self._refresh_quarterly_snapshot_best_effort(
@@ -1310,6 +1328,7 @@ class DataUpdateSchedulerHandlersMixin:
                 svc=svc,
                 today=str(today),
                 targeted_daily_retry=targeted_daily_retry,
+                selected_daily_type_values=selected_daily_type_values,
             )
 
             _metadata_section(task, "data_collection").update(
@@ -1350,7 +1369,10 @@ class DataUpdateSchedulerHandlersMixin:
                     "daily_data_collection_incomplete:"
                     f" date={today}; failed_types={len(blocking_failed_rows)}; preview={failed_preview}"
                 )
-            if bool(day_ok) and not targeted_daily_retry:
+            margin_only_retry = targeted_daily_retry and selected_daily_type_values <= {
+                DataType.MARGIN.value
+            }
+            if bool(day_ok) and not margin_only_retry:
                 self._refresh_stock_behavior_after_stock_price_update(
                     task=task,
                     today=str(today),

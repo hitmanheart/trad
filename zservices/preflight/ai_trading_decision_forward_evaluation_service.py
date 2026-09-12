@@ -698,7 +698,10 @@ def _selection_rows(
         }
         decision_quality: JsonDict = {"status": "not_applicable_fallback"}
         decision_timing = str(selection.get("decision_timing") or "")
-        alpha_eligible = True
+        # Older fallback selections predate the explicit alpha flag.  Treat
+        # their source semantics as ineligible rather than interpreting a
+        # missing field as a normal AI day.
+        alpha_eligible = source == "validated"
         if source == "validated":
             compact = _dict_or_empty(outbox.get("compact_request"))
             fingerprint = str(compact.get("ai_input_fingerprint") or "")
@@ -822,7 +825,16 @@ def _current_policy_segment(
         (
             index
             for index in range(len(segment_rows) - 1, -1, -1)
-            if segment_rows[index].get("alpha_eligible") is False
+            # A fallback is an explicit continuity plan.  It must remain in
+            # the outcome/accounting window, while being excluded from AI
+            # attribution by its alpha_eligible/ai_call flags.  Only a
+            # validated row that is explicitly ineligible (normally an
+            # authorized rerun) creates a new alpha pre-roll boundary.
+            if (
+                str(segment_rows[index].get("selection_source") or "")
+                == "validated"
+                and segment_rows[index].get("alpha_eligible") is False
+            )
             or str(segment_rows[index].get("decision_timing") or "")
             == "authorized_rerun"
         ),
@@ -898,9 +910,25 @@ def _metric_views(
                 trader=None,
             )
         }
+        # A unified A account may retain the legacy seat keys as empty
+        # compatibility placeholders.  Presence of a key alone must not make
+        # those zero-value seats look like a four-seat account; otherwise a
+        # historical A snapshot raises while computing a per-seat NAV.
+        def _has_usable_legacy_named_seats(snapshot: Mapping[str, object]) -> bool:
+            seats = _dict_or_empty(snapshot.get("seats"))
+            if any(trader not in seats for trader in _TRADERS):
+                return False
+            for trader in _TRADERS:
+                try:
+                    value, _ = _snapshot_value(snapshot, trader)
+                except ValueError:
+                    return False
+                if value <= 0.0:
+                    return False
+            return True
+
         has_legacy_named_seats = all(
-            all(trader in _dict_or_empty(snapshot.get("seats")) for trader in _TRADERS)
-            for snapshot in snapshots.values()
+            _has_usable_legacy_named_seats(snapshot) for snapshot in snapshots.values()
         )
         if lane != "A" or has_legacy_named_seats:
             for trader in _TRADERS:

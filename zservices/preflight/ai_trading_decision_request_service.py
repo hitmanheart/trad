@@ -1287,8 +1287,18 @@ def _resolve_structure_intent_source(
         candidates.append((generated, path, payload))
     if not candidates:
         return None, None
-    eligible = [item for item in candidates if item[0] is not None and decision_cutoff is not None and item[0] <= decision_cutoff and _structure_intent_exact_window(item[2], as_of_date=as_of_date)]
-    pool = eligible or candidates
+    eligible = [
+        item
+        for item in candidates
+        if item[0] is not None
+        and decision_cutoff is not None
+        and item[0] <= decision_cutoff
+        and _structure_intent_exact_window(item[2], as_of_date=as_of_date)
+    ]
+    # A late report is evidence of an unavailable cutoff, not a usable fallback.
+    if not eligible:
+        return None, None
+    pool = eligible
     _, path, payload = max(
         pool,
         key=lambda item: (

@@ -393,6 +393,38 @@ def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path:
     assert readiness["no_training_or_trading_behavior_change"] is True
 
 
+def test_narrow_operational_dataset_can_use_full_readiness_specs(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260101"])
+    required = DatasetSpec(
+        key="stk_limit_snapshot",
+        rel_dir="trad_data/unified/raw/stock/stk_limit/daily",
+        filename_regex=r"^(\d{8})$",
+        required_each_open_day=True,
+        note="required",
+    )
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260101",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[required],
+        readiness_dataset_specs=list(DATASETS_DEFAULT),
+    )
+
+    readiness = payload["rl_raw_env_facts_readiness"]
+    assert readiness["status"] == "blocked"
+    assert "sector_global_snapshots_missing" in readiness["blockers"]
+    assert payload["datasets"][0]["key"] == "stk_limit_snapshot"
+
+
 def test_raw_env_readiness_does_not_block_on_gaps_before_rl_research_window(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DatasetSpec,

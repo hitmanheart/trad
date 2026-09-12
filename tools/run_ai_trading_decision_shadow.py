@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from zinfra.di.bootstrap import initialize_services
@@ -55,51 +58,75 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _redirect_console_logs_to_stderr() -> None:
+    """Keep diagnostic logging off the CLI's machine-readable stdout."""
+    loggers = [logging.getLogger()]
+    loggers.extend(
+        logger
+        for logger in logging.Logger.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger)
+    )
+    for logger in loggers:
+        for handler in logger.handlers:
+            if (
+                bool(getattr(handler, "_trad_managed_handler", False))
+                and isinstance(handler, logging.StreamHandler)
+                and not isinstance(handler, logging.FileHandler)
+            ):
+                handler.setStream(sys.stderr)
+
+
 def main() -> int:
     args = _parser().parse_args()
     project_root = Path(str(args.project_root))
     policy_path = Path(str(args.policy_path))
     research_root = Path(str(args.research_root))
-    initialize_services()
-    if args.command == "prepare":
-        result = prepare_ai_trading_decision_shadow_day(
-            as_of_date=str(args.as_of_date),
-            selector_snapshot_path=Path(str(args.selector_snapshot)),
-            seed_account_root=Path(str(args.seed_account_root)),
-            previous_as_of_date=(str(args.previous_as_of_date) if str(args.previous_as_of_date or "").strip() else None),
-            formal_plan_path=(Path(str(args.formal_plan)) if str(args.formal_plan or "").strip() else None),
-            market_breadth_path=(Path(str(args.market_breadth)) if str(args.market_breadth or "").strip() else None),
-            trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
-            incident_recovery_id=(str(args.incident_recovery_id) if str(args.incident_recovery_id or "").strip() else None),
-            project_root=project_root,
-            policy_path=policy_path,
-            research_root=research_root,
-        )
-    elif args.command == "ensure-current-outbox":
-        result = ensure_current_ai_trading_decision_outbox(
-            execution_date=str(args.execution_date),
-            seed_account_root=Path(str(args.seed_account_root)),
-            trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
-            project_root=project_root,
-            policy_path=policy_path,
-            research_root=research_root,
-        )
-    elif args.command == "finalize":
-        result = finalize_ai_trading_decision_shadow_plan(
-            request_id=str(args.request_id),
-            trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
-            project_root=project_root,
-            policy_path=policy_path,
-            research_root=research_root,
-        )
-    else:
-        result = finalize_pending_ai_trading_decision_shadow_plans(
-            max_requests=int(args.max_requests),
-            trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
-            project_root=project_root,
-            policy_path=policy_path,
-            research_root=research_root,
-        )
+    # This CLI is consumed by the Windows host runner as a one-line JSON
+    # protocol.  Service bootstrap logs are diagnostic output and must not
+    # corrupt that stdout contract.
+    with redirect_stdout(sys.stderr):
+        _redirect_console_logs_to_stderr()
+        initialize_services()
+        _redirect_console_logs_to_stderr()
+        if args.command == "prepare":
+            result = prepare_ai_trading_decision_shadow_day(
+                as_of_date=str(args.as_of_date),
+                selector_snapshot_path=Path(str(args.selector_snapshot)),
+                seed_account_root=Path(str(args.seed_account_root)),
+                previous_as_of_date=(str(args.previous_as_of_date) if str(args.previous_as_of_date or "").strip() else None),
+                formal_plan_path=(Path(str(args.formal_plan)) if str(args.formal_plan or "").strip() else None),
+                market_breadth_path=(Path(str(args.market_breadth)) if str(args.market_breadth or "").strip() else None),
+                trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
+                incident_recovery_id=(str(args.incident_recovery_id) if str(args.incident_recovery_id or "").strip() else None),
+                project_root=project_root,
+                policy_path=policy_path,
+                research_root=research_root,
+            )
+        elif args.command == "ensure-current-outbox":
+            result = ensure_current_ai_trading_decision_outbox(
+                execution_date=str(args.execution_date),
+                seed_account_root=Path(str(args.seed_account_root)),
+                trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
+                project_root=project_root,
+                policy_path=policy_path,
+                research_root=research_root,
+            )
+        elif args.command == "finalize":
+            result = finalize_ai_trading_decision_shadow_plan(
+                request_id=str(args.request_id),
+                trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
+                project_root=project_root,
+                policy_path=policy_path,
+                research_root=research_root,
+            )
+        else:
+            result = finalize_pending_ai_trading_decision_shadow_plans(
+                max_requests=int(args.max_requests),
+                trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
+                project_root=project_root,
+                policy_path=policy_path,
+                research_root=research_root,
+            )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     failure_statuses = {"busy", "failed", "input_unavailable"}
     return 2 if str(result.get("status") or "") in failure_statuses else 0

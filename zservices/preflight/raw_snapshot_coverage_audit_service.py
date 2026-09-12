@@ -1154,6 +1154,7 @@ def generate_raw_snapshot_coverage_audit_report(
     calendar_ssot: str | Path = CALENDAR_SSOT_DEFAULT,
     out_last: str | Path = OUT_LAST_DEFAULT,
     datasets: list[DatasetSpec] | None = None,
+    readiness_dataset_specs: list[DatasetSpec] | None = None,
     now_fn: Callable[[], datetime] | None = None,
 ) -> RawSnapshotCoveragePayload:
     """Generate facts-only coverage audit report.
@@ -1185,6 +1186,17 @@ def generate_raw_snapshot_coverage_audit_report(
     ).strftime("%Y%m%d")
 
     specs = datasets if datasets is not None else list(DATASETS_DEFAULT)
+    # A caller may intentionally audit a narrow operational subset (for
+    # example, the trade-executability gate).  RL candidate readiness is a
+    # separate facts view and must not interpret that subset as proof that
+    # sector/breadth inputs were absent.  Callers that use a narrow `datasets`
+    # list can provide the complete readiness specs explicitly; the default
+    # remains backward-compatible for standalone audits and tests.
+    readiness_specs = (
+        list(readiness_dataset_specs)
+        if readiness_dataset_specs is not None
+        else list(specs)
+    )
     latest_expected_open_day = str(open_days[-1]) if open_days else ""
     trailing_expected_open_days = [str(d) for d in open_days[-5:]]
     results = [
@@ -1260,7 +1272,7 @@ def generate_raw_snapshot_coverage_audit_report(
         "sector_global_snapshots": sector_global_snapshots,
         "rl_raw_env_facts_readiness": _build_rl_raw_env_facts_readiness(
             datasets=results,
-            dataset_specs=specs,
+            dataset_specs=readiness_specs,
             market_breadth_history=market_breadth_history,
             sector_global_snapshots=sector_global_snapshots,
             root_dir=root,

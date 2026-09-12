@@ -11,7 +11,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -128,9 +128,17 @@ def _load_selected_plan(
     selection_epoch_id = str(selection.get("account_epoch_id") or "").strip()
     seed_date = str(_dict_or_empty(epoch_payload).get("seed_as_of_date") or "").strip()
     if expected_epoch_id and (
-        selection_epoch_id != expected_epoch_id
-        and seed_date
+        seed_date
         and plan_date >= seed_date
+        and selection_epoch_id
+        not in {
+            expected_epoch_id,
+            (
+                expected_epoch_id.removesuffix("_snapshot_v1")
+                if expected_epoch_id.endswith("_snapshot_v1")
+                else "__no_legacy_snapshot_epoch__"
+            ),
+        }
     ):
         errors.append("ai_execution_selection_account_epoch_mismatch")
     if request_id and str(selection.get("request_id") or "") != request_id:
@@ -264,6 +272,7 @@ def _resolve_fallback_selection_status(
         "source_lane": "F_RAW",
         "base_plan_source": "formal_F_raw_projection",
         "ai_call_valid": False,
+        "alpha_eligible": False,
         "fallback_used": True,
         "blockers": ["ai_call_not_validated_fallback_used"],
         "target_rows": [],
@@ -296,18 +305,70 @@ def _resolve_unsealed_fallback_status(
         != "f_raw_unified_a_account_projection_v1"
     ):
         return None
-    matching_outboxes: list[tuple[Path, JsonDict]] = []
+    matching_outboxes: list[tuple[Path, JsonDict, datetime | None]] = []
     for path in sorted((research_root / "outbox").glob("atd_*.json")):
         envelope = _read_json_dict(path)
+        request_id = str(_dict_or_empty(envelope).get("request_id") or "").strip()
+        if not _REQUEST_ID_PATTERN.fullmatch(request_id) or request_id != path.stem:
+            continue
         compact = _dict_or_empty(_dict_or_empty(envelope).get("compact_request"))
         clock = _dict_or_empty(compact.get("decision_clock"))
-        if str(clock.get("as_of_date") or "") == as_of_date:
-            matching_outboxes.append((path, _dict_or_empty(envelope)))
-    if len(matching_outboxes) != 1:
+        execution_date = str(clock.get("execution_date") or "").strip()
+        if (
+            str(clock.get("as_of_date") or "") == as_of_date
+            and _valid_iso_date(execution_date)
+            and execution_date > as_of_date
+        ):
+            cutoff: datetime | None = None
+            raw_cutoff = str(clock.get("decision_cutoff") or "").strip()
+            if raw_cutoff:
+                try:
+                    parsed = datetime.fromisoformat(raw_cutoff)
+                except ValueError:
+                    parsed = None
+                if parsed is not None and parsed.tzinfo is not None:
+                    cutoff = parsed
+            matching_outboxes.append((path, _dict_or_empty(envelope), cutoff))
+    if not matching_outboxes:
         return None
-    outbox_path, outbox = matching_outboxes[0]
+    execution_dates = {
+        str(
+            _dict_or_empty(
+                _dict_or_empty(item[1].get("compact_request")).get("decision_clock")
+            ).get("execution_date")
+            or ""
+        )
+        for item in matching_outboxes
+    }
+    if len(execution_dates) != 1:
+        return None
+    # A plan may be frozen more than once when the formal plan is revised.
+    # Keep every immutable outbox as audit evidence, but use the latest
+    # timezone-aware cutoff as the sole unsealed diagnostic source.  Equal
+    # cutoffs remain ambiguous and therefore fail closed.
+    if len(matching_outboxes) == 1:
+        selected = matching_outboxes[0]
+    else:
+        timed = [item for item in matching_outboxes if item[2] is not None]
+        if len(timed) != len(matching_outboxes):
+            return None
+        latest_cutoff = max(item[2] for item in timed if item[2] is not None)
+        latest = [item for item in timed if item[2] == latest_cutoff]
+        if len(latest) != 1:
+            return None
+        selected = latest[0]
+    outbox_path, outbox, _ = selected
     compact = _dict_or_empty(outbox.get("compact_request"))
     clock = _dict_or_empty(compact.get("decision_clock"))
+    outbox_audit = [
+        {
+            "request_id": str(item[1].get("request_id") or item[0].stem),
+            "outbox": item[0].as_posix(),
+            "decision_cutoff": str(_dict_or_empty(_dict_or_empty(item[1].get("compact_request")).get("decision_clock")).get("decision_cutoff") or ""),
+            "selected_for_diagnostic": item[0] == outbox_path,
+        }
+        for item in matching_outboxes
+    ]
     return {
         "status": "prepared_unsealed",
         "enabled": False,
@@ -317,11 +378,13 @@ def _resolve_unsealed_fallback_status(
         "source_lane": "F_RAW",
         "base_plan_source": "formal_F_raw_projection",
         "ai_call_valid": False,
+        "alpha_eligible": False,
         "fallback_used": False,
         "blockers": ["ai_fallback_prepared_selection_unsealed"],
         "target_rows": [],
         "technical_difference": {},
         "request_id": str(outbox.get("request_id") or ""),
+        "same_day_outbox_audit": outbox_audit,
         "source_paths": {
             "fallback_plan": fallback_root.as_posix(),
             "outbox": outbox_path.as_posix(),

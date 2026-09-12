@@ -785,6 +785,74 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     assert str(delayed.get("not_before") or "").startswith(f"{next_day}T01:45:00Z")
 
 
+def test_targeted_non_margin_retry_runs_required_post_processing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    today = "2026-04-08"
+    svc = _StubWebService(calendar=_StubCalendar(trading_days={today}), calls=calls)
+
+    import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+
+    repair_calls: list[set[str]] = []
+    behavior_calls: list[str] = []
+    index_calls: list[str] = []
+    monkeypatch.setattr(
+        _Handlers,
+        "_run_daily_snapshot_repairs",
+        lambda self, **kwargs: repair_calls.append(set(kwargs["selected_daily_type_values"]))
+        or bool(kwargs["day_ok"]),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_quarterly_snapshot_best_effort",
+        lambda self, **_kwargs: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_stock_behavior_after_stock_price_update",
+        lambda self, task, today: behavior_calls.append(str(today)),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_trad_data_asset_index_after_stock_price_update",
+        lambda self, task, today: index_calls.append(str(today)),
+        raising=False,
+    )
+
+    task = DataUpdateTask(
+        task_id="t_targeted_cyq",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "download_mode": "daily",
+            "date": today,
+            "data_types": [DataType.CYQ_PERF.value],
+        },
+    )
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert repair_calls == [{DataType.CYQ_PERF.value}]
+    assert behavior_calls == [today]
+    assert index_calls == [today]
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("targeted_daily_retry") is True
+    assert dc.get("success") is True
+
+
 def test_targeted_margin_repair_can_force_replace_partial_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

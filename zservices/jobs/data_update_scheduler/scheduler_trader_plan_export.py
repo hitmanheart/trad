@@ -1835,6 +1835,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     write=True,
                     out_last=out_last,
                     datasets=specs,
+                    readiness_dataset_specs=list(DATASETS_DEFAULT),
                 )
                 gate_summary = _summarize_trade_executability_snapshot_gate_report(
                     rep=rep if isinstance(rep, dict) else {},

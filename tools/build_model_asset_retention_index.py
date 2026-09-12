@@ -561,11 +561,11 @@ def build_index(project_root: Path) -> dict[str, Any]:
     project_root = project_root.resolve()
     current_refs = _collect_current_references(project_root)
     manifest_refs = _collect_manifest_references(project_root)
-    assets_by_family = {
+    assets_by_family: dict[str, list[Path]] = {
         family: _list_family_assets(project_root, family, spec)
         for family, spec in MODEL_FAMILIES.items()
     }
-    recent_by_family = {
+    recent_by_family: dict[str, set[str]] = {
         family: _recent_assets_by_family(
             assets,
             keep=int(MODEL_FAMILIES[family].get("recent_keep") or 0),
@@ -590,8 +590,8 @@ def build_index(project_root: Path) -> dict[str, Any]:
         project_root=project_root,
         candidate_paths=cleanup_candidates,
     )
-    for path, refs in training_manifest_refs.items():
-        manifest_refs[path].extend(refs)
+    for candidate_path, refs in training_manifest_refs.items():
+        manifest_refs[candidate_path].extend(refs)
     families: dict[str, Any] = {}
     stats_by_status: dict[str, int] = defaultdict(int)
 
@@ -599,27 +599,27 @@ def build_index(project_root: Path) -> dict[str, Any]:
         assets = assets_by_family[family]
         recent = recent_by_family[family]
         rows: list[dict[str, Any]] = []
-        for path in assets:
-            rel = _safe_rel(path, project_root)
+        for asset_path in assets:
+            rel = _safe_rel(asset_path, project_root)
             status, reasons, refs = _classify_asset(
                 rel_path=rel,
-                path=path,
+                path=asset_path,
                 family=family,
                 current_refs=current_refs,
                 manifest_refs=manifest_refs,
                 recent_paths=recent,
             )
             stats_by_status[status] += 1
-            stat = path.stat()
+            stat = asset_path.stat()
             rows.append(
                 {
                     "path": rel,
                     "asset_kind": str(spec.get("kind")),
-                    "trader_type": _infer_trader_type(path),
+                    "trader_type": _infer_trader_type(asset_path),
                     "status": status,
                     "reasons": reasons,
                     "references": refs[:10],
-                    "size_bytes": int(stat.st_size) if path.is_file() else None,
+                    "size_bytes": int(stat.st_size) if asset_path.is_file() else None,
                     "mtime_utc": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
                     .isoformat()
                     .replace("+00:00", "Z"),

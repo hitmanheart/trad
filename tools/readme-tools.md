@@ -20,6 +20,8 @@
 | 选股质量或 RL 研究 | `tools/build_stock_selection_quality_snapshot.py`、`tools/run_rl_manual_compat_training.py` | registry/manifest 约束的研究或正式训练 |
 | 只读诊断与治理 | `tools/diagnostics/show_capability_status.py`、`tools/diagnostics/weekly_governance_review.py` | 只读报告，不改变正式状态 |
 
+`run_ai_trading_decision_shadow.py` 是 Windows host runner 的机器接口：stdout 只保留一份 JSON 结果，初始化和业务诊断写入 stderr；不要在 CLI 中把日志重新输出到 stdout。
+
 其余脚本只有在上述入口明确指向时才使用；文件名含 `legacy`、`compat`、`once` 或 `manual` 不代表可以删除，必须先核对消费者。
 
 ## 2. 为什么要做
