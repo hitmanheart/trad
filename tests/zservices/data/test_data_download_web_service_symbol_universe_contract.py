@@ -856,6 +856,46 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     assert out["blocking_failed_types"] == []
 
 
+def test_download_single_day_marks_default_margin_partial_exchange_as_non_blocking(monkeypatch) -> None:
+    import zservices.data.data_download_web_service as web_mod
+
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
+
+    class _MarginPartialCore(_DummyCore):
+        def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
+            self.calls.append((data_type.value, trade_date))
+            if data_type == DataType.MARGIN:
+                return _FailedDummyResult(
+                    "incomplete exchange coverage for trade_date snapshot: missing=SZ"
+                )
+            return _DummyResult()
+
+    status = _RecordingStatusManager()
+    core = _MarginPartialCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+    svc.metadata_manager = None
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-06-15",
+        data_types=None,
+        force=False,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "completed"
+    assert status.completed == [{"update_id": "task-1", "status": "completed"}]
+    assert out["non_blocking_failed_types"] == ["margin"]
+    assert out["blocking_failed_types"] == []
+    assert asset_index_calls == ["2026-06-15"]
+
+
 def test_download_single_day_daily_margin_uses_previous_trading_day(monkeypatch) -> None:
     import zservices.data.data_download_web_service as web_mod
 

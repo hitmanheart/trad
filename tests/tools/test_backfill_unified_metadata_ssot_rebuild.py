@@ -84,3 +84,46 @@ def test_backfill_rebuilds_wrong_storage_mode_to_ssot(
     assert isinstance(entry, dict)
     assert str(entry.get("file_path") or "").endswith("stock/margin/daily/margin_20260201.csv")
     assert entry.get("downloaded") is True
+
+
+def test_backfill_preserves_margin_exchange_coverage_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw_root = tmp_path / "raw"
+    meta_root = tmp_path / "meta"
+    daily_dir = raw_root / "stock" / "margin" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    meta_root.mkdir(parents=True, exist_ok=True)
+    (daily_dir / "margin_20260201.csv").write_text(
+        "trade_date,symbol\n"
+        "20260201,000001.SH\n"
+        "20260201,000002.SZ\n"
+        "20260201,920001.BJ\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "backfill_unified_metadata_ssot.py",
+            "--raw-root",
+            str(raw_root),
+            "--metadata-root",
+            str(meta_root),
+            "--data-types",
+            "margin",
+            "--sample-n",
+            "0",
+        ],
+    )
+    assert tool.main() == 0
+
+    fixed = json.loads((meta_root / "margin.meta.json").read_text(encoding="utf-8"))
+    entry = (fixed.get("date_index") or {}).get("20260201")
+    assert isinstance(entry, dict)
+    assert entry.get("exchange_coverage") == ["BJ", "SH", "SZ"]
+    assert entry.get("expected_exchanges") == ["SH", "SZ", "BJ"]
+    assert entry.get("missing_exchanges") == []
+    assert entry.get("coverage_status") == "complete"

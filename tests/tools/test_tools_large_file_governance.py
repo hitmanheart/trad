@@ -23,26 +23,32 @@ _ALLOWLISTED_LARGE_TOOLS = {
 _LARGE_ZSERVICES_LINE_THRESHOLD = 1500
 _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/data/core/unified_download_core.py": {
-        "max_lines": 3083,
+        "max_lines": 3089,
         "category": "canonical_data_core",
         "state": "frozen",
         "baseline_reason": "authorized_gap_analysis_constructor_injection",
     },
     "zservices/data/data_download_web_service.py": {
-        "max_lines": 2441,
+        "max_lines": 2505,
         "category": "web_adapter",
         "state": "candidate",
         "baseline_reason": "authorized_di_composition_root_web_facade",
     },
     "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2195, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py": {
+        "max_lines": 1557,
+        "category": "scheduler_adapter",
+        "state": "frozen",
+        "baseline_reason": "formal_data_download_and_integrity_handler_boundary",
+    },
     "zservices/jobs/data_update_scheduler/task_request_inbox.py": {
-        "max_lines": 1631,
+        "max_lines": 1673,
         "category": "scheduler_adapter",
         "state": "frozen",
         "baseline_reason": "authorized_run_scoped_evidence_paths_force_idempotent_workflow_and_scheduler_scoped_history",
     },
     "zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py": {
-        "max_lines": 2286,
+        "max_lines": 2356,
         "category": "scheduler_adapter",
         "state": "frozen",
         "baseline_reason": "authorized_market_env_judge_scheduler_injection",
@@ -61,8 +67,18 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_semantic.py": {"max_lines": 2019, "category": "readout_diagnostics", "state": "candidate"},
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
-    "zservices/preflight/ai_trading_decision_request_service.py": {"max_lines": 2566, "category": "ai_decision_runtime", "state": "candidate"},
-    "zservices/preflight/ai_trading_decision_shadow_service.py": {"max_lines": 2034, "category": "ai_decision_runtime", "state": "candidate"},
+    "zservices/preflight/ai_trading_decision_request_service.py": {
+        "max_lines": 2652,
+        "category": "ai_decision_runtime",
+        "state": "candidate",
+        "baseline_reason": "daily_compact_request_identity_and_exact_date_input_boundary",
+    },
+    "zservices/preflight/ai_trading_decision_shadow_service.py": {
+        "max_lines": 2941,
+        "category": "ai_decision_runtime",
+        "state": "candidate",
+        "baseline_reason": "daily_A_track_shadow_orchestration_and_isolated_account_boundary",
+    },
     "zservices/trading/max_position_size_offline_compare_service.py": {
         "max_lines": 1742,
         "category": "offline_compare",

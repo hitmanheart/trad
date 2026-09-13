@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from bootstrap_app_services import register_di_lifecycle_services
 from zinfra.base.audit import generate_trace_id
+from zinfra.di.bootstrap import get_container
 from zservices.data.download_facade import DataDownloadFacade
 
 
@@ -40,6 +42,10 @@ def main() -> int:
     )
     print("[dry_run] trace_id:", trace_id)
 
+    # The facade is a DI adapter; initialize the same composition root used by
+    # the application before constructing it, otherwise this check fails before
+    # reaching its no-write download calls.
+    register_di_lifecycle_services(get_container())
     facade = DataDownloadFacade()
     print("[download_facade]", type(facade).__name__)
     print("[download_service]", type(facade.get_service()).__name__)

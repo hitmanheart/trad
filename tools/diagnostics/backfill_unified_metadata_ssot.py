@@ -197,6 +197,26 @@ def _derive_entry_facts_for_date_file(*, raw_root: Path, file_path: Path) -> Ent
     )
 
 
+def _derive_margin_metadata_extras(
+    *, file_path: Path, facts: EntryFacts
+) -> dict[str, object]:
+    """Reuse the download core's canonical exchange-coverage calculation."""
+    if not facts.start_date:
+        return {}
+    import pandas as pd
+
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    frame = pd.read_csv(file_path)
+    _start, _end, extras = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.MARGIN,
+        frame,
+        facts.start_date,
+        facts.end_date,
+    )
+    return dict(extras)
+
+
 def _iter_files_for_type(*, raw_root: Path, dt: DataType, storage_mode: str) -> Iterable[Path]:
     subdir = SUBDIR_BY_TYPE.get(dt)
     if not subdir:
@@ -340,6 +360,11 @@ def main() -> int:
                     failed += 1
                     continue
                 entries.append(facts)
+                extras = (
+                    _derive_margin_metadata_extras(file_path=fp, facts=facts)
+                    if dt == DataType.MARGIN
+                    else {}
+                )
                 mm.update_metadata(
                     data_type=dt,
                     key=facts.key,
@@ -349,6 +374,7 @@ def main() -> int:
                     record_count=int(facts.record_count),
                     file_size_kb=float(facts.file_size_kb),
                     downloaded=True,
+                    **extras,
                 )
                 ok += 1
             except (OSError, RuntimeError, TypeError, ValueError) as exc:

@@ -142,6 +142,14 @@ def _is_empty_provider_failure(row: JsonDict) -> bool:
     return "empty provider result" in error or "returned empty" in error
 
 
+def _is_non_blocking_margin_failure(row: JsonDict) -> bool:
+    """Classify supplier-lag margin failures without hiding other data errors."""
+    if str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value:
+        return False
+    error = str(row.get("error") or "").strip().lower()
+    return _is_empty_provider_failure(row) or "incomplete exchange coverage" in error
+
+
 def _normalize_alert_level(value: object) -> AlertLevel:
     if value == "error":
         return "error"
@@ -1625,7 +1633,10 @@ class DataDownloadWebService:
                 row
                 for row in failed_rows
                 if str(row.get("data_type") or "").strip().lower() in non_blocking_values
-                and _is_empty_provider_failure(row)
+                and (
+                    _is_empty_provider_failure(row)
+                    or _is_non_blocking_margin_failure(row)
+                )
             ]
             blocking_failed_rows = [
                 row for row in failed_rows if row not in non_blocking_failed_rows

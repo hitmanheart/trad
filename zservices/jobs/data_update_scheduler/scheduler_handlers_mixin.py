@@ -1005,13 +1005,19 @@ class DataUpdateSchedulerHandlersMixin:
         retryable_margin_failure = _find_retryable_margin_failure(result)
         if retryable_margin_failure is None:
             return day_ok, margin_retry
+        margin_error = str(retryable_margin_failure.get("error") or "").strip().lower()
+        retry_reason = (
+            "margin_exchange_coverage_partial"
+            if "incomplete exchange coverage" in margin_error
+            else "empty_provider_result"
+        )
         if targeted_daily_retry and margin_retry_attempt < 2:
             return True, self._schedule_margin_retry_request(
                 task=task,
                 svc=svc,
                 trade_date=str(today),
                 next_attempt=int(margin_retry_attempt) + 1,
-                reason="empty_provider_result_followup",
+                reason=f"{retry_reason}_followup",
                 trace_id=str(trace_id) if trace_id else None,
             )
         if (not targeted_daily_retry) and not blocking_failed_rows and len(failed_rows) == 1:
@@ -1020,7 +1026,7 @@ class DataUpdateSchedulerHandlersMixin:
                 svc=svc,
                 trade_date=str(today),
                 next_attempt=1,
-                reason="empty_provider_result_initial",
+                reason=f"{retry_reason}_initial",
                 trace_id=str(trace_id) if trace_id else None,
             )
         margin_retry.update(
