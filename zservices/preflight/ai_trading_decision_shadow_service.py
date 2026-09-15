@@ -26,14 +26,19 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
+    _runner_finished_after_premarket_deadline,
     load_ai_trading_decision_policy,
     publish_ai_trading_decision_outbox,
     validate_and_publish_ai_trading_decision_response,
 )
 from zservices.preflight.ai_trading_decision_request_service import (
+    AI_REQUEST_SCHEMA_VERSION,
     TradingCalendarLike,
     build_ai_trading_decision_account_input,
     build_ai_trading_decision_request,
+)
+from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_revision_commit,
 )
 from zservices.trading.ai_trading_decision_fallback_compiler import (
     AI_TRADING_DECISION_FALLBACK_COMPILER_VERSION,
@@ -46,6 +51,7 @@ from zservices.trading.named_seat_order_execution import (
 from zservices.trading.production_aligned_replay_account_timeline import (
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
+    carry_forward_research_account_snapshot,
     prepare_rolling_research_account,
     validate_rolling_research_account_snapshot_provenance,
 )
@@ -63,6 +69,7 @@ AI_EXECUTION_SELECTION_SCHEMA_VERSION = "ai_trading_decision_execution_selection
 AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_shadow_finalize_receipt_v1"
 AI_SHADOW_PREPARE_INCIDENT_SCHEMA_VERSION = "ai_trading_decision_prepare_incident_v1"
 AI_SHADOW_PREPARE_STAGE = "shadow_prepare"
+AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE = "pre_execution_selection"
 AI_TRACK_ID = "A"
 RAW_TRACK_ID = "R"
 _TRADERS = tuple(str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
@@ -1011,6 +1018,7 @@ def seal_ai_trading_decision_execution_selection(
         # the distinction in every new immutable selection so downstream
         # attribution cannot infer eligibility from a missing field.
         "alpha_eligible": source == "validated",
+        "execution_allowed": source == "validated",
         "immutable": True,
     }
     if a_epoch_id:
@@ -1083,6 +1091,12 @@ def _load_sealed_selection_plan_root(
         or str(receipt.get("execution_date") or "") != execution_date
     ):
         raise ValueError("a_execution_selection_identity_invalid")
+    revision_error = validate_ai_execution_selection_revision_commit(
+        research_root=research_root,
+        selection=receipt,
+    )
+    if revision_error is not None:
+        raise ValueError(revision_error)
     selected_relative = Path(str(receipt.get("selected_plan_path") or ""))
     if not selected_relative.as_posix() or selected_relative.is_absolute() or ".." in selected_relative.parts:
         raise ValueError("a_execution_selection_plan_path_invalid")
@@ -1111,6 +1125,47 @@ def _load_sealed_selection_plan_root(
         if errors:
             raise ValueError("a_execution_selection_validated_artifact_invalid:" + ",".join(errors))
     return selected
+
+
+def _ensure_selection_for_account_advance(
+    *,
+    project_root: Path,
+    research_root: Path,
+    plan_date: str,
+    execution_date: str,
+) -> JsonDict:
+    """Reuse a valid immutable selection before creating a new fallback."""
+    selection_path = _selection_path(
+        research_root=research_root,
+        execution_date=execution_date,
+    )
+    if selection_path.is_file():
+        selected_root = _load_sealed_selection_plan_root(
+            research_root=research_root,
+            plan_date=plan_date,
+            execution_date=execution_date,
+        )
+        existing = _read_json_dict(selection_path)
+        if existing is None:
+            raise ValueError("a_execution_selection_missing_or_invalid")
+        return {
+            **existing,
+            "selected_plan_path": _research_relative_path(
+                research_root=research_root,
+                path=selected_root,
+            ),
+            "write_status": "exists",
+            "selection_resolution": "already_sealed",
+            "selection_path": selection_path.as_posix(),
+        }
+    return seal_ai_trading_decision_execution_selection(
+        project_root=project_root,
+        research_root=research_root,
+        plan_date=plan_date,
+        execution_date=execution_date,
+        request_id=None,
+        use_validated=False,
+    )
 
 
 def _ensure_lane_account_for_day(
@@ -1169,12 +1224,30 @@ def _ensure_lane_account_for_day(
     if lane_id == RAW_TRACK_ID:
         prior_plan_root = research_root / "plans" / RAW_TRACK_ID / previous_as_of_date
     else:
-        seal_ai_trading_decision_execution_selection(
+        _ensure_selection_for_account_advance(
             project_root=project_root,
             research_root=research_root,
             plan_date=previous_as_of_date,
             execution_date=as_of_date,
         )
+        selection_path = _selection_path(
+            research_root=research_root,
+            execution_date=as_of_date,
+        )
+        selection = _read_json_dict(selection_path)
+        if selection is None:
+            raise ValueError("a_execution_selection_missing_or_invalid")
+        # A sealed fallback is an audit-only RAW continuity artifact.  It must
+        # never be consumed as an A-account order plan; carry the prior state
+        # forward through the canonical snapshot reducer instead.
+        if selection.get("execution_allowed") is False or str(selection.get("selection_source") or "") == "fallback":
+            account_config, execution = carry_forward_research_account_snapshot(
+                account_root=research_root / "accounts" / lane_id,
+                prior_snapshot_date=previous_as_of_date,
+                execution_date=as_of_date,
+                lane_id=lane_id,
+            )
+            return account_config, {"status": "carried_forward_no_ai_plan", "prepared": prepared, "execution": execution}
         prior_plan_root = _load_sealed_selection_plan_root(
             research_root=research_root,
             plan_date=previous_as_of_date,
@@ -1228,8 +1301,12 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             "research_only": True,
             "write_performed": False,
         }
-    max_position_account = _finite_float(policy.get("max_position_seat_local"))
-    gross_exposure_account = _finite_float(policy.get("gross_exposure_seat_local"))
+    max_position_account = _finite_float(
+        policy.get("portfolio_max_position_account")
+    )
+    gross_exposure_account = _finite_float(
+        policy.get("portfolio_gross_exposure_account")
+    )
     if max_position_account is None or not 0.0 < max_position_account <= 1.0 or gross_exposure_account is None or not 0.0 < gross_exposure_account <= 1.0:
         raise ValueError("ai_policy_unified_account_limits_invalid")
     previous_day = _resolve_previous_as_of_date(
@@ -1285,7 +1362,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     # Only the A account advances from its prior A selection.  R is a
     # read-only F_RAW projection and must never be an execution dependency.
     if previous_day is not None and not lane_current_presence[AI_TRACK_ID]:
-        seal_ai_trading_decision_execution_selection(
+        _ensure_selection_for_account_advance(
             project_root=project,
             research_root=research,
             plan_date=previous_day,
@@ -1731,17 +1808,6 @@ def _seat_snapshot_from_fallback(*, fallback_plan: Mapping[str, object], trader:
     return snapshot
 
 
-def _seat_scale(*, compact_request: Mapping[str, object], trader: str) -> float:
-    model_input = _dict_or_empty(compact_request.get("model_input"))
-    traders = _dict_or_empty(model_input.get("traders"))
-    trader_input = _dict_or_empty(traders.get(trader))
-    rows = [_dict_or_empty(item) for item in _list_or_empty(trader_input.get("policy_raw_target_rows"))]
-    scales = {number for number in (_finite_float(row.get("seat_to_account_position_scale")) for row in rows) if number is not None and 0.0 < number <= 1.0}
-    if len(scales) != 1:
-        raise ValueError(f"validated_plan_seat_scale_invalid:{trader}")
-    return next(iter(scales))
-
-
 def _seat_shares(*, account_config: Mapping[str, object], trader: str) -> dict[str, float]:
     seats = _dict_or_empty(account_config.get("seats"))
     seat = _dict_or_empty(seats.get(trader))
@@ -1820,8 +1886,30 @@ def _build_validated_plan_payloads(
     as_of_date = str(decision_clock.get("as_of_date") or "")
     fingerprint = str(compact_request.get("ai_input_fingerprint") or "")
     target_seats = _dict_or_empty(target_plan.get("seats"))
-    portfolio_targets = [_dict_or_empty(item) for item in _list_or_empty(target_plan.get("portfolio_targets"))]
-    if not portfolio_targets:
+    request_schema_version = str(compact_request.get("schema_version") or "")
+    is_current_request = request_schema_version == AI_REQUEST_SCHEMA_VERSION
+    legacy_request_versions = {
+        "",
+        "ai_trading_decision_compact_request_v1",
+        "ai_trading_decision_compact_request_v2",
+        "ai_trading_decision_compact_request_v3",
+    }
+    if not is_current_request and request_schema_version not in legacy_request_versions:
+        raise ValueError("validated_request_schema_unsupported")
+    portfolio_value = target_plan.get("portfolio_targets")
+    if is_current_request and not isinstance(portfolio_value, list):
+        raise ValueError("validated_portfolio_targets_missing")
+    if is_current_request and str(target_plan.get("status") or "") != "ready":
+        raise ValueError("validated_target_plan_not_ready")
+    portfolio_targets = [
+        _dict_or_empty(item) for item in _list_or_empty(portfolio_value)
+    ]
+    portfolio_target_source = (
+        "ai_account_portfolio_v2"
+        if is_current_request
+        else "max_by_symbol_legacy_v1"
+    )
+    if not isinstance(portfolio_value, list):
         # Older validated target artifacts predate the unified field.  Derive
         # the same max-by-symbol view once at the boundary so history remains
         # readable without reviving seat-scaled execution.
@@ -1862,7 +1950,11 @@ def _build_validated_plan_payloads(
             raise ValueError(f"fallback_trader_plan_missing:{trader}")
         seat_plan = _dict_or_empty(target_seats.get(trader))
         targets = [_dict_or_empty(item) for item in _list_or_empty(seat_plan.get("targets"))]
-        if str(seat_plan.get("status") or "") not in {"accepted", "fallback"}:
+        allowed_seat_statuses = {"accepted"} if is_current_request else {
+            "accepted",
+            "fallback",
+        }
+        if str(seat_plan.get("status") or "") not in allowed_seat_statuses:
             raise ValueError(f"validated_target_seat_unavailable:{trader}")
         signals: dict[str, JsonDict] = {}
         for target in targets:
@@ -1984,6 +2076,7 @@ def _build_validated_plan_payloads(
         "request_id": request_id,
         "ai_input_fingerprint": fingerprint,
         "policy_version": policy_version,
+        "portfolio_target_source": portfolio_target_source,
         "immutable": True,
     }
     for payload in payloads.values():
@@ -1996,6 +2089,7 @@ def _build_validated_plan_payloads(
                 "plan_type": "research_shadow",
                 "evaluation_track_id": AI_TRACK_ID,
                 "evaluation_target_source": "ai_trading_decision_unified_account_target",
+                "portfolio_target_source": portfolio_target_source,
                 "decision_timing": decision_timing,
                 "alpha_eligible": alpha_eligible,
             }
@@ -2086,8 +2180,19 @@ def _execution_facts_exist(
     execution_date: str,
 ) -> bool:
     account_root = research_root / "accounts" / AI_TRACK_ID
-    if _account_snapshot_path(account_root, execution_date).exists():
+    history_root = account_root / "account_snapshot_history"
+    if any(
+        path.name[:10] >= execution_date
+        for path in history_root.glob("*_account_snapshot.json")
+    ):
         return True
+    snapshot_last_path = account_root / "account_snapshot_last.json"
+    if snapshot_last_path.exists():
+        snapshot_last = _read_json_dict(snapshot_last_path)
+        if snapshot_last is None:
+            return True
+        if str(snapshot_last.get("as_of_date") or "") >= execution_date:
+            return True
     ledger_path = account_root / "account_events.jsonl"
     if not ledger_path.exists():
         return False
@@ -2098,12 +2203,319 @@ def _execution_facts_exist(
             event = json.loads(line)
             if not isinstance(event, Mapping):
                 return True
+            event_time_text = str(event.get("event_time") or "").strip()
+            event_time = datetime.fromisoformat(
+                event_time_text.replace("Z", "+00:00")
+            )
+            event_day = (
+                event_time.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+                if event_time.tzinfo is not None
+                else event_time.date().isoformat()
+            )
+            if event_day >= execution_date:
+                return True
             payload = _dict_or_empty(event.get("payload"))
-            if str(payload.get("source_execution_date") or "") == execution_date:
+            if str(payload.get("source_execution_date") or "") >= execution_date:
                 return True
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return True
     return False
+
+
+def _account_facts_exist_after(
+    *,
+    research_root: Path,
+    execution_date: str,
+) -> bool:
+    """Fail closed when a recovery would overwrite a later A-account day."""
+    account_root = research_root / "accounts" / AI_TRACK_ID
+    history_root = account_root / "account_snapshot_history"
+    if any(
+        path.name[:10] > execution_date
+        for path in history_root.glob("*_account_snapshot.json")
+    ):
+        return True
+    snapshot_last = _read_json_dict(account_root / "account_snapshot_last.json")
+    if snapshot_last is not None and str(
+        snapshot_last.get("as_of_date") or ""
+    ) > execution_date:
+        return True
+    ledger_path = account_root / "account_events.jsonl"
+    if not ledger_path.exists():
+        return False
+    try:
+        for line in ledger_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                # A prepared transaction may have died during this exact file
+                # write. Its archived original is the recovery authority; any
+                # separately appended, parseable later event is still checked.
+                continue
+            if not isinstance(event, Mapping):
+                continue
+            payload = _dict_or_empty(event.get("payload"))
+            source_execution_date = str(
+                payload.get("source_execution_date") or ""
+            ).strip()
+            if source_execution_date:
+                if source_execution_date > execution_date:
+                    return True
+                # Recovery/audit events may be written after the trading day
+                # they describe. The bound business date wins when present.
+                continue
+            event_time_text = str(event.get("event_time") or "").strip()
+            event_time = datetime.fromisoformat(
+                event_time_text.replace("Z", "+00:00")
+            )
+            event_day = (
+                event_time.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+                if event_time.tzinfo is not None
+                else event_time.date().isoformat()
+            )
+            if event_day > execution_date:
+                return True
+    except OSError:
+        return True
+    return False
+
+
+def _apply_authorized_rerun_before_execution(
+    *,
+    research_root: Path,
+    plan_date: str,
+    execution_date: str,
+    request_id: str,
+    target_root: Path,
+    compact_request: Mapping[str, object],
+    policy_version: str,
+    incident_recovery: Mapping[str, object],
+    selection_path: Path,
+    existing: Mapping[str, object],
+    account_root: Path,
+    history_root: Path,
+    prior_snapshot_path: Path,
+    snapshot_last_path: Path,
+    market_snapshot_path: Path,
+    archive_root: Path,
+    prior_manifest: Mapping[str, object] | None,
+) -> JsonDict:
+    """Replace a fallback selection before the execution day is advanced."""
+    archive_manifest_path = archive_root / "manifest.json"
+    archived_selection_path = archive_root / "execution_selection.json"
+    if prior_manifest is not None:
+        if (
+            str(prior_manifest.get("schema_version") or "")
+            != "ai_trading_decision_authorized_rerun_archive_v1"
+            or prior_manifest.get("research_only") is not True
+            or str(prior_manifest.get("revision_scope") or "")
+            != AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+            or str(prior_manifest.get("request_id") or "") != request_id
+            or str(prior_manifest.get("plan_date") or "") != plan_date
+            or str(prior_manifest.get("execution_date") or "") != execution_date
+            or str(prior_manifest.get("incident_id") or "")
+            != str(incident_recovery.get("incident_id") or "")
+        ):
+            raise ValueError("authorized_rerun_archive_identity_invalid")
+        archived_hashes = _dict_or_empty(prior_manifest.get("original_file_sha256"))
+        expected_sha256 = str(archived_hashes.get("execution_selection.json") or "")
+        if (
+            not archived_selection_path.is_file()
+            or not _SHA256_PATTERN.fullmatch(expected_sha256)
+            or _file_digest(archived_selection_path) != expected_sha256
+        ):
+            raise ValueError("authorized_rerun_archive_originals_incomplete")
+        archive_status = str(prior_manifest.get("status") or "")
+        if archive_status == "prepared":
+            if _execution_facts_exist(
+                research_root=research_root,
+                execution_date=execution_date,
+            ) or market_snapshot_path.exists():
+                raise ValueError("authorized_rerun_pre_execution_recovery_too_late")
+            AtomicFileWriter.write_bytes(
+                selection_path,
+                archived_selection_path.read_bytes(),
+                backup=False,
+            )
+            recovered_manifest = dict(prior_manifest)
+            recovered_manifest["status"] = "rolled_back"
+            _write_json_atomic(archive_manifest_path, recovered_manifest)
+            existing = _read_json_dict(selection_path) or {}
+            prior_manifest = recovered_manifest
+            archive_status = "rolled_back"
+        if archive_status == "applied":
+            selected_root = _load_sealed_selection_plan_root(
+                research_root=research_root,
+                plan_date=plan_date,
+                execution_date=execution_date,
+            )
+            current = _read_json_dict(selection_path) or {}
+            if (
+                str(current.get("selection_source") or "") != "validated"
+                or str(current.get("request_id") or "") != request_id
+                or str(current.get("decision_timing") or "") != "authorized_rerun"
+                or current.get("alpha_eligible") is not False
+                or str(current.get("revision_scope") or "")
+                != AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+                or str(current.get("incident_id") or "")
+                != str(incident_recovery.get("incident_id") or "")
+                or selected_root.resolve() != target_root.resolve()
+                or str(current.get("selected_plan_content_digest") or "")
+                != _plan_root_digest(target_root)
+            ):
+                raise ValueError("authorized_rerun_applied_state_invalid")
+            return {
+                **current,
+                "write_status": "exists",
+                "archive_status": "exists",
+                "account_write_performed": False,
+                "selection_path": selection_path.as_posix(),
+            }
+        if archive_status != "rolled_back":
+            raise ValueError("authorized_rerun_archive_status_invalid")
+
+    _load_sealed_selection_plan_root(
+        research_root=research_root,
+        plan_date=plan_date,
+        execution_date=execution_date,
+    )
+    if str(existing.get("selection_source") or "") != "fallback":
+        raise ValueError("authorized_rerun_selection_not_fallback")
+    if _execution_facts_exist(
+        research_root=research_root,
+        execution_date=execution_date,
+    ) or market_snapshot_path.exists():
+        raise ValueError("authorized_rerun_pre_execution_facts_exist")
+    history_days = sorted(
+        path.name[:10] for path in history_root.glob("*_account_snapshot.json")
+    )
+    if not history_days or history_days[-1] != plan_date:
+        raise ValueError("authorized_rerun_pre_execution_requires_latest_plan_day")
+    prior_snapshot = _read_json_dict(prior_snapshot_path)
+    if prior_snapshot is None or not snapshot_last_path.is_file():
+        raise ValueError("authorized_rerun_pre_execution_account_state_incomplete")
+    provenance_error = validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root,
+        snapshot=prior_snapshot,
+        as_of_date=plan_date,
+        lane_id=AI_TRACK_ID,
+    )
+    if provenance_error is not None:
+        raise ValueError(
+            "authorized_rerun_pre_execution_snapshot_provenance_invalid:"
+            f"{provenance_error}"
+        )
+
+    original_selection = selection_path.read_bytes()
+    original_selection_sha256 = hashlib.sha256(original_selection).hexdigest()
+    archive_manifest: JsonDict = {
+        "schema_version": "ai_trading_decision_authorized_rerun_archive_v1",
+        "status": "prepared",
+        "research_only": True,
+        "revision_scope": AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE,
+        "request_id": request_id,
+        "plan_date": plan_date,
+        "execution_date": execution_date,
+        "incident_id": incident_recovery.get("incident_id"),
+        "original_selection_sha256": original_selection_sha256,
+        "original_selected_plan_content_digest": existing.get(
+            "selected_plan_content_digest"
+        ),
+        "original_file_sha256": {
+            "execution_selection.json": original_selection_sha256,
+        },
+        "replaced_event_count": 0,
+    }
+    if archive_root.exists():
+        if (
+            prior_manifest is None
+            or str(prior_manifest.get("status") or "") != "rolled_back"
+            or archived_selection_path.read_bytes() != original_selection
+        ):
+            raise ValueError("authorized_rerun_rollback_state_mismatch")
+        _write_json_atomic(archive_manifest_path, archive_manifest)
+    else:
+        staging_root = archive_root.with_name(f".{request_id}.staging")
+        _remove_abandoned_staging_directory(
+            staging_root=staging_root,
+            target_root=archive_root,
+        )
+        staging_root.mkdir(parents=True, exist_ok=False)
+        try:
+            AtomicFileWriter.write_bytes(
+                staging_root / "execution_selection.json",
+                original_selection,
+                backup=False,
+            )
+            _write_json_atomic(staging_root / "manifest.json", archive_manifest)
+            _publish_staged_directory(
+                staging_root=staging_root,
+                target_root=archive_root,
+            )
+        finally:
+            if staging_root.exists() and not archive_root.exists():
+                _remove_abandoned_staging_directory(
+                    staging_root=staging_root,
+                    target_root=archive_root,
+                )
+
+    epoch = _read_json_dict(account_root / "account_epoch.json") or {}
+    existing_revision = _finite_float(existing.get("revision"))
+    receipt: JsonDict = {
+        "schema_version": AI_EXECUTION_SELECTION_SCHEMA_VERSION,
+        "status": "sealed",
+        "research_only": True,
+        "track_id": AI_TRACK_ID,
+        "plan_date": plan_date,
+        "execution_date": execution_date,
+        "selection_source": "validated",
+        "selected_plan_path": _research_relative_path(
+            research_root=research_root,
+            path=target_root,
+        ),
+        "selected_plan_content_digest": _plan_root_digest(target_root),
+        "request_id": request_id,
+        "ai_input_fingerprint": compact_request.get("ai_input_fingerprint"),
+        "policy_version": policy_version,
+        "account_epoch_id": str(epoch.get("epoch_id") or ""),
+        "immutable": True,
+        "revision": int(existing_revision if existing_revision is not None else 1.0)
+        + 1,
+        "revision_scope": AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE,
+        "decision_timing": "authorized_rerun",
+        "alpha_eligible": False,
+        "incident_id": incident_recovery.get("incident_id"),
+        "supersedes_selection_file_sha256": original_selection_sha256,
+        "supersedes_selected_plan_content_digest": existing.get(
+            "selected_plan_content_digest"
+        ),
+        "superseded_account_archive_path": _research_relative_path(
+            research_root=research_root,
+            path=archive_root,
+        ),
+    }
+    try:
+        _write_json_atomic(selection_path, receipt)
+        archive_manifest["status"] = "applied"
+        _write_json_atomic(archive_manifest_path, archive_manifest)
+    except Exception:
+        AtomicFileWriter.write_bytes(
+            selection_path,
+            original_selection,
+            backup=False,
+        )
+        archive_manifest["status"] = "rolled_back"
+        _write_json_atomic(archive_manifest_path, archive_manifest)
+        raise
+    return {
+        **receipt,
+        "write_status": "superseded_fallback",
+        "archive_status": "published",
+        "account_write_performed": False,
+        "selection_path": selection_path.as_posix(),
+    }
 
 
 def _apply_authorized_rerun_unlocked(
@@ -2148,6 +2560,37 @@ def _apply_authorized_rerun_unlocked(
         "execution_market_snapshot.json": market_snapshot_path,
     }
     prior_manifest = _read_json_dict(archive_manifest_path) if archive_root.exists() else None
+    if (
+        prior_manifest is not None
+        and str(prior_manifest.get("revision_scope") or "")
+        == AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+    ) or (
+        not archive_root.exists()
+        and not _execution_facts_exist(
+            research_root=research_root,
+            execution_date=execution_date,
+        )
+        and not market_snapshot_path.exists()
+    ):
+        return _apply_authorized_rerun_before_execution(
+            research_root=research_root,
+            plan_date=plan_date,
+            execution_date=execution_date,
+            request_id=request_id,
+            target_root=target_root,
+            compact_request=compact_request,
+            policy_version=policy_version,
+            incident_recovery=incident_recovery,
+            selection_path=selection_path,
+            existing=existing,
+            account_root=account_root,
+            history_root=history_root,
+            prior_snapshot_path=prior_snapshot_path,
+            snapshot_last_path=snapshot_last_path,
+            market_snapshot_path=market_snapshot_path,
+            archive_root=archive_root,
+            prior_manifest=prior_manifest,
+        )
     if archive_root.exists():
         if (
             prior_manifest is None
@@ -2176,6 +2619,13 @@ def _apply_authorized_rerun_unlocked(
             # A prepared archive is the durable transaction journal. Replaying
             # this restore is idempotent even when the prior process died
             # between two live-file writes.
+            if _account_facts_exist_after(
+                research_root=research_root,
+                execution_date=execution_date,
+            ):
+                raise ValueError(
+                    "authorized_rerun_prepared_recovery_later_account_facts_exist"
+                )
             for filename, live_path in live_paths.items():
                 AtomicFileWriter.write_bytes(
                     live_path,
@@ -2222,6 +2672,7 @@ def _apply_authorized_rerun_unlocked(
                 **existing,
                 "write_status": "exists",
                 "archive_status": "exists",
+                "account_write_performed": True,
                 "selection_path": selection_path.as_posix(),
             }
         if archive_status != "rolled_back":
@@ -2320,6 +2771,7 @@ def _apply_authorized_rerun_unlocked(
         "schema_version": "ai_trading_decision_authorized_rerun_archive_v1",
         "status": "prepared",
         "research_only": True,
+        "revision_scope": "post_execution_replay",
         "request_id": request_id,
         "plan_date": plan_date,
         "execution_date": execution_date,
@@ -2418,6 +2870,7 @@ def _apply_authorized_rerun_unlocked(
         "account_epoch_id": str(epoch.get("epoch_id") or ""),
         "immutable": True,
         "revision": int(existing_revision if existing_revision is not None else 1.0) + 1,
+        "revision_scope": "post_execution_replay",
         "decision_timing": "authorized_rerun",
         "alpha_eligible": False,
         "incident_id": incident_recovery.get("incident_id"),
@@ -2482,6 +2935,7 @@ def _apply_authorized_rerun_unlocked(
         **receipt,
         "write_status": "superseded_fallback",
         "archive_status": "published",
+        "account_write_performed": True,
         "selection_path": selection_path.as_posix(),
     }
 
@@ -2581,11 +3035,31 @@ def finalize_ai_trading_decision_shadow_plan(
     if str(validation.get("status") or "") != "validated":
         runner_receipt = _read_json_dict(research / "inbox" / request_id / "runner_receipt.json")
         selection: JsonDict = {}
-        if str((runner_receipt or {}).get("status") or "") in {"success", "failed"}:
+        request_identity: JsonDict = {}
+        if runner_receipt is not None:
             request_identity = _request_identity_from_outbox(
                 research_root=research,
                 request_id=request_id,
             )
+        # A semantic/schema rejection during the open premarket window is
+        # retryable.  Sealing fallback here made later scheduled attempts
+        # return ``execution_selection_already_sealed`` and turned one bad
+        # model response into an avoidable no-AI day.
+        terminal_after_deadline = (
+            runner_receipt is not None
+            and str(runner_receipt.get("status") or "") in {"success", "failed"}
+            and _runner_finished_after_premarket_deadline(
+                runner_receipt=runner_receipt,
+                policy=policy,
+                compact_request=_dict_or_empty(
+                    _dict_or_empty(
+                        _read_json_dict(research / "outbox" / f"{request_id}.json")
+                        or {}
+                    ).get("compact_request")
+                ),
+            )
+        )
+        if terminal_after_deadline:
             selection = _seal_selection_for_finalize(
                 project_root=project,
                 research_root=research,
@@ -2610,10 +3084,7 @@ def finalize_ai_trading_decision_shadow_plan(
                         "execution_selection": selection,
                     },
                 )
-        return _write_finalize_receipt(
-            research_root=research,
-            request_id=request_id,
-            payload={
+        rejected_payload: JsonDict = {
                 "schema_version": AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION,
                 "status": "validation_rejected",
                 "request_id": request_id,
@@ -2622,7 +3093,17 @@ def finalize_ai_trading_decision_shadow_plan(
                 "account_write_performed": False,
                 "validation": validation,
                 "execution_selection": selection,
-            },
+        }
+        if not terminal_after_deadline:
+            # The validator receipt is the durable rejection evidence.  Do
+            # not create an immutable finalizer receipt before the retry
+            # window closes; that would prevent a later validated response
+            # from being materialized under the same request.
+            return {**rejected_payload, "write_status": "retryable_before_deadline"}
+        return _write_finalize_receipt(
+            research_root=research,
+            request_id=request_id,
+            payload=rejected_payload,
         )
     outbox = _read_json_dict(research / "outbox" / f"{request_id}.json")
     if outbox is None:
@@ -2719,8 +3200,36 @@ def finalize_ai_trading_decision_shadow_plan(
         )
 
     target_seats = _dict_or_empty(target_plan.get("seats"))
-    unavailable_seats = sorted(trader for trader in _TRADERS if str(_dict_or_empty(target_seats.get(trader)).get("status") or "") not in {"accepted", "fallback"})
-    if unavailable_seats:
+    request_schema_version = str(compact_request.get("schema_version") or "")
+    is_current_request = request_schema_version == AI_REQUEST_SCHEMA_VERSION
+    known_legacy_request = request_schema_version in {
+        "",
+        "ai_trading_decision_compact_request_v1",
+        "ai_trading_decision_compact_request_v2",
+        "ai_trading_decision_compact_request_v3",
+    }
+    acceptable_seat_statuses = (
+        {"accepted"}
+        if is_current_request or is_authorized_rerun
+        else {"accepted", "fallback"}
+    )
+    unavailable_seats = sorted(
+        trader
+        for trader in _TRADERS
+        if str(_dict_or_empty(target_seats.get(trader)).get("status") or "")
+        not in acceptable_seat_statuses
+    )
+    target_errors = [
+        f"validated_target_seat_unavailable:{trader}"
+        for trader in unavailable_seats
+    ]
+    if is_current_request and str(target_plan.get("status") or "") != "ready":
+        target_errors.append("validated_target_plan_not_ready")
+    if is_current_request and not isinstance(target_plan.get("portfolio_targets"), list):
+        target_errors.append("validated_portfolio_targets_missing")
+    if not is_current_request and not known_legacy_request:
+        target_errors.append("validated_request_schema_unsupported")
+    if target_errors:
         selection = _seal_selection_for_finalize(
             project_root=project,
             research_root=research,
@@ -2736,7 +3245,7 @@ def finalize_ai_trading_decision_shadow_plan(
             payload={
                 **receipt_base,
                 "status": "materialization_rejected",
-                "errors": [f"validated_target_seat_unavailable:{trader}" for trader in unavailable_seats],
+                "errors": target_errors,
                 "execution_selection": selection,
                 "account_write_performed": False,
             },
@@ -2855,7 +3364,11 @@ def finalize_ai_trading_decision_shadow_plan(
             "validated_plan_path": target_root.as_posix(),
             "validated_plan_content_digest": _plan_root_digest(target_root),
             "execution_selection": selection,
-            "account_write_performed": is_authorized_rerun,
+            "account_write_performed": (
+                is_authorized_rerun
+                and str(selection.get("revision_scope") or "")
+                != AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+            ),
         },
     )
 

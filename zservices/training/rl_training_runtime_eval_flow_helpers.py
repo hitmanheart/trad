@@ -903,10 +903,10 @@ def _build_isolated_formal_reference_selector_snapshots(
         from zinfra.di.bootstrap import get_container
         from zinfra.di.service_bootstrap import bootstrap_services
         from zservices.data.unified_symbol_service import get_unified_symbol_service
-        from zservices.trading.stock_selection_snapshot_replay_service import (
-            _fingerprint_payload,
-            _replay_stock_selection_history_for_days,
+        from zservices.trading.replay.index_service import (
             build_formal_current_replay_request_identity,
+            calculate_stock_selection_replay_fingerprint,
+            replay_stock_selection_history_for_days,
         )
 
         bootstrap_services(get_container())
@@ -916,9 +916,9 @@ def _build_isolated_formal_reference_selector_snapshots(
             trader_types=["stable", "trend", "opportunistic", "explorer"],
             unified_root=unified_root,
         )
-        request_fingerprint = _fingerprint_payload(replay_request_identity)
+        request_fingerprint = calculate_stock_selection_replay_fingerprint(replay_request_identity)
         effective_snapshot_root = snapshot_root / request_fingerprint
-        replay = _replay_stock_selection_history_for_days(
+        replay = replay_stock_selection_history_for_days(
             trading_days=[str(day) for day in trading_days],
             trader_types=["stable", "trend", "opportunistic", "explorer"],
             snapshot_out_dir=effective_snapshot_root,

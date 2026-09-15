@@ -588,7 +588,7 @@ def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without
 
     snapshot_dir = tmp_path / "snapshots"
     progress_path = tmp_path / "progress" / "01_replay.json"
-    res = m._replay_stock_selection_history_for_days(
+    res = m.replay_stock_selection_history_for_days(
         trading_days=["2026-03-05", "2026-03-06"],
         trader_types=["stable", "trend"],
         snapshot_out_dir=snapshot_dir,
@@ -663,7 +663,7 @@ def test_replay_does_not_write_partial_snapshot_when_candidate_generation_is_deg
 
     monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
     snapshot_dir = tmp_path / "degraded_snapshots"
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25"],
         trader_types=["trend"],
         snapshot_out_dir=snapshot_dir,
@@ -710,7 +710,7 @@ def test_replay_rejects_invalid_complete_rank_trace(
 
     monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
     snapshot_dir = tmp_path / "invalid_rank_trace"
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25"],
         trader_types=["stable"],
         snapshot_out_dir=snapshot_dir,
@@ -764,7 +764,7 @@ def test_replay_stock_selection_history_records_research_candidate_limits(
         "trader_types": ["trend"],
         "max_candidates_by_trader": {"trend": 400},
     }
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-07-01"],
         trader_types=["trend"],
         snapshot_out_dir=snapshot_dir,
@@ -808,7 +808,7 @@ def test_replay_stock_selection_history_persists_style_fit_research_identity(
         "style_fit_shadow_trained_at": "2026-08-20T22:00:00+08:00",
         "style_fit_shadow_status": "supervised_shadow_trained",
     }
-    identity["style_fit_shadow_metadata_digest"] = m._fingerprint_payload(
+    identity["style_fit_shadow_metadata_digest"] = m.calculate_stock_selection_replay_fingerprint(
         metadata
     )
     captured_context: dict[str, object] = {}
@@ -840,9 +840,9 @@ def test_replay_stock_selection_history_persists_style_fit_research_identity(
     )
     snapshot_dir = tmp_path / "research" / "candidate_v2"
     progress_path = snapshot_dir / "progress.json"
-    fingerprint = m._fingerprint_payload(identity)
+    fingerprint = m.calculate_stock_selection_replay_fingerprint(identity)
 
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-19"],
         trader_types=["stable"],
         snapshot_out_dir=snapshot_dir,
@@ -885,7 +885,7 @@ def test_replay_stock_selection_history_rejects_market_env_identity_config_misma
         ValueError,
         match="selector_research_market_env_identity_config_mismatch",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-19"],
             trader_types=["stable"],
             snapshot_out_dir=tmp_path / "research" / "candidate_v2",
@@ -939,7 +939,7 @@ def test_replay_stock_selection_history_does_not_write_runtime_market_env_mismat
     snapshot_dir = tmp_path / "research" / "candidate_v2"
     bindings = {"stable": "market_env_expected_v1"}
 
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-19"],
         trader_types=["stable"],
         snapshot_out_dir=snapshot_dir,
@@ -971,7 +971,7 @@ def test_replay_stock_selection_history_rejects_style_fit_override_on_formal_roo
         ValueError,
         match="research_compare_requires_isolated_snapshot_root",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-19"],
             trader_types=["stable"],
             snapshot_out_dir=Path("runtime_data/stock_selection_history"),
@@ -993,7 +993,7 @@ def test_replay_stock_selection_history_rejects_incomplete_style_fit_metadata(
         ValueError,
         match="style_fit_research_override_metadata_missing",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-19"],
             trader_types=["stable"],
             snapshot_out_dir=tmp_path / "research" / "candidate_v2",
@@ -1467,7 +1467,7 @@ def test_formal_current_identity_fingerprints_execution_history_gate(
         "fill_max_scan": 1200,
     }
     fingerprints = {
-        m._fingerprint_payload(identity)
+        m.calculate_stock_selection_replay_fingerprint(identity)
         for identity in (baseline, disabled, changed_lookback, changed_version)
     }
     assert len(fingerprints) == 4
@@ -1508,9 +1508,9 @@ def test_replay_config_identity_is_resolved_once_and_frozen(
     resolved_selector, resolved_version, resolved_candidate = (
         m._resolve_replay_configs_for_identity(
             request_identity={
-                "selector_config_digest": m._fingerprint_payload(selector_config),
+                "selector_config_digest": m.calculate_stock_selection_replay_fingerprint(selector_config),
                 "selector_version_id": "selector-v1",
-                "candidate_generation_config_digest": m._fingerprint_payload(
+                "candidate_generation_config_digest": m.calculate_stock_selection_replay_fingerprint(
                     expected_candidate
                 ),
             },
@@ -1532,7 +1532,7 @@ def test_replay_rejects_request_fingerprint_mismatch_before_writing(
 
     output_root = tmp_path / "replay"
     with pytest.raises(ValueError, match="replay_request_fingerprint_mismatch"):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1602,7 +1602,7 @@ def test_receipt_bound_replay_publishes_only_after_post_run_identity_check(
     progress_path = output_root / "progress.json"
 
     with pytest.raises(ValueError, match="replay_inputs_changed_during_run"):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1637,7 +1637,7 @@ def test_isolated_completed_replay_is_reused_but_never_overwritten(
     run_mock = Mock(side_effect=_successful_replay_row)
     monkeypatch.setattr(m, "_run_sl_selection", run_mock)
 
-    first = m._replay_stock_selection_history_for_days(
+    first = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25"],
         trader_types=["stable"],
         snapshot_out_dir=output_root,
@@ -1646,7 +1646,7 @@ def test_isolated_completed_replay_is_reused_but_never_overwritten(
         symbol_service_provider=lambda: Mock(),
         replay_request_identity=identity,
     )
-    second = m._replay_stock_selection_history_for_days(
+    second = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25"],
         trader_types=["stable"],
         snapshot_out_dir=output_root,
@@ -1663,7 +1663,7 @@ def test_isolated_completed_replay_is_reused_but_never_overwritten(
         ValueError,
         match="isolated_replay_completed_batch_immutable_use_new_root",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1689,7 +1689,7 @@ def test_isolated_completed_replay_rejects_tampered_snapshot_content(
         lambda **_kwargs: SimpleNamespace(selector_version_id="selector-fixture"),
     )
     monkeypatch.setattr(m, "_run_sl_selection", _successful_replay_row)
-    m._replay_stock_selection_history_for_days(
+    m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25"],
         trader_types=["stable"],
         snapshot_out_dir=output_root,
@@ -1709,7 +1709,7 @@ def test_isolated_completed_replay_rejects_tampered_snapshot_content(
         match="isolated_replay_completed_batch_invalid_use_new_root:"
         "completed_snapshot_content_changed",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1734,7 +1734,7 @@ def test_isolated_nonempty_root_without_progress_identity_is_rejected(
         ValueError,
         match="isolated_replay_output_identity_missing_use_new_root",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1766,14 +1766,14 @@ def test_isolated_root_rejects_a_different_fingerprint_for_resume_or_overwrite(
         stage="replay_stock_selection_history",
         status="failed",
         result={"success": False},
-        stage_input_fingerprint=m._fingerprint_payload(old_identity),
+        stage_input_fingerprint=m.calculate_stock_selection_replay_fingerprint(old_identity),
     )
 
     with pytest.raises(
         ValueError,
         match="isolated_replay_output_fingerprint_mismatch_use_new_root",
     ):
-        m._replay_stock_selection_history_for_days(
+        m.replay_stock_selection_history_for_days(
             trading_days=["2026-08-25"],
             trader_types=["stable"],
             snapshot_out_dir=output_root,
@@ -1798,7 +1798,7 @@ def test_isolated_incomplete_batch_resumes_only_missing_days(
     output_root = tmp_path / "replay"
     progress_path = output_root / "progress.json"
     identity = {"alignment_mode": "research-compare", "request": "same"}
-    fingerprint = m._fingerprint_payload(identity)
+    fingerprint = m.calculate_stock_selection_replay_fingerprint(identity)
     m._write_stage_progress(
         progress_path,
         stage="replay_stock_selection_history",
@@ -1829,7 +1829,7 @@ def test_isolated_incomplete_batch_resumes_only_missing_days(
     run_mock = Mock(side_effect=_successful_replay_row)
     monkeypatch.setattr(m, "_run_sl_selection", run_mock)
 
-    result = m._replay_stock_selection_history_for_days(
+    result = m.replay_stock_selection_history_for_days(
         trading_days=["2026-08-25", "2026-08-26"],
         trader_types=["stable"],
         snapshot_out_dir=output_root,

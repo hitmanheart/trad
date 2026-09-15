@@ -18,6 +18,13 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
     DEFAULT_RESEARCH_ROOT,
 )
+from zservices.preflight.ai_trading_decision_forward_evaluation_quality import (
+    _portfolio_sources_by_symbol,
+    _validated_decision_quality_facts,
+)
+from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_revision_commit,
+)
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
 from zservices.trading.trading_plan_offline_evaluation_service import avg_nav
 
@@ -123,100 +130,26 @@ def _execution_order_signature(path: Path) -> tuple[tuple[str, str, str, float],
     return tuple(signature)
 
 
-def _validated_decision_quality_facts(
-    *,
-    history_root: Path,
-    selected_root: Path,
-    manifest: Mapping[str, object],
-    ai_call_valid: bool,
-) -> JsonDict:
-    if not ai_call_valid:
-        return {"status": "unavailable_invalid_ai_call"}
-    response = _read_json(history_root / "response.validated.json")
-    target_portfolio = _read_json(history_root / "target_portfolio.json")
-    final_plan = _read_json(selected_root / "trading_plan_final.json")
-    if response is None or target_portfolio is None or final_plan is None:
-        raise ValueError("ai_forward_evaluation_decision_quality_artifact_missing")
-    if _content_digest(response) != str(manifest.get("response_sha256") or "") or _content_digest(target_portfolio) != str(manifest.get("target_portfolio_sha256") or ""):
-        raise ValueError("ai_forward_evaluation_decision_quality_digest_mismatch")
-
-    trading_plan = _dict_or_empty(final_plan.get("trading_plan"))
-    orders = _list_or_empty(trading_plan.get("orders"))
-    order_symbols: dict[str, set[str]] = {"buy": set(), "sell": set()}
-    order_counts = {"buy": 0, "sell": 0}
-    for item in orders:
-        order = _dict_or_empty(item)
-        action = str(order.get("action") or order.get("action_type") or order.get("side") or "").lower()
+def _account_order_signature(path: Path) -> tuple[tuple[str, str, float], ...]:
+    """Normalize the unified account orders without inventing seat ownership."""
+    payload = _read_json(path)
+    if payload is None:
+        raise ValueError(f"ai_forward_evaluation_plan_invalid:{path.as_posix()}")
+    trading_plan = _dict_or_empty(payload.get("trading_plan"))
+    orders = trading_plan.get("orders")
+    if not isinstance(orders, list):
+        raise ValueError(f"ai_forward_evaluation_orders_invalid:{path.as_posix()}")
+    signature: list[tuple[str, str, float]] = []
+    for raw in orders:
+        order = _dict_or_empty(raw)
         symbol = str(order.get("symbol") or order.get("asset_id") or "").strip()
+        side = str(
+            order.get("action") or order.get("action_type") or order.get("side") or ""
+        ).strip().lower()
         quantity = _finite_float(order.get("quantity"))
-        if action not in order_symbols or not symbol or quantity is None or quantity <= 0.0:
-            continue
-        order_counts[action] += 1
-        order_symbols[action].add(symbol)
-
-    target_rows = {
-        str(row.get("symbol") or "").strip(): row for raw in _list_or_empty(target_portfolio.get("portfolio_targets")) if (row := _dict_or_empty(raw)) and str(row.get("symbol") or "").strip()
-    }
-    positive_target_symbols = sorted(symbol for symbol, row in target_rows.items() if (_finite_float(row.get("target_position_account")) or 0.0) > 0.0)
-    target_decision_facts: JsonRows = []
-    referenced_external_indexes: set[int] = set()
-    for symbol, target in sorted(target_rows.items()):
-        refs = [str(item) for item in _list_or_empty(target.get("evidence_refs"))]
-        for ref in refs:
-            prefix = "/external_evidence/"
-            if not ref.startswith(prefix):
-                continue
-            try:
-                referenced_external_indexes.add(int(ref.removeprefix(prefix)))
-            except ValueError:
-                continue
-        target_decision_facts.append(
-            {
-                "symbol": symbol,
-                "target_position_account": _finite_float(target.get("target_position_account")),
-                "reason_codes": [str(item) for item in _list_or_empty(target.get("reason_codes"))],
-                "evidence_refs": refs,
-                "source_traders": [str(item) for item in _list_or_empty(target.get("source_traders"))],
-            }
-        )
-    buy_target_facts: JsonRows = []
-    for symbol in sorted(order_symbols["buy"]):
-        target = _dict_or_empty(target_rows.get(symbol))
-        refs = [str(item) for item in _list_or_empty(target.get("evidence_refs"))]
-        buy_target_facts.append(
-            {
-                "symbol": symbol,
-                "comfortable_buy_price": _finite_float(target.get("comfortable_buy_price")),
-                "reason_codes": [str(item) for item in _list_or_empty(target.get("reason_codes"))],
-                "evidence_refs": refs,
-                "source_traders": [str(item) for item in _list_or_empty(target.get("source_traders"))],
-            }
-        )
-
-    external_evidence = _list_or_empty(response.get("external_evidence"))
-    adopted_external_evidence = [{"index": index, **fact} for index, raw in enumerate(external_evidence) if (fact := _dict_or_empty(raw))]
-    referenced_external_evidence: JsonRows = []
-    for index in sorted(referenced_external_indexes):
-        if index < 0 or index >= len(external_evidence):
-            continue
-        fact = _dict_or_empty(external_evidence[index])
-        referenced_external_evidence.append({"index": index, **fact})
-
-    missing_prices = sorted(str(row["symbol"]) for row in buy_target_facts if _finite_float(row.get("comfortable_buy_price")) is None)
-    return {
-        "status": "facts_available",
-        "positive_target_symbol_count": len(positive_target_symbols),
-        "positive_target_symbols": positive_target_symbols,
-        "buy_order_count": order_counts["buy"],
-        "buy_order_symbols": sorted(order_symbols["buy"]),
-        "sell_order_count": order_counts["sell"],
-        "sell_order_symbols": sorted(order_symbols["sell"]),
-        "comfortable_price_missing_buy_symbols": missing_prices,
-        "target_decision_facts": target_decision_facts,
-        "buy_target_facts": buy_target_facts,
-        "adopted_external_evidence": adopted_external_evidence,
-        "referenced_external_evidence": referenced_external_evidence,
-    }
+        if symbol and side in {"buy", "sell"} and quantity is not None and quantity > 0.0:
+            signature.append((symbol, side, quantity))
+    return tuple(sorted(signature))
 
 
 def _discovery_symbols_by_trader(outbox: Mapping[str, object]) -> dict[str, set[str]]:
@@ -672,6 +605,15 @@ def _selection_rows(
             except ValueError:
                 leakage_safe = False
         selected_relative = Path(str(selection.get("selected_plan_path") or ""))
+        revision_error = validate_ai_execution_selection_revision_commit(
+            research_root=research_root,
+            selection=selection,
+        )
+        if revision_error is not None:
+            raise ValueError(
+                f"ai_forward_evaluation_selection_revision_invalid:{outcome_day}:"
+                f"{revision_error}"
+            )
         selected_root = research_root / selected_relative
         path_safe = not selected_relative.is_absolute() and ".." not in selected_relative.parts and _is_relative_to(selected_root, research_root)
         fallback_root = research_root / "plans" / "A" / "fallback" / plan_day
@@ -753,17 +695,86 @@ def _selection_rows(
                 selected_root=selected_root,
                 manifest=manifest_payload,
                 ai_call_valid=ai_call_valid,
+                compact_request=compact,
             )
         modified: JsonDict = {}
         executed_discovery: JsonDict = {}
         discovery_symbols = _discovery_symbols_by_trader(outbox)
-        for trader in _TRADERS:
-            selected_file = selected_root / f"trading_plan_{trader}.json"
-            fallback_file = fallback_root / f"trading_plan_{trader}.json"
-            selected_signature = _execution_order_signature(selected_file)
-            modified[trader] = bool(ai_call_valid and selected_signature != _execution_order_signature(fallback_file))
-            executed_symbols = {item[0] for item in selected_signature}
-            executed_discovery[trader] = sorted(executed_symbols & discovery_symbols[trader]) if ai_call_valid else []
+        portfolio_sources = _portfolio_sources_by_symbol(decision_quality)
+        selected_final = selected_root / "trading_plan_final.json"
+        fallback_final = fallback_root / "trading_plan_final.json"
+        account_plan_modified = False
+        account_modified_symbols: list[str] = []
+        current_unified_contract = (
+            source == "validated"
+            and str(
+                _dict_or_empty(outbox.get("compact_request")).get("schema_version")
+                or ""
+            )
+            == "ai_trading_decision_compact_request_v4"
+        )
+        if current_unified_contract:
+            selected_account_signature = set(_account_order_signature(selected_final))
+            fallback_account_signature = set(_account_order_signature(fallback_final))
+            account_plan_modified = bool(
+                ai_call_valid
+                and selected_account_signature != fallback_account_signature
+            )
+            account_modified_symbols = sorted(
+                {
+                    item[0]
+                    for item in selected_account_signature.symmetric_difference(
+                        fallback_account_signature
+                    )
+                }
+            )
+            executed_symbols = {item[0] for item in selected_account_signature}
+            raw_change_symbols = _dict_or_empty(
+                decision_quality.get("seat_raw_change_symbols_by_trader")
+            )
+            for trader in _TRADERS:
+                attributed_symbols = {
+                    symbol
+                    for symbol, sources in portfolio_sources.items()
+                    if trader in sources
+                }
+                attributed_symbols.update(
+                    str(item)
+                    for item in _list_or_empty(raw_change_symbols.get(trader))
+                    if str(item)
+                )
+                modified[trader] = bool(
+                    account_plan_modified
+                    and attributed_symbols.intersection(account_modified_symbols)
+                )
+                executed_discovery[trader] = (
+                    sorted(
+                        executed_symbols
+                        & discovery_symbols[trader]
+                        & attributed_symbols
+                    )
+                    if ai_call_valid
+                    else []
+                )
+        else:
+            # Compatibility for immutable histories that predate the unified
+            # account final plan and portfolio source attribution.
+            for trader in _TRADERS:
+                selected_file = selected_root / f"trading_plan_{trader}.json"
+                fallback_file = fallback_root / f"trading_plan_{trader}.json"
+                selected_seat_signature = _execution_order_signature(selected_file)
+                modified[trader] = bool(
+                    ai_call_valid
+                    and selected_seat_signature
+                    != _execution_order_signature(fallback_file)
+                )
+                executed_symbols = {item[0] for item in selected_seat_signature}
+                executed_discovery[trader] = (
+                    sorted(executed_symbols & discovery_symbols[trader])
+                    if ai_call_valid
+                    else []
+                )
+            account_plan_modified = any(bool(value) for value in modified.values())
         market = _dict_or_empty(_dict_or_empty(outbox.get("compact_request")).get("model_input"))
         market_env = _dict_or_empty(_dict_or_empty(market.get("market")).get("market_env"))
         rows.append(
@@ -780,6 +791,12 @@ def _selection_rows(
                 "execution_evidence": execution_evidence,
                 "research_evidence": research_evidence_attribution,
                 "decision_quality": decision_quality,
+                "account_plan_modified": account_plan_modified,
+                "account_modified_symbols": account_modified_symbols,
+                "portfolio_source_traders_by_symbol": {
+                    symbol: sorted(sources)
+                    for symbol, sources in sorted(portfolio_sources.items())
+                },
                 "fallback_used": source == "fallback",
                 "technical_valid": ai_call_valid and outcome_valid,
                 "decision_timing": decision_timing or None,
@@ -1243,6 +1260,10 @@ def build_ai_trading_decision_forward_evaluation(
         or not seed_date
     ):
         raise ValueError("ai_forward_evaluation_seed_identity_invalid")
+    try:
+        seed_date = date.fromisoformat(seed_date).isoformat()
+    except ValueError as exc:
+        raise ValueError("ai_forward_evaluation_seed_identity_invalid") from exc
     a_days = [
         day for day in _snapshot_days(lane_roots["A"])
         if day >= seed_date and (outcome_cutoff is None or day <= outcome_cutoff)
@@ -1250,12 +1271,20 @@ def build_ai_trading_decision_forward_evaluation(
     formal_days = set(_snapshot_days(formal))
     missing_formal = [day for day in a_days if day not in formal_days]
     if not a_days or a_days[0] != seed_date or missing_formal:
+        # A completed retro period may end before the A lane was seeded.  That
+        # is a stable "no complete R/A window" fact, not a changing account
+        # corruption signal; keep the reason idempotent across later reruns.
+        no_a_window_reason = (
+            "outcome_end_date_has_no_complete_r_a_window"
+            if outcome_cutoff is not None and outcome_cutoff < seed_date
+            else "a_epoch_seed_snapshot_missing"
+        )
         return {
             "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
             "status": "unavailable",
             "reasons": [
                 f"formal_account_days_missing:{','.join(missing_formal)}"
-                if missing_formal else "a_epoch_seed_snapshot_missing"
+                if missing_formal else no_a_window_reason
             ],
             "research_only": True,
             "write_performed": False,

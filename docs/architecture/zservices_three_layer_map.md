@@ -166,7 +166,7 @@
   - `trading_plan_offline_evaluation_service.py`
   - `trading_policy_tuning_batch_service.py`
 - `research_replay_sandbox`
-  - `replay/index_service.py`（canonical 聚合入口；收口 production-aligned replay、held-action replay sandbox、trading-plan backfill 的新消费者入口）
+  - `replay/index_service.py`（canonical 聚合入口；统一收口 production-aligned replay、stock-selection snapshot replay、held-action replay sandbox、trading-plan backfill 的跨模块消费者入口）
   - `held_action_replay_sandbox_service.py`
   - `production_aligned_replay_service.py`
   - `trading_plan_backfill_service.py`
@@ -190,7 +190,7 @@
   - `replay/index_service.py`（canonical；旧 `replay_tool_index_service.py` 已删除）
 - 本轮治理结论：
   - `candidate_generation_config_registry.py` 的两个 scheduler 旧入口消费者已迁到 `candidate_generation_config/index_service.py`，旧 shim 已删除并纳入禁止回流护栏。
-  - `trading/replay/index_service.py` 已记录为 replay 子域 canonical 聚合入口；当前直接导入底层 replay service 的消费者固定在 allowlist（研究 CLI、scheduler 离线评估、replay 内部互调），新增消费者必须优先接 canonical。
+  - `trading/replay/index_service.py` 已记录为 replay 子域 canonical 聚合入口；stock-selection snapshot replay 的请求身份、回放和时间对齐公开 API 只由该入口向跨模块消费者导出，底层 service 不再作为跨模块 import surface。其他 replay 内部互调仅保留已分类 allowlist，新增消费者必须优先接 canonical。
   - `candidate_generation_governance_service.py` 已复核为候选生成治理边界，当前保留显式 `HOLD / insufficient_samples` 行为，不做自动拆分。
   - `candidate_generation_service.py`、`stock_selection_service.py` 与 `stock_selector_config_registry.py` 已复核为候选生成、选股 wrapper、selector registry/version 边界；直接影响 scheduler stock selection、正式 replay、auto promotion 或训练数据构造，暂停自动迁移。
   - `trading_plan_generation_service_generate.py` 当前剩余 10 个顶层函数已完成只读复核，均进入 reentry/risk/policy/position-sizing/exit-policy/order-builder/main-flow 暂停区。

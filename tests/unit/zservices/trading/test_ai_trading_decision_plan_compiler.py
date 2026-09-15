@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import ast
+import json
 from collections.abc import Mapping
 from pathlib import Path
+
+from jsonschema import Draft202012Validator
 
 from zservices.trading.ai_trading_decision_plan_compiler import (
     compile_ai_trading_decision_target_plan,
@@ -121,6 +124,65 @@ def _response() -> dict[str, object]:
         "external_evidence": [],
         "decisions_by_trader": decisions,
     }
+
+
+def _current_case() -> tuple[dict[str, object], dict[str, object]]:
+    request = _compact_request()
+    request["schema_version"] = "ai_trading_decision_compact_request_v4"
+    request["input_schema_version"] = "ai_trading_decision_input_v4"
+    model_input = _dict(request["model_input"])
+    model_input["market"] = {
+        "market_breadth": {
+            "health_state": "healthy",
+            "crosscheck": {"signal": "GREEN"},
+        }
+    }
+    request["model_input"] = model_input
+
+    response = _response()
+    response["schema_version"] = "trading_decision_v2"
+    decisions = _dict(response["decisions_by_trader"])
+    market_ref = "/model_input/market/market_breadth/health_state"
+    portfolio_targets: list[dict[str, object]] = []
+    for trader in TRADERS:
+        decision = _dict(decisions[trader])
+        targets = [_dict(row) for row in _list(decision["targets"])]
+        for target in targets:
+            symbol = str(target["symbol"])
+            position = float(target["target_position_seat_local"])
+            target["comfortable_buy_price"] = 10.0 if position > 0.0 else None
+            target_refs = [str(ref) for ref in _list(target["evidence_refs"])]
+            portfolio_targets.append(
+                {
+                    "symbol": symbol,
+                    "target_position_account": 0.10 if position > 0.0 else 0.0,
+                    "comfortable_buy_price": 10.0 if position > 0.0 else None,
+                    "source_traders": [trader] if position > 0.0 else [],
+                    "reason_codes": list(_list(target["reason_codes"])),
+                    "evidence_refs": [*target_refs, market_ref],
+                    "supporting_evidence_refs": [target_refs[0], market_ref],
+                    "opposing_evidence_refs": [],
+                    "opposing_evidence_status": "no_dominant_opposition",
+                    "opposing_evidence_assessment": "No dominant frozen opposition.",
+                    "invalidation_condition": "The cited stock signal no longer holds.",
+                    "invalidation_evidence_refs": [target_refs[0]],
+                    "cash_comparison_status": "beats_cash",
+                    "cash_comparison": "Expected opportunity is better than retaining cash.",
+                    "cash_comparison_evidence_refs": [
+                        f"/model_input/traders/{trader}/account",
+                        market_ref,
+                    ],
+                }
+            )
+        decision["targets"] = targets
+        decisions[trader] = decision
+    response["decisions_by_trader"] = decisions
+    response["portfolio_targets"] = portfolio_targets
+    return request, response
+
+
+def _portfolio_rows(response: Mapping[str, object]) -> list[dict[str, object]]:
+    return [_dict(row) for row in _list(response["portfolio_targets"])]
 
 
 def _add_discovery(
@@ -363,6 +425,124 @@ def test_ready_seat_must_explicitly_decide_every_positive_raw_target() -> None:
     )
 
 
+def test_positive_raw_symbol_is_rejected_when_eligible_list_omits_it() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    traders = _dict(model_input["traders"])
+    stable = _dict(traders["stable"])
+    held, candidate = _symbols("stable")
+    stable["account"] = {"cash": 30000.0, "positions": []}
+    stable["eligible_symbols"] = [candidate]
+    traders["stable"] = stable
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+
+    result = _compile(request, _response())
+
+    compiled = _dict(_dict(result["seats"])["stable"])
+    assert compiled["status"] == "fallback"
+    assert f"target_universe_violation:{held}" in _list(compiled["rejection_reasons"])
+    assert held not in _list(stable["eligible_symbols"])
+
+
+def test_zero_raw_slot_promoted_by_ai_keeps_policy_raw_source() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    traders = _dict(model_input["traders"])
+    stable = _dict(traders["stable"])
+    raw_only_symbol = "300003.SZ"
+    raw_rows = [_dict(row) for row in _list(stable["policy_raw_target_rows"])]
+    raw_rows.append(
+        {
+            "symbol": raw_only_symbol,
+            "rl_target_position_seat_local": 0.0,
+            "rl_current_position_seat_local": 0.0,
+            "seat_to_account_position_scale": 0.25,
+        }
+    )
+    stable["policy_raw_target_rows"] = raw_rows
+    stable["eligible_symbols"] = [*_list(stable["eligible_symbols"]), raw_only_symbol]
+    traders["stable"] = stable
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable_response = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable_response["targets"])]
+    targets.append(
+        {
+            "symbol": raw_only_symbol,
+            "target_position_seat_local": 0.10,
+            "reason_codes": ["raw_override"],
+            "evidence_refs": [
+                "/model_input/traders/stable/policy_raw_target_rows/2"
+            ],
+        }
+    )
+    stable_response["targets"] = targets
+    decisions["stable"] = stable_response
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    stable_result = _dict(_dict(result["seats"])["stable"])
+    target = next(
+        _dict(row)
+        for row in _list(stable_result["targets"])
+        if _dict(row)["symbol"] == raw_only_symbol
+    )
+    assert stable_result["status"] == "accepted"
+    assert target["candidate_source"] == "policy_raw"
+
+
+def test_invalid_ai_seat_falls_back_to_unconstrained_raw_source_signals() -> None:
+    request = _compact_request()
+    model_input = _dict(request["model_input"])
+    traders = _dict(model_input["traders"])
+    stable = _dict(traders["stable"])
+    raw_rows = [_dict(row) for row in _list(stable["policy_raw_target_rows"])]
+    raw_rows.extend(
+        [
+            {
+                "symbol": "300001.SZ",
+                "rl_target_position_seat_local": 0.40,
+                "rl_current_position_seat_local": 0.0,
+                "seat_to_account_position_scale": 0.25,
+            },
+            {
+                "symbol": "300002.SZ",
+                "rl_target_position_seat_local": 0.40,
+                "rl_current_position_seat_local": 0.0,
+                "seat_to_account_position_scale": 0.25,
+            },
+        ]
+    )
+    stable["policy_raw_target_rows"] = raw_rows
+    traders["stable"] = stable
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable_response = _dict(decisions["stable"])
+    stable_response["status"] = "unavailable"
+    stable_response["targets"] = []
+    stable_response["abstain_reason"] = "insufficient evidence"
+    decisions["stable"] = stable_response
+    response["decisions_by_trader"] = decisions
+    response["status"] = "partial"
+
+    result = _compile(request, response)
+
+    compiled = _dict(_dict(result["seats"])["stable"])
+    assert compiled["status"] == "fallback"
+    assert compiled["decision_source"] == "policy_raw_fallback"
+    assert len(_list(compiled["targets"])) == 4
+    portfolio = [_dict(row) for row in _list(result["portfolio_targets"])]
+    assert sum(float(row["target_position_account"]) for row in portfolio) <= 0.80
+
+
 def test_multiple_seats_can_accept_discovery_targets_when_risk_limits_hold() -> None:
     request = _compact_request()
     response = _response()
@@ -505,6 +685,49 @@ def test_frozen_evidence_reference_is_allowed() -> None:
     stable_plan = _dict(_dict(result["seats"])["stable"])
     assert stable_plan["status"] == "accepted"
     assert stable_plan["decision_source"] == "ai_trading_decision"
+
+
+def test_child_pointer_cannot_borrow_another_symbol_raw_row() -> None:
+    request = _compact_request()
+    response = _response()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    targets = [_dict(row) for row in _list(stable["targets"])]
+    targets[0]["evidence_refs"] = [
+        "/model_input/traders/stable/policy_raw_target_rows/1/rl_target_position_seat_local"
+    ]
+    stable["targets"] = targets
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    stable_plan = _dict(_dict(result["seats"])['stable'])
+    assert stable_plan["status"] == "fallback"
+
+
+def test_child_pointer_of_symbol_scoped_external_evidence_is_specific() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    rows[0]["supporting_evidence_refs"] = ["/external_evidence/0/fact"]
+    evidence = _list(response["external_evidence"])
+    evidence.append({
+        "category": "company",
+        "symbols": [_symbols("stable")[0]],
+        "fact": "symbol-specific fact",
+        "source_url": "https://example.com/fact",
+        "evidence_time": "2026-01-05T01:00:00+00:00",
+        "source_grade": "A",
+    })
+    response["external_evidence"] = evidence
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert "portfolio_target[0]:symbol_specific_supporting_evidence_missing" not in _list(
+        diagnostics["response_errors"]
+    )
 
 
 def test_cap_violation_falls_seat_back_without_clipping_ai_target() -> None:
@@ -719,6 +942,240 @@ def test_invalid_raw_fallback_makes_only_affected_seat_unavailable() -> None:
 
     assert _dict(_dict(result["seats"])["stable"])["status"] == "unavailable"
     assert _dict(result["diagnostics"])["unavailable_seat_count"] == 1
+
+
+def test_v2_accepts_explicit_account_portfolio_without_compiler_scaling() -> None:
+    request, response = _current_case()
+    expected = _portfolio_rows(response)
+
+    result = _compile(request, response)
+
+    assert result["status"] == "ready"
+    assert result["portfolio_target_merge_policy"] == "ai_account_portfolio_v2"
+    assert _list(result["portfolio_targets"]) == expected
+    assert _dict(result["diagnostics"])["accepted_ai_seat_count"] == 4
+
+
+def test_v2_fixture_satisfies_the_strict_output_schema() -> None:
+    _, response = _current_case()
+    schema_path = (
+        Path(__file__).resolve().parents[4]
+        / "config"
+        / "schemas"
+        / "trading_decision_v2.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    assert list(Draft202012Validator(schema).iter_errors(response)) == []
+
+
+def test_v2_overweight_ai_portfolio_is_rejected_instead_of_scaled() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    for row in rows:
+        row["target_position_account"] = 0.20
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert result["status"] == "partial"
+    assert result["portfolio_target_merge_policy"] == "max_by_symbol_fallback_v1"
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert "portfolio_gross_exposure_exceeded" in _list(
+        diagnostics["response_errors"]
+    )
+    assert _list(result["portfolio_targets"]) != rows
+
+
+def test_v2_source_traders_must_exactly_match_positive_seat_proposals() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    rows[0]["source_traders"] = ["stable", "trend"]
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert "portfolio_target[0]:source_traders_do_not_match_positive_seats" in _list(
+        diagnostics["response_errors"]
+    )
+    assert diagnostics["accepted_ai_seat_count"] == 0
+
+
+def test_v2_raw_and_selector_refs_are_one_supporting_evidence_family() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    rows[1]["supporting_evidence_refs"] = [
+        "/model_input/traders/stable/selector_topn/0",
+        "/model_input/traders/stable/policy_raw_target_rows/1",
+    ]
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert "portfolio_target[1]:independent_supporting_evidence_missing" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_market_and_account_refs_do_not_replace_symbol_specific_support() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    rows[0]["supporting_evidence_refs"] = [
+        "/model_input/market/market_breadth/health_state",
+        "/model_input/traders/stable/account",
+    ]
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert "portfolio_target[0]:symbol_specific_supporting_evidence_missing" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_positive_target_must_beat_cash() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    rows[0]["cash_comparison_status"] = "uncertain"
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert "portfolio_target[0]:cash_comparison_not_better" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_positive_holding_reduction_does_not_require_buy_evidence() -> None:
+    request, response = _current_case()
+    held_symbol = _symbols("stable")[0]
+    model_input = _dict(request["model_input"])
+    traders = _dict(model_input["traders"])
+    stable_input = _dict(traders["stable"])
+    account = _dict(stable_input["account"])
+    account["cash"] = 80_000.0
+    positions = [_dict(row) for row in _list(account["positions"])]
+    positions[0]["market_value"] = 20_000.0
+    account["positions"] = positions
+    stable_input["account"] = account
+    traders["stable"] = stable_input
+    model_input["traders"] = traders
+    request["model_input"] = model_input
+
+    rows = _portfolio_rows(response)
+    held_row = next(row for row in rows if row["symbol"] == held_symbol)
+    held_row["target_position_account"] = 0.10
+    held_row["comfortable_buy_price"] = None
+    held_row["supporting_evidence_refs"] = []
+    held_row["opposing_evidence_refs"] = []
+    held_row["opposing_evidence_status"] = "not_applicable"
+    held_row["opposing_evidence_assessment"] = None
+    held_row["invalidation_condition"] = None
+    held_row["invalidation_evidence_refs"] = []
+    held_row["cash_comparison_status"] = "not_applicable"
+    held_row["cash_comparison"] = None
+    held_row["cash_comparison_evidence_refs"] = []
+    response["portfolio_targets"] = rows
+
+    schema_path = (
+        Path(__file__).resolve().parents[4]
+        / "config"
+        / "schemas"
+        / "trading_decision_v2.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert list(Draft202012Validator(schema).iter_errors(response)) == []
+
+    result = _compile(request, response)
+
+    assert result["status"] == "ready"
+    assert result["portfolio_target_merge_policy"] == "ai_account_portfolio_v2"
+
+
+def test_v2_portfolio_must_cover_current_a_account_holding() -> None:
+    request, response = _current_case()
+    omitted_symbol = _symbols("stable")[0]
+    response["portfolio_targets"] = [
+        row for row in _portfolio_rows(response) if row["symbol"] != omitted_symbol
+    ]
+
+    result = _compile(request, response)
+
+    assert f"current_holding_missing_from_portfolio:{omitted_symbol}" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_adverse_market_must_be_recorded_as_opposing_evidence() -> None:
+    request, response = _current_case()
+    model_input = _dict(request["model_input"])
+    market = _dict(model_input["market"])
+    breadth = _dict(market["market_breadth"])
+    breadth["health_state"] = "deteriorating"
+    market["market_breadth"] = breadth
+    model_input["market"] = market
+    request["model_input"] = model_input
+
+    result = _compile(request, response)
+
+    assert "portfolio_target[0]:adverse_market_opposition_missing" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_any_nonready_seat_blocks_the_entire_ai_portfolio() -> None:
+    request, response = _current_case()
+    decisions = _dict(response["decisions_by_trader"])
+    stable = _dict(decisions["stable"])
+    stable["status"] = "unavailable"
+    stable["targets"] = []
+    stable["abstain_reason"] = "insufficient evidence"
+    decisions["stable"] = stable
+    response["decisions_by_trader"] = decisions
+    response["status"] = "partial"
+
+    result = _compile(request, response)
+
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert diagnostics["raw_fallback_seat_count"] == 4
+    assert result["portfolio_target_merge_policy"] == "max_by_symbol_fallback_v1"
+
+
+def test_v2_can_explicitly_reject_a_positive_seat_proposal_to_zero() -> None:
+    request, response = _current_case()
+    candidate = _symbols("stable")[1]
+    rows = _portfolio_rows(response)
+    candidate_row = next(row for row in rows if row["symbol"] == candidate)
+    candidate_row["target_position_account"] = 0.0
+    candidate_row["comfortable_buy_price"] = None
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert result["status"] == "ready"
+    compiled_row = next(
+        _dict(row)
+        for row in _list(result["portfolio_targets"])
+        if _dict(row)["symbol"] == candidate
+    )
+    assert compiled_row["target_position_account"] == 0.0
+    assert compiled_row["source_traders"] == ["stable"]
+
+
+def test_v2_missing_portfolio_never_silently_uses_legacy_merge() -> None:
+    request, response = _current_case()
+    del response["portfolio_targets"]
+
+    result = _compile(request, response)
+
+    assert result["status"] == "partial"
+    assert result["portfolio_target_merge_policy"] == "max_by_symbol_fallback_v1"
+    diagnostics = _dict(result["diagnostics"])
+    assert diagnostics["accepted_ai_seat_count"] == 0
+    assert "response_top_level_schema_invalid" in _list(diagnostics["response_errors"])
 
 
 def test_compiler_imports_no_formal_writer_ledger_or_registry_module() -> None:

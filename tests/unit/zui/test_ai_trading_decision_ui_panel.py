@@ -44,6 +44,30 @@ def _research_view() -> dict[str, object]:
             "status": "ready",
             "research_only": True,
             "performance_evidence": False,
+            "account_portfolio_status": "ready",
+            "account_portfolio_rows": [
+                {
+                    "symbol": "000001.SZ",
+                    "compiled_target_position_account": 0.2,
+                    "source_traders": ["stable"],
+                    "seat_proposals": [
+                        {
+                            "trader": "stable",
+                            "target_position_seat_local": 0.2,
+                            "adoption_status": "adopted",
+                        },
+                        {
+                            "trader": "trend",
+                            "target_position_seat_local": 0.1,
+                            "adoption_status": "not_adopted",
+                        },
+                    ],
+                    "ai_portfolio_adopted": True,
+                    "cash_comparison_status": "beats_cash",
+                    "cash_comparison": "机会收益优于持有现金。",
+                    "invalidation_condition": "相对强度跌破阈值。",
+                }
+            ],
             "rows": [
                 {
                     "trader": "stable",
@@ -122,7 +146,7 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     assert "#### A轨当前持仓-1只" in markdowns
     assert "#### A轨今日计划订单 2026年8月27日" in markdowns
     assert mock_st.columns.call_count == 2
-    assert mock_st.dataframe.call_count == 3
+    assert mock_st.dataframe.call_count == 4
     holding_rows = mock_st.dataframe.call_args_list[0].args[0]
     assert holding_rows[0]["股票"] == "平安银行 000001.SZ"
     assert holding_rows[0]["席位"] == "席位:stable"
@@ -130,12 +154,44 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     assert order_rows[0]["股票"] == "平安银行 000001.SZ"
     assert order_rows[0]["来源TRADER"] == "A-stable/trend"
     assert order_rows[0]["推荐舒适价"] == "10.80"
-    technical_rows = mock_st.dataframe.call_args_list[2].args[0]
+    portfolio_rows = mock_st.dataframe.call_args_list[2].args[0]
+    assert portfolio_rows[0]["账户最终目标"] == "20.0%"
+    assert portfolio_rows[0]["来源席位"] == "席位:stable"
+    assert "席位:stable 20.0% 已采纳" in portfolio_rows[0]["席位提议与采纳"]
+    assert "席位:trend 10.0% 未采纳" in portfolio_rows[0]["席位提议与采纳"]
+    technical_rows = mock_st.dataframe.call_args_list[3].args[0]
     assert technical_rows[0]["股票"] == "平安银行 000001.SZ"
     assert technical_rows[0]["候选来源"] == "AI有界发现"
     mock_st.expander.assert_called_once_with(
         "查看 formal / RAW / AI 技术差异（研究详情）",
         expanded=False,
+    )
+
+
+def test_current_ui_labels_raw_only_candidate_and_valid_all_cash() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    technical = view["technical_difference"]
+    assert isinstance(technical, dict)
+    technical["account_portfolio_rows"] = []
+    rows = technical["rows"]
+    assert isinstance(rows, list)
+    assert isinstance(rows[0], dict)
+    rows[0]["candidate_source"] = "policy_raw"
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    technical_rows = mock_st.dataframe.call_args_list[-1].args[0]
+    assert technical_rows[0]["候选来源"] == "RAW信号"
+    assert any(
+        "合法的全现金账户目标" in str(call.args[0])
+        for call in mock_st.info.call_args_list
     )
 
 
@@ -205,7 +261,7 @@ def test_prepared_unsealed_view_explains_pending_premarket_seal() -> None:
     )
 
     infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
-    assert any("fallback 已生成" in info for info in infos)
+    assert any("连续性计划已生成" in info for info in infos)
     assert any("selection 尚未封存" in info for info in infos)
 
 

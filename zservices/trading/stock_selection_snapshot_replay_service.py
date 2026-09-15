@@ -115,7 +115,7 @@ def _json_dumps_stable(payload: JsonDict) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _fingerprint_payload(payload: JsonDict) -> str:
+def calculate_stock_selection_replay_fingerprint(payload: JsonDict) -> str:
     raw = _json_dumps_stable(payload).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -159,7 +159,7 @@ def _runtime_file_set_identity(
         **stable,
         "status": "ready" if files else "not_available",
         "file_count": int(len(files)),
-        "content_digest": _fingerprint_payload(stable),
+        "content_digest": calculate_stock_selection_replay_fingerprint(stable),
         "facts_only": True,
     }
 
@@ -466,7 +466,7 @@ def _resolve_replay_configs_for_identity(
         selector_version = str(resolved_version or "").strip()
     if expected_selector_digest and (
         selector_config is None
-        or _fingerprint_payload(selector_config) != expected_selector_digest
+        or calculate_stock_selection_replay_fingerprint(selector_config) != expected_selector_digest
     ):
         raise ValueError("replay_selector_config_identity_mismatch")
     if expected_selector_version and selector_version != expected_selector_version:
@@ -494,7 +494,7 @@ def _resolve_replay_configs_for_identity(
             candidate_config["config_version_id"] = str(candidate_version)
     if expected_candidate_digest and (
         candidate_config is None
-        or _fingerprint_payload(candidate_config) != expected_candidate_digest
+        or calculate_stock_selection_replay_fingerprint(candidate_config) != expected_candidate_digest
     ):
         raise ValueError("replay_candidate_generation_config_identity_mismatch")
     return selector_config, selector_version or None, candidate_config
@@ -610,7 +610,7 @@ def build_formal_current_replay_request_identity(
         apply_formal_score_return_blend=True,
         require_dated_structure_history=True,
     )
-    runtime_inputs_digest = _fingerprint_payload(runtime_inputs)
+    runtime_inputs_digest = calculate_stock_selection_replay_fingerprint(runtime_inputs)
     if execution_short_history_calendar_lookback_days is None:
         from zservices.trading.trading_plan_generation_service import (
             try_build_trading_plan_generation_config_from_ssot,
@@ -633,11 +633,11 @@ def build_formal_current_replay_request_identity(
         "trading_days": sorted({str(day) for day in trading_days}),
         "trader_types": list(trader_types),
         "selector_version_id": str(selector_version_id or current.get("version_id") or ""),
-        "selector_config_digest": _fingerprint_payload(dict(selector_config)),
+        "selector_config_digest": calculate_stock_selection_replay_fingerprint(dict(selector_config)),
         "selector_manifest": selector_manifest,
         "lgbm_models": lgbm_models,
         "selector_market_env_model_version_ids": market_env_bindings,
-        "candidate_generation_config_digest": _fingerprint_payload(candidate_config),
+        "candidate_generation_config_digest": calculate_stock_selection_replay_fingerprint(candidate_config),
         "candidate_generation_version_id": str(candidate_version_id or ""),
         "score_return_blend_version": SCORE_RETURN_BLEND_VERSION,
         "apply_formal_score_return_blend": True,
@@ -696,7 +696,7 @@ def build_stock_selection_replay_runtime_inputs_identity(
         source_kind="structure_intent_fullscope",
     )
     structure_identity["resolved_path_by_trade_date"] = structure_path_by_trade_date
-    structure_identity["content_digest"] = _fingerprint_payload(
+    structure_identity["content_digest"] = calculate_stock_selection_replay_fingerprint(
         {
             "source_kind": "structure_intent_fullscope",
             "files": _list_or_empty(structure_identity.get("files")),
@@ -740,7 +740,7 @@ def build_stock_selection_replay_runtime_inputs_identity(
     score_return_blend_identity["enabled"] = bool(
         apply_formal_score_return_blend
     )
-    score_return_blend_identity["content_digest"] = _fingerprint_payload(
+    score_return_blend_identity["content_digest"] = calculate_stock_selection_replay_fingerprint(
         {
             "enabled": bool(apply_formal_score_return_blend),
             "files": _list_or_empty(score_return_blend_identity.get("files")),
@@ -885,11 +885,11 @@ def build_stock_selection_replay_layer_identity(snapshot: Mapping[str, object]) 
     return {
         "schema_version": "stock_selection_replay_layer_identity_v1",
         "qualification": request_qualification,
-        "data_digest": _fingerprint_payload(_dict_or_empty(layers["data"])),
-        "candidate_generation_digest": _fingerprint_payload(
+        "data_digest": calculate_stock_selection_replay_fingerprint(_dict_or_empty(layers["data"])),
+        "candidate_generation_digest": calculate_stock_selection_replay_fingerprint(
             _dict_or_empty(layers["candidate_generation"])
         ),
-        "selector_digest": _fingerprint_payload(
+        "selector_digest": calculate_stock_selection_replay_fingerprint(
             _dict_or_empty(layers["selector"])
         ),
         "facts_only": True,
@@ -1007,7 +1007,7 @@ def _replay_snapshot_set_identity(
     return {
         **stable,
         "file_count": len(files),
-        "content_digest": _fingerprint_payload(stable),
+        "content_digest": calculate_stock_selection_replay_fingerprint(stable),
     }
 
 
@@ -1063,7 +1063,7 @@ def _replay_snapshot_day_issue(
     if str(replay.get("request_fingerprint") or "") != request_fingerprint:
         return f"snapshot_fingerprint_mismatch:{day}"
     stored_identity = _dict_or_empty(replay.get("request_identity"))
-    if not stored_identity or _fingerprint_payload(stored_identity) != request_fingerprint:
+    if not stored_identity or calculate_stock_selection_replay_fingerprint(stored_identity) != request_fingerprint:
         return f"snapshot_request_identity_mismatch:{day}"
     by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
     if any(str(trader) not in by_trader for trader in trader_types):
@@ -1765,7 +1765,7 @@ def _run_sl_selection(
     }
 
 
-def _replay_stock_selection_history_for_days(
+def replay_stock_selection_history_for_days(
     *,
     trading_days: list[str],
     trader_types: list[str],
@@ -1955,7 +1955,7 @@ def _replay_stock_selection_history_for_days(
         expected_metadata_digest = str(
             request_identity.get("style_fit_shadow_metadata_digest") or ""
         )
-        if not expected_metadata_digest or expected_metadata_digest != _fingerprint_payload(
+        if not expected_metadata_digest or expected_metadata_digest != calculate_stock_selection_replay_fingerprint(
             dict(style_fit_shadow_metadata_override)
         ):
             raise ValueError("style_fit_research_override_metadata_identity_mismatch")
@@ -1969,7 +1969,7 @@ def _replay_stock_selection_history_for_days(
         if float(expected_blend_weight) != blend_weight:
             raise ValueError("style_fit_research_override_blend_identity_mismatch")
     request_fingerprint = (
-        _fingerprint_payload(request_identity)
+        calculate_stock_selection_replay_fingerprint(request_identity)
         if request_identity
         else str(stage_input_fingerprint or "")
     )
@@ -2048,7 +2048,7 @@ def _replay_stock_selection_history_for_days(
                 else {}
             )
             if expected_runtime_digest and (
-                _fingerprint_payload(pre_run_runtime_inputs)
+                calculate_stock_selection_replay_fingerprint(pre_run_runtime_inputs)
                 != expected_runtime_digest
             ):
                 _write_failed_progress("replay_runtime_inputs_changed_before_run")
@@ -2072,7 +2072,7 @@ def _replay_stock_selection_history_for_days(
                 _write_failed_progress("replay_inputs_changed_before_run")
                 raise ValueError("replay_inputs_changed_before_run")
             try:
-                result = _replay_stock_selection_history_for_days(
+                result = replay_stock_selection_history_for_days(
                     trading_days=trading_days,
                     trader_types=trader_types,
                     snapshot_out_dir=snapshot_out_dir,
@@ -2133,7 +2133,7 @@ def _replay_stock_selection_history_for_days(
                 else {}
             )
             if expected_runtime_digest and (
-                _fingerprint_payload(post_run_runtime_inputs)
+                calculate_stock_selection_replay_fingerprint(post_run_runtime_inputs)
                 != expected_runtime_digest
             ):
                 _write_failed_progress("replay_runtime_inputs_changed_during_run")

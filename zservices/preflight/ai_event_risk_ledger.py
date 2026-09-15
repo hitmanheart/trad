@@ -160,14 +160,25 @@ def load_relevant_events(
     ledger_path: str | Path,
     symbols: Iterable[str],
     as_of_date: str,
+    observed_not_after: str | None = None,
 ) -> list[dict[str, object]]:
-    """只返回截至 as_of_date 已观察、未结账且与候选/持仓相关的事件。"""
+    """只返回在业务日期及可选精确时点前已观察的相关未结事件。"""
     wanted = {str(item).strip() for item in symbols if str(item).strip()}
     result: list[dict[str, object]] = []
     path = Path(ledger_path)
     if not path.exists():
         return result
     cutoff = date.fromisoformat(as_of_date)
+    exact_cutoff: datetime | None = None
+    if observed_not_after:
+        try:
+            exact_cutoff = datetime.fromisoformat(
+                observed_not_after.replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise ValueError("event_ledger_observed_cutoff_invalid") from exc
+        if exact_cutoff.tzinfo is None:
+            raise ValueError("event_ledger_observed_cutoff_timezone_missing")
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -179,5 +190,14 @@ def load_relevant_events(
         observed_text = _valid_iso_date(str(row.get("observed_at") or "")[:10])
         if observed_text is None or date.fromisoformat(observed_text) > cutoff:
             continue
+        if exact_cutoff is not None:
+            try:
+                observed_at = datetime.fromisoformat(
+                    str(row.get("observed_at") or "").replace("Z", "+00:00")
+                )
+            except ValueError:
+                continue
+            if observed_at.tzinfo is None or observed_at > exact_cutoff:
+                continue
         result.append(dict(row))
     return sorted(result, key=lambda item: (str(item.get("event_date") or "9999-12-31"), str(item.get("symbol") or "")))

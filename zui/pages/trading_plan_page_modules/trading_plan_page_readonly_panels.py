@@ -120,7 +120,7 @@ def _humanize_ai_research_blocker(value: object) -> str:
     labels = {
         "ai_exact_date_history_missing": "未找到与本计划日严格对应的 A 轨历史记录",
         "ai_fallback_prepared_selection_unsealed": (
-            "A 轨 fallback 已补建，但未在执行截止前封存；仅作迟到诊断，不能作为当日执行计划"
+            "A 轨连续性计划已补建，但未在执行截止前封存；仅作迟到诊断，不能作为当日执行计划"
         ),
         "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
@@ -147,6 +147,15 @@ def _humanize_research_position_intent(value: object) -> str:
         "reduce": "减仓",
         "exit": "清仓",
     }.get(str(value or "").strip(), "-")
+
+
+def _humanize_portfolio_proposal_status(value: object) -> str:
+    return {
+        "adopted": "已采纳",
+        "not_adopted": "未采纳",
+        "zero_confirmed": "零目标确认",
+        "overridden_by_portfolio": "由账户组合调整",
+    }.get(str(value or "").strip(), "状态未知")
 
 
 def _humanize_ai_account_status(value: object) -> str:
@@ -279,7 +288,8 @@ def _render_ai_plan_orders(
         execution_date_label = f"{parsed_execution_date.year}年{parsed_execution_date.month}月{parsed_execution_date.day}日"
     except ValueError:
         execution_date_label = execution_date
-    heading = "A轨今日计划订单"
+    is_fallback = str(research_view.get("status") or "").strip().lower() == "fallback"
+    heading = "A轨 RAW连续性记录（不执行）" if is_fallback else "A轨今日计划订单"
     st.markdown(f"#### {heading} {execution_date_label}")
     if order_rows:
         display_rows: JsonRows = [
@@ -306,7 +316,7 @@ def _render_ai_plan_orders(
         "ready",
         "fallback",
     }:
-        st.info("A 轨今天计划订单为空：不买、不卖、不调仓。")
+        st.info("A 轨今天没有可执行的 AI 计划：不买、不卖、不调仓。" if is_fallback else "A 轨今天计划订单为空：不买、不卖、不调仓。")
 
 
 def render_ai_trading_decision_comparison_panel(
@@ -328,15 +338,23 @@ def render_ai_trading_decision_comparison_panel(
     if status == "fallback" and research_view.get("fallback_used") is True:
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
+        st.markdown(
+            "<p style='color:#b00020;font-weight:700'>"
+            "AI 未参与：本日仅保留 RAW 连续性计划，未作为 AI 决策执行。"
+            "</p>",
+            unsafe_allow_html=True,
+        )
         st.warning(
-            f"A 轨计划日={plan_date}、执行日={execution_date} 使用生产 F RAW 在 A 账户上的确定性投影；"
-            "云端 AI 未在盘前截止前形成可验证结果，该执行日没有 AI 参与。"
+            f"A 轨计划日={plan_date}、执行日={execution_date} 未形成可验证 AI 计划；"
+            "使用生产 F RAW 在 A 账户上的确定性投影供审计，"
+            "下方计划不执行，A 轨账户保持前一日状态，不产生这些订单的成交记账；"
+            "该执行日没有 AI 参与。"
         )
     elif status == "prepared_unsealed":
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
         st.info(
-            f"A 轨计划日={plan_date}、执行日={execution_date} 的 fallback 已生成；"
+            f"A 轨计划日={plan_date}、执行日={execution_date} 的连续性计划已生成；"
             "当前尚未到执行日盘前窗口，AI 仍未运行，selection 尚未封存，暂不展示为可执行订单。"
         )
     elif research_view.get("enabled") is not True or status not in {
@@ -400,12 +418,72 @@ def render_ai_trading_decision_comparison_panel(
 
     technical = _dict_or_empty(research_view.get("technical_difference"))
     technical_rows = _dict_rows_or_empty(technical.get("rows"))
+    account_portfolio_rows = _dict_rows_or_empty(
+        technical.get("account_portfolio_rows")
+    )
 
     with st.expander("查看 formal / RAW / AI 技术差异（研究详情）", expanded=False):
         st.caption(
-            "这里展示多席目标组合和 formal/RAW/AI 差异；目标行不是订单，"
+            "这里展示 AI 的统一账户最终目标、多席提议和 formal/RAW/AI 差异；目标行不是订单，"
             "RAW 不是第三套操作建议，本表也不构成收益证据。"
         )
+        if account_portfolio_rows:
+            st.markdown("#### AI 统一账户最终目标与席位提议")
+            st.dataframe(
+                [
+                    {
+                        "股票": _display_stock(
+                            row.get("symbol"),
+                            name_map=name_map,
+                            lookup_stock_name_for_ui=lookup_stock_name_for_ui,
+                        ),
+                        "账户最终目标": _format_position(
+                            row.get("compiled_target_position_account")
+                        ),
+                        "来源席位": "、".join(
+                            humanize_trader(item)
+                            for item in _list_or_empty(row.get("source_traders"))
+                            if str(item).strip()
+                        )
+                        or "无",
+                        "席位提议与采纳": "；".join(
+                            f"{humanize_trader(proposal.get('trader'))} "
+                            f"{_format_position(proposal.get('target_position_seat_local'))} "
+                            f"{_humanize_portfolio_proposal_status(proposal.get('adoption_status'))}"
+                            for proposal in _dict_rows_or_empty(
+                                row.get("seat_proposals")
+                            )
+                        )
+                        or "无席位显式提议",
+                        "AI组合是否原样采用": (
+                            "是" if row.get("ai_portfolio_adopted") is True else "否"
+                        ),
+                        "现金比较": str(row.get("cash_comparison") or "-")
+                        if row.get("cash_comparison_status") == "beats_cash"
+                        else "未优于现金或旧历史未记录",
+                        "失效条件": str(row.get("invalidation_condition") or "-"),
+                    }
+                    for row in account_portfolio_rows
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        elif str(technical.get("account_portfolio_status") or "") == "invalid":
+            portfolio_blockers = [
+                str(item).strip()
+                for item in _list_or_empty(
+                    technical.get("account_portfolio_blockers")
+                )
+                if str(item).strip()
+            ]
+            st.warning(
+                "统一账户最终目标暂不可读："
+                + ("；".join(portfolio_blockers) or "未提供具体原因")
+            )
+        elif str(technical.get("account_portfolio_status") or "") == "legacy_unavailable":
+            st.caption("该历史版本尚未记录账户级 AI 最终目标，继续展示原有席位技术差异。")
+        elif str(technical.get("account_portfolio_status") or "") == "ready":
+            st.info("AI 已形成合法的全现金账户目标：当前不持有，也不新增股票仓位。")
         if str(technical.get("status") or "").strip().lower() != "ready":
             technical_blockers = [
                 str(item).strip()
@@ -427,11 +505,12 @@ def render_ai_trading_decision_comparison_panel(
                             name_map=name_map,
                             lookup_stock_name_for_ui=lookup_stock_name_for_ui,
                         ),
-                        "候选来源": (
-                            "AI有界发现"
-                            if row.get("candidate_source") == "ai_discovery"
-                            else "原选股/持仓"
-                        ),
+                        "候选来源": {
+                            "ai_discovery": "AI有界发现",
+                            "selector_or_holding": "原选股/持仓",
+                            "policy_raw": "RAW信号",
+                            "eligible_other": "其他合格候选",
+                        }.get(str(row.get("candidate_source") or ""), "未知"),
                         "正式目标(席位内)": _format_position(row.get("formal_target_position_seat_local")),
                         "RAW目标(席位内)": _format_position(row.get("raw_target_position_seat_local")),
                         "当前仓位(席位内)": _format_position(

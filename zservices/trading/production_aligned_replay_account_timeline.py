@@ -1311,10 +1311,69 @@ def append_prior_plan_fills_and_build_next_account_config(
     }
 
 
+def carry_forward_research_account_snapshot(
+    *,
+    account_root: Path,
+    prior_snapshot_date: str,
+    execution_date: str,
+    lane_id: str,
+) -> tuple[JsonDict, JsonDict]:
+    """Carry an isolated account forward without consuming a plan.
+
+    This is used when the AI plan is unavailable.  The canonical snapshot
+    reducer recomputes the next date from the same append-only ledger, so
+    holdings/cash remain unchanged while T+1 sellability is updated and no
+    fill event can be fabricated from a RAW continuity plan.
+    """
+    research_identity = _load_research_account_identity(
+        account_root=account_root,
+        lane_id=lane_id,
+    )
+    prior_path = _snapshot_history_dir(account_root) / f"{prior_snapshot_date}_account_snapshot.json"
+    prior_snapshot = _read_json_dict(prior_path)
+    if str(prior_snapshot.get("status") or "").strip().lower() != "ok":
+        raise ValueError("rolling_research_account_prior_snapshot_missing")
+    # A is a unified research account, so its ledger uses the aggregate A seat
+    # rather than the four formal trader seat ids used by the default service.
+    account_config = _build_account_snapshot_service(
+        account_root=account_root,
+        seat_ids=("A",),
+        aggregate_to_seat_id="A",
+    ).try_build_account_config(
+        as_of_date=str(execution_date)
+    )
+    if not isinstance(account_config, dict):
+        raise ValueError("rolling_research_account_carry_forward_not_ready")
+    persisted_path = _snapshot_history_dir(account_root) / f"{execution_date}_account_snapshot.json"
+    persisted = _read_json_dict(persisted_path)
+    if str(persisted.get("status") or "").strip().lower() != "ok":
+        raise ValueError("rolling_research_account_carry_forward_snapshot_not_persisted")
+    persisted["seats"] = build_replay_account_seats(account_config)
+    persisted = _apply_research_snapshot_identity(
+        account_root=account_root,
+        snapshot=persisted,
+        research_identity=research_identity,
+    )
+    _write_research_snapshot_once(path=persisted_path, payload=persisted, lane_id=lane_id)
+    next_config = dict(account_config)
+    next_config["research_root"] = str(account_root).replace("\\", "/")
+    next_config["seats"] = build_replay_account_seats(account_config)
+    next_config["research_account_identity"] = research_identity
+    return next_config, {
+        "execution_date": str(execution_date),
+        "execution_semantics": "no_ai_plan_carry_forward",
+        "appended_fill_count": 0,
+        "account_write_performed": True,
+        "plan_consumed": False,
+        "facts_only": True,
+    }
+
+
 __all__ = [
     "append_prior_plan_fills_and_build_next_account_config",
     "assert_isolated_research_account_root",
     "build_account_config_from_rolling_snapshot",
+    "carry_forward_research_account_snapshot",
     "inspect_static_research_seed_account_root",
     "prepare_rolling_research_account",
     "validate_rolling_research_account_snapshot_provenance",

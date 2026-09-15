@@ -54,3 +54,55 @@ def test_load_excludes_future_observation_and_closed_events(tmp_path):
     )
     assert load_relevant_events(ledger_path=path, symbols=["600000.SH"], as_of_date="2026-09-08") == []
     assert len(load_relevant_events(ledger_path=path, symbols=["000001.SZ"], as_of_date="2026-09-09")) == 1
+
+
+def test_load_excludes_same_day_observation_after_exact_cutoff(tmp_path):
+    path = tmp_path / "events.jsonl"
+    upsert_events(
+        ledger_path=path,
+        events=[_event()],
+        observed_at="2026-09-08T12:00:00+08:00",
+    )
+
+    before = load_relevant_events(
+        ledger_path=path,
+        symbols=["600000.SH"],
+        as_of_date="2026-09-08",
+        observed_not_after="2026-09-08T11:59:59+08:00",
+    )
+    after = load_relevant_events(
+        ledger_path=path,
+        symbols=["600000.SH"],
+        as_of_date="2026-09-08",
+        observed_not_after="2026-09-08T12:00:00+08:00",
+    )
+
+    assert before == []
+    assert len(after) == 1
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "error"),
+    [
+        ("not-a-time", "event_ledger_observed_cutoff_invalid"),
+        (
+            "2026-09-08T12:00:00",
+            "event_ledger_observed_cutoff_timezone_missing",
+        ),
+    ],
+)
+def test_load_rejects_invalid_exact_cutoff(tmp_path, cutoff, error):
+    path = tmp_path / "events.jsonl"
+    upsert_events(
+        ledger_path=path,
+        events=[_event()],
+        observed_at="2026-09-08T12:00:00+08:00",
+    )
+
+    with pytest.raises(ValueError, match=error):
+        load_relevant_events(
+            ledger_path=path,
+            symbols=["600000.SH"],
+            as_of_date="2026-09-08",
+            observed_not_after=cutoff,
+        )

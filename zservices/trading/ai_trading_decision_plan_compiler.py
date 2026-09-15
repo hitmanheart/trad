@@ -2,7 +2,7 @@
 文件路径：zservices/trading/ai_trading_decision_plan_compiler.py
 文件名：ai_trading_decision_plan_compiler.py
 文件职责：
-- 将可信 AI compact request 与不可信 trading_decision_v1 响应编译为内存研究目标计划。
+- 将可信 AI compact request 与不可信 trading_decision_v1/v2 响应编译为内存研究目标计划。
 - 校验四席、输入指纹、候选范围、当前持仓覆盖和席位内暴露边界。
 - 对拒答或非法席位回退到同一 A 轨 request 的完整 policy RAW，不写订单或账户状态。
 """
@@ -19,8 +19,13 @@ from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
-AI_DECISION_SCHEMA_VERSION = "trading_decision_v1"
+AI_DECISION_SCHEMA_VERSION = "trading_decision_v2"
+AI_DECISION_LEGACY_SCHEMA_VERSION = "trading_decision_v1"
 AI_RESEARCH_TARGET_PLAN_SCHEMA_VERSION = "ai_research_target_plan_v1"
+AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v4"
+AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v4"
+AI_REQUEST_LEGACY_SCHEMA_VERSION = "ai_trading_decision_compact_request_v3"
+AI_INPUT_LEGACY_SCHEMA_VERSION = "ai_trading_decision_input_v3"
 AI_DECISION_STATUSES = frozenset({"ready", "partial", "unavailable"})
 AI_DECISION_REASON_CODES = frozenset(
     {
@@ -51,13 +56,47 @@ _TOP_LEVEL_KEYS = frozenset(
         "status",
         "external_evidence",
         "decisions_by_trader",
+        "portfolio_targets",
     }
 )
+_LEGACY_TOP_LEVEL_KEYS = _TOP_LEVEL_KEYS - {"portfolio_targets"}
 _SEAT_KEYS = frozenset({"status", "targets", "abstain_reason"})
 _REQUIRED_TARGET_KEYS = frozenset(
     {"symbol", "target_position_seat_local", "reason_codes", "evidence_refs"}
 )
 _TARGET_KEYS = frozenset({*_REQUIRED_TARGET_KEYS, "comfortable_buy_price"})
+_PORTFOLIO_TARGET_KEYS = frozenset(
+    {
+        "symbol",
+        "target_position_account",
+        "comfortable_buy_price",
+        "source_traders",
+        "reason_codes",
+        "evidence_refs",
+        "supporting_evidence_refs",
+        "opposing_evidence_refs",
+        "opposing_evidence_status",
+        "opposing_evidence_assessment",
+        "invalidation_condition",
+        "invalidation_evidence_refs",
+        "cash_comparison_status",
+        "cash_comparison",
+        "cash_comparison_evidence_refs",
+    }
+)
+_POSITIVE_OPPOSITION_STATUSES = frozenset({"no_dominant_opposition", "resolved"})
+_SUPPORTING_EVIDENCE_FAMILIES = frozenset(
+    {
+        "model_intent",
+        "symbol_technical",
+        "symbol_fundamental",
+        "event",
+        "sector",
+        "market",
+        "macro",
+        "funding",
+    }
+)
 _SHARED_EVIDENCE_ROOTS = (
     "/model_input/decision_context",
     "/model_input/market",
@@ -148,6 +187,56 @@ def _json_pointer_exists(root: object, pointer: str) -> bool:
             current = current[index]
             continue
         return False
+    return True
+
+
+def _json_pointer_value(root: object, pointer: str) -> object | None:
+    if not pointer.startswith("/"):
+        return None
+    current = root
+    for raw_token in pointer.split("/")[1:]:
+        token = _decode_json_pointer_token(raw_token)
+        if isinstance(current, Mapping):
+            if token not in current:
+                return None
+            current = current[token]
+        elif isinstance(current, list) and token.isdigit():
+            index = int(token)
+            if index >= len(current):
+                return None
+            current = current[index]
+        else:
+            return None
+    return current
+
+
+def _reference_symbol_consistent(
+    *, root: object, reference: str, target_symbol: str
+) -> bool:
+    symbol_prefix = "/model_input/evidence/symbols/"
+    if reference.startswith(symbol_prefix):
+        suffix = reference[len(symbol_prefix):]
+        return suffix.split("/", 1)[0] == target_symbol
+    trader_markers = (
+        "/selector_topn/",
+        "/policy_raw_target_rows/",
+        "/discovery_candidates/",
+        "/account/positions/",
+    )
+    if reference.startswith("/model_input/traders/") and any(
+        marker in reference for marker in trader_markers
+    ):
+        for marker in trader_markers:
+            marker_pos = reference.find(marker)
+            if marker_pos < 0:
+                continue
+            suffix = reference[marker_pos + len(marker) :].lstrip("/")
+            row_index = suffix.split("/", 1)[0]
+            if not row_index.isdigit():
+                return True
+            row_pointer = reference[: marker_pos + len(marker)] + row_index
+            row = _json_pointer_value(root, row_pointer)
+            return isinstance(row, Mapping) and str(row.get("symbol") or "") == target_symbol
     return True
 
 
@@ -351,11 +440,17 @@ def _response_envelope_errors(
     *,
     response: Mapping[str, object],
     expected_fingerprint: str,
+    expected_schema_version: str,
 ) -> list[str]:
     errors: list[str] = []
-    if set(response) != _TOP_LEVEL_KEYS:
+    expected_keys = (
+        _TOP_LEVEL_KEYS
+        if expected_schema_version == AI_DECISION_SCHEMA_VERSION
+        else _LEGACY_TOP_LEVEL_KEYS
+    )
+    if set(response) != expected_keys:
         errors.append("response_top_level_schema_invalid")
-    if str(response.get("schema_version") or "") != AI_DECISION_SCHEMA_VERSION:
+    if str(response.get("schema_version") or "") != expected_schema_version:
         errors.append("response_schema_version_invalid")
     fingerprint = str(response.get("ai_input_fingerprint") or "")
     if not _SHA256_PATTERN.fullmatch(fingerprint):
@@ -416,6 +511,9 @@ def _parse_ai_seat_targets(
         trader=trader,
     )
     discovery_symbols = _discovery_symbols(trader_input)
+    selector_symbols = _selector_symbols(trader_input)
+    held_symbols = _held_symbols(trader_input)
+    raw_symbols = _raw_symbols(trader_input)
     targets: JsonRows = []
     symbols: set[str] = set()
     for index, raw_target in enumerate(targets_value):
@@ -465,6 +563,11 @@ def _parse_ai_seat_targets(
                     response=response,
                 )
                 or not _json_pointer_exists(evidence_root, reference)
+                or not _reference_symbol_consistent(
+                    root=evidence_root,
+                    reference=reference,
+                    target_symbol=symbol,
+                )
                 for reference in evidence_refs
             )
         ):
@@ -499,6 +602,10 @@ def _parse_ai_seat_targets(
                         "ai_discovery"
                         if symbol in discovery_symbols
                         else "selector_or_holding"
+                        if symbol in selector_symbols or symbol in held_symbols
+                        else "policy_raw"
+                        if symbol in raw_symbols
+                        else "eligible_other"
                     ),
                 }
             )
@@ -529,6 +636,17 @@ def _held_symbols(trader_input: Mapping[str, object]) -> set[str]:
     }
 
 
+def _selector_symbols(trader_input: Mapping[str, object]) -> set[str]:
+    rows = trader_input.get("selector_topn")
+    if not isinstance(rows, list):
+        return set()
+    return {
+        str(_dict_or_empty(row).get("symbol") or "").strip()
+        for row in rows
+        if str(_dict_or_empty(row).get("symbol") or "").strip()
+    }
+
+
 def _discovery_symbols(trader_input: Mapping[str, object]) -> set[str]:
     rows = trader_input.get("discovery_candidates")
     if not isinstance(rows, list):
@@ -537,6 +655,31 @@ def _discovery_symbols(trader_input: Mapping[str, object]) -> set[str]:
         str(_dict_or_empty(row).get("symbol") or "").strip()
         for row in rows
         if str(_dict_or_empty(row).get("symbol") or "").strip()
+    }
+
+
+def _positive_raw_symbols(trader_input: Mapping[str, object]) -> set[str]:
+    rows = trader_input.get("policy_raw_target_rows")
+    if not isinstance(rows, list):
+        return set()
+    symbols: set[str] = set()
+    for item in rows:
+        row = _dict_or_empty(item)
+        symbol = str(row.get("symbol") or "").strip()
+        position = _finite_float(row.get("rl_target_position_seat_local"))
+        if symbol and position is not None and position > 0.0:
+            symbols.add(symbol)
+    return symbols
+
+
+def _raw_symbols(trader_input: Mapping[str, object]) -> set[str]:
+    rows = trader_input.get("policy_raw_target_rows")
+    if not isinstance(rows, list):
+        return set()
+    return {
+        str(_dict_or_empty(item).get("symbol") or "").strip()
+        for item in rows
+        if str(_dict_or_empty(item).get("symbol") or "").strip()
     }
 
 
@@ -555,17 +698,10 @@ def _target_constraint_errors(
         if str(symbol).strip()
     } if isinstance(eligible_value, list) else set()
     target_symbols = {str(row.get("symbol") or "").strip() for row in targets}
+    held_symbols = _held_symbols(trader_input)
+    positive_raw_symbols = _positive_raw_symbols(trader_input)
     out_of_universe = sorted(target_symbols - eligible)
-    missing_holdings = sorted(_held_symbols(trader_input) - target_symbols)
-    raw_rows = trader_input.get("policy_raw_target_rows")
-    positive_raw_symbols: set[str] = set()
-    if isinstance(raw_rows, list):
-        for item in raw_rows:
-            raw_row = _dict_or_empty(item)
-            symbol = str(raw_row.get("symbol") or "").strip()
-            position = _finite_float(raw_row.get("rl_target_position_seat_local"))
-            if symbol and position is not None and position > 0.0:
-                positive_raw_symbols.add(symbol)
+    missing_holdings = sorted(held_symbols - target_symbols)
     missing_positive_raw = sorted(positive_raw_symbols - target_symbols)
     if out_of_universe:
         errors.append(f"target_universe_violation:{','.join(out_of_universe)}")
@@ -598,12 +734,353 @@ def _target_constraint_errors(
     return errors
 
 
+def _portfolio_evidence_ref_allowed(
+    *, target_symbol: str, reference: str, response: Mapping[str, object]
+) -> bool:
+    if reference.startswith("/external_evidence/"):
+        return _evidence_ref_allowed_for_target(
+            trader=_TRADERS[0],
+            target_symbol=target_symbol,
+            reference=reference,
+            response=response,
+        )
+    return reference.startswith(_SHARED_EVIDENCE_ROOTS) or any(
+        reference == f"/model_input/traders/{trader}"
+        or reference.startswith(f"/model_input/traders/{trader}/")
+        for trader in _TRADERS
+    )
+
+
+def _portfolio_evidence_family(
+    *, reference: str, response: Mapping[str, object]
+) -> str:
+    if reference.startswith("/external_evidence/"):
+        category = _external_evidence_category(reference=reference, response=response)
+        if category in {"announcement", "news", "policy"}:
+            return "event"
+        if category in {"stock"}:
+            return "symbol_fundamental"
+        return category
+    if any(
+        marker in reference
+        for marker in (
+            "/selector_topn/",
+            "/policy_raw_target_rows/",
+            "/discovery_candidates/",
+        )
+    ):
+        return "model_intent"
+    if reference.startswith("/model_input/evidence/symbols/"):
+        return "symbol_technical"
+    if reference.startswith("/model_input/evidence/sector_resonance"):
+        return "sector"
+    if reference.startswith("/model_input/evidence/event_risk"):
+        return "event"
+    if reference.startswith("/model_input/market/"):
+        return "market"
+    if "/account" in reference:
+        return "account"
+    if reference.startswith("/model_input/execution_contract"):
+        return "execution"
+    return "other"
+
+
+def _portfolio_ref_is_symbol_specific(
+    *, root: object, target_symbol: str, reference: str, response: Mapping[str, object]
+) -> bool:
+    if reference.startswith(f"/model_input/evidence/symbols/{target_symbol}/"):
+        return True
+    if reference.startswith("/external_evidence/"):
+        tokens = reference.split("/")
+        if len(tokens) >= 3 and tokens[2].isdigit():
+            row = _json_pointer_value(root, "/" + "/".join(tokens[:3]))
+            if isinstance(row, Mapping):
+                symbols = row.get("symbols")
+                return isinstance(symbols, list) and target_symbol in symbols
+        return False
+    if any(
+        marker in reference
+        for marker in (
+            "/selector_topn/",
+            "/policy_raw_target_rows/",
+            "/discovery_candidates/",
+            "/account/positions/",
+        )
+    ):
+        return _reference_symbol_consistent(
+            root=root,
+            reference=reference,
+            target_symbol=target_symbol,
+        )
+    return False
+
+
+def _market_is_adverse(compact_request: Mapping[str, object]) -> bool:
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    market = _dict_or_empty(model_input.get("market"))
+    breadth = _dict_or_empty(market.get("market_breadth"))
+    crosscheck = _dict_or_empty(breadth.get("crosscheck"))
+    market_env = _dict_or_empty(market.get("market_env"))
+    return (
+        str(crosscheck.get("signal") or "").upper() == "RED"
+        or str(breadth.get("health_state") or "").lower() == "deteriorating"
+        or str(market_env.get("probability_direction_top1") or "").lower()
+        == "trend_down"
+    )
+
+
+def _current_a_account_weights(
+    compact_request: Mapping[str, object],
+) -> dict[str, float]:
+    """Derive current A-account weights from the account facts visible to the model."""
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    traders = _dict_or_empty(model_input.get("traders"))
+    weights: dict[str, float] = {}
+    for trader in _TRADERS:
+        account = _dict_or_empty(_dict_or_empty(traders.get(trader)).get("account"))
+        cash = _finite_float(account.get("cash"))
+        position_values: dict[str, float] = {}
+        complete = cash is not None and cash >= 0.0
+        for raw_position in _list_or_empty(account.get("positions")):
+            position = _dict_or_empty(raw_position)
+            symbol = str(position.get("symbol") or "").strip()
+            market_value = _finite_float(position.get("market_value"))
+            if market_value is None:
+                shares = _finite_float(position.get("shares_total"))
+                last_price = _finite_float(position.get("last_price"))
+                if shares is not None and last_price is not None:
+                    market_value = shares * last_price
+            if not symbol or market_value is None or market_value < 0.0:
+                complete = False
+                continue
+            position_values[symbol] = market_value
+        total_equity = (cash or 0.0) + sum(position_values.values())
+        if not complete or total_equity <= 0.0:
+            continue
+        for symbol, market_value in position_values.items():
+            weights[symbol] = max(
+                weights.get(symbol, 0.0),
+                market_value / total_equity,
+            )
+    return weights
+
+
+def _parse_ai_portfolio_targets(
+    *,
+    compact_request: Mapping[str, object],
+    response: Mapping[str, object],
+    ai_targets_by_trader: Mapping[str, Sequence[Mapping[str, object]]],
+    max_position: float,
+    gross_exposure: float,
+) -> tuple[JsonRows, list[str]]:
+    raw_targets = response.get("portfolio_targets")
+    if not isinstance(raw_targets, list):
+        return [], ["portfolio_targets_invalid"]
+    if len(raw_targets) > 80:
+        return [], ["portfolio_targets_too_many"]
+    model_input = _dict_or_empty(compact_request.get("model_input"))
+    traders = _dict_or_empty(model_input.get("traders"))
+    evidence_root = {
+        "model_input": model_input,
+        "external_evidence": response.get("external_evidence"),
+    }
+    eligible: set[str] = set()
+    held: set[str] = set()
+    positive_proposals: set[str] = set()
+    positive_by_trader: dict[str, set[str]] = {}
+    for trader in _TRADERS:
+        trader_input = _dict_or_empty(traders.get(trader))
+        eligible.update(
+            str(item).strip()
+            for item in _list_or_empty(trader_input.get("eligible_symbols"))
+            if str(item).strip()
+        )
+        held.update(_held_symbols(trader_input))
+        symbols = {
+            str(row.get("symbol") or "").strip()
+            for row in ai_targets_by_trader.get(trader, [])
+            if (_finite_float(row.get("target_position_seat_local")) or 0.0) > 0.0
+        }
+        positive_by_trader[trader] = symbols
+        positive_proposals.update(symbols)
+
+    errors: list[str] = []
+    rows: JsonRows = []
+    seen: set[str] = set()
+    gross = 0.0
+    adverse_market = _market_is_adverse(compact_request)
+    current_weights = _current_a_account_weights(compact_request)
+    for index, value in enumerate(raw_targets):
+        row = _dict_or_empty(value)
+        prefix = f"portfolio_target[{index}]"
+        if not row or set(row) != _PORTFOLIO_TARGET_KEYS:
+            errors.append(f"{prefix}:schema_invalid")
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        position = _finite_float(row.get("target_position_account"))
+        comfortable_price = _finite_float(row.get("comfortable_buy_price"))
+        source_traders = _string_list(row.get("source_traders"))
+        reason_codes = _string_list(row.get("reason_codes"))
+        evidence_refs = _string_list(row.get("evidence_refs"))
+        supporting_refs = _string_list(row.get("supporting_evidence_refs"))
+        opposing_refs = _string_list(row.get("opposing_evidence_refs"))
+        invalidation_refs = _string_list(row.get("invalidation_evidence_refs"))
+        cash_refs = _string_list(row.get("cash_comparison_evidence_refs"))
+        if not _SYMBOL_PATTERN.fullmatch(symbol):
+            errors.append(f"{prefix}:symbol_invalid")
+        elif symbol in seen:
+            errors.append(f"{prefix}:symbol_duplicate")
+        else:
+            seen.add(symbol)
+        if symbol not in eligible:
+            errors.append(f"{prefix}:symbol_outside_eligible_universe")
+        if position is None or not 0.0 <= position <= max_position:
+            errors.append(f"{prefix}:target_position_account_invalid")
+            continue
+        gross += position
+        positive = position > 0.0
+        current_weight = current_weights.get(symbol)
+        increases_exposure = positive and (
+            symbol not in held
+            or current_weight is None
+            or position > current_weight + 1e-12
+        )
+        if (
+            source_traders is None
+            or len(source_traders) != len(set(source_traders))
+            or any(trader not in _TRADERS for trader in source_traders)
+        ):
+            errors.append(f"{prefix}:source_traders_invalid")
+            source_traders = []
+        expected_sources = [
+            trader
+            for trader in _TRADERS
+            if symbol in positive_by_trader.get(trader, set())
+        ]
+        if source_traders is not None and set(source_traders) != set(expected_sources):
+            errors.append(f"{prefix}:source_traders_do_not_match_positive_seats")
+        if positive and symbol not in positive_proposals:
+            errors.append(f"{prefix}:positive_target_without_seat_proposal")
+        if (
+            not reason_codes
+            or len(reason_codes) > 6
+            or len(reason_codes) != len(set(reason_codes))
+            or any(code not in AI_DECISION_REASON_CODES for code in reason_codes)
+        ):
+            errors.append(f"{prefix}:reason_codes_invalid")
+        ref_groups = {
+            "evidence": evidence_refs,
+            "supporting": supporting_refs,
+            "opposing": opposing_refs,
+            "invalidation": invalidation_refs,
+            "cash": cash_refs,
+        }
+        for group_name, refs in ref_groups.items():
+            if (
+                refs is None
+                or (group_name == "evidence" and not refs)
+                or len(refs) > 8
+                or len(refs) != len(set(refs))
+            ):
+                errors.append(f"{prefix}:{group_name}_evidence_refs_invalid")
+                continue
+            if any(
+                not _portfolio_evidence_ref_allowed(
+                    target_symbol=symbol,
+                    reference=reference,
+                    response=response,
+                )
+                or not _json_pointer_exists(evidence_root, reference)
+                or not _reference_symbol_consistent(
+                    root=evidence_root,
+                    reference=reference,
+                    target_symbol=symbol,
+                )
+                for reference in refs
+            ):
+                errors.append(f"{prefix}:{group_name}_evidence_refs_invalid")
+        if evidence_refs and reason_codes:
+            for reason in reason_codes:
+                if not any(
+                    _reference_supports_reason(
+                        trader=trader,
+                        symbol=symbol,
+                        reason=reason,
+                        reference=reference,
+                        response=response,
+                    )
+                    for trader in _TRADERS
+                    for reference in evidence_refs
+                ):
+                    errors.append(f"{prefix}:reason_evidence_mismatch:{reason}")
+        if increases_exposure:
+            if comfortable_price is None or comfortable_price <= 0.0:
+                errors.append(f"{prefix}:comfortable_buy_price_missing")
+            families = {
+                _portfolio_evidence_family(reference=reference, response=response)
+                for reference in (supporting_refs or [])
+            } & _SUPPORTING_EVIDENCE_FAMILIES
+            if len(families) < 2:
+                errors.append(f"{prefix}:independent_supporting_evidence_missing")
+            if not any(
+                _portfolio_ref_is_symbol_specific(
+                    root=evidence_root,
+                    target_symbol=symbol,
+                    reference=reference,
+                    response=response,
+                )
+                for reference in (supporting_refs or [])
+            ):
+                errors.append(f"{prefix}:symbol_specific_supporting_evidence_missing")
+            opposing_status = str(row.get("opposing_evidence_status") or "")
+            if opposing_status not in _POSITIVE_OPPOSITION_STATUSES:
+                errors.append(f"{prefix}:opposing_evidence_unresolved")
+            if not str(row.get("opposing_evidence_assessment") or "").strip():
+                errors.append(f"{prefix}:opposing_evidence_assessment_missing")
+            if not str(row.get("invalidation_condition") or "").strip() or not invalidation_refs:
+                errors.append(f"{prefix}:invalidation_basis_missing")
+            if str(row.get("cash_comparison_status") or "") != "beats_cash":
+                errors.append(f"{prefix}:cash_comparison_not_better")
+            if not str(row.get("cash_comparison") or "").strip():
+                errors.append(f"{prefix}:cash_comparison_missing")
+            cash_families = {
+                _portfolio_evidence_family(reference=reference, response=response)
+                for reference in (cash_refs or [])
+            }
+            if "account" not in cash_families or not (
+                cash_families & _SUPPORTING_EVIDENCE_FAMILIES
+            ):
+                errors.append(f"{prefix}:cash_comparison_evidence_insufficient")
+            all_decision_refs = [
+                *(evidence_refs or []),
+                *(supporting_refs or []),
+                *(opposing_refs or []),
+                *(invalidation_refs or []),
+                *(cash_refs or []),
+            ]
+            if not any(reference.startswith("/model_input/market/") for reference in all_decision_refs):
+                errors.append(f"{prefix}:market_evidence_missing")
+            if adverse_market and not any(
+                reference.startswith("/model_input/market/")
+                for reference in (opposing_refs or [])
+            ):
+                errors.append(f"{prefix}:adverse_market_opposition_missing")
+        rows.append(dict(row))
+    if gross > gross_exposure + 1e-12:
+        errors.append("portfolio_gross_exposure_exceeded")
+    missing_proposals = sorted(positive_proposals - seen)
+    if missing_proposals:
+        errors.append("positive_seat_proposal_missing_from_portfolio:" + ",".join(missing_proposals))
+    missing_holdings = sorted(held - seen)
+    if missing_holdings:
+        errors.append("current_holding_missing_from_portfolio:" + ",".join(missing_holdings))
+    return sorted(rows, key=lambda row: str(row.get("symbol") or "")), errors
+
+
 def _raw_fallback_targets(
     *,
     trader: str,
     trader_input: Mapping[str, object],
-    max_position_seat_local: float,
-    gross_exposure_seat_local: float,
 ) -> tuple[JsonRows, list[str]]:
     rows_value = trader_input.get("policy_raw_target_rows")
     rows = rows_value if isinstance(rows_value, list) else []
@@ -634,14 +1111,8 @@ def _raw_fallback_targets(
         )
     if not targets:
         errors.append("raw_fallback_targets_missing")
-    errors.extend(
-        _target_constraint_errors(
-            trader_input=trader_input,
-            targets=targets,
-            max_position_seat_local=max_position_seat_local,
-            gross_exposure_seat_local=gross_exposure_seat_local,
-        )
-    )
+    # Policy RAW rows are frozen source signals, not an already constrained
+    # portfolio. The unified A-account merge applies position and gross caps.
     return targets, errors
 
 
@@ -700,7 +1171,7 @@ def _build_unified_portfolio_targets(
                     if comfortable_price is not None and comfortable_price > 0.0:
                         row["comfortable_buy_price"] = float(comfortable_price)
             sources = row.setdefault("source_traders", [])
-            if isinstance(sources, list) and trader not in sources:
+            if position > 0.0 and isinstance(sources, list) and trader not in sources:
                 sources.append(trader)
     model_input = _dict_or_empty(compact_request.get("model_input"))
     traders = _dict_or_empty(model_input.get("traders"))
@@ -765,6 +1236,16 @@ def _invalid_request_plan(*, errors: list[str]) -> JsonDict:
 
 def _request_errors(compact_request: Mapping[str, object]) -> list[str]:
     errors: list[str] = []
+    request_identity = (
+        str(compact_request.get("schema_version") or ""),
+        str(compact_request.get("input_schema_version") or ""),
+    )
+    supported_identities = {
+        (AI_REQUEST_SCHEMA_VERSION, AI_INPUT_SCHEMA_VERSION),
+        (AI_REQUEST_LEGACY_SCHEMA_VERSION, AI_INPUT_LEGACY_SCHEMA_VERSION),
+    }
+    if request_identity not in supported_identities:
+        errors.append("compact_request_schema_version_invalid")
     if str(compact_request.get("status") or "") != "ready":
         errors.append("compact_request_not_ready")
     if str(compact_request.get("track_id") or "") != AI_TRACK_ID:
@@ -787,6 +1268,14 @@ def _request_errors(compact_request: Mapping[str, object]) -> list[str]:
     return errors
 
 
+def _uses_ai_account_portfolio(compact_request: Mapping[str, object]) -> bool:
+    return (
+        str(compact_request.get("schema_version") or "") == AI_REQUEST_SCHEMA_VERSION
+        and str(compact_request.get("input_schema_version") or "")
+        == AI_INPUT_SCHEMA_VERSION
+    )
+
+
 def compile_ai_trading_decision_target_plan(
     *,
     compact_request: Mapping[str, object],
@@ -807,10 +1296,17 @@ def compile_ai_trading_decision_target_plan(
     if request_errors:
         return _invalid_request_plan(errors=request_errors)
 
+    uses_ai_account_portfolio = _uses_ai_account_portfolio(compact_request)
+    expected_response_schema = (
+        AI_DECISION_SCHEMA_VERSION
+        if uses_ai_account_portfolio
+        else AI_DECISION_LEGACY_SCHEMA_VERSION
+    )
     expected_fingerprint = str(compact_request.get("ai_input_fingerprint") or "")
     response_errors = _response_envelope_errors(
         response=response,
         expected_fingerprint=expected_fingerprint,
+        expected_schema_version=expected_response_schema,
     )
     response_errors.extend(
         validate_external_ai_decision_evidence(
@@ -855,17 +1351,43 @@ def compile_ai_trading_decision_target_plan(
                 )
         ai_targets_by_trader[trader] = ai_targets
         seat_errors_by_trader[trader] = seat_errors
+
+    ai_portfolio_targets: JsonRows = []
+    portfolio_errors: list[str] = []
+    if uses_ai_account_portfolio and not any(seat_errors_by_trader.values()):
+        ai_portfolio_targets, portfolio_errors = _parse_ai_portfolio_targets(
+            compact_request=compact_request,
+            response=response,
+            ai_targets_by_trader=ai_targets_by_trader,
+            max_position=max_position,
+            gross_exposure=gross_exposure,
+        )
+    elif uses_ai_account_portfolio:
+        portfolio_errors.append("portfolio_not_evaluated_due_to_seat_rejection")
+
     compiled_seats: JsonDict = {}
     accepted_ai = 0
     fallback_count = 0
     unavailable_count = 0
 
+    atomic_ai_portfolio_accepted = (
+        uses_ai_account_portfolio
+        and not response_errors
+        and not portfolio_errors
+        and not any(seat_errors_by_trader.values())
+    )
+
     for trader in _TRADERS:
         trader_input = trader_inputs[trader]
-        seat_errors = seat_errors_by_trader[trader]
+        seat_errors = list(seat_errors_by_trader[trader])
         ai_targets = ai_targets_by_trader[trader]
 
-        if not seat_errors:
+        if uses_ai_account_portfolio and not atomic_ai_portfolio_accepted:
+            seat_errors.extend(portfolio_errors)
+
+        if not seat_errors and (
+            not uses_ai_account_portfolio or atomic_ai_portfolio_accepted
+        ):
             compiled_seats[trader] = {
                 "status": "accepted",
                 "decision_source": "ai_trading_decision",
@@ -878,8 +1400,6 @@ def compile_ai_trading_decision_target_plan(
         fallback_targets, fallback_errors = _raw_fallback_targets(
             trader=trader,
             trader_input=trader_input,
-            max_position_seat_local=max_position,
-            gross_exposure_seat_local=gross_exposure,
         )
         if not fallback_errors:
             compiled_seats[trader] = {
@@ -902,12 +1422,21 @@ def compile_ai_trading_decision_target_plan(
     if fallback_count or unavailable_count:
         overall_status = "partial" if unavailable_count < len(_TRADERS) else "unavailable"
     model_input = _dict_or_empty(compact_request.get("model_input"))
-    unified_targets = _build_unified_portfolio_targets(
-        compact_request=compact_request,
-        compiled_seats=compiled_seats,
-        max_position=max_position,
-        gross_exposure=gross_exposure,
-    )
+    if atomic_ai_portfolio_accepted:
+        unified_targets = ai_portfolio_targets
+        merge_policy = "ai_account_portfolio_v2"
+    else:
+        unified_targets = _build_unified_portfolio_targets(
+            compact_request=compact_request,
+            compiled_seats=compiled_seats,
+            max_position=max_position,
+            gross_exposure=gross_exposure,
+        )
+        merge_policy = (
+            "max_by_symbol_fallback_v1"
+            if uses_ai_account_portfolio
+            else "max_by_symbol_v1"
+        )
     return {
         "schema_version": AI_RESEARCH_TARGET_PLAN_SCHEMA_VERSION,
         "track_id": AI_TRACK_ID,
@@ -919,19 +1448,19 @@ def compile_ai_trading_decision_target_plan(
         "execution_contract": _dict_or_empty(model_input.get("execution_contract")),
         "seats": compiled_seats,
         "portfolio_targets": unified_targets,
-        "portfolio_target_merge_policy": "max_by_symbol_v1",
+        "portfolio_target_merge_policy": merge_policy,
         "portfolio_max_position_account": max_position,
         "portfolio_gross_exposure_account": gross_exposure,
         "diagnostics": {
             "request_errors": [],
-            "response_errors": sorted(set(response_errors)),
+            "response_errors": sorted(set([*response_errors, *portfolio_errors])),
             "accepted_ai_seat_count": accepted_ai,
             "raw_fallback_seat_count": fallback_count,
             "unavailable_seat_count": unavailable_count,
             "max_position_seat_local": max_position,
             "gross_exposure_seat_local": gross_exposure,
             "unified_portfolio_target_count": len(unified_targets),
-            "unified_portfolio_target_merge_policy": "max_by_symbol_v1",
+            "unified_portfolio_target_merge_policy": merge_policy,
             "orders_generated": False,
             "account_write_performed": False,
         },

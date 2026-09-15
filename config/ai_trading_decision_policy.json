@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v4",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260911_v20_evidence_driven_portfolio_gpt6astra",
+  "policy_version": "ai_trading_decision_p1_20260914_v21_unified_ai_portfolio_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
@@ -73,8 +73,8 @@
       "news"
     ]
   },
-  "output_schema_path": "config/schemas/trading_decision_v1.schema.json",
+  "output_schema_path": "config/schemas/trading_decision_v2.schema.json",
   "max_targets_per_seat": 80,
-  "max_position_seat_local": 0.4,
-  "gross_exposure_seat_local": 0.8
+  "portfolio_max_position_account": 0.4,
+  "portfolio_gross_exposure_account": 0.8
 }

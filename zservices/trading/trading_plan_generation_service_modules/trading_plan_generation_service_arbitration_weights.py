@@ -327,7 +327,7 @@ def resolve_current_research_fair25d_evidence(
                 }
             continue
         try:
-            from zservices.trading.stock_selection_snapshot_replay_service import (
+            from zservices.trading.replay.index_service import (
                 validate_stock_selection_snapshot_time_alignment,
             )
 

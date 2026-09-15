@@ -851,11 +851,11 @@ def main() -> int:
     # --- Snapshot replay (offline) ---
     from config.path_manager import get_path_manager
     from zservices.data.unified_symbol_service import get_unified_symbol_service
-    from zservices.trading.stock_selection_snapshot_replay_service import (
-        _fingerprint_payload,
-        _replay_stock_selection_history_for_days,
+    from zservices.trading.replay.index_service import (
         build_formal_current_replay_request_identity,
         build_stock_selection_replay_runtime_inputs_identity,
+        calculate_stock_selection_replay_fingerprint,
+        replay_stock_selection_history_for_days,
     )
 
     unified_root = Path(get_path_manager().get_data_dir())
@@ -902,11 +902,11 @@ def main() -> int:
                 apply_formal_score_return_blend=False,
             )
             replay_request_identity["runtime_inputs"] = runtime_inputs
-            replay_request_identity["runtime_inputs_digest"] = _fingerprint_payload(
+            replay_request_identity["runtime_inputs_digest"] = calculate_stock_selection_replay_fingerprint(
                 runtime_inputs
             )
 
-    res: dict[str, Any] = _replay_stock_selection_history_for_days(
+    res: dict[str, Any] = replay_stock_selection_history_for_days(
         trading_days=list(picked),
         trader_types=list(trader_types),
         snapshot_out_dir=snapshot_out_dir,
@@ -925,7 +925,7 @@ def main() -> int:
         style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
         replay_request_identity=replay_request_identity,
         stage_input_fingerprint=(
-            _fingerprint_payload(replay_request_identity)
+            calculate_stock_selection_replay_fingerprint(replay_request_identity)
             if isinstance(replay_request_identity, dict)
             else None
         ),
@@ -938,7 +938,7 @@ def main() -> int:
             trader_types=list(trader_types),
             unified_root=unified_root,
         )
-        if _fingerprint_payload(post_run_identity) != _fingerprint_payload(
+        if calculate_stock_selection_replay_fingerprint(post_run_identity) != calculate_stock_selection_replay_fingerprint(
             replay_request_identity or {}
         ):
             raise SystemExit("formal_current_replay_inputs_changed_during_run")

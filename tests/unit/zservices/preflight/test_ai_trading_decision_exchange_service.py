@@ -60,14 +60,10 @@ def _compact_request() -> dict[str, object]:
                 {
                     "symbol": held,
                     "rl_target_position_seat_local": 0.10,
-                    "rl_current_position_seat_local": 0.20,
-                    "seat_to_account_position_scale": 0.25,
                 },
                 {
                     "symbol": candidate,
                     "rl_target_position_seat_local": 0.15,
-                    "rl_current_position_seat_local": 0.0,
-                    "seat_to_account_position_scale": 0.25,
                 },
             ],
             "account": {
@@ -96,8 +92,8 @@ def _compact_request() -> dict[str, object]:
             },
         }
     request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v3",
-        "input_schema_version": "ai_trading_decision_input_v3",
+        "schema_version": "ai_trading_decision_compact_request_v4",
+        "input_schema_version": "ai_trading_decision_input_v4",
         "track_id": "A",
         "research_only": True,
         "write_performed": False,
@@ -111,7 +107,11 @@ def _compact_request() -> dict[str, object]:
             "timezone_semantics": "explicit_offset_from_formal_plan_generated_at",
             "blockers": [],
         },
-        "upstream_identity_refs": {},
+        "upstream_identity_refs": {
+            "formal_plan_content_digest": "a" * 64,
+            "a_track_raw_plan_content_digest": "c" * 64,
+            "execution_contract_digest": "d" * 64,
+        },
         "model_input": {
             "decision_context": {
                 "as_of_date": "2026-08-26",
@@ -129,14 +129,18 @@ def _compact_request() -> dict[str, object]:
             "evidence": {
                 "as_of_date": "2026-08-26",
                 "sector_resonance": {},
-                "symbols": {},
+                "symbols": {
+                    symbol: {"price_position": {"last_close": 10.0}}
+                    for trader in TRADERS
+                    for symbol in _symbols(trader)
+                },
             },
             "evidence_gaps": [],
         },
         "preflight": {"status": "ready", "blockers": [], "warnings": []},
         "leakage_guard": {
             "status": "passed",
-            "allowlist_version": "ai_trading_decision_model_input_allowlist_v7",
+            "allowlist_version": "ai_trading_decision_model_input_allowlist_v8",
             "forbidden_paths": [],
         },
         "source_paths": {},
@@ -184,6 +188,7 @@ def _compact_request_for_day(*, as_of_date: str, execution_date: str) -> dict[st
 
 def _response() -> dict[str, object]:
     decisions: dict[str, object] = {}
+    portfolio_targets: list[dict[str, object]] = []
     for trader in TRADERS:
         held, candidate = _symbols(trader)
         decisions[trader] = {
@@ -211,12 +216,66 @@ def _response() -> dict[str, object]:
             ],
             "abstain_reason": None,
         }
+        portfolio_targets.extend(
+            [
+                {
+                    "symbol": held,
+                    "target_position_account": 0.0,
+                    "comfortable_buy_price": None,
+                    "source_traders": [trader],
+                    "reason_codes": ["raw_confirm"],
+                    "evidence_refs": [
+                        f"/model_input/traders/{trader}/policy_raw_target_rows/0"
+                    ],
+                    "supporting_evidence_refs": [],
+                    "opposing_evidence_refs": [],
+                    "opposing_evidence_status": "not_applicable",
+                    "opposing_evidence_assessment": None,
+                    "invalidation_condition": None,
+                    "invalidation_evidence_refs": [],
+                    "cash_comparison_status": "not_applicable",
+                    "cash_comparison": None,
+                    "cash_comparison_evidence_refs": [],
+                },
+                {
+                    "symbol": candidate,
+                    "target_position_account": 0.10,
+                    "comfortable_buy_price": 10.0,
+                    "source_traders": [trader],
+                    "reason_codes": ["selector_support"],
+                    "evidence_refs": [
+                        f"/model_input/traders/{trader}/selector_topn/0",
+                        "/model_input/market/market_env",
+                    ],
+                    "supporting_evidence_refs": [
+                        f"/model_input/traders/{trader}/selector_topn/0",
+                        f"/model_input/evidence/symbols/{candidate}/price_position",
+                    ],
+                    "opposing_evidence_refs": [
+                        "/model_input/market/market_env"
+                    ],
+                    "opposing_evidence_status": "no_dominant_opposition",
+                    "opposing_evidence_assessment": "No dominant market opposition.",
+                    "invalidation_condition": "Price evidence no longer supports entry.",
+                    "invalidation_evidence_refs": [
+                        f"/model_input/evidence/symbols/{candidate}/price_position"
+                    ],
+                    "cash_comparison_status": "beats_cash",
+                    "cash_comparison": "Expected opportunity is better than holding cash.",
+                    "cash_comparison_evidence_refs": [
+                        f"/model_input/traders/{trader}/account/cash",
+                        "/model_input/market/market_env",
+                    ],
+                },
+            ]
+        )
     return {
-        "schema_version": "trading_decision_v1",
+        "schema_version": "trading_decision_v2",
         "ai_input_fingerprint": _compact_request()["ai_input_fingerprint"],
         "status": "ready",
         "external_evidence": [],
         "decisions_by_trader": decisions,
+        "portfolio_targets": portfolio_targets,
     }
 
 
@@ -231,7 +290,7 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
         "ai_trading/skills/trading-decision/references/evidence-policy.md",
         "ai_trading/skills/trading-decision/references/output-contract.md",
         "ai_trading/system/trading_system.md",
-        "config/schemas/trading_decision_v1.schema.json",
+        "config/schemas/trading_decision_v2.schema.json",
     )
     for relative in paths:
         source = repo_root / relative
@@ -271,8 +330,8 @@ def _project_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
             },
             "output_schema_path": paths[7],
             "max_targets_per_seat": 80,
-            "max_position_seat_local": 0.4,
-            "gross_exposure_seat_local": 0.8,
+            "portfolio_max_position_account": 0.4,
+            "portfolio_gross_exposure_account": 0.8,
         },
     )
     return project_root, policy_path, project_root / "ai_trading" / "test" / "exchange"
@@ -379,11 +438,17 @@ def _publish_and_inbox(
             "provider_requires_openai_auth": False,
             "model": "fixture-model",
             "reasoning_effort": "high",
-            "mcp_server": "tushareMcp",
-            "mcp_status": "configured",
-            "mcp_enabled_tools_count": 2,
+            "mcp_server": "" if incident_recovery else "tushareMcp",
+            "mcp_status": (
+                "disabled_for_authorized_rerun"
+                if incident_recovery
+                else "configured"
+            ),
+            "mcp_enabled_tools_count": 0 if incident_recovery else 2,
             "mcp_enabled_tools_sha256": hashlib.sha256(
-                b'["daily_basic","moneyflow"]'
+                b"[]"
+                if incident_recovery
+                else b'["daily_basic","moneyflow"]'
             ).hexdigest(),
             "tool_activity_status": (
                 "observed" if response.get("external_evidence") else "none_observed"
@@ -451,6 +516,47 @@ def test_same_policy_identity_can_publish_on_different_days(tmp_path: Path) -> N
             as_of_date="2026-08-27",
             execution_date="2026-08-28",
         ),
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+
+    assert first["status"] == "published"
+    assert second["status"] == "published"
+    assert first["request_id"] != second["request_id"]
+    assert len(list((research / "outbox").glob("atd_*.json"))) == 2
+
+
+def test_same_execution_day_changed_upstream_identity_publishes_new_request(
+    tmp_path: Path,
+) -> None:
+    """A revised frozen input is a new immutable request, not a duplicate."""
+    project, policy, research = _project_fixture(tmp_path)
+    first_request = _compact_request_for_day(
+        as_of_date="2026-08-26",
+        execution_date="2026-08-27",
+    )
+    first = publish_ai_trading_decision_outbox(
+        compact_request=first_request,
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+    )
+
+    revised_request = _compact_request_for_day(
+        as_of_date="2026-08-26",
+        execution_date="2026-08-27",
+    )
+    revised_refs = _dict(revised_request["upstream_identity_refs"])
+    revised_refs["formal_plan_content_digest"] = "b" * 64
+    revised_request["upstream_identity_refs"] = revised_refs
+    revised_request["ai_input_fingerprint"] = calculate_ai_input_fingerprint(
+        decision_clock=_dict(revised_request["decision_clock"]),
+        upstream_identity_refs=_dict(revised_request["upstream_identity_refs"]),
+        model_input=_dict(revised_request["model_input"]),
+    )
+    second = publish_ai_trading_decision_outbox(
+        compact_request=revised_request,
         project_root=project,
         policy_path=policy,
         research_root=research,
@@ -577,7 +683,9 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
 
     result = _validate(project, policy, research, request_id)
 
-    assert result["status"] == "validated"
+    assert result["status"] == "validated", "\n".join(
+        str(item) for item in _list(result.get("errors"))
+    )
     history = research / "history" / "2026-08-26" / request_id
     assert (history / "response.validated.json").is_file()
     assert (history / "target_portfolio.json").is_file()
@@ -904,7 +1012,9 @@ def test_retrieval_failure_packaged_as_funding_evidence_is_rejected(
     assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
-def test_fixed_partial_sample_publishes_raw_fallback_for_abstaining_seat(tmp_path: Path) -> None:
+def test_v4_partial_response_is_rejected_instead_of_publishing_fallback(
+    tmp_path: Path,
+) -> None:
     project, policy, research = _project_fixture(tmp_path)
     response = _response()
     decisions = _dict(response["decisions_by_trader"])
@@ -921,15 +1031,10 @@ def test_fixed_partial_sample_publishes_raw_fallback_for_abstaining_seat(tmp_pat
 
     result = _validate(project, policy, research, request_id)
 
-    assert result["status"] == "validated"
-    target = _dict(
-        json.loads(
-            (research / "history" / "2026-08-26" / request_id / "target_portfolio.json").read_text(
-                encoding="utf-8"
-            )
-        )
-    )
-    assert _dict(_dict(target["seats"])["explorer"])["decision_source"] == "policy_raw_fallback"
+    assert result["status"] == "rejected"
+    assert "compiled_target_not_ready" in _list(result["errors"])
+    assert "compiled_target_seat_not_accepted:explorer" in _list(result["errors"])
+    assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
 def test_fixed_timeout_sample_keeps_receipt_without_validated_history(tmp_path: Path) -> None:
@@ -1045,6 +1150,42 @@ def test_authorized_rerun_after_deadline_is_validated_but_alpha_ineligible(
     assert _dict(manifest["incident_recovery"])["incident_id"] == recovery["incident_id"]
 
 
+def test_authorized_rerun_rejects_external_tool_activity_and_evidence(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    recovery = _incident_recovery(research)
+    response = _response()
+    response["external_evidence"] = [
+        {
+            "category": "market",
+            "source_url": "https://example.com/market/premarket",
+            "source_tier": "authoritative_media",
+            "evidence_time": "2026-08-27T01:00:00+08:00",
+            "fact": "This fact was available before the normal deadline.",
+            "symbols": [],
+            "event": None,
+        }
+    ]
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+        incident_recovery=recovery,
+        started_at="2026-08-28T02:00:00+00:00",
+        finished_at="2026-08-28T02:01:00+00:00",
+        recovery_kind="authorized_rerun",
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    errors = _list(result["errors"])
+    assert "authorized_rerun_external_tool_activity_forbidden" in errors
+    assert "authorized_rerun_external_evidence_forbidden" in errors
+
+
 def test_incident_recovery_requires_matching_runner_identity(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     recovery = _incident_recovery(research)
@@ -1069,6 +1210,32 @@ def test_incident_recovery_requires_matching_runner_identity(tmp_path: Path) -> 
     assert "runner_incident_id_mismatch" in _list(result["errors"])
 
 
+def test_incident_recovery_requires_mcp_to_be_disabled(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    recovery = _incident_recovery(research)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+        incident_recovery=recovery,
+        started_at="2026-08-27T01:11:00+00:00",
+        finished_at="2026-08-27T01:12:00+00:00",
+        recovery_kind="authorized_rerun",
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt["mcp_server"] = "tushareMcp"
+    receipt["mcp_status"] = "configured"
+    receipt["mcp_enabled_tools_count"] = 2
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "authorized_rerun_mcp_not_disabled" in _list(result["errors"])
+
+
 def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:
     project, policy, research = _project_fixture(tmp_path)
     request_id = _publish_and_inbox(
@@ -1085,7 +1252,27 @@ def test_fixed_schema_invalid_sample_is_rejected(tmp_path: Path) -> None:
     assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
-def test_fixed_universe_and_evidence_isolation_sample_falls_back_only_bad_seats(tmp_path: Path) -> None:
+def test_v4_response_without_account_portfolio_is_rejected(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    response.pop("portfolio_targets")
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert any(str(item).startswith("response_schema:") for item in _list(result["errors"]))
+    assert not (research / "history" / "2026-08-26" / request_id).exists()
+
+
+def test_v4_semantic_seat_errors_reject_atomic_account_portfolio(
+    tmp_path: Path,
+) -> None:
     project, policy, research = _project_fixture(tmp_path)
     response = _response()
     decisions = _dict(response["decisions_by_trader"])
@@ -1111,18 +1298,11 @@ def test_fixed_universe_and_evidence_isolation_sample_falls_back_only_bad_seats(
 
     result = _validate(project, policy, research, request_id)
 
-    assert result["status"] == "validated"
-    target = _dict(
-        json.loads(
-            (research / "history" / "2026-08-26" / request_id / "target_portfolio.json").read_text(
-                encoding="utf-8"
-            )
-        )
-    )
-    seats = _dict(target["seats"])
-    assert _dict(seats["stable"])["decision_source"] == "policy_raw_fallback"
-    assert _dict(seats["trend"])["decision_source"] == "policy_raw_fallback"
-    assert _dict(seats["opportunistic"])["decision_source"] == "ai_trading_decision"
+    assert result["status"] == "rejected"
+    assert "compiled_target_not_ready" in _list(result["errors"])
+    assert "compiled_target_seat_not_accepted:stable" in _list(result["errors"])
+    assert "compiled_target_seat_not_accepted:trend" in _list(result["errors"])
+    assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
 def test_exchange_does_not_import_or_reference_legacy_cloud_review() -> None:

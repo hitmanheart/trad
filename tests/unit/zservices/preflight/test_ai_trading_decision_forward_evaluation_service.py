@@ -84,6 +84,36 @@ def _fixture_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
     return project, research, formal
 
 
+def test_period_before_a_seed_uses_stable_no_window_reason(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+
+    result = build_ai_trading_decision_forward_evaluation(
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+        outcome_end_date="2026-01-04",
+    )
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["outcome_end_date_has_no_complete_r_a_window"]
+
+
+def test_invalid_a_seed_date_is_rejected_as_invalid_identity(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    epoch_path = research / "accounts" / "A" / "account_epoch.json"
+    epoch = json.loads(epoch_path.read_text(encoding="utf-8"))
+    epoch["seed_as_of_date"] = "bad-date"
+    _write_json(epoch_path, epoch)
+
+    with pytest.raises(ValueError, match="ai_forward_evaluation_seed_identity_invalid"):
+        build_ai_trading_decision_forward_evaluation(
+            project_root=project,
+            research_root=research,
+            formal_account_root=formal,
+            outcome_end_date="2026-01-04",
+        )
+
+
 def _plan_payload(*, trader: str, quantity: float, marker: str) -> dict[str, object]:
     return {
         "diagnostics": {"marker": marker},
@@ -113,6 +143,7 @@ def _seed_outcome(
     ai_call_valid: bool = True,
     modified_traders: set[str] | None = None,
     market_state: str = "neutral+medium_volatility",
+    current_contract: bool = False,
 ) -> None:
     request_id = f"atd_{index:032x}"
     fallback_root = research / "plans" / "A" / "fallback" / plan_day
@@ -147,18 +178,65 @@ def _seed_outcome(
         "policy_sha256": _content_digest(policy),
         "bundle": {"bundle_sha256": bundle_sha256},
         "compact_request": {
+            **(
+                {"schema_version": "ai_trading_decision_compact_request_v4"}
+                if current_contract
+                else {}
+            ),
             "ai_input_fingerprint": fingerprint,
             "decision_clock": {
                 "as_of_date": plan_day,
                 "execution_date": outcome_day,
                 "decision_cutoff": f"{plan_day}T15:30:00+08:00",
             },
-            "model_input": {"market": {"market_env": {"probability_combined_state": market_state}}},
+            "model_input": {
+                "market": {
+                    "market_env": {"probability_combined_state": market_state}
+                },
+                **(
+                    {
+                        "traders": {
+                            trader: {
+                                "policy_raw_target_rows": [
+                                    {
+                                        "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                                        "rl_target_position_seat_local": 0.1,
+                                    }
+                                ],
+                                "discovery_candidates": [],
+                            }
+                            for trader in TRADERS
+                        }
+                    }
+                    if current_contract
+                    else {}
+                ),
+            },
         },
     }
     _write_json(research / "outbox" / f"{request_id}.json", outbox)
     if ai_call_valid:
-        response = {"external_evidence": []}
+        response = {
+            "external_evidence": [],
+            **(
+                {
+                    "schema_version": "trading_decision_v2",
+                    "decisions_by_trader": {
+                        trader: {
+                            "targets": [
+                                {
+                                    "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                                    "target_position_seat_local": 0.1,
+                                }
+                            ]
+                        }
+                        for trader in TRADERS
+                    },
+                }
+                if current_contract
+                else {}
+            ),
+        }
         target_portfolio = {
             "portfolio_targets": [
                 {
@@ -277,6 +355,7 @@ def _seed_days(
     bundle_markers: list[str] | None = None,
     ai_valid: list[bool] | None = None,
     modified_traders: set[str] | None = None,
+    current_contract: bool = False,
 ) -> list[str]:
     start = date(2026, 1, 5)
     days = [(start + timedelta(days=index)).isoformat() for index in range(outcome_count + 1)]
@@ -300,6 +379,7 @@ def _seed_days(
             ai_call_valid=(ai_valid or [True] * outcome_count)[index],
             modified_traders=modified_traders,
             market_state=("upward+low_volatility" if index % 2 == 0 else "downward+high_volatility"),
+            current_contract=current_contract,
         )
     return days
 
@@ -505,8 +585,18 @@ def test_decision_quality_preserves_zero_target_reasons_and_evidence(
             {
                 "symbol": "600000.SH",
                 "target_position_account": 0.0,
+                "comfortable_buy_price": None,
                 "reason_codes": ["market_regime", "cash_opportunity_cost"],
                 "evidence_refs": ["/external_evidence/0"],
+                "supporting_evidence_refs": [],
+                "opposing_evidence_refs": ["/external_evidence/0"],
+                "opposing_evidence_status": "dominant",
+                "opposing_evidence_assessment": "Weak market blocks an entry.",
+                "invalidation_condition": "Market breadth recovers.",
+                "invalidation_evidence_refs": ["/external_evidence/0"],
+                "cash_comparison_status": "cash_preferred",
+                "cash_comparison": "Cash has the better risk-adjusted profile.",
+                "cash_comparison_evidence_refs": ["/external_evidence/0"],
                 "source_traders": ["stable"],
             }
         ]
@@ -531,14 +621,67 @@ def test_decision_quality_preserves_zero_target_reasons_and_evidence(
         {
             "symbol": "600000.SH",
             "target_position_account": 0.0,
+            "comfortable_buy_price": None,
             "reason_codes": ["market_regime", "cash_opportunity_cost"],
             "evidence_refs": ["/external_evidence/0"],
+            "supporting_evidence_refs": [],
+            "opposing_evidence_refs": ["/external_evidence/0"],
+            "opposing_evidence_status": "dominant",
+            "opposing_evidence_assessment": "Weak market blocks an entry.",
+            "invalidation_condition": "Market breadth recovers.",
+            "invalidation_evidence_refs": ["/external_evidence/0"],
+            "cash_comparison_status": "cash_preferred",
+            "cash_comparison": "Cash has the better risk-adjusted profile.",
+            "cash_comparison_evidence_refs": ["/external_evidence/0"],
             "source_traders": ["stable"],
         }
     ]
     assert quality["referenced_external_evidence"][0]["fact"] == (
         "Risk appetite remains weak."
     )
+
+
+def test_decision_quality_collects_all_external_reference_families(
+    tmp_path: Path,
+) -> None:
+    history = tmp_path / "history"
+    selected = tmp_path / "selected"
+    response = {
+        "external_evidence": [
+            {"fact": f"fact-{index}"} for index in range(5)
+        ]
+    }
+    target = {
+        "portfolio_targets": [
+            {
+                "symbol": "600000.SH",
+                "target_position_account": 0.1,
+                "evidence_refs": ["/external_evidence/0"],
+                "supporting_evidence_refs": ["/external_evidence/1/fact"],
+                "opposing_evidence_refs": ["/external_evidence/2"],
+                "invalidation_evidence_refs": ["/external_evidence/3/source_url"],
+                "cash_comparison_evidence_refs": ["/external_evidence/4"],
+                "source_traders": ["stable"],
+            }
+        ]
+    }
+    _write_json(history / "response.validated.json", response)
+    _write_json(history / "target_portfolio.json", target)
+    _write_json(selected / "trading_plan_final.json", {"trading_plan": {"orders": []}})
+
+    quality = svc._validated_decision_quality_facts(
+        history_root=history,
+        selected_root=selected,
+        manifest={
+            "response_sha256": svc._content_digest(response),
+            "target_portfolio_sha256": svc._content_digest(target),
+        },
+        ai_call_valid=True,
+    )
+
+    assert [
+        row["index"] for row in quality["referenced_external_evidence"]
+    ] == [0, 1, 2, 3, 4]
 
 
 def test_nonempty_sealed_plan_without_matching_fill_is_excluded_from_outcomes(
@@ -613,6 +756,153 @@ def test_forward_evaluation_attributes_only_executed_discovery_orders(
     assert attribution["stable"]["ai_discovery_executed_day_count"] == 1
     assert attribution["stable"]["ai_discovery_executed_symbol_count"] == 1
     assert attribution["trend"]["ai_discovery_executed_symbol_count"] == 0
+
+
+def test_account_final_plan_drives_modification_and_source_attribution(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        modified_traders={"stable"},
+        current_contract=True,
+    )
+    selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    request_id = str(selection["request_id"])
+    selected_root = research / str(selection["selected_plan_path"])
+    fallback_root = research / "plans" / "A" / "fallback" / days[0]
+    selected_final_path = selected_root / "trading_plan_final.json"
+    selected_final = json.loads(selected_final_path.read_text(encoding="utf-8"))
+    fallback_final = json.loads(selected_final_path.read_text(encoding="utf-8"))
+    selected_orders = selected_final["trading_plan"]["orders"]
+    assert isinstance(selected_orders, list)
+    selected_orders[1]["quantity"] = 200.0
+    _write_json(selected_final_path, selected_final)
+    _write_json(fallback_root / "trading_plan_final.json", fallback_final)
+
+    outbox_path = research / "outbox" / f"{request_id}.json"
+    outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+    outbox["compact_request"]["model_input"]["traders"] = {
+        trader: {
+            "discovery_candidates": (
+                [{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}]
+                if trader == "trend"
+                else [{"symbol": f"{TRADERS.index(trader) + 1:06d}.SZ"}]
+            )
+        }
+        for trader in TRADERS
+    }
+    _write_json(outbox_path, outbox)
+
+    selection["selected_plan_content_digest"] = _plan_root_digest(selected_root)
+    _write_json(selection_path, selection)
+    events_path = research / "accounts" / "A" / "account_events.jsonl"
+    events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
+    events[0]["payload"]["source_plan_sha256"] = _file_digest(selected_final_path)
+    events_path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=True) for row in events) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _resolve(project, research, formal)
+
+    evidence = result["selection_evidence"][0]
+    assert evidence["account_plan_modified"] is True
+    assert evidence["account_modified_symbols"] == ["000002.SZ"]
+    assert evidence["modified_by_trader"]["stable"] is False
+    assert evidence["modified_by_trader"]["trend"] is True
+    assert evidence["executed_ai_discovery_symbols_by_trader"]["stable"] == [
+        "000001.SZ"
+    ]
+    assert evidence["executed_ai_discovery_symbols_by_trader"]["trend"] == [
+        "000002.SZ"
+    ]
+
+
+def test_current_all_cash_decision_records_account_and_seat_modification(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        current_contract=True,
+    )
+    selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    request_id = str(selection["request_id"])
+    selected_root = research / str(selection["selected_plan_path"])
+    fallback_root = research / "plans" / "A" / "fallback" / days[0]
+    fallback_final = {
+        "trading_plan": {
+            "orders": [
+                {
+                    "symbol": f"{TRADERS.index(trader) + 1:06d}.SZ",
+                    "action": "buy",
+                    "quantity": 100.0,
+                }
+                for trader in TRADERS
+            ]
+        }
+    }
+    _write_json(fallback_root / "trading_plan_final.json", fallback_final)
+    _write_json(
+        selected_root / "trading_plan_final.json",
+        {"trading_plan": {"orders": []}},
+    )
+
+    history_root = research / "history" / days[0] / request_id
+    response_path = history_root / "response.validated.json"
+    response = json.loads(response_path.read_text(encoding="utf-8"))
+    for decision in response["decisions_by_trader"].values():
+        decision["targets"][0]["target_position_seat_local"] = 0.0
+    _write_json(response_path, response)
+    target_path = history_root / "target_portfolio.json"
+    target = json.loads(target_path.read_text(encoding="utf-8"))
+    target["portfolio_targets"] = []
+    _write_json(target_path, target)
+    manifest_path = history_root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["response_sha256"] = _content_digest(response)
+    manifest["target_portfolio_sha256"] = _content_digest(target)
+    _write_json(manifest_path, manifest)
+    selection["selected_plan_content_digest"] = _plan_root_digest(selected_root)
+    _write_json(selection_path, selection)
+
+    events_path = research / "accounts" / "A" / "account_events.jsonl"
+    events = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+    ]
+    events[0]["payload"]["source_plan_sha256"] = _file_digest(
+        selected_root / "trading_plan_final.json"
+    )
+    events_path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=True) for row in events) + "\n",
+        encoding="utf-8",
+    )
+
+    result = _resolve(project, research, formal)
+
+    evidence = result["selection_evidence"][0]
+    assert evidence["account_plan_modified"] is True
+    assert evidence["account_modified_symbols"] == [
+        "000001.SZ",
+        "000002.SZ",
+        "000003.SZ",
+        "000004.SZ",
+    ]
+    assert evidence["modified_by_trader"] == {
+        trader: True for trader in TRADERS
+    }
 
 
 def test_decision_quality_rejects_validated_artifact_digest_drift(
@@ -814,6 +1104,40 @@ def test_fallback_receipt_request_id_selects_exact_outbox_among_same_day_attempt
     assert set(audit) == {selected_request_id, duplicate_request_id}
     assert audit[selected_request_id]["selected_for_execution"] is True
     assert audit[duplicate_request_id]["selected_for_execution"] is False
+
+
+def test_uncommitted_revision_selection_is_rejected(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+    )
+    selection_path = research / "execution_selections" / "A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert isinstance(selection, dict)
+    request_id = str(selection["request_id"])
+    selection.update(
+        {
+            "revision_scope": "pre_execution_selection",
+            "incident_id": "c" * 64,
+            "superseded_account_archive_path": (
+                f"accounts/A/revision_history/{days[1]}/{request_id}"
+            ),
+        }
+    )
+    _write_json(selection_path, selection)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "ai_forward_evaluation_selection_revision_invalid:"
+            f"{days[1]}:a_execution_selection_revision_not_committed"
+        ),
+    ):
+        _resolve(project, research, formal)
 
 
 def test_technical_coverage_requires_valid_call_and_leakage_safe_clock(tmp_path: Path) -> None:

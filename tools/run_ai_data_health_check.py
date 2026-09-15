@@ -300,12 +300,12 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         from zinfra.di.bootstrap import get_container
 
         register_di_lifecycle_services(get_container())
-        from zservices.data.data_download_web_service import DataDownloadWebService
+        from zservices.data.data_download_web_service import get_web_service
         from zservices.preflight.raw_snapshot_coverage_audit_service import (
             generate_raw_snapshot_coverage_audit_report,
         )
 
-        service = DataDownloadWebService()
+        service = get_web_service()
         active_before = _active_download_status(service)
         audit_before = _json_dict(
             generate_raw_snapshot_coverage_audit_report(

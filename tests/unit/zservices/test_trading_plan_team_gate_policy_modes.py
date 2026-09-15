@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from zservices.trading import (
-    stock_selection_snapshot_replay_service,
     stock_selector_config_registry,
     trading_plan_generation_service as service,
 )
@@ -203,8 +202,7 @@ def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channe
         lambda: {"status": "ok"},
     )
     monkeypatch.setattr(
-        stock_selection_snapshot_replay_service,
-        "validate_stock_selection_snapshot_time_alignment",
+        "zservices.trading.replay.index_service.validate_stock_selection_snapshot_time_alignment",
         lambda **_kwargs: {"status": "rejected", "reason": "canonical_candidate_seen"},
     )
 

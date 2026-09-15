@@ -670,15 +670,15 @@ def test_current_selector_snapshot_rebuild_accepts_verified_same_request_resume(
     monkeypatch.setattr("zinfra.di.service_bootstrap.bootstrap_services", lambda container: None)
     monkeypatch.setattr("zservices.data.unified_symbol_service.get_unified_symbol_service", lambda: object())
     monkeypatch.setattr(
-        "zservices.trading.stock_selection_snapshot_replay_service._replay_stock_selection_history_for_days",
+        "zservices.trading.replay.index_service.replay_stock_selection_history_for_days",
         _fake_replay,
     )
     monkeypatch.setattr(
-        "zservices.trading.stock_selection_snapshot_replay_service.validate_stock_selection_snapshot_time_alignment",
+        "zservices.trading.replay.index_service.validate_stock_selection_snapshot_time_alignment",
         lambda **_kwargs: {"status": "ok"},
     )
     monkeypatch.setattr(
-        "zservices.trading.stock_selection_snapshot_replay_service.build_formal_current_replay_request_identity",
+        "zservices.trading.replay.index_service.build_formal_current_replay_request_identity",
         lambda **_kwargs: {
             "alignment_mode": "formal-current",
             "trad_data_input_receipt": {

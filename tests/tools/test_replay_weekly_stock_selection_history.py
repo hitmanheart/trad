@@ -26,7 +26,7 @@ def _stub_formal_current_replay_identity_builder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CLI tests isolate argument wiring from filesystem-heavy identity construction."""
-    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+    import zservices.trading.replay.index_service as replay_service
 
     def _build_identity(**kwargs: object) -> dict[str, object]:
         return {
@@ -110,7 +110,7 @@ def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapsho
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as snapshot_replay_service
+    import zservices.trading.replay.index_service as snapshot_replay_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -136,7 +136,25 @@ def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapsho
             "written": {"sl": 2},
         }
 
-    monkeypatch.setattr(snapshot_replay_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(snapshot_replay_service, "replay_stock_selection_history_for_days", _fake_replay)
+    model_paths: dict[str, str] = {}
+    for trader in ("stable", "trend"):
+        model_path = tmp_path / "models" / f"{trader}.pkl"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        model_path.write_bytes(b"model")
+        model_paths[trader] = str(model_path)
+
+    class _Registry:
+        def get_current(self, _scope: str) -> dict[str, object]:
+            return {
+                "version_id": "selector_fixture",
+                "config": {"lgbm_ranker_model_paths": model_paths},
+            }
+
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **_kwargs: _Registry(),
+    )
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -160,8 +178,10 @@ def test_replay_weekly_stock_selection_history_main_uses_stock_selection_snapsho
         Path("runtime_data") / "stock_selection_history" / "progress.json"
     )
     assert captured.get("snapshot_out_dir") == Path("runtime_data") / "stock_selection_history"
-    assert captured.get("selector_config_override") is None
-    assert captured.get("selector_version_id_override") is None
+    assert captured.get("selector_config_override") == {
+        "lgbm_ranker_model_paths": model_paths
+    }
+    assert captured.get("selector_version_id_override") == "selector_fixture"
     assert captured.get("candidate_generation_config_override") is None
     assert captured.get("max_candidates_by_trader") is None
     assert isinstance(captured.get("replay_unified_root"), Path)
@@ -243,7 +263,7 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
+    import zservices.trading.replay.index_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -272,7 +292,7 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
         (out_dir / "2026-03-06_stock_selection_by_trader.json").write_text(json.dumps({"stock_selector_version_id": "selector_candidate_v1"}), encoding="utf-8")
         return {"success": True, "failed_days": 0, "written": {"sl": 1}}
 
-    monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(tg_service, "replay_stock_selection_history_for_days", _fake_replay)
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -304,7 +324,7 @@ def test_replay_weekly_stock_selection_history_manifest_override_isolated_and_ve
 def test_replay_weekly_stock_selection_history_candidate_config_override_is_research_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
+    import zservices.trading.replay.index_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -313,7 +333,7 @@ def test_replay_weekly_stock_selection_history_candidate_config_override_is_rese
     snapshot_root = tmp_path / "research_snapshots"
     monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_: nullcontext())
     monkeypatch.setattr(coverage_readiness_service, "ensure_coverage_readiness", lambda **_: ["2026-03-06"])
-    monkeypatch.setattr(tg_service, "_replay_stock_selection_history_for_days", lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}})
+    monkeypatch.setattr(tg_service, "replay_stock_selection_history_for_days", lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}})
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -338,7 +358,7 @@ def test_replay_weekly_stock_selection_history_candidate_config_override_is_rese
 def test_replay_weekly_stock_selection_history_candidate_limits_are_research_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as tg_service
+    import zservices.trading.replay.index_service as tg_service
 
     captured: dict[str, object] = {}
     monkeypatch.chdir(tmp_path)
@@ -351,7 +371,7 @@ def test_replay_weekly_stock_selection_history_candidate_limits_are_research_onl
     )
     monkeypatch.setattr(
         tg_service,
-        "_replay_stock_selection_history_for_days",
+        "replay_stock_selection_history_for_days",
         lambda **kwargs: captured.update(kwargs) or {"success": True, "failed_days": 0, "written": {"sl": 1}},
     )
     monkeypatch.setattr(
@@ -465,7 +485,7 @@ def test_replay_weekly_stock_selection_history_research_challenger_injects_froze
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+    import zservices.trading.replay.index_service as replay_service
     import zservices.trading.stock_selector_config_registry as registry_module
     from zservices.trading.candidate_generation_config import index_service
 
@@ -560,7 +580,7 @@ def test_replay_weekly_stock_selection_history_research_challenger_injects_froze
     )
     monkeypatch.setattr(
         replay_service,
-        "_replay_stock_selection_history_for_days",
+        "replay_stock_selection_history_for_days",
         lambda **kwargs: captured.update(kwargs)
         or {
             "success": True,
@@ -619,7 +639,7 @@ def test_replay_weekly_stock_selection_history_production_current_uses_mixed_reg
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
-    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+    import zservices.trading.replay.index_service as replay_service
     import zservices.trading.stock_selector_config_registry as registry_module
     from zservices.trading.candidate_generation_config import index_service
 
@@ -713,7 +733,7 @@ def test_replay_weekly_stock_selection_history_production_current_uses_mixed_reg
     )
     monkeypatch.setattr(
         replay_service,
-        "_replay_stock_selection_history_for_days",
+        "replay_stock_selection_history_for_days",
         lambda **kwargs: captured.update(kwargs)
         or {
             "success": True,

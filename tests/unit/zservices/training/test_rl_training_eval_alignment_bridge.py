@@ -1323,7 +1323,7 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import config.path_manager as path_manager_module
-    import zservices.trading.stock_selection_snapshot_replay_service as replay_service
+    import zservices.trading.replay.index_service as replay_service
 
     base_root = tmp_path / "selector_snapshots"
     base_root.mkdir()
@@ -1334,7 +1334,7 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         "trader_types": ["stable", "trend", "opportunistic", "explorer"],
         "request": "fixture",
     }
-    fingerprint = replay_service._fingerprint_payload(identity)
+    fingerprint = replay_service.calculate_stock_selection_replay_fingerprint(identity)
     captured: dict[str, object] = {}
 
     class _PathManager:
@@ -1361,7 +1361,7 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         captured.update(kwargs)
         return {"success": True, "failed_days": 0, "written": {"sl": 1}}
 
-    monkeypatch.setattr(replay_service, "_replay_stock_selection_history_for_days", _fake_replay)
+    monkeypatch.setattr(replay_service, "replay_stock_selection_history_for_days", _fake_replay)
     monkeypatch.setattr(
         eval_flow_helpers,
         "_validate_formal_reference_selector_snapshot_root",

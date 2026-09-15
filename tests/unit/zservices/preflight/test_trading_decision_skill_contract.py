@@ -12,7 +12,7 @@ from pathlib import Path
 from zservices.trading.ai_trading_decision_plan_compiler import AI_DECISION_REASON_CODES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
-SCHEMA_PATH = PROJECT_ROOT / "config" / "schemas" / "trading_decision_v1.schema.json"
+SCHEMA_PATH = PROJECT_ROOT / "config" / "schemas" / "trading_decision_v2.schema.json"
 SKILLS_ROOT = PROJECT_ROOT / "ai_trading" / "skills"
 STOCK_DISCOVERY_ROOT = SKILLS_ROOT / "stock-discovery"
 MARKET_RESEARCH_ROOT = SKILLS_ROOT / "market-research"
@@ -54,12 +54,15 @@ def test_trading_decision_schema_has_one_research_track_and_four_seats() -> None
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     assert schema["additionalProperties"] is False
-    assert schema["properties"]["schema_version"]["const"] == "trading_decision_v1"
+    assert schema["properties"]["schema_version"]["const"] == "trading_decision_v2"
     assert schema["properties"]["external_evidence"]["maxItems"] == 20
     decisions = schema["properties"]["decisions_by_trader"]
     assert set(decisions["required"]) == TRADERS
     assert set(decisions["properties"]) == TRADERS
     assert schema["$defs"]["target"]["additionalProperties"] is False
+    portfolio_target = schema["$defs"]["portfolioTarget"]
+    assert portfolio_target["additionalProperties"] is False
+    assert set(portfolio_target["properties"]) == set(portfolio_target["required"])
 
 
 def test_trading_decision_schema_types_every_const_and_enum_for_responses() -> None:
@@ -104,6 +107,12 @@ def test_trading_decision_schema_excludes_orders_and_confidence() -> None:
     assert "order" not in property_names
     assert "confidence" not in property_names
     assert "target_position_seat_local" in property_names
+    assert "target_position_account" in property_names
+    assert "portfolio_targets" in property_names
+    assert "supporting_evidence_refs" in property_names
+    assert "opposing_evidence_refs" in property_names
+    assert "invalidation_condition" in property_names
+    assert "cash_comparison_status" in property_names
     assert "abstain_reason" in property_names
     assert "policy_identity" not in property_names
     assert "upstream_identity_refs" not in property_names
@@ -127,7 +136,7 @@ def test_trading_decision_skill_has_only_two_routed_references() -> None:
     assert reference_files == ["evidence-policy.md", "output-contract.md"]
     assert "references/evidence-policy.md" in skill
     assert "references/output-contract.md" in skill
-    assert "config/schemas/trading_decision_v1.schema.json" in (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(encoding="utf-8")
+    assert "config/schemas/trading_decision_v2.schema.json" in (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(encoding="utf-8")
     assert not (TRADING_DECISION_ROOT / "scripts").exists()
     assert not (TRADING_DECISION_ROOT / "assets").exists()
 
@@ -158,13 +167,16 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     assert "Do not read other local runtime files" in decision_skill
     assert "recurring decision-relevant gaps belong in `performance-retro`" in decision_skill
     assert "existing upstream compact-request producer" in performance_skill
-    assert "Return only the `trading_decision_v1` structure" in decision_skill
+    assert "Return only the `trading_decision_v2` structure" in decision_skill
     assert "Copy every symbol exactly as supplied" in decision_skill
     assert "build one symbol-keyed map" in decision_skill
     assert "an input occurrence is not a separate target" in decision_skill
     assert "deterministic self-check" in decision_skill
+    assert "the compiler will not merge maxima or scale weights" in decision_skill.lower()
+    assert "cash_comparison_status" in decision_skill
     assert "Copy each target symbol byte-for-byte" in output_contract
     assert "Build the final seat output as a symbol-keyed map" in output_contract
+    assert "Top-level `portfolio_targets`" in output_contract
     assert "/external_evidence/<index>" in evidence_policy
 
 

@@ -451,10 +451,10 @@ def _rebuild_current_selector_snapshots_for_fair25d(
         from zinfra.di.bootstrap import get_container
         from zinfra.di.service_bootstrap import bootstrap_services
         from zservices.data.unified_symbol_service import get_unified_symbol_service
-        from zservices.trading.stock_selection_snapshot_replay_service import (
-            _fingerprint_payload,
-            _replay_stock_selection_history_for_days,
+        from zservices.trading.replay.index_service import (
             build_formal_current_replay_request_identity,
+            calculate_stock_selection_replay_fingerprint,
+            replay_stock_selection_history_for_days,
             validate_stock_selection_snapshot_time_alignment,
         )
         from zservices.trading.stock_selector_config_registry import (
@@ -494,8 +494,8 @@ def _rebuild_current_selector_snapshots_for_fair25d(
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             unified_root=unified_root,
         )
-        request_fingerprint = _fingerprint_payload(replay_request_identity)
-        result = _replay_stock_selection_history_for_days(
+        request_fingerprint = calculate_stock_selection_replay_fingerprint(replay_request_identity)
+        result = replay_stock_selection_history_for_days(
             trading_days=list(selected_days),
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             snapshot_out_dir=snapshot_root,
@@ -511,7 +511,7 @@ def _rebuild_current_selector_snapshots_for_fair25d(
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             unified_root=unified_root,
         )
-        if _fingerprint_payload(post_run_identity) != request_fingerprint:
+        if calculate_stock_selection_replay_fingerprint(post_run_identity) != request_fingerprint:
             return {
                 "status": "error",
                 "reason": "current_selector_snapshot_inputs_changed_during_rebuild",

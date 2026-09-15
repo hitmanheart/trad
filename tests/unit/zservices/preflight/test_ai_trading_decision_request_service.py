@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -53,6 +54,30 @@ class _AccountValidator:
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _set_fixture_mtime_before_decision_cutoff(path: Path) -> None:
+    fixture_time = datetime(
+        2026,
+        8,
+        26,
+        19,
+        0,
+        tzinfo=timezone(timedelta(hours=8)),
+    ).timestamp()
+    os.utime(path, (fixture_time, fixture_time))
+
+
+def _set_fixture_mtime_after_decision_cutoff(path: Path) -> None:
+    fixture_time = datetime(
+        2026,
+        8,
+        26,
+        20,
+        0,
+        tzinfo=timezone(timedelta(hours=8)),
+    ).timestamp()
+    os.utime(path, (fixture_time, fixture_time))
 
 
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
@@ -231,6 +256,8 @@ def _write_stock_watch_fixture(
             "watchlist_store_sha256": "b" * 64,
         },
     )
+    _set_fixture_mtime_before_decision_cutoff(report_path)
+    _set_fixture_mtime_before_decision_cutoff(daily / "receipt.json")
 
 
 def _build_fixture(
@@ -371,11 +398,14 @@ def _build_fixture(
                 )
             candidate_scores_by_trader[trader] = rows
             candidate_symbols_by_trader[trader] = [row["symbol"] for row in rows]
-        _write_json(
+        candidate_history_path = (
             root
             / "runtime_data"
             / "candidate_history"
-            / f"{as_of_date}_candidate_symbols_by_trader.json",
+            / f"{as_of_date}_candidate_symbols_by_trader.json"
+        )
+        _write_json(
+            candidate_history_path,
             {
                 "request": {"as_of_date": as_of_date},
                 "base_trade_date": as_of_date,
@@ -384,6 +414,7 @@ def _build_fixture(
                 "diagnostics": {},
             },
         )
+        _set_fixture_mtime_before_decision_cutoff(candidate_history_path)
 
     plan = {
         "plan_metadata": {
@@ -794,6 +825,8 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
 
     assert first["status"] == "ready"
     assert first["write_performed"] is False
+    assert first["schema_version"] == "ai_trading_decision_compact_request_v4"
+    assert first["input_schema_version"] == "ai_trading_decision_input_v4"
     assert first["ai_input_fingerprint"] == second["ai_input_fingerprint"]
     assert first["decision_clock"] == {
         "status": "ready",
@@ -816,6 +849,15 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     assert isinstance(stable, dict)
     assert stable["eligible_symbols"] == ["000001.SZ", "600000.SH"]
     assert stable["discovery_candidates"] == []
+    assert _list(stable["policy_raw_target_rows"]) == [
+        {
+            "symbol": "000001.SZ",
+            "slot_index": 0,
+            "rl_target_position_seat_local": 0.2,
+            "confidence": 0.7,
+            "effective_selection_score": 0.8,
+        }
+    ]
     style_profile = _dict(stable["style_profile"])
     assert style_profile["trader_type"] == "stable"
     assert style_profile["style_goal"] == "stable-style"
@@ -897,7 +939,7 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     ]
     assert first["leakage_guard"] == {
         "status": "passed",
-        "allowlist_version": "ai_trading_decision_model_input_allowlist_v7",
+        "allowlist_version": "ai_trading_decision_model_input_allowlist_v8",
         "forbidden_paths": [],
     }
     evidence_refs = _dict(_dict(first["upstream_identity_refs"])["evidence_sources"])
@@ -928,6 +970,38 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     compact_size = len(json.dumps(first, ensure_ascii=False, separators=(",", ":")).encode())
     plan_size = Path(str(fixture["formal_plan_path"])).stat().st_size
     assert compact_size <= plan_size * 0.4
+
+
+def test_all_policy_raw_symbols_are_included_in_model_eligible_universe(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    raw_plan_path = Path(str(fixture["raw_plan_path"]))
+    raw_plan = json.loads(raw_plan_path.read_text(encoding="utf-8"))
+    serving = raw_plan["diagnostics"]["per_trader"]["stable"]["rl_serving_summary"]
+    serving["active_symbols"] = ["601012.SH", "601668.SH"]
+    serving["policy_raw_target_rows"][0]["symbol"] = "601012.SH"
+    serving["policy_raw_target_rows"].append(
+        {
+            **serving["policy_raw_target_rows"][0],
+            "symbol": "601668.SH",
+            "slot_index": 1,
+            "rl_target_position_seat_local": 0.0,
+            "rl_current_position_seat_local": 0.2,
+        }
+    )
+    _write_json(raw_plan_path, raw_plan)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    stable = _dict(_dict(_dict(result["model_input"])["traders"])["stable"])
+    assert stable["eligible_symbols"] == [
+        "000001.SZ",
+        "600000.SH",
+        "601012.SH",
+        "601668.SH",
+    ]
 
 
 def test_raw_cutoff_accepts_equivalent_timezone_offsets(tmp_path: Path) -> None:
@@ -1028,6 +1102,7 @@ def test_stock_discovery_content_changes_fingerprint_and_bad_date_falls_back(
     candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
     candidate["candidate_scores_by_trader"]["stable"][22]["score"] = 999.0
     _write_json(candidate_path, candidate)
+    _set_fixture_mtime_before_decision_cutoff(candidate_path)
 
     changed = _build_request(tmp_path, fixture)
 
@@ -1045,6 +1120,30 @@ def test_stock_discovery_content_changes_fingerprint_and_bad_date_falls_back(
     assert stable["eligible_symbols"] == ["000001.SZ", "600000.SH"]
     assert "stock_discovery_candidates_missing_or_invalid" in _list(
         _dict(fallback["preflight"])["warnings"]
+    )
+
+
+def test_stock_discovery_generated_after_cutoff_is_excluded(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    candidate_path = (
+        tmp_path
+        / "runtime_data"
+        / "candidate_history"
+        / "2026-08-26_candidate_symbols_by_trader.json"
+    )
+    _set_fixture_mtime_after_decision_cutoff(candidate_path)
+
+    result = _build_request(tmp_path, fixture)
+
+    stable = _dict(_dict(_dict(result["model_input"])["traders"])["stable"])
+    assert stable["discovery_candidates"] == []
+    identity = _dict(
+        _dict(result["upstream_identity_refs"])["stock_discovery_candidates"]
+    )
+    assert identity["status"] == "missing_or_invalid"
+    assert (
+        identity["validation_reason"]
+        == "candidate_history_generated_after_decision_cutoff"
     )
 
 
@@ -1084,6 +1183,45 @@ def test_stock_watch_evidence_only_enriches_existing_discovery_candidates(
     )
     assert identity["status"] == "ready"
     assert identity["matched_symbols"] == ["300023.SZ"]
+
+
+@pytest.mark.parametrize("late_name", ["report.json", "receipt.json"])
+def test_stock_watch_evidence_generated_after_cutoff_is_excluded(
+    tmp_path: Path,
+    late_name: str,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    _write_stock_watch_fixture(
+        tmp_path,
+        as_of_date="2026-08-26",
+        symbol="300023.SZ",
+    )
+    _set_fixture_mtime_after_decision_cutoff(
+        tmp_path
+        / "ai_trading"
+        / "runtime"
+        / "watchlist"
+        / "daily"
+        / "2026-08-26"
+        / late_name
+    )
+
+    result = _build_request(tmp_path, fixture)
+
+    stable = _dict(_dict(_dict(result["model_input"])["traders"])["stable"])
+    watched = next(
+        _dict(row)
+        for row in _list(stable["discovery_candidates"])
+        if _dict(row)["symbol"] == "300023.SZ"
+    )
+    assert "stock_watch" not in watched
+    identity = _dict(
+        _dict(result["upstream_identity_refs"])["stock_watch_candidate_evidence"]
+    )
+    assert identity["status"] == "missing_or_invalid"
+    assert "stock_watch_candidate_evidence_missing_or_invalid" in _list(
+        _dict(result["model_input"])["evidence_gaps"]
+    )
 
 
 def test_stock_watch_evidence_uses_explicit_isolated_root(tmp_path: Path) -> None:

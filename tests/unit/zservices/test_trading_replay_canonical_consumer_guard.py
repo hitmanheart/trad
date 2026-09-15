@@ -12,6 +12,7 @@ from pathlib import Path
 DIRECT_REPLAY_SERVICE_MODULES = {
     "zservices.trading.held_action_replay_sandbox_service",
     "zservices.trading.production_aligned_replay_service",
+    "zservices.trading.stock_selection_snapshot_replay_service",
     "zservices.trading.trading_plan_backfill_service",
 }
 
@@ -33,11 +34,11 @@ ALLOWED_DIRECT_REPLAY_SERVICE_CONSUMER_REASONS = {
     ): "scheduler 离线评估 mixin 属正式调度相邻链路，当前不强迁。",
     "zservices/trading/held_action_replay_sandbox_service.py": "replay 子域内部实现互调。",
     "zservices/trading/production_aligned_replay_service.py": "replay 子域内部实现互调。",
+    "zservices/trading/replay/index_service.py": "canonical 入口自身允许导入底层实现并 re-export。",
     "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py": (
         "只读构造当前 fair25d request 指纹，需使用 replay 私有身份 helper；不执行 replay。"
     ),
     "zservices/trading/trading_plan_backfill_service.py": "replay 子域内部实现互调。",
-    "zservices/trading/replay/index_service.py": "canonical 入口自身允许导入底层实现并 re-export。",
 }
 
 
@@ -112,5 +113,33 @@ def test_selected_replay_cli_consumers_use_canonical_entry() -> None:
             violations.append(f"{relative}: missing {canonical_module}")
         for forbidden_module in sorted(DIRECT_REPLAY_SERVICE_MODULES & modules):
             violations.append(f"{relative}: imports {forbidden_module}")
+
+    assert violations == []
+
+
+def test_stock_selection_snapshot_replay_consumers_use_canonical_entry() -> None:
+    root = Path(__file__).resolve().parents[3]
+    canonical_module = "zservices.trading.replay.index_service"
+    direct_module = "zservices.trading.stock_selection_snapshot_replay_service"
+    cases = [
+        "tools/replay_weekly_stock_selection_history.py",
+        (
+            "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/"
+            "scheduler_training_mixin_trading_plan_offline_eval.py"
+        ),
+        "zservices/training/rl_training_runtime_eval_flow_helpers.py",
+        (
+            "zservices/trading/trading_plan_generation_service_modules/"
+            "trading_plan_generation_service_arbitration_weights.py"
+        ),
+    ]
+
+    violations: list[str] = []
+    for relative in cases:
+        modules = _imported_modules(root / relative)
+        if canonical_module not in modules:
+            violations.append(f"{relative}: missing {canonical_module}")
+        if direct_module in modules:
+            violations.append(f"{relative}: imports {direct_module}")
 
     assert violations == []

@@ -217,7 +217,10 @@ def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest
 
     monkeypatch.setattr(health, "_write_json", lambda path, payload: receipt_calls.append(payload))
     monkeypatch.setattr("zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report", fake_audit)
-    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", FakeDownloadService)
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: FakeDownloadService(),
+    )
     monkeypatch.setattr("bootstrap_app_services.register_di_lifecycle_services", lambda _container: None)
     monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
     monkeypatch.setattr(health, "try_acquire_process_lock", lambda *, path: FakeLock())

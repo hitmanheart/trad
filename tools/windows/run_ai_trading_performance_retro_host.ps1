@@ -116,27 +116,54 @@ if ($resolvedResearchRoot -ne $allowedResearchRoot) {
 }
 $resolvedPolicyPath = [System.IO.Path]::GetFullPath((Join-Path $resolvedProjectRoot $PolicyPath))
 $policy = Get-Content -Raw -LiteralPath $resolvedPolicyPath -Encoding UTF8 | ConvertFrom-Json
-$resolvedCodex = Resolve-Executable -Value $CodexCommand
 $resolvedDocker = Resolve-Executable -Value $DockerCommand
-$cliVersion = Get-CodexCliVersion -Executable $resolvedCodex
-Assert-CodexExecCapabilities -Executable $resolvedCodex
-$resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
-$script:ResolvedRetroUserProfile = $resolvedUserProfile
-$resolvedCodexHome = (Resolve-Path -LiteralPath $CodexHome).Path
-$env:USERPROFILE = $resolvedUserProfile
 
 $reference = $ReferenceDate.ToString("yyyy-MM-dd")
 $prepareCommand = "cd /app && python tools/run_ai_trading_performance_retro.py prepare --period-kind $PeriodKind --reference-date $reference"
 $prepareOutput = & $resolvedDocker compose exec -T app sh -lc $prepareCommand
-if ($LASTEXITCODE -ne 0) { throw "retro_docker_prepare_failed" }
+$prepareExitCode = $LASTEXITCODE
 $prepareLine = @($prepareOutput | Where-Object { [string]$_ -match '^\s*\{' })[-1]
-$prepared = $prepareLine | ConvertFrom-Json
+$prepared = $null
+if ($prepareLine) {
+    try { $prepared = $prepareLine | ConvertFrom-Json } catch { $prepared = $null }
+}
+if ($prepareExitCode -ne 0) {
+    # A deterministic evidence drift is a protected, structured outcome. Record
+    # it before failing so an old success receipt cannot hide the drift.
+    if ($prepared -and [string]$prepared.status -eq "drift" -and $prepared.period.key) {
+        $driftPeriodRoot = Join-Path $resolvedResearchRoot ("retro\{0}\{1}" -f $PeriodKind, [string]$prepared.period.key)
+        $driftReceiptPath = Join-Path $driftPeriodRoot "runner_receipt.json"
+        $driftReceipt = [ordered]@{
+            status = "drift"
+            period_kind = $PeriodKind
+            period_key = [string]$prepared.period.key
+            reason = [string]$prepared.reason
+            existing_evidence_sha256 = [string]$prepared.existing_evidence_sha256
+            candidate_evidence_sha256 = [string]$prepared.candidate_evidence_sha256
+            validated_review_present = [bool]$prepared.validated_review_present
+            started_at = [DateTimeOffset]::UtcNow.ToString("o")
+            finished_at = [DateTimeOffset]::UtcNow.ToString("o")
+        }
+        Write-JsonAtomic -Path $driftReceiptPath -Value $driftReceipt
+        throw "retro_evidence_drift:$([string]$prepared.reason)"
+    }
+    throw "retro_docker_prepare_failed"
+}
+if (-not $prepared -or -not $prepared.period.key) { throw "retro_docker_prepare_output_invalid" }
 $periodKey = [string]$prepared.period.key
 $periodRoot = Join-Path $resolvedResearchRoot ("retro\{0}\{1}" -f $PeriodKind, $periodKey)
 if ([bool]$prepared.validated_review_present) {
     Write-Output ($prepared | ConvertTo-Json -Depth 10 -Compress)
     exit 0
 }
+
+$resolvedCodex = Resolve-Executable -Value $CodexCommand
+$cliVersion = Get-CodexCliVersion -Executable $resolvedCodex
+Assert-CodexExecCapabilities -Executable $resolvedCodex
+$resolvedUserProfile = (Resolve-Path -LiteralPath $UserProfilePath).Path
+$script:ResolvedRetroUserProfile = $resolvedUserProfile
+$resolvedCodexHome = (Resolve-Path -LiteralPath $CodexHome).Path
+$env:USERPROFILE = $resolvedUserProfile
 
 $receiptPath = Join-Path $periodRoot "runner_receipt.json"
 $workspace = Join-Path $periodRoot "runner_workspace"

@@ -3634,6 +3634,74 @@ def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: P
         assert str(exc) == "rolling_research_account_output_root_incompatible"
 
 
+def test_ai_account_carry_forward_uses_unified_a_seat(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading import production_aligned_replay_account_timeline as timeline
+
+    account_root = tmp_path / "research_accounts" / "A"
+    history = account_root / "account_snapshot_history"
+    history.mkdir(parents=True, exist_ok=True)
+    (account_root / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "source": "production_aligned_replay.rolling_research_initial_seed_v2",
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "research_a_20260105_snapshot_v1",
+                "seed_state_digest": "seed-digest",
+                "seed_source_epoch_id": "formal-seed",
+                "seed_as_of_date": "2026-01-05",
+            }
+        ),
+        encoding="utf-8",
+    )
+    base_snapshot = {
+        "as_of_date": "2026-01-05",
+        "status": "ok",
+        "cash": 100000.0,
+        "current_portfolio_value": 100000.0,
+        "positions": {},
+        "evidence": {"research_only": True, "lane_id": "A"},
+    }
+    (history / "2026-01-05_account_snapshot.json").write_text(
+        json.dumps(base_snapshot), encoding="utf-8"
+    )
+    (history / "2026-01-06_account_snapshot.json").write_text(
+        json.dumps({**base_snapshot, "as_of_date": "2026-01-06"}), encoding="utf-8"
+    )
+
+    class _SnapshotService:
+        def __init__(self) -> None:
+            self.kwargs: dict[str, object] = {}
+
+        def try_build_account_config(self, *, as_of_date: str):
+            return {
+                "as_of_date": as_of_date,
+                "cash": 100000.0,
+                "total_value": 100000.0,
+                "positions": {},
+                "seats": {"A": {"cash": 100000.0, "positions": {}}},
+            }
+
+    service = _SnapshotService()
+
+    def _build(*, account_root: Path, **kwargs: object):
+        service.kwargs = {"account_root": account_root, **kwargs}
+        return service
+
+    monkeypatch.setattr(timeline, "_build_account_snapshot_service", _build)
+
+    _, summary = timeline.carry_forward_research_account_snapshot(
+        account_root=account_root,
+        prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06",
+        lane_id="A",
+    )
+
+    assert summary["appended_fill_count"] == 0
+    assert service.kwargs["seat_ids"] == ("A",)
+    assert service.kwargs["aggregate_to_seat_id"] == "A"
+
+
 @pytest.mark.parametrize(
     ("source_lane", "target_lane", "source_segments"),
     [

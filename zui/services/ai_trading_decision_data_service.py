@@ -15,6 +15,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_revision_commit,
+)
 from zui.services.ai_trading_decision_read_model import (
     build_ai_trading_decision_technical_difference_view_model,
 )
@@ -147,6 +150,12 @@ def _load_selected_plan(
         errors.append("ai_execution_selection_fingerprint_mismatch")
     if policy_version and str(selection.get("policy_version") or "") != policy_version:
         errors.append("ai_execution_selection_policy_version_mismatch")
+    revision_error = validate_ai_execution_selection_revision_commit(
+        research_root=research_root,
+        selection=selection,
+    )
+    if revision_error is not None:
+        errors.append(revision_error)
 
     selected_relative = Path(str(selection.get("selected_plan_path") or ""))
     expected_relative = (

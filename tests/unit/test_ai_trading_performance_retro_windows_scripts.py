@@ -19,6 +19,22 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     ).read_text(encoding="utf-8")
 
     assert "run_ai_trading_performance_retro.py prepare" in text
+    assert "$prepareExitCode = $LASTEXITCODE" in text
+    assert 'status -eq "drift"' in text
+    assert 'status = "drift"' in text
+    assert "retro_evidence_drift:" in text
+    assert "existing_evidence_sha256" in text
+    assert "candidate_evidence_sha256" in text
+    assert 'status = "success"' in text
+    assert text.index("run_ai_trading_performance_retro.py prepare") < text.index(
+        "$resolvedCodex = Resolve-Executable -Value $CodexCommand"
+    )
+    validated_reuse = text.index("if ([bool]$prepared.validated_review_present)")
+    codex_resolution = text.index("$resolvedCodex = Resolve-Executable -Value $CodexCommand")
+    assert validated_reuse < codex_resolution
+    assert "Write-JsonAtomic -Path $receiptPath -Value $receipt" not in text[
+        validated_reuse:codex_resolution
+    ]
     assert "Use `$performance-retro" in text
     assert 'ai_trading_user_environment.ps1' in text
     assert "Get-AiTradingUserEnvironmentValue" in text

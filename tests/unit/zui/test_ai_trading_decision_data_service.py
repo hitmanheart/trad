@@ -161,7 +161,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         },
     )
     compact_request: dict[str, object] = {
-        "schema_version": "ai_trading_decision_compact_request_v3",
+        "schema_version": "ai_trading_decision_compact_request_v4",
         "status": "ready",
         "track_id": "A",
         "research_only": True,
@@ -177,8 +177,6 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
                         {
                             "symbol": _symbol(index),
                             "rl_target_position_seat_local": 0.1,
-                            "rl_current_position_seat_local": 0.0,
-                            "seat_to_account_position_scale": 0.25,
                         }
                     ],
                     "account": {"positions": []},
@@ -189,7 +187,7 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
         },
     }
     response: dict[str, object] = {
-        "schema_version": "trading_decision_v1",
+        "schema_version": "trading_decision_v2",
         "ai_input_fingerprint": FINGERPRINT,
         "status": "ready",
         "external_evidence": [],
@@ -210,6 +208,14 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
             }
             for index, trader in enumerate(TRADERS)
         },
+        "portfolio_targets": [
+            {
+                "symbol": _symbol(index),
+                "target_position_account": 0.1,
+                "source_traders": [trader],
+            }
+            for index, trader in enumerate(TRADERS)
+        ],
     }
     target: dict[str, object] = {
         "schema_version": "ai_research_target_plan_v1",
@@ -232,6 +238,14 @@ def _seed_valid_bundle(tmp_path: Path) -> tuple[Path, Path]:
             }
             for index, trader in enumerate(TRADERS)
         },
+        "portfolio_targets": [
+            {
+                "symbol": _symbol(index),
+                "target_position_account": 0.1,
+                "source_traders": [trader],
+            }
+            for index, trader in enumerate(TRADERS)
+        ],
     }
     outbox: dict[str, object] = {
         "request_id": REQUEST_ID,
@@ -786,6 +800,31 @@ def test_unsealed_validated_target_is_not_displayed_as_business_plan(tmp_path: P
 
     assert result["status"] == "unavailable"
     assert "ai_execution_selection_missing_or_invalid" in result["blockers"]
+
+
+def test_uncommitted_revision_selection_is_not_displayed_as_business_plan(
+    tmp_path: Path,
+) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    selection_path = (
+        research_root / "execution_selections" / "A" / "2026-08-27.json"
+    )
+    selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+    selection.update(
+        {
+            "revision_scope": "pre_execution_selection",
+            "incident_id": "c" * 64,
+            "superseded_account_archive_path": (
+                f"accounts/A/revision_history/2026-08-27/{REQUEST_ID}"
+            ),
+        }
+    )
+    _write_json(selection_path, selection)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert "a_execution_selection_revision_not_committed" in result["blockers"]
 
 
 def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> None:

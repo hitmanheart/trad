@@ -94,6 +94,9 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "outbox_policy_identity_mismatch" in text
     assert "$script:PolicyCompactJson" in text
     assert "runner_retry_receipt.json" in text
+    assert 'validatorReceiptPath = Join-Path $inboxDirectory "validator_receipt.json"' in text
+    assert '$retryableValidatorRejection = $validatorRejected -and [string]$semanticRetryWindow.status -eq "in_window"' in text
+    assert "response.raw.previous." in text
     assert '"retryable_failure"' in text
     assert "$script:MaxRetryCycles = 3" in text
     assert '"retry_cycles_exhausted:$finalFailure"' in text
@@ -113,6 +116,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "tool_event_count" in text
     assert "tool_events_sha256" in text
     assert "configured tushareMcp tools plus native web search" in text
+    assert "Return only one trading_decision_v2 JSON object" in text
+    assert "emit top-level portfolio_targets" in text
+    assert "the compiler will reject an excess and will not merge maxima or scale weights" in text
+    assert "cash_comparison_status is beats_cash" in text
+    assert "The RAW rows express strategy intent only" in text
     assert '"[mcp_servers.$([string]$McpConfig.name)]"' in text
     assert "default_tools_approval_mode" in text
     assert '$defaultToolsApprovalMode -ne "approve"' in text
@@ -214,6 +222,22 @@ def test_host_runner_requires_explicit_authorized_rerun_request() -> None:
     assert '"execution_recovery"' not in text
     assert '"advisory_recovery"' not in text
     assert "$attemptWindow.evidence_deadline" in text
+    assert "analyze only the frozen local facts in this compact request" in text
+    assert "Do not browse, call MCP, or use any other external tool" in text
+    assert "return external_evidence as an empty array" in text
+    assert 'status = "disabled_for_authorized_rerun"' in text
+    assert '$mcpEnabledToolsJson = if ($mcpEnabledTools.Count -eq 0)' in text
+    for external_feature in (
+        "standalone_web_search",
+        "browser_use",
+        "browser_use_external",
+        "in_app_browser",
+        "computer_use",
+        "shell_tool",
+        "unified_exec",
+        "code_mode_host",
+    ):
+        assert f'"{external_feature}"' in text
 
 
 def test_host_runner_prompt_separates_local_and_external_fact_cutoffs() -> None:

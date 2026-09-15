@@ -434,7 +434,7 @@ def _compact_request() -> dict[str, object]:
     }
 
 
-def _target_plan() -> dict[str, object]:
+def _target_plan(*, include_account_portfolio: bool = False) -> dict[str, object]:
     seats: dict[str, object] = {}
     for index, trader in enumerate(TRADERS, start=1):
         seats[trader] = {
@@ -450,7 +450,7 @@ def _target_plan() -> dict[str, object]:
             ],
             "rejection_reasons": [],
         }
-    return {
+    target_plan: dict[str, object] = {
         "schema_version": "ai_research_target_plan_v1",
         "track_id": "A",
         "research_only": True,
@@ -458,15 +458,29 @@ def _target_plan() -> dict[str, object]:
         "ai_input_fingerprint": "a" * 64,
         "seats": seats,
     }
+    if include_account_portfolio:
+        target_plan["portfolio_targets"] = [
+            {
+                "symbol": f"00000{index}.SZ",
+                "target_position_account": 0.20,
+                "source_traders": [trader],
+            }
+            for index, trader in enumerate(TRADERS, start=1)
+        ]
+    return target_plan
 
 
 def _write_validated_exchange_history(
     research: Path,
     *,
     decision_timing: str = "premarket",
+    current_request: bool = False,
 ) -> None:
     compact = _compact_request()
-    target = _target_plan()
+    if current_request:
+        compact["schema_version"] = "ai_trading_decision_compact_request_v4"
+        compact["input_schema_version"] = "ai_trading_decision_input_v4"
+    target = _target_plan(include_account_portfolio=current_request)
     _write_json(
         research / "outbox" / f"{REQUEST_ID}.json",
         {
@@ -512,8 +526,8 @@ def _patch_enabled_policy(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda **_kwargs: {
             "enabled": True,
             "policy_version": "policy-v1",
-            "max_position_seat_local": 0.4,
-            "gross_exposure_seat_local": 0.8,
+            "portfolio_max_position_account": 0.4,
+            "portfolio_gross_exposure_account": 0.8,
         },
     )
 
@@ -1542,13 +1556,25 @@ def test_execution_selection_accepts_prior_request_bound_fallback_on_prepare_ret
     assert retried["request_id"] == REQUEST_ID
 
 
+@pytest.mark.parametrize(
+    ("current_request", "expected_portfolio_source"),
+    [
+        (True, "ai_account_portfolio_v2"),
+        (False, "max_by_symbol_legacy_v1"),
+    ],
+)
 def test_finalize_materializes_ai_targets_with_public_order_builder(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    current_request: bool,
+    expected_portfolio_source: str,
 ) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
-    _write_validated_exchange_history(research)
+    _write_validated_exchange_history(
+        research,
+        current_request=current_request,
+    )
     _patch_enabled_policy(monkeypatch)
     monkeypatch.setattr(
         svc,
@@ -1621,6 +1647,9 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert len(final["trading_plan"]["orders"]) == 1
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
     assert final["diagnostics"]["ai_target_order_adapter"]["execution_scope"] == "unified_a_account"
+    assert final["plan_metadata"]["portfolio_target_source"] == (
+        expected_portfolio_source
+    )
     selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
     assert selection["selection_source"] == "validated"
@@ -1796,6 +1825,53 @@ def test_finalize_terminal_rejection_seals_named_fallback(
     assert selection["request_id"] == REQUEST_ID
     assert selection["ai_input_fingerprint"] == "a" * 64
     assert selection["policy_version"] == "policy-v1"
+
+
+def test_finalize_rejection_before_deadline_leaves_selection_open_for_retry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    _write_validated_exchange_history(research)
+    _write_json(
+        research / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {
+            "request_id": REQUEST_ID,
+            "status": "success",
+            "started_at": "2026-01-06T00:35:00+00:00",
+            "finished_at": "2026-01-06T00:40:00+00:00",
+        },
+    )
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "_load_policy_if_enabled",
+        lambda **_kwargs: {
+            "enabled": True,
+            "policy_version": "policy-v1",
+            "portfolio_max_position_account": 0.4,
+            "portfolio_gross_exposure_account": 0.8,
+            "premarket_timezone": "Asia/Shanghai",
+            "premarket_window_start": "06:30",
+            "premarket_deadline": "09:10",
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: {"status": "rejected", "errors": ["semantic_rejection"]},
+    )
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "validation_rejected"
+    assert result["execution_selection"] == {}
+    assert not (research / "execution_selections" / "A" / "2026-01-06.json").exists()
 
 
 def test_finalize_rejection_reuses_existing_execution_selection(
@@ -1984,6 +2060,427 @@ def _setup_authorized_rerun_account_state(
         },
     )
     return project, research, account_root, target_root
+
+
+def _setup_authorized_rerun_before_execution_state(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, Path]:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    target_root = (
+        research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    )
+    _write_plan_root(target_root, plan_kind="a_validated", request_id=REQUEST_ID)
+    svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    _write_validated_exchange_history(
+        research,
+        decision_timing="authorized_rerun",
+    )
+    account_root = research / "accounts" / "A"
+    snapshot = {"status": "ok", "as_of_date": "2026-01-05"}
+    _write_json(
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        snapshot,
+    )
+    _write_json(account_root / "account_snapshot_last.json", snapshot)
+    (account_root / "account_events.jsonl").write_text("", encoding="utf-8")
+    return project, research, account_root, target_root
+
+
+def test_authorized_rerun_before_execution_replaces_only_fallback_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail("pre-execution rerun must not replay account"),
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = selection_path.read_bytes()
+    ledger_path = account_root / "account_events.jsonl"
+    snapshot_path = (
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json"
+    )
+    snapshot_last_path = account_root / "account_snapshot_last.json"
+    original_account_bytes = {
+        path: path.read_bytes()
+        for path in (ledger_path, snapshot_path, snapshot_last_path)
+    }
+
+
+    kwargs = {
+        "research_root": research,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "request_id": REQUEST_ID,
+        "target_root": target_root,
+        "compact_request": _compact_request(),
+        "policy_version": "policy-v1",
+        "incident_recovery": {"incident_id": "b" * 64},
+    }
+
+    result = svc._apply_authorized_rerun(**kwargs)
+
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "validated"
+    assert selection["decision_timing"] == "authorized_rerun"
+    assert selection["alpha_eligible"] is False
+    assert selection["revision"] == 2
+    assert selection["revision_scope"] == "pre_execution_selection"
+    assert result["account_write_performed"] is False
+    assert all(
+        path.read_bytes() == content
+        for path, content in original_account_bytes.items()
+    )
+    assert not (
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-06_account_snapshot.json"
+    ).exists()
+    assert not (research / "execution_market_snapshots" / "2026-01-06.json").exists()
+    archive = account_root / "revision_history" / "2026-01-06" / REQUEST_ID
+    assert (archive / "execution_selection.json").read_bytes() == original_selection
+    assert sorted(path.name for path in archive.iterdir()) == [
+        "execution_selection.json",
+        "manifest.json",
+    ]
+    archive_manifest = json.loads(
+        (archive / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert archive_manifest["status"] == "applied"
+    assert archive_manifest["revision_scope"] == "pre_execution_selection"
+
+    repeated = svc._apply_authorized_rerun(**kwargs)
+    assert repeated["write_status"] == "exists"
+    assert repeated["account_write_performed"] is False
+    assert selection_path.read_bytes() == json.dumps(
+        selection,
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+    ).encode("utf-8") + b"\n"
+
+
+def test_next_day_prepare_reuses_authorized_revision_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    project, research, _account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    rerun_kwargs = {
+        "research_root": research,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "request_id": REQUEST_ID,
+        "target_root": target_root,
+        "compact_request": _compact_request(),
+        "policy_version": "policy-v1",
+        "incident_recovery": {"incident_id": "b" * 64},
+    }
+    svc._apply_authorized_rerun(**rerun_kwargs)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    before = selection_path.read_bytes()
+
+    monkeypatch.setattr(
+        svc,
+        "seal_ai_trading_decision_execution_selection",
+        lambda **_kwargs: pytest.fail("existing revision must be reused"),
+    )
+    reused = svc._ensure_selection_for_account_advance(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+
+    assert reused["selection_source"] == "validated"
+    assert reused["request_id"] == REQUEST_ID
+    assert reused["alpha_eligible"] is False
+    assert reused["revision_scope"] == "pre_execution_selection"
+    assert reused["selection_resolution"] == "already_sealed"
+    assert selection_path.read_bytes() == before
+
+
+def test_finalize_authorized_rerun_before_execution_requires_four_accepted_seats(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    _patch_recovery_materialization(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    tracked_paths = (
+        account_root / "account_events.jsonl",
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        account_root / "account_snapshot_last.json",
+    )
+    original_account_bytes = {path: path.read_bytes() for path in tracked_paths}
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "materialized"
+    assert result["account_write_performed"] is False
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "validated"
+    assert selection["revision_scope"] == "pre_execution_selection"
+    assert selection["decision_timing"] == "authorized_rerun"
+    assert selection["alpha_eligible"] is False
+    assert all(
+        path.read_bytes() == content
+        for path, content in original_account_bytes.items()
+    )
+
+
+def test_finalize_authorized_rerun_rejects_one_fallback_seat_without_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    _patch_recovery_materialization(monkeypatch)
+    target_path = (
+        research
+        / "history"
+        / "2026-01-05"
+        / REQUEST_ID
+        / "target_portfolio.json"
+    )
+    target = json.loads(target_path.read_text(encoding="utf-8"))
+    target["seats"]["stable"]["status"] = "fallback"
+    _write_json(target_path, target)
+    manifest_path = target_path.with_name("manifest.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["target_portfolio_sha256"] = svc._content_digest(target)
+    _write_json(manifest_path, manifest)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    tracked_paths = (
+        selection_path,
+        account_root / "account_events.jsonl",
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        account_root / "account_snapshot_last.json",
+    )
+    original_bytes = {path: path.read_bytes() for path in tracked_paths}
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "materialization_rejected"
+    assert result["account_write_performed"] is False
+    assert result["errors"] == ["validated_target_seat_unavailable:stable"]
+    assert all(path.read_bytes() == content for path, content in original_bytes.items())
+    assert not (
+        account_root / "revision_history" / "2026-01-06" / REQUEST_ID
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    ("request_schema", "expected_error"),
+    [
+        (
+            "ai_trading_decision_compact_request_v4",
+            "validated_portfolio_targets_missing",
+        ),
+        (
+            "ai_trading_decision_compact_request_v99",
+            "validated_request_schema_unsupported",
+        ),
+    ],
+)
+def test_finalize_rejects_invalid_current_request_contract_without_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request_schema: str,
+    expected_error: str,
+) -> None:
+    project, research, account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    _patch_recovery_materialization(monkeypatch)
+    outbox_path = research / "outbox" / f"{REQUEST_ID}.json"
+    outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+    outbox["compact_request"]["schema_version"] = request_schema
+    _write_json(outbox_path, outbox)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    tracked_paths = (
+        selection_path,
+        account_root / "account_events.jsonl",
+        account_root
+        / "account_snapshot_history"
+        / "2026-01-05_account_snapshot.json",
+        account_root / "account_snapshot_last.json",
+    )
+    original_bytes = {path: path.read_bytes() for path in tracked_paths}
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "materialization_rejected"
+    assert result["errors"] == [expected_error]
+    assert result["account_write_performed"] is False
+    assert all(path.read_bytes() == content for path, content in original_bytes.items())
+
+
+def test_authorized_rerun_before_execution_blocks_uncommitted_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    real_write_json_atomic = svc._write_json_atomic
+
+    def _hard_exit_before_commit(path: Path, payload: dict[str, object]) -> None:
+        if (
+            path.name == "manifest.json"
+            and str(payload.get("status") or "") == "applied"
+        ):
+            raise SystemExit("injected_hard_exit_before_commit")
+        real_write_json_atomic(path, payload)
+
+    monkeypatch.setattr(svc, "_write_json_atomic", _hard_exit_before_commit)
+    kwargs = {
+        "research_root": research,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "request_id": REQUEST_ID,
+        "target_root": target_root,
+        "compact_request": _compact_request(),
+        "policy_version": "policy-v1",
+        "incident_recovery": {"incident_id": "b" * 64},
+    }
+
+    with pytest.raises(SystemExit, match="injected_hard_exit_before_commit"):
+        svc._apply_authorized_rerun(**kwargs)
+
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "validated"
+    archive_manifest_path = (
+        account_root
+        / "revision_history"
+        / "2026-01-06"
+        / REQUEST_ID
+        / "manifest.json"
+    )
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))[
+        "status"
+    ] == "prepared"
+    with pytest.raises(
+        ValueError,
+        match="a_execution_selection_revision_not_committed",
+    ):
+        svc._load_sealed_selection_plan_root(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+        )
+
+    monkeypatch.setattr(svc, "_write_json_atomic", real_write_json_atomic)
+    recovered = svc._apply_authorized_rerun(**kwargs)
+    assert recovered["write_status"] == "superseded_fallback"
+    assert svc._load_sealed_selection_plan_root(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    ).resolve() == target_root.resolve()
+    assert json.loads(archive_manifest_path.read_text(encoding="utf-8"))[
+        "status"
+    ] == "applied"
+
+
+def test_authorized_rerun_before_execution_rejects_later_account_event(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    _project, research, account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = selection_path.read_bytes()
+    later_event = {
+        "event_id": "later-deposit",
+        "event_time": "2026-01-06T08:00:00+08:00",
+        "type": "deposit",
+        "payload": {"amount": 1000.0},
+    }
+    (account_root / "account_events.jsonl").write_text(
+        json.dumps(later_event) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="authorized_rerun_requires_latest_execution_day",
+    ):
+        svc._apply_authorized_rerun(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=target_root,
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
+    assert selection_path.read_bytes() == original_selection
+    assert not (
+        account_root / "revision_history" / "2026-01-06" / REQUEST_ID
+    ).exists()
 
 
 def test_authorized_rerun_archives_and_replaces_latest_fallback_account_day(
@@ -2431,6 +2928,71 @@ def test_authorized_rerun_recovers_prepared_archive_after_hard_exit(
     assert repeated["write_status"] == "exists"
 
 
+def test_prepared_recovery_date_guard_uses_bound_execution_date_before_event_time(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "ai_trading" / "runtime"
+    account = research / "accounts" / "A"
+    _write_json(
+        account / "account_snapshot_last.json",
+        {"as_of_date": "2026-01-06"},
+    )
+    _write_json(
+        account
+        / "account_snapshot_history"
+        / "2026-01-06_account_snapshot.json",
+        {"as_of_date": "2026-01-06"},
+    )
+    (account / "account_events.jsonl").write_text(
+        "partial\n"
+        + json.dumps(
+            {
+                "event_time": "2026-01-07T08:00:00+08:00",
+                "payload": {"source_execution_date": "2026-01-06"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    assert (
+        svc._account_facts_exist_after(
+            research_root=research,
+            execution_date="2026-01-06",
+        )
+        is False
+    )
+
+
+def test_prepared_recovery_date_guard_rejects_parseable_later_account_fact(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "ai_trading" / "runtime"
+    account = research / "accounts" / "A"
+    _write_json(
+        account / "account_snapshot_last.json",
+        {"as_of_date": "2026-01-06"},
+    )
+    (account / "account_events.jsonl").write_text(
+        "partial\n"
+        + json.dumps(
+            {
+                "event_time": "2026-01-07T08:00:00+08:00",
+                "payload": {"source_execution_date": "2026-01-07"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    assert (
+        svc._account_facts_exist_after(
+            research_root=research,
+            execution_date="2026-01-06",
+        )
+        is True
+    )
+
 def test_prepare_and_authorized_rerun_share_the_same_process_lock(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2541,3 +3103,71 @@ def test_legacy_runtime_test_root_is_rejected(tmp_path: Path) -> None:
             plan_date="2026-01-05",
             execution_date="2026-01-06",
         )
+
+
+def test_fallback_selection_carries_a_account_without_consuming_orders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    account_root = research / "accounts" / "A"
+    _write_json(
+        account_root / "account_epoch.json",
+        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
+    )
+    _write_json(
+        research / "execution_selections" / "A" / "2026-01-06.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "selection_source": "fallback",
+            "selected_plan_path": "plans/A/fallback/2026-01-05",
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {
+            "cash": 100000.0,
+            "total_value": 100000.0,
+            "research_account_identity": {
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "research_a_test",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "_ensure_selection_for_account_advance",
+        lambda **_kwargs: {"selection_source": "fallback"},
+    )
+    called: dict[str, object] = {}
+
+    def _carry_forward(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        called.update(kwargs)
+        return {"cash": 100000.0}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "carry_forward_research_account_snapshot", _carry_forward)
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail("fallback must never be consumed as orders"),
+    )
+
+    account_config, result = svc._ensure_lane_account_for_day(
+        project_root=project,
+        research_root=research,
+        seed_account_root=project / "formal-account",
+        lane_id="A",
+        as_of_date="2026-01-06",
+        previous_as_of_date="2026-01-05",
+        execution_market_snapshot=None,
+    )
+
+    assert account_config["cash"] == 100000.0
+    assert result["status"] == "carried_forward_no_ai_plan"
+    assert called["prior_snapshot_date"] == "2026-01-05"

@@ -20,6 +20,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from jsonschema import Draft202012Validator
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+)
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import ProcessLockBusy, acquire_process_lock
 from zservices.preflight.ai_event_risk_ledger import (
@@ -92,8 +95,8 @@ _POLICY_KEYS = frozenset(
         "mcp_server",
         "output_schema_path",
         "max_targets_per_seat",
-        "max_position_seat_local",
-        "gross_exposure_seat_local",
+        "portfolio_max_position_account",
+        "portfolio_gross_exposure_account",
     }
 )
 _POLICY_SNAPSHOT_KEYS = tuple(sorted(_POLICY_KEYS - {"enabled"}))
@@ -404,8 +407,14 @@ def load_ai_trading_decision_policy(
     ):
         raise ValueError("policy_premarket_window_shorter_than_timeout")
     _positive_int(policy.get("max_targets_per_seat"), field="max_targets_per_seat")
-    _bounded_float(policy.get("max_position_seat_local"), field="max_position_seat_local")
-    _bounded_float(policy.get("gross_exposure_seat_local"), field="gross_exposure_seat_local")
+    _bounded_float(
+        policy.get("portfolio_max_position_account"),
+        field="portfolio_max_position_account",
+    )
+    _bounded_float(
+        policy.get("portfolio_gross_exposure_account"),
+        field="portfolio_gross_exposure_account",
+    )
     skills = policy.get("skill_paths")
     if (
         not isinstance(skills, list)
@@ -752,6 +761,31 @@ def _validator_receipt(
     }
 
 
+def _runner_finished_after_premarket_deadline(
+    *,
+    runner_receipt: Mapping[str, object],
+    policy: Mapping[str, object],
+    compact_request: Mapping[str, object],
+) -> bool:
+    """Return whether a terminal runner result arrived after the AI cutoff.
+
+    A semantic validator rejection before the cutoff is retryable.  The
+    finalizer must not seal the RAW continuity selection in that interval,
+    otherwise the next scheduled premarket attempt can never repair it.
+    """
+    finished_at = _aware_iso_datetime(runner_receipt.get("finished_at"))
+    clock_raw = compact_request.get("decision_clock")
+    clock = dict(clock_raw) if isinstance(clock_raw, Mapping) else {}
+    try:
+        _, deadline = _premarket_window(
+            policy=policy,
+            execution_date=clock.get("execution_date"),
+        )
+    except ValueError:
+        return True
+    return finished_at is None or finished_at >= deadline
+
+
 def _mark_current_root_manifest_stale_after_rejection(
     *,
     research_root: Path,
@@ -814,6 +848,41 @@ def _current_bundle_errors(
     return errors
 
 
+def _compiled_target_publish_errors(target: Mapping[str, object]) -> list[str]:
+    """Require a complete AI-owned account portfolio before validated publish."""
+    errors: list[str] = []
+    if str(target.get("status") or "") != "ready":
+        errors.append("compiled_target_not_ready")
+    seats_raw = target.get("seats")
+    seats = dict(seats_raw) if isinstance(seats_raw, Mapping) else {}
+    expected_traders = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
+    if set(seats) != expected_traders:
+        errors.append("compiled_target_trader_coverage_invalid")
+    else:
+        for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+            seat_raw = seats.get(trader)
+            seat = dict(seat_raw) if isinstance(seat_raw, Mapping) else {}
+            if str(seat.get("status") or "") != "accepted":
+                errors.append(f"compiled_target_seat_not_accepted:{trader}")
+    if "portfolio_targets" not in target or not isinstance(
+        target.get("portfolio_targets"),
+        list,
+    ):
+        errors.append("compiled_target_portfolio_missing")
+    diagnostics_raw = target.get("diagnostics")
+    diagnostics = (
+        dict(diagnostics_raw) if isinstance(diagnostics_raw, Mapping) else {}
+    )
+    semantic_errors = diagnostics.get("response_errors")
+    if isinstance(semantic_errors, list):
+        errors.extend(
+            f"compiled_target_semantic:{item}"
+            for item in semantic_errors
+            if str(item).strip()
+        )
+    return errors
+
+
 def _runner_receipt_errors(
     *,
     receipt: Mapping[str, object],
@@ -830,6 +899,10 @@ def _runner_receipt_errors(
     mcp_enabled_tools = (
         list(mcp_enabled_tools_raw) if isinstance(mcp_enabled_tools_raw, list) else []
     )
+    recovery_raw = envelope.get("incident_recovery")
+    incident_recovery = (
+        dict(recovery_raw) if isinstance(recovery_raw, Mapping) else None
+    )
     expected = {
         "request_id": envelope.get("request_id"),
         "outbox_sha256": envelope.get("outbox_sha256"),
@@ -841,9 +914,13 @@ def _runner_receipt_errors(
         ),
         "model": policy_snapshot.get("model"),
         "reasoning_effort": policy_snapshot.get("reasoning_effort"),
-        "mcp_server": mcp_snapshot.get("name"),
-        "mcp_enabled_tools_count": len(mcp_enabled_tools),
-        "mcp_enabled_tools_sha256": _content_digest(mcp_enabled_tools),
+        "mcp_server": "" if incident_recovery is not None else mcp_snapshot.get("name"),
+        "mcp_enabled_tools_count": (
+            0 if incident_recovery is not None else len(mcp_enabled_tools)
+        ),
+        "mcp_enabled_tools_sha256": _content_digest(
+            [] if incident_recovery is not None else mcp_enabled_tools
+        ),
         "sandbox": "read-only",
         "workspace_mode": "minimal_request_bundle_v1",
     }
@@ -853,7 +930,12 @@ def _runner_receipt_errors(
         errors.append("runner_schema_version_mismatch")
     if receipt.get("historical_replay") is True:
         errors.append("runner_historical_replay_not_allowed")
-    if str(receipt.get("mcp_status") or "") not in {"configured", "unavailable"}:
+    expected_mcp_statuses = (
+        {"disabled_for_authorized_rerun"}
+        if incident_recovery is not None
+        else {"configured", "unavailable"}
+    )
+    if str(receipt.get("mcp_status") or "") not in expected_mcp_statuses:
         errors.append("runner_mcp_status_invalid")
     compact_raw = envelope.get("compact_request")
     compact = dict(compact_raw) if isinstance(compact_raw, Mapping) else {}
@@ -863,10 +945,6 @@ def _runner_receipt_errors(
     )
     window_start: datetime | None = None
     deadline: datetime | None = None
-    recovery_raw = envelope.get("incident_recovery")
-    incident_recovery = (
-        dict(recovery_raw) if isinstance(recovery_raw, Mapping) else None
-    )
     try:
         window_start, deadline = _premarket_window(
             policy=policy_snapshot,
@@ -935,6 +1013,16 @@ def _runner_receipt_errors(
         errors.append("runner_tool_activity_count_mismatch")
     if tool_activity_status == "none_observed" and tool_event_count != 0:
         errors.append("runner_tool_activity_count_mismatch")
+    if incident_recovery is not None:
+        if (
+            str(receipt.get("mcp_server") or "")
+            or str(receipt.get("mcp_status") or "")
+            != "disabled_for_authorized_rerun"
+            or receipt.get("mcp_enabled_tools_count") != 0
+        ):
+            errors.append("authorized_rerun_mcp_not_disabled")
+        if tool_event_count != 0:
+            errors.append("authorized_rerun_external_tool_activity_forbidden")
     tool_events_sha256 = str(receipt.get("tool_events_sha256") or "")
     if tool_event_count > 0 and not _SHA256_PATTERN.fullmatch(tool_events_sha256):
         errors.append("runner_tool_events_digest_invalid")
@@ -1140,6 +1228,12 @@ def validate_and_publish_ai_trading_decision_response(
         errors.append("outbox_digest_invalid")
     compact_request = envelope.get("compact_request")
     compact = dict(compact_request) if isinstance(compact_request, Mapping) else {}
+    incident_recovery_raw = envelope.get("incident_recovery")
+    incident_recovery = (
+        dict(incident_recovery_raw)
+        if isinstance(incident_recovery_raw, Mapping)
+        else None
+    )
     if str(envelope.get("compact_request_sha256") or "") != _content_digest(compact):
         errors.append("compact_request_digest_mismatch")
     errors.extend(_compact_request_errors(compact))
@@ -1199,6 +1293,8 @@ def validate_and_publish_ai_trading_decision_response(
         else -1
     )
     external_evidence = response.get("external_evidence")
+    if incident_recovery is not None and external_evidence:
+        errors.append("authorized_rerun_external_evidence_forbidden")
     if isinstance(external_evidence, list) and external_evidence:
         if tool_activity_status != "observed" or tool_event_count <= 0:
             errors.append("external_evidence_without_observed_tool_activity")
@@ -1224,12 +1320,12 @@ def validate_and_publish_ai_trading_decision_response(
             compact_request=compact,
             response=response,
             max_position_seat_local=_bounded_float(
-                policy.get("max_position_seat_local"),
-                field="max_position_seat_local",
+                policy.get("portfolio_max_position_account"),
+                field="portfolio_max_position_account",
             ),
             gross_exposure_seat_local=_bounded_float(
-                policy.get("gross_exposure_seat_local"),
-                field="gross_exposure_seat_local",
+                policy.get("portfolio_gross_exposure_account"),
+                field="portfolio_gross_exposure_account",
             ),
             external_evidence_cutoff=external_evidence_cutoff,
         )
@@ -1238,6 +1334,7 @@ def validate_and_publish_ai_trading_decision_response(
         request_errors = diagnostics_value.get("request_errors")
         if isinstance(request_errors, list) and request_errors:
             errors.append("compiled_target_request_invalid")
+        errors.extend(_compiled_target_publish_errors(target))
 
     validated_at = str(runner_receipt.get("finished_at") or "") or datetime.now(
         tz=timezone.utc
@@ -1259,12 +1356,6 @@ def validate_and_publish_ai_trading_decision_response(
         return validation_receipt
 
     as_of_date = str(envelope.get("as_of_date") or "")
-    incident_recovery_raw = envelope.get("incident_recovery")
-    incident_recovery = (
-        dict(incident_recovery_raw)
-        if isinstance(incident_recovery_raw, Mapping)
-        else None
-    )
     manifest: JsonDict = {
         "schema_version": AI_RESEARCH_MANIFEST_SCHEMA_VERSION,
         "status": "validated",

@@ -3,7 +3,7 @@
 文件名：index_service.py
 文件职责：
 - 作为 trading/replay 子域的 canonical 入口；
-- 统一收口 production_aligned_replay、held_action_replay_sandbox、trading_plan_backfill 的 import surface；
+- 统一收口 production_aligned_replay、stock-selection replay、held_action_replay_sandbox、trading_plan_backfill 的 import surface；
 - 不改变任何回放、补缺或 sandbox 的业务语义、产物路径与护栏。
 """
 
@@ -23,6 +23,13 @@ from zservices.trading.production_aligned_replay_service import (
     build_plan_inputs_for_snapshot,
     build_replay_plan_generation_config,
     generate_production_aligned_replay_report,
+)
+from zservices.trading.stock_selection_snapshot_replay_service import (
+    build_formal_current_replay_request_identity,
+    build_stock_selection_replay_runtime_inputs_identity,
+    calculate_stock_selection_replay_fingerprint,
+    replay_stock_selection_history_for_days,
+    validate_stock_selection_snapshot_time_alignment,
 )
 from zservices.trading.trading_plan_backfill_service import (
     BackfillResult,
@@ -60,6 +67,11 @@ __all__ = [
     "adapt_generated_plan_orders_from_policy_raw",
     "build_plan_inputs_for_snapshot",
     "build_replay_plan_generation_config",
+    "build_formal_current_replay_request_identity",
+    "build_stock_selection_replay_runtime_inputs_identity",
+    "calculate_stock_selection_replay_fingerprint",
+    "replay_stock_selection_history_for_days",
+    "validate_stock_selection_snapshot_time_alignment",
     "run_held_action_replay_sandbox",
     "backfill_missing_trader_plans",
 ]

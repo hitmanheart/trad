@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -38,9 +38,9 @@ from zservices.trading.production_aligned_replay_account_timeline import (
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
-AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v3"
-AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v3"
-AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v7"
+AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v4"
+AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v4"
+AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v8"
 AI_TRACK_ID = "A"
 
 _MARKET_ENV_FIELDS: tuple[str, ...] = (
@@ -76,15 +76,8 @@ _RAW_TARGET_FIELDS: tuple[str, ...] = (
     "symbol",
     "slot_index",
     "rl_target_position_seat_local",
-    "rl_current_position_seat_local",
-    "seat_to_account_position_scale",
-    "action_hint",
     "confidence",
     "effective_selection_score",
-    "has_position",
-    "sellable_shares",
-    "locked_shares_today",
-    "avg_cost",
 )
 _ACCOUNT_POSITION_FIELDS: tuple[str, ...] = (
     "shares_total",
@@ -453,6 +446,7 @@ def _identity_for_file(path: Path | None, *, project_root: Path) -> JsonDict:
             "status": "missing",
             "path": _path_label(path, project_root=project_root) if path is not None else "",
             "content_digest": "",
+            "modified_at": "",
         }
     try:
         digest = _file_digest(path)
@@ -461,12 +455,29 @@ def _identity_for_file(path: Path | None, *, project_root: Path) -> JsonDict:
             "status": "error",
             "path": _path_label(path, project_root=project_root),
             "content_digest": "",
+            "modified_at": "",
         }
+    try:
+        modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+    except OSError:
+        modified_at = ""
     return {
         "status": "ok",
         "path": _path_label(path, project_root=project_root),
         "content_digest": digest,
+        "modified_at": modified_at,
     }
+
+
+def _identity_not_after(
+    identity: Mapping[str, object], decision_cutoff: datetime | None
+) -> bool:
+    modified_at = _parse_aware_datetime(identity.get("modified_at"))
+    return (
+        modified_at is not None
+        and decision_cutoff is not None
+        and modified_at <= decision_cutoff
+    )
 
 
 def _build_selector_identity_refs(
@@ -1500,7 +1511,14 @@ def _build_optional_evidence_input(
         decision_cutoff=decision_cutoff,
     )
     event_path = project_root / DEFAULT_LEDGER_RELATIVE_PATH
-    event_rows = load_relevant_events(ledger_path=event_path, symbols=eligible_symbols, as_of_date=as_of_date)
+    event_rows = load_relevant_events(
+        ledger_path=event_path,
+        symbols=eligible_symbols,
+        as_of_date=as_of_date,
+        observed_not_after=(
+            decision_cutoff.isoformat() if decision_cutoff is not None else None
+        ),
+    )
     scan_due = scan_is_due(
         ledger_path=event_path,
         today=date.fromisoformat(as_of_date),
@@ -1581,12 +1599,10 @@ def _build_trader_inputs(
         for raw_row in raw_rows:
             row = _dict_or_empty(raw_row)
             symbol = str(row.get("symbol") or "").strip()
-            required_numbers = (
-                _finite_number(row.get("rl_target_position_seat_local")),
-                _finite_number(row.get("rl_current_position_seat_local")),
-                _finite_number(row.get("seat_to_account_position_scale")),
-            )
-            if not symbol or any(value is None for value in required_numbers):
+            if (
+                not symbol
+                or _finite_number(row.get("rl_target_position_seat_local")) is None
+            ):
                 continue
             observed_symbols.append(symbol)
             projected_raw.append(_select_fields(row, _RAW_TARGET_FIELDS))
@@ -1600,7 +1616,20 @@ def _build_trader_inputs(
         if not style_profile:
             blockers.append(f"trader_style_profile_missing:{trader}")
         holdings = [str(_dict_or_empty(item).get("symbol") or "") for item in _list_or_empty(account.get("positions"))]
-        eligible_symbols = list(dict.fromkeys([*selected_symbols, *[item for item in holdings if item]]))
+        policy_raw_symbols = [
+            str(row.get("symbol") or "").strip()
+            for row in projected_raw
+            if str(row.get("symbol") or "").strip()
+        ]
+        eligible_symbols = list(
+            dict.fromkeys(
+                [
+                    *selected_symbols,
+                    *[item for item in holdings if item],
+                    *policy_raw_symbols,
+                ]
+            )
+        )
         trader_inputs[str(trader)] = {
             "selector_topn": selector_topn,
             "discovery_candidates": [],
@@ -1616,6 +1645,7 @@ def _load_stock_discovery_candidates(
     *,
     project_root: Path,
     as_of_date: str,
+    decision_cutoff: datetime | None,
     trader_inputs: Mapping[str, object],
 ) -> tuple[JsonDict, JsonDict, list[str], str]:
     path = project_root / "runtime_data" / "candidate_history" / f"{as_of_date}_candidate_symbols_by_trader.json"
@@ -1628,6 +1658,8 @@ def _load_stock_discovery_candidates(
     }
     if payload is None:
         reason = "candidate_history_missing_or_invalid"
+    elif not _identity_not_after(file_identity, decision_cutoff):
+        reason = "candidate_history_generated_after_decision_cutoff"
     else:
         request = _dict_or_empty(payload.get("request"))
         candidate_symbols = _dict_or_empty(payload.get("candidate_symbols_by_trader"))
@@ -1852,6 +1884,7 @@ def _load_stock_watch_candidate_evidence(
     project_root: Path,
     stock_watch_root: Path,
     as_of_date: str,
+    decision_cutoff: datetime | None,
     discovery_by_trader: Mapping[str, object],
 ) -> tuple[JsonDict, JsonDict, list[str], JsonDict]:
     candidate_symbols = {
@@ -1898,6 +1931,8 @@ def _load_stock_watch_candidate_evidence(
         and report.get("holdings_mutual_exclusion_enforced") is True
         and str(receipt.get("report_sha256") or "")
         == str(report_identity.get("content_digest") or "")
+        and _identity_not_after(report_identity, decision_cutoff)
+        and _identity_not_after(receipt_identity, decision_cutoff)
     )
     if not valid or report is None:
         return (
@@ -2526,6 +2561,7 @@ def build_ai_trading_decision_request(
         _load_stock_discovery_candidates(
             project_root=root,
             as_of_date=as_of_date,
+            decision_cutoff=cutoff,
             trader_inputs=trader_inputs,
         )
     )
@@ -2538,6 +2574,7 @@ def build_ai_trading_decision_request(
             project_root=root,
             stock_watch_root=resolved_stock_watch_root,
             as_of_date=as_of_date,
+            decision_cutoff=cutoff,
             discovery_by_trader=discovery_by_trader,
         )
     )

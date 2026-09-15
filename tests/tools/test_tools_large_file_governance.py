@@ -36,7 +36,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     },
     "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2195, "category": "scheduler_adapter", "state": "frozen"},
     "zservices/jobs/data_update_scheduler/scheduler_handlers_mixin.py": {
-        "max_lines": 1557,
+        "max_lines": 1563,
         "category": "scheduler_adapter",
         "state": "frozen",
         "baseline_reason": "formal_data_download_and_integrity_handler_boundary",
@@ -68,16 +68,16 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
     "zservices/preflight/ai_trading_decision_request_service.py": {
-        "max_lines": 2652,
+        "max_lines": 2689,
         "category": "ai_decision_runtime",
         "state": "candidate",
-        "baseline_reason": "daily_compact_request_identity_and_exact_date_input_boundary",
+        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary",
     },
     "zservices/preflight/ai_trading_decision_shadow_service.py": {
-        "max_lines": 2941,
+        "max_lines": 3365,
         "category": "ai_decision_runtime",
         "state": "candidate",
-        "baseline_reason": "daily_A_track_shadow_orchestration_and_isolated_account_boundary",
+        "baseline_reason": "authorized_rerun_transaction_recovery_and_unified_A_account_finalization_boundary",
     },
     "zservices/trading/max_position_size_offline_compare_service.py": {
         "max_lines": 1742,
