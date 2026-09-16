@@ -141,6 +141,16 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "Get-Content -Raw -LiteralPath $script:OutboxPath -Encoding UTF8 | ConvertFrom-Json" in text
 
 
+def test_registration_resolves_first_valid_executable_when_path_has_duplicates() -> None:
+    text = (_root() / "tools/windows/register_ai_trading_decision_task.ps1").read_text(encoding="utf-8")
+
+    assert "Get-Command $candidate -CommandType Application -All" in text
+    assert "foreach ($command in $commands)" in text
+    assert 'throw "scheduled_task_executable_invalid:$candidate"' in text
+    assert "150 -mod $IntervalMinutes" in text
+    assert "155 -mod $IntervalMinutes" in text
+
+
 def test_host_runner_consumes_only_exact_request_returned_by_ensure() -> None:
     text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
@@ -301,9 +311,8 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert 'docker_bootstrap_principal = "current_user_s4u"' in text
     assert "$firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)" in text
     assert "for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes)" in text
-    assert "$lastPremarketOffset = -1" in text
-    assert "$lastPremarketOffset = $offset" in text
-    assert "if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 155)" in text
+    assert "150 -mod $IntervalMinutes" in text
+    assert "155 -mod $IntervalMinutes" in text
     assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text

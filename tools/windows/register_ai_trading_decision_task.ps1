@@ -24,12 +24,14 @@ function Resolve-Executable {
         [Parameter(Mandatory = $true)][string]$Fallback
     )
     $candidate = if ($Configured) { $Configured } else { $Fallback }
-    $command = Get-Command $candidate -CommandType Application -ErrorAction Stop
-    $resolved = [System.IO.Path]::GetFullPath($command.Source)
-    if (-not [System.IO.Path]::IsPathRooted($resolved) -or -not (Test-Path -LiteralPath $resolved -PathType Leaf)) {
-        throw "scheduled_task_executable_invalid:$resolved"
+    $commands = @(Get-Command $candidate -CommandType Application -All -ErrorAction Stop)
+    foreach ($command in $commands) {
+        $resolved = [System.IO.Path]::GetFullPath([string]$command.Source)
+        if ([System.IO.Path]::IsPathRooted($resolved) -and (Test-Path -LiteralPath $resolved -PathType Leaf)) {
+            return $resolved
+        }
     }
-    return $resolved
+    throw "scheduled_task_executable_invalid:$candidate"
 }
 
 function Get-CodexCliVersion {
@@ -162,19 +164,22 @@ $action = New-ScheduledTaskAction `
 # Anchor polling to fixed premarket times instead of registration time.  The
 # ScheduledTasks module does not support repetition on a daily trigger, so
 # create deterministic daily triggers from 06:30 through 09:05 (20 minutes by
-# default, plus one final recovery poll). A registration during the afternoon
+# default, plus explicit 09:00 and 09:05 recovery polls). A registration during the afternoon
 # therefore cannot postpone the next morning's first attempt until that
 # afternoon; the runner still enforces the policy deadline at 09:10.
 $firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)
 $premarketTriggers = [System.Collections.Generic.List[object]]::new()
-$lastPremarketOffset = -1
 for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes) {
     $premarketTriggers.Add(
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset))
     )
-    $lastPremarketOffset = $offset
 }
-if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 155) {
+if ($IntervalMinutes -gt 150 -or (150 -mod $IntervalMinutes) -ne 0) {
+    $premarketTriggers.Add(
+        (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(150))
+    )
+}
+if ($IntervalMinutes -gt 155 -or (155 -mod $IntervalMinutes) -ne 0) {
     $premarketTriggers.Add(
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(155))
     )
