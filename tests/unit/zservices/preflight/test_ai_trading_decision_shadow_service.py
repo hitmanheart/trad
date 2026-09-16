@@ -67,6 +67,32 @@ def _ensure_policy() -> dict[str, object]:
     }
 
 
+@pytest.mark.parametrize(
+    ("selection", "expected"),
+    [
+        ({"selection_source": "validated"}, True),
+        ({"selection_source": "validated", "execution_allowed": True}, True),
+        ({"selection_source": "validated", "execution_allowed": False}, False),
+        (
+            {
+                "selection_source": "validated",
+                "execution_allowed": True,
+                "alpha_eligible": False,
+                "decision_timing": "authorized_rerun",
+            },
+            True,
+        ),
+        ({"selection_source": "fallback"}, False),
+        ({}, False),
+    ],
+)
+def test_selection_allows_execution_keeps_execution_and_alpha_separate(
+    selection: dict[str, object],
+    expected: bool,
+) -> None:
+    assert svc._selection_allows_execution(selection) is expected
+
+
 def test_ensure_current_outbox_reuses_daily_prepare_with_canonical_inputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -246,6 +272,60 @@ def test_ensure_current_outbox_seals_existing_fallback_at_deadline(
     assert selection["alpha_eligible"] is False
 
 
+def test_ensure_current_outbox_prefers_validated_plan_at_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A published validated plan must win the deadline sealing race."""
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans/2026-01-05/trading_plan_final.json"
+    _write_json(
+        formal_plan,
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-01-05",
+                "generated_at": "2026-01-05T12:00:00+00:00",
+            }
+        },
+    )
+    _write_plan_root(research / "plans" / "R" / "2026-01-05", plan_kind="f_raw", lane_id="R")
+    fallback_root = research / "plans" / "A" / "fallback" / "2026-01-05"
+    _write_plan_root(fallback_root, as_of_date="2026-01-05")
+    validated_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(
+        validated_root,
+        as_of_date="2026-01-05",
+        plan_kind="a_validated",
+        request_id=REQUEST_ID,
+    )
+    _write_validated_exchange_history(research)
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(svc, "_validate_deadline_fallback_source_identity", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("deadline must resolve published validation before preparing"),
+    )
+
+    class _JanuaryEnsureCalendar:
+        def get_trading_dates(self, _start_date: str, _end_date: str) -> list[str]:
+            return ["2026-01-05", "2026-01-06"]
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-01-06",
+        project_root=project,
+        research_root=research,
+        calendar_service=_JanuaryEnsureCalendar(),
+        now=datetime(2026, 1, 6, 1, 10, tzinfo=timezone.utc),
+    )
+
+    assert result["reason"] == "premarket_deadline_validated_sealed"
+    assert result["selection"]["selection_source"] == "validated"
+    assert result["selection"]["request_id"] == REQUEST_ID
+    assert result["selection"]["execution_allowed"] is True
+
+
 def test_ensure_current_outbox_rejects_stale_fallback_at_deadline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -307,6 +387,51 @@ def test_prepare_incident_written_by_scheduler_is_recoverable(
     )
 
     assert recovery["failure_stage"] == svc.AI_SHADOW_PREPARE_STAGE
+    assert recovery["incident_sha256"] == incident["incident_sha256"]
+
+
+def test_validation_incident_is_bound_to_original_request(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    response_path = research / "inbox" / REQUEST_ID / "response.raw.json"
+    _write_json(response_path, {"status": "ready"})
+    response_sha256 = svc._file_digest(response_path)
+    _write_json(
+        research / "outbox" / f"{REQUEST_ID}.json",
+        {
+            "request_id": REQUEST_ID,
+            "as_of_date": "2026-08-26",
+            "compact_request": {
+                "decision_clock": {"as_of_date": "2026-08-26"}
+            },
+        },
+    )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {
+            "request_id": REQUEST_ID,
+            "status": "success",
+            "response_file_sha256": response_sha256,
+        },
+    )
+
+    incident = svc.persist_ai_trading_decision_validation_incident(
+        project_root=project,
+        research_root=research,
+        original_request_id=REQUEST_ID,
+        error=RuntimeError("compiler_duplicate_symbol_same_target"),
+        source="operator_authorized_validation_recovery",
+    )
+    recovery = svc._load_incident_recovery_context(
+        research_root=research,
+        as_of_date="2026-08-26",
+        incident_id=str(incident["incident_id"]),
+    )
+
+    assert recovery["failure_stage"] == svc.AI_SHADOW_VALIDATION_STAGE
+    assert str(recovery["incident_path"]).startswith("incidents/validation/")
     assert recovery["incident_sha256"] == incident["incident_sha256"]
 
 
@@ -2428,6 +2553,7 @@ def test_authorized_rerun_before_execution_blocks_uncommitted_selection(
     monkeypatch.setattr(svc, "_write_json_atomic", real_write_json_atomic)
     recovered = svc._apply_authorized_rerun(**kwargs)
     assert recovered["write_status"] == "superseded_fallback"
+    assert recovered["execution_allowed"] is True
     assert svc._load_sealed_selection_plan_root(
         research_root=research,
         plan_date="2026-01-05",

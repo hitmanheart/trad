@@ -96,6 +96,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "runner_retry_receipt.json" in text
     assert 'validatorReceiptPath = Join-Path $inboxDirectory "validator_receipt.json"' in text
     assert '$retryableValidatorRejection = $validatorRejected -and [string]$semanticRetryWindow.status -eq "in_window"' in text
+    assert '$retryableTransportFailure' in text
+    assert '$automaticRetryAllowed = $retryableValidatorRejection -or $retryableTransportFailure' in text
+    assert 'AddMinutes(155)' in (
+        (_root() / "tools/windows/register_ai_trading_decision_task.ps1").read_text(encoding="utf-8")
+    )
     assert "response.raw.previous." in text
     assert '"retryable_failure"' in text
     assert "$script:MaxRetryCycles = 3" in text
@@ -298,7 +303,7 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes)" in text
     assert "$lastPremarketOffset = -1" in text
     assert "$lastPremarketOffset = $offset" in text
-    assert "if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 150)" in text
+    assert "if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 155)" in text
     assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text

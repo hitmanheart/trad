@@ -23,6 +23,7 @@ from zservices.preflight.ai_trading_decision_shadow_service import (
     finalize_ai_trading_decision_shadow_plan,
     finalize_pending_ai_trading_decision_shadow_plans,
     prepare_ai_trading_decision_shadow_day,
+    prepare_ai_trading_decision_validation_rerun,
 )
 
 
@@ -42,6 +43,14 @@ def _parser() -> argparse.ArgumentParser:
     prepare.add_argument("--previous-as-of-date")
     prepare.add_argument("--rl-serving-registry")
     prepare.add_argument("--authorized-rerun-incident-id", dest="incident_recovery_id")
+
+    validation_rerun = subparsers.add_parser("prepare-validation-rerun")
+    validation_rerun.add_argument("--original-request-id", required=True)
+    validation_rerun.add_argument("--failure-reason", required=True)
+    validation_rerun.add_argument(
+        "--source",
+        default="operator_authorized_validation_recovery",
+    )
 
     ensure = subparsers.add_parser("ensure-current-outbox")
     ensure.add_argument("--execution-date", required=True)
@@ -98,6 +107,15 @@ def main() -> int:
                 market_breadth_path=(Path(str(args.market_breadth)) if str(args.market_breadth or "").strip() else None),
                 trader_rl_serving_registry_path=(str(args.rl_serving_registry) if str(args.rl_serving_registry or "").strip() else None),
                 incident_recovery_id=(str(args.incident_recovery_id) if str(args.incident_recovery_id or "").strip() else None),
+                project_root=project_root,
+                policy_path=policy_path,
+                research_root=research_root,
+            )
+        elif args.command == "prepare-validation-rerun":
+            result = prepare_ai_trading_decision_validation_rerun(
+                original_request_id=str(args.original_request_id),
+                error=RuntimeError(str(args.failure_reason)),
+                source=str(args.source),
                 project_root=project_root,
                 policy_path=policy_path,
                 research_root=research_root,

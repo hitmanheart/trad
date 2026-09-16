@@ -515,7 +515,12 @@ def _parse_ai_seat_targets(
     held_symbols = _held_symbols(trader_input)
     raw_symbols = _raw_symbols(trader_input)
     targets: JsonRows = []
-    symbols: set[str] = set()
+    # The business input is a symbol-keyed union: a holding can also appear
+    # in RAW/selector rows.  Providers occasionally serialize those source
+    # occurrences as two identical target rows despite the prompt requiring a
+    # merged map.  Keep the compiler responsible for this mechanical merge;
+    # only conflicting decisions remain a hard seat error.
+    target_index_by_symbol: dict[str, int] = {}
     for index, raw_target in enumerate(targets_value):
         target = _dict_or_empty(raw_target)
         prefix = f"target[{index}]"
@@ -533,10 +538,15 @@ def _parse_ai_seat_targets(
         evidence_refs = _string_list(target.get("evidence_refs"))
         if not _SYMBOL_PATTERN.fullmatch(symbol):
             errors.append(f"{prefix}:symbol_invalid")
-        elif symbol in symbols:
-            errors.append(f"{prefix}:symbol_duplicate")
-        else:
-            symbols.add(symbol)
+        elif symbol in target_index_by_symbol:
+            existing = targets[target_index_by_symbol[symbol]]
+            existing_position = _finite_float(existing.get("target_position_seat_local"))
+            if (
+                existing_position is not None
+                and position is not None
+                and abs(existing_position - position) > 1e-12
+            ):
+                errors.append(f"{prefix}:symbol_target_conflict")
         if position is None or not 0.0 <= position <= 1.0:
             errors.append(f"{prefix}:target_position_seat_local_invalid")
         if (
@@ -591,26 +601,56 @@ def _parse_ai_seat_targets(
             and reason_codes is not None
             and evidence_refs is not None
         ):
-            targets.append(
-                {
-                    "symbol": symbol,
-                    "target_position_seat_local": float(position),
-                    "reason_codes": list(reason_codes),
-                    "evidence_refs": list(evidence_refs),
-                    "source": "ai_trading_decision",
-                    "candidate_source": (
-                        "ai_discovery"
-                        if symbol in discovery_symbols
-                        else "selector_or_holding"
-                        if symbol in selector_symbols or symbol in held_symbols
-                        else "policy_raw"
-                        if symbol in raw_symbols
-                        else "eligible_other"
-                    ),
-                }
+            candidate_source = (
+                "ai_discovery"
+                if symbol in discovery_symbols
+                else "selector_or_holding"
+                if symbol in selector_symbols or symbol in held_symbols
+                else "policy_raw"
+                if symbol in raw_symbols
+                else "eligible_other"
             )
-            if comfortable_price is not None and targets:
-                targets[-1]["comfortable_buy_price"] = float(comfortable_price)
+            parsed_target: JsonDict = {
+                "symbol": symbol,
+                "target_position_seat_local": float(position),
+                "reason_codes": list(reason_codes),
+                "evidence_refs": list(evidence_refs),
+                "source": "ai_trading_decision",
+                "candidate_source": candidate_source,
+            }
+            if comfortable_price is not None:
+                parsed_target["comfortable_buy_price"] = float(comfortable_price)
+
+            existing_index = target_index_by_symbol.get(symbol)
+            if existing_index is None:
+                target_index_by_symbol[symbol] = len(targets)
+                targets.append(parsed_target)
+            else:
+                existing = targets[existing_index]
+                merged_reasons = list(
+                    dict.fromkeys(
+                        [
+                            *(_string_list(existing.get("reason_codes")) or []),
+                            *list(reason_codes),
+                        ]
+                    )
+                )
+                merged_refs = list(
+                    dict.fromkeys(
+                        [
+                            *(_string_list(existing.get("evidence_refs")) or []),
+                            *list(evidence_refs),
+                        ]
+                    )
+                )
+                if len(merged_reasons) > 6:
+                    errors.append(f"{prefix}:reason_codes_too_many_after_merge")
+                if len(merged_refs) > 8:
+                    errors.append(f"{prefix}:evidence_refs_too_many_after_merge")
+                existing["reason_codes"] = merged_reasons
+                existing["evidence_refs"] = merged_refs
+                if "comfortable_buy_price" not in existing and comfortable_price is not None:
+                    existing["comfortable_buy_price"] = float(comfortable_price)
     return targets, errors, seat_status
 
 
@@ -991,10 +1031,13 @@ def _parse_ai_portfolio_targets(
                     response=response,
                 )
                 or not _json_pointer_exists(evidence_root, reference)
-                or not _reference_symbol_consistent(
-                    root=evidence_root,
-                    reference=reference,
-                    target_symbol=symbol,
+                or (
+                    group_name != "cash"
+                    and not _reference_symbol_consistent(
+                        root=evidence_root,
+                        reference=reference,
+                        target_symbol=symbol,
+                    )
                 )
                 for reference in refs
             ):

@@ -3350,7 +3350,10 @@ class TradingPlanPage(ZBasePage):
                 for row in _build_executable_order_summary_rows(
                     _as_dict(research_view.get("selected_plan"))
                 )
-            ],
+            ]
+            if str(research_view.get("status") or "").strip().lower()
+            == "ready"
+            else [],
             humanize_trader=_humanize_trader_label,
             style_order_rows=_style_action_order_rows,
             load_stock_name_map_for_ui=_load_stock_name_map_for_ui,

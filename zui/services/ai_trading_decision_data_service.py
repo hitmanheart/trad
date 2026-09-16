@@ -292,7 +292,6 @@ def _resolve_fallback_selection_status(
         },
         "execution_date": payload.get("execution_date"),
         "request_id": payload.get("request_id"),
-        "selected_plan": selected_plan,
     }
 
 

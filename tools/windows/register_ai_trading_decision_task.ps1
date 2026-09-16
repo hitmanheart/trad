@@ -161,10 +161,10 @@ $action = New-ScheduledTaskAction `
 # duration, which can leave the one-time trigger stuck after its first run.
 # Anchor polling to fixed premarket times instead of registration time.  The
 # ScheduledTasks module does not support repetition on a daily trigger, so
-# create deterministic daily triggers from 06:30 through 09:00 (20 minutes by
-# default).  A registration during the afternoon therefore cannot postpone
-# the next morning's first attempt until that afternoon; the runner still
-# enforces the policy deadline at 09:10.
+# create deterministic daily triggers from 06:30 through 09:05 (20 minutes by
+# default, plus one final recovery poll). A registration during the afternoon
+# therefore cannot postpone the next morning's first attempt until that
+# afternoon; the runner still enforces the policy deadline at 09:10.
 $firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)
 $premarketTriggers = [System.Collections.Generic.List[object]]::new()
 $lastPremarketOffset = -1
@@ -174,9 +174,9 @@ for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes) {
     )
     $lastPremarketOffset = $offset
 }
-if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 150) {
+if ($premarketTriggers.Count -eq 0 -or $lastPremarketOffset -ne 155) {
     $premarketTriggers.Add(
-        (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(150))
+        (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(155))
     )
 }
 $trigger = @($premarketTriggers)

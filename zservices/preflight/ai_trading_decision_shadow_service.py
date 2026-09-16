@@ -27,6 +27,7 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
     _runner_finished_after_premarket_deadline,
+    build_ai_trading_decision_outbox_envelope,
     load_ai_trading_decision_policy,
     publish_ai_trading_decision_outbox,
     validate_and_publish_ai_trading_decision_response,
@@ -69,6 +70,10 @@ AI_EXECUTION_SELECTION_SCHEMA_VERSION = "ai_trading_decision_execution_selection
 AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION = "ai_trading_decision_shadow_finalize_receipt_v1"
 AI_SHADOW_PREPARE_INCIDENT_SCHEMA_VERSION = "ai_trading_decision_prepare_incident_v1"
 AI_SHADOW_PREPARE_STAGE = "shadow_prepare"
+AI_SHADOW_VALIDATION_INCIDENT_SCHEMA_VERSION = (
+    "ai_trading_decision_validation_incident_v1"
+)
+AI_SHADOW_VALIDATION_STAGE = "shadow_validation"
 AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE = "pre_execution_selection"
 AI_TRACK_ID = "A"
 RAW_TRACK_ID = "R"
@@ -79,6 +84,24 @@ _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _selection_source(selection: Mapping[str, object]) -> str:
+    return str(selection.get("selection_source") or "")
+
+
+def _selection_allows_execution(selection: Mapping[str, object]) -> bool:
+    """Return whether an immutable A selection may advance the account.
+
+    ``alpha_eligible`` is deliberately not part of this predicate: an
+    authorized rerun is executable but is excluded from unbiased alpha
+    attribution.  Older validated receipts may omit ``execution_allowed``;
+    absence remains compatible, while an explicit false is closed.
+    """
+    return (
+        _selection_source(selection) == "validated"
+        and selection.get("execution_allowed") is not False
+    )
 
 
 def _list_or_empty(value: object) -> list[object]:
@@ -180,6 +203,83 @@ def persist_ai_trading_decision_prepare_incident(
     }
 
 
+def persist_ai_trading_decision_validation_incident(
+    *,
+    project_root: str | Path,
+    research_root: str | Path,
+    original_request_id: str,
+    error: BaseException,
+    source: str,
+) -> JsonDict:
+    """Persist one immutable validation failure bound to its frozen request."""
+    project = Path(project_root)
+    research = _resolve_research_root(
+        project_root=project,
+        research_root=research_root,
+    )
+    if not _REQUEST_ID_PATTERN.fullmatch(str(original_request_id)):
+        raise ValueError("ai_validation_incident_request_id_invalid")
+    outbox_path = research / "outbox" / f"{original_request_id}.json"
+    inbox_root = research / "inbox" / original_request_id
+    response_path = inbox_root / "response.raw.json"
+    receipt = _read_json_dict(inbox_root / "runner_receipt.json")
+    outbox = _read_json_dict(outbox_path)
+    if outbox is None or not response_path.is_file() or receipt is None:
+        raise ValueError("ai_validation_incident_source_evidence_missing")
+    compact_request = _dict_or_empty(outbox.get("compact_request"))
+    decision_clock = _dict_or_empty(compact_request.get("decision_clock"))
+    day = _validate_iso_date(
+        str(decision_clock.get("as_of_date") or ""),
+        field="as_of_date",
+    )
+    response_sha256 = _file_digest(response_path)
+    if (
+        str(outbox.get("request_id") or "") != original_request_id
+        or str(outbox.get("as_of_date") or "") != day
+        or str(receipt.get("request_id") or "") != original_request_id
+        or str(receipt.get("status") or "") != "success"
+        or str(receipt.get("response_file_sha256") or "") != response_sha256
+    ):
+        raise ValueError("ai_validation_incident_source_identity_invalid")
+    if not str(error).strip() or not str(source).strip():
+        raise ValueError("ai_validation_incident_reason_invalid")
+    stable_content: JsonDict = {
+        "schema_version": AI_SHADOW_VALIDATION_INCIDENT_SCHEMA_VERSION,
+        "status": "failed",
+        "research_only": True,
+        "stage": AI_SHADOW_VALIDATION_STAGE,
+        "as_of_date": day,
+        "original_request_id": original_request_id,
+        "error_type": type(error).__name__,
+        "error": str(error),
+        "source": str(source),
+        "original_outbox_sha256": _file_digest(outbox_path),
+        "original_response_sha256": response_sha256,
+    }
+    incident_id = _content_digest(stable_content)
+    path = research / "incidents" / "validation" / day / f"{incident_id}.json"
+    existing = _read_json_dict(path) if path.exists() else None
+    if existing is not None:
+        return {
+            "incident_id": incident_id,
+            "incident_path": path.as_posix(),
+            "incident_sha256": _file_digest(path),
+            "write_status": "exists",
+        }
+    payload: JsonDict = {
+        **stable_content,
+        "incident_id": incident_id,
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    write_status = _write_immutable_json(path, payload)
+    return {
+        "incident_id": incident_id,
+        "incident_path": path.as_posix(),
+        "incident_sha256": _file_digest(path),
+        "write_status": write_status,
+    }
+
+
 def _load_incident_recovery_context(
     *,
     research_root: Path,
@@ -188,14 +288,22 @@ def _load_incident_recovery_context(
 ) -> JsonDict:
     if not _SHA256_PATTERN.fullmatch(str(incident_id)):
         raise ValueError("ai_incident_recovery_id_invalid")
-    relative_path = Path("incidents") / "prepare" / as_of_date / f"{incident_id}.json"
-    path = research_root / relative_path
-    incident = _read_json_dict(path)
-    if incident is None:
+    candidates = (
+        Path("incidents") / "prepare" / as_of_date / f"{incident_id}.json",
+        Path("incidents") / "validation" / as_of_date / f"{incident_id}.json",
+    )
+    matches = [
+        (relative, _read_json_dict(research_root / relative))
+        for relative in candidates
+        if (research_root / relative).is_file()
+    ]
+    if len(matches) != 1 or matches[0][1] is None:
         raise ValueError("ai_incident_recovery_evidence_missing_or_invalid")
-    stable_content = {
-        field: incident.get(field)
-        for field in (
+    relative_path, incident_value = matches[0]
+    incident = dict(incident_value or {})
+    stage = str(incident.get("stage") or "")
+    stable_fields = (
+        (
             "schema_version",
             "status",
             "research_only",
@@ -207,12 +315,50 @@ def _load_incident_recovery_context(
             "formal_plan_path",
             "trace_id",
         )
-    }
+        if stage == AI_SHADOW_PREPARE_STAGE
+        else (
+            "schema_version",
+            "status",
+            "research_only",
+            "stage",
+            "as_of_date",
+            "original_request_id",
+            "error_type",
+            "error",
+            "source",
+            "original_outbox_sha256",
+            "original_response_sha256",
+        )
+    )
+    stable_content = {field: incident.get(field) for field in stable_fields}
+    schema_valid = (
+        stage == AI_SHADOW_PREPARE_STAGE
+        and str(incident.get("schema_version") or "")
+        == AI_SHADOW_PREPARE_INCIDENT_SCHEMA_VERSION
+        and relative_path.parts[1] == "prepare"
+    ) or (
+        stage == AI_SHADOW_VALIDATION_STAGE
+        and str(incident.get("schema_version") or "")
+        == AI_SHADOW_VALIDATION_INCIDENT_SCHEMA_VERSION
+        and relative_path.parts[1] == "validation"
+        and _REQUEST_ID_PATTERN.fullmatch(
+            str(incident.get("original_request_id") or "")
+        )
+        is not None
+        and _SHA256_PATTERN.fullmatch(
+            str(incident.get("original_outbox_sha256") or "")
+        )
+        is not None
+        and _SHA256_PATTERN.fullmatch(
+            str(incident.get("original_response_sha256") or "")
+        )
+        is not None
+    )
+    path = research_root / relative_path
     if (
-        str(incident.get("schema_version") or "") != AI_SHADOW_PREPARE_INCIDENT_SCHEMA_VERSION
+        not schema_valid
         or str(incident.get("status") or "") != "failed"
         or incident.get("research_only") is not True
-        or str(incident.get("stage") or "") != AI_SHADOW_PREPARE_STAGE
         or str(incident.get("as_of_date") or "") != as_of_date
         or str(incident.get("incident_id") or "") != incident_id
         or _content_digest(stable_content) != incident_id
@@ -226,11 +372,81 @@ def _load_incident_recovery_context(
         "incident_id": incident_id,
         "incident_sha256": _file_digest(path),
         "incident_path": relative_path.as_posix(),
-        "failure_stage": AI_SHADOW_PREPARE_STAGE,
+        "failure_stage": stage,
         "failure_reason": str(incident.get("error") or ""),
         "failure_observed_at": str(incident.get("observed_at") or ""),
         "as_of_date": as_of_date,
         "alpha_eligible": False,
+    }
+
+
+def prepare_ai_trading_decision_validation_rerun(
+    *,
+    original_request_id: str,
+    error: BaseException,
+    source: str,
+    project_root: str | Path = ".",
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+) -> JsonDict:
+    """Create a validation incident and publish one recovery outbox."""
+    project = Path(project_root)
+    research = _resolve_research_root(
+        project_root=project,
+        research_root=research_root,
+    )
+    original_path = research / "outbox" / f"{original_request_id}.json"
+    original = _read_json_dict(original_path)
+    if original is None:
+        raise ValueError("ai_validation_rerun_original_outbox_missing")
+    compact_request = _dict_or_empty(original.get("compact_request"))
+    decision_clock = _dict_or_empty(compact_request.get("decision_clock"))
+    as_of_date = _validate_iso_date(
+        str(decision_clock.get("as_of_date") or ""),
+        field="as_of_date",
+    )
+    incident = persist_ai_trading_decision_validation_incident(
+        project_root=project,
+        research_root=research,
+        original_request_id=original_request_id,
+        error=error,
+        source=source,
+    )
+    recovery = _load_incident_recovery_context(
+        research_root=research,
+        as_of_date=as_of_date,
+        incident_id=str(incident.get("incident_id") or ""),
+    )
+    candidate = build_ai_trading_decision_outbox_envelope(
+        compact_request=compact_request,
+        project_root=project,
+        policy_path=policy_path,
+        incident_recovery=recovery,
+    )
+    original_bundle = _dict_or_empty(original.get("bundle"))
+    candidate_bundle = _dict_or_empty(candidate.get("bundle"))
+    if (
+        candidate.get("compact_request_sha256")
+        != original.get("compact_request_sha256")
+        or candidate.get("policy_sha256") != original.get("policy_sha256")
+        or candidate_bundle.get("bundle_sha256")
+        != original_bundle.get("bundle_sha256")
+    ):
+        raise ValueError("ai_validation_rerun_frozen_identity_changed")
+    outbox = publish_ai_trading_decision_outbox(
+        compact_request=compact_request,
+        project_root=project,
+        policy_path=policy_path,
+        research_root=research,
+        incident_recovery=recovery,
+    )
+    return {
+        "status": "prepared",
+        "research_only": True,
+        "original_request_id": original_request_id,
+        "incident": incident,
+        "incident_recovery": recovery,
+        "outbox": outbox,
     }
 
 
@@ -1103,7 +1319,7 @@ def _load_sealed_selection_plan_root(
     selected = research_root / selected_relative
     if not _is_relative_to(selected, research_root):
         raise ValueError("a_execution_selection_plan_path_invalid")
-    source = str(receipt.get("selection_source") or "")
+    source = _selection_source(receipt)
     if source == "validated":
         request_id = str(receipt.get("request_id") or "")
         expected = research_root / "plans" / AI_TRACK_ID / "validated" / plan_date / request_id
@@ -1240,7 +1456,7 @@ def _ensure_lane_account_for_day(
         # A sealed fallback is an audit-only RAW continuity artifact.  It must
         # never be consumed as an A-account order plan; carry the prior state
         # forward through the canonical snapshot reducer instead.
-        if selection.get("execution_allowed") is False or str(selection.get("selection_source") or "") == "fallback":
+        if selection.get("execution_allowed") is False or _selection_source(selection) == "fallback":
             account_config, execution = carry_forward_research_account_snapshot(
                 account_root=research_root / "accounts" / lane_id,
                 prior_snapshot_date=previous_as_of_date,
@@ -1368,31 +1584,38 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             plan_date=previous_day,
             execution_date=day,
         )
-        a_prior_plan_root = _load_sealed_selection_plan_root(
-            research_root=research,
-            plan_date=previous_day,
-            execution_date=day,
+        selection = _read_json_dict(
+            _selection_path(research_root=research, execution_date=day)
         )
-        execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)))
-        market_snapshot_path = _execution_market_snapshot_path(
-            research_root=research,
-            execution_date=day,
-        )
-        shared_execution_market_snapshot = _read_json_dict(market_snapshot_path)
-        if shared_execution_market_snapshot is None:
-            if market_snapshot_path.exists():
-                raise ValueError("shadow_execution_market_snapshot_invalid")
-            if lane_current_presence[AI_TRACK_ID]:
-                raise ValueError("shadow_partial_day_execution_market_snapshot_missing")
-            shared_execution_market_snapshot = build_named_seat_execution_market_snapshot(
-                symbols=execution_symbols,
+        if selection is None:
+            raise ValueError("a_execution_selection_missing_or_invalid")
+        execution_allowed = _selection_allows_execution(selection)
+        if execution_allowed:
+            a_prior_plan_root = _load_sealed_selection_plan_root(
+                research_root=research,
                 plan_date=previous_day,
                 execution_date=day,
             )
-            _write_immutable_json(
-                market_snapshot_path,
-                shared_execution_market_snapshot,
+            execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)))
+            market_snapshot_path = _execution_market_snapshot_path(
+                research_root=research,
+                execution_date=day,
             )
+            shared_execution_market_snapshot = _read_json_dict(market_snapshot_path)
+            if shared_execution_market_snapshot is None:
+                if market_snapshot_path.exists():
+                    raise ValueError("shadow_execution_market_snapshot_invalid")
+                shared_execution_market_snapshot = (
+                    build_named_seat_execution_market_snapshot(
+                        symbols=execution_symbols,
+                        plan_date=previous_day,
+                        execution_date=day,
+                    )
+                )
+                _write_immutable_json(
+                    market_snapshot_path,
+                    shared_execution_market_snapshot,
+                )
 
     account_configs: dict[str, JsonDict] = {}
     account_steps: dict[str, JsonDict] = {}
@@ -1726,13 +1949,23 @@ def ensure_current_ai_trading_decision_outbox(
                 plan_date=plan_day,
                 execution_date=execution_day,
                 request_id=None,
-                use_validated=False,
+                # A validated plan may have been published while the
+                # finalizer task was still between history publication and
+                # selection sealing.  Resolve it before considering the
+                # non-executable continuity fallback; otherwise the fallback
+                # would permanently win the immutable selection race.
+                use_validated=True,
             )
         finally:
             lock.release()
+        selection_source = _selection_source(selection)
         return {
             "status": "idle",
-            "reason": "premarket_deadline_fallback_sealed",
+            "reason": (
+                "premarket_deadline_validated_sealed"
+                if selection_source == "validated"
+                else "premarket_deadline_fallback_sealed"
+            ),
             "execution_date": execution_day,
             "as_of_date": plan_day,
             "observed_at": observed_local.isoformat(),
@@ -2486,6 +2719,7 @@ def _apply_authorized_rerun_before_execution(
         "revision_scope": AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE,
         "decision_timing": "authorized_rerun",
         "alpha_eligible": False,
+        "execution_allowed": True,
         "incident_id": incident_recovery.get("incident_id"),
         "supersedes_selection_file_sha256": original_selection_sha256,
         "supersedes_selected_plan_content_digest": existing.get(
@@ -3105,9 +3339,10 @@ def finalize_ai_trading_decision_shadow_plan(
             request_id=request_id,
             payload=rejected_payload,
         )
-    outbox = _read_json_dict(research / "outbox" / f"{request_id}.json")
-    if outbox is None:
+    outbox_value = _read_json_dict(research / "outbox" / f"{request_id}.json")
+    if outbox_value is None:
         raise ValueError("validated_shadow_outbox_missing")
+    outbox: JsonDict = outbox_value
     compact_request = _dict_or_empty(outbox.get("compact_request"))
     decision_clock = _dict_or_empty(compact_request.get("decision_clock"))
     plan_day = _validate_iso_date(str(decision_clock.get("as_of_date") or ""), field="plan_date")
@@ -3118,10 +3353,12 @@ def finalize_ai_trading_decision_shadow_plan(
     selection_path = _selection_path(research_root=research, execution_date=execution_day)
     execution_snapshot = _account_snapshot_path(research / "accounts" / AI_TRACK_ID, execution_day)
     history_root = research / "history" / plan_day / request_id
-    manifest = _read_json_dict(history_root / "manifest.json")
-    target_plan = _read_json_dict(history_root / "target_portfolio.json")
-    if manifest is None or target_plan is None:
+    manifest_value = _read_json_dict(history_root / "manifest.json")
+    target_plan_value = _read_json_dict(history_root / "target_portfolio.json")
+    if manifest_value is None or target_plan_value is None:
         raise ValueError("validated_shadow_history_incomplete")
+    manifest: JsonDict = manifest_value
+    target_plan: JsonDict = target_plan_value
     if (
         str(manifest.get("status") or "") != "validated"
         or manifest.get("research_only") is not True
@@ -3445,10 +3682,13 @@ __all__ = [
     "AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION",
     "AI_SHADOW_PLAN_SCHEMA_VERSION",
     "AI_SHADOW_PREPARE_STAGE",
+    "AI_SHADOW_VALIDATION_STAGE",
     "ensure_current_ai_trading_decision_outbox",
     "finalize_ai_trading_decision_shadow_plan",
     "finalize_pending_ai_trading_decision_shadow_plans",
     "prepare_ai_trading_decision_shadow_day",
+    "prepare_ai_trading_decision_validation_rerun",
     "persist_ai_trading_decision_prepare_incident",
+    "persist_ai_trading_decision_validation_incident",
     "seal_ai_trading_decision_execution_selection",
 ]

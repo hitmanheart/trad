@@ -375,6 +375,86 @@ def _incident_recovery(research_root: Path) -> dict[str, object]:
     }
 
 
+def test_validation_incident_recovery_is_bound_to_original_frozen_input(
+    tmp_path: Path,
+) -> None:
+    research = tmp_path / "research"
+    original_request_id = "atd_" + "1" * 32
+    compact = _compact_request()
+    original_outbox_path = research / "outbox" / f"{original_request_id}.json"
+    response_path = research / "inbox" / original_request_id / "response.raw.json"
+    _write_json(response_path, {"status": "ready"})
+    original_outbox = {
+        "request_id": original_request_id,
+        "compact_request": compact,
+        "policy_sha256": "a" * 64,
+        "bundle": {"bundle_sha256": "b" * 64},
+    }
+    _write_json(original_outbox_path, original_outbox)
+    stable = {
+        "schema_version": "ai_trading_decision_validation_incident_v1",
+        "status": "failed",
+        "research_only": True,
+        "stage": "shadow_validation",
+        "as_of_date": "2026-08-26",
+        "original_request_id": original_request_id,
+        "error_type": "RuntimeError",
+        "error": "compiler_duplicate_symbol_same_target",
+        "source": "operator_authorized_validation_recovery",
+        "original_outbox_sha256": _file_sha256(original_outbox_path),
+        "original_response_sha256": _file_sha256(response_path),
+    }
+    incident_id = exchange._content_digest(stable)
+    relative = (
+        Path("incidents")
+        / "validation"
+        / "2026-08-26"
+        / f"{incident_id}.json"
+    )
+    incident_path = research / relative
+    _write_json(
+        incident_path,
+        {
+            **stable,
+            "incident_id": incident_id,
+            "observed_at": "2026-08-27T00:30:00+00:00",
+        },
+    )
+    recovery = {
+        "schema_version": "ai_trading_decision_incident_recovery_v1",
+        "mode": "authorized_rerun",
+        "incident_id": incident_id,
+        "incident_sha256": _file_sha256(incident_path),
+        "incident_path": relative.as_posix(),
+        "failure_stage": "shadow_validation",
+        "failure_reason": stable["error"],
+        "failure_observed_at": "2026-08-27T00:30:00+00:00",
+        "as_of_date": "2026-08-26",
+        "alpha_eligible": False,
+    }
+    envelope = {
+        "compact_request": compact,
+        "policy_sha256": "a" * 64,
+        "bundle": {"bundle_sha256": "b" * 64},
+        "incident_recovery": recovery,
+    }
+
+    assert exchange._incident_recovery_errors(
+        envelope=envelope,
+        compact=compact,
+    ) == []
+    assert exchange._incident_recovery_file_errors(
+        research_root=research,
+        envelope=envelope,
+    ) == []
+
+    envelope["compact_request"] = {**compact, "status": "tampered"}
+    assert exchange._incident_recovery_file_errors(
+        research_root=research,
+        envelope=envelope,
+    ) == ["incident_recovery_source_identity_invalid"]
+
+
 def _publish_and_inbox(
     *,
     project_root: Path,

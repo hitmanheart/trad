@@ -240,8 +240,14 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
     warning = str(mock_st.warning.call_args.args[0])
     assert "计划日=2026-09-03" in warning
     assert "执行日=2026-09-04" in warning
-    assert "使用生产 F RAW 在 A 账户上的确定性投影" in warning
+    assert "后台仅保留生产 F RAW 在 A 账户上的确定性投影" in warning
     assert "该执行日没有 AI 参与" in warning
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    assert "#### A轨今日计划订单 2026年9月4日" in markdowns
+    assert all("RAW连续性记录" not in item for item in markdowns)
+    assert mock_st.dataframe.call_count == 1
+    fallback_rows = mock_st.dataframe.call_args.args[0]
+    assert all("计划动作" not in row for row in fallback_rows)
 
 
 def test_prepared_unsealed_view_explains_pending_premarket_seal() -> None:

@@ -288,10 +288,11 @@ def _render_ai_plan_orders(
         execution_date_label = f"{parsed_execution_date.year}年{parsed_execution_date.month}月{parsed_execution_date.day}日"
     except ValueError:
         execution_date_label = execution_date
-    is_fallback = str(research_view.get("status") or "").strip().lower() == "fallback"
-    heading = "A轨 RAW连续性记录（不执行）" if is_fallback else "A轨今日计划订单"
+    status = str(research_view.get("status") or "").strip().lower()
+    is_fallback = status == "fallback"
+    heading = "A轨今日计划订单"
     st.markdown(f"#### {heading} {execution_date_label}")
-    if order_rows:
+    if status == "ready" and order_rows:
         display_rows: JsonRows = [
             {
                 "计划动作": str(row.get("action") or "待定"),
@@ -312,11 +313,12 @@ def _render_ai_plan_orders(
             hide_index=True,
             height=_table_height(len(display_rows)),
         )
-    elif str(research_view.get("status") or "").strip().lower() in {
-        "ready",
-        "fallback",
-    }:
-        st.info("A 轨今天没有可执行的 AI 计划：不买、不卖、不调仓。" if is_fallback else "A 轨今天计划订单为空：不买、不卖、不调仓。")
+    elif status in {"ready", "fallback"}:
+        st.info(
+            "本日无有效 AI 计划，A 轨账户保持不动。"
+            if is_fallback
+            else "A 轨今天计划订单为空：不买、不卖、不调仓。"
+        )
 
 
 def render_ai_trading_decision_comparison_panel(
@@ -340,14 +342,14 @@ def render_ai_trading_decision_comparison_panel(
         execution_date = str(research_view.get("execution_date") or "-")
         st.markdown(
             "<p style='color:#b00020;font-weight:700'>"
-            "AI 未参与：本日仅保留 RAW 连续性计划，未作为 AI 决策执行。"
+            "AI 未参与：本日无有效 AI 计划，A 轨账户保持不动。"
             "</p>",
             unsafe_allow_html=True,
         )
         st.warning(
             f"A 轨计划日={plan_date}、执行日={execution_date} 未形成可验证 AI 计划；"
-            "使用生产 F RAW 在 A 账户上的确定性投影供审计，"
-            "下方计划不执行，A 轨账户保持前一日状态，不产生这些订单的成交记账；"
+            "后台仅保留生产 F RAW 在 A 账户上的确定性投影作为审计证据，"
+            "页面不展示其订单，A 轨账户保持前一日状态且不产生成交记账；"
             "该执行日没有 AI 参与。"
         )
     elif status == "prepared_unsealed":
@@ -371,6 +373,27 @@ def render_ai_trading_decision_comparison_panel(
             st.caption("机器原因：" + "、".join(blocker_codes))
         st.caption("当前正式计划不受影响；A 轨账户若已有同日快照仍按事实展示。")
     else:
+        technical = _dict_or_empty(research_view.get("technical_difference"))
+        account_portfolio_rows = _dict_rows_or_empty(
+            technical.get("account_portfolio_rows")
+        )
+        buy_order_count = sum(
+            1 for row in order_rows if str(row.get("action") or "").lower() == "buy"
+        )
+        sell_order_count = sum(
+            1 for row in order_rows if str(row.get("action") or "").lower() == "sell"
+        )
+        zero_target_count = sum(
+            1
+            for row in account_portfolio_rows
+            if (_float_or_none(row.get("compiled_target_position_account")) or 0.0)
+            <= 1e-12
+        )
+        st.info(
+            f"AI决策摘要：{sell_order_count}笔卖出、{buy_order_count}笔买入；"
+            f"统一账户目标中{zero_target_count}个标的为零仓位。"
+            "新增仓位必须先证明优于现金，未满足时保留现金。"
+        )
         st.caption(
             "本区只读同计划日已封存的 A 轨 AI 计划和独立账户；"
             f"计划日={research_view.get('as_of_date') or '-'}，"
@@ -458,9 +481,16 @@ def render_ai_trading_decision_comparison_panel(
                         "AI组合是否原样采用": (
                             "是" if row.get("ai_portfolio_adopted") is True else "否"
                         ),
-                        "现金比较": str(row.get("cash_comparison") or "-")
-                        if row.get("cash_comparison_status") == "beats_cash"
-                        else "未优于现金或旧历史未记录",
+                        "现金比较": str(row.get("cash_comparison") or "未记录"),
+                        "现金比较结论": {
+                            "beats_cash": "优于现金",
+                            "not_better_than_cash": "不优于现金",
+                            "uncertain": "无法证明优于现金",
+                            "not_applicable": "不适用",
+                        }.get(
+                            str(row.get("cash_comparison_status") or ""),
+                            "未记录",
+                        ),
                         "失效条件": str(row.get("invalidation_condition") or "-"),
                     }
                     for row in account_portfolio_rows

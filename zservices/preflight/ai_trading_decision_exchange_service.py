@@ -276,19 +276,22 @@ def _incident_recovery_errors(
         return ["incident_recovery_identity_invalid"]
     clock = compact.get("decision_clock")
     decision_clock = dict(clock) if isinstance(clock, Mapping) else {}
+    failure_stage = str(recovery.get("failure_stage") or "")
+    path_prefix = {
+        "shadow_prepare": "incidents/prepare/",
+        "shadow_validation": "incidents/validation/",
+    }.get(failure_stage)
     if (
         str(recovery.get("schema_version") or "")
         != "ai_trading_decision_incident_recovery_v1"
         or str(recovery.get("mode") or "") != AI_INCIDENT_RECOVERY_MODE
-        or str(recovery.get("failure_stage") or "") != "shadow_prepare"
+        or path_prefix is None
         or recovery.get("alpha_eligible") is not False
         or str(recovery.get("as_of_date") or "")
         != str(decision_clock.get("as_of_date") or "")
         or not _SHA256_PATTERN.fullmatch(str(recovery.get("incident_id") or ""))
         or not _SHA256_PATTERN.fullmatch(str(recovery.get("incident_sha256") or ""))
-        or not str(recovery.get("incident_path") or "").startswith(
-            "incidents/prepare/"
-        )
+        or not str(recovery.get("incident_path") or "").startswith(path_prefix)
         or _aware_iso_datetime(recovery.get("failure_observed_at")) is None
         or not str(recovery.get("failure_reason") or "").strip()
     ):
@@ -314,9 +317,9 @@ def _incident_recovery_file_errors(
     incident = _read_json_dict(path)
     if incident is None:
         return ["incident_recovery_evidence_missing_or_invalid"]
-    stable_content = {
-        field: incident.get(field)
-        for field in (
+    stage = str(incident.get("stage") or "")
+    stable_fields = (
+        (
             "schema_version",
             "status",
             "research_only",
@@ -328,14 +331,39 @@ def _incident_recovery_file_errors(
             "formal_plan_path",
             "trace_id",
         )
-    }
+        if stage == "shadow_prepare"
+        else (
+            "schema_version",
+            "status",
+            "research_only",
+            "stage",
+            "as_of_date",
+            "original_request_id",
+            "error_type",
+            "error",
+            "source",
+            "original_outbox_sha256",
+            "original_response_sha256",
+        )
+    )
+    stable_content = {field: incident.get(field) for field in stable_fields}
     incident_id = str(recovery.get("incident_id") or "")
+    schema_valid = (
+        stage == "shadow_prepare"
+        and str(incident.get("schema_version") or "")
+        == "ai_trading_decision_prepare_incident_v1"
+        and relative.parts[:2] == ("incidents", "prepare")
+    ) or (
+        stage == "shadow_validation"
+        and str(incident.get("schema_version") or "")
+        == "ai_trading_decision_validation_incident_v1"
+        and relative.parts[:2] == ("incidents", "validation")
+    )
     if (
-        str(incident.get("schema_version") or "")
-        != "ai_trading_decision_prepare_incident_v1"
+        not schema_valid
         or str(incident.get("status") or "") != "failed"
         or incident.get("research_only") is not True
-        or str(incident.get("stage") or "") != "shadow_prepare"
+        or stage != str(recovery.get("failure_stage") or "")
         or str(incident.get("incident_id") or "") != incident_id
         or str(incident.get("as_of_date") or "")
         != str(recovery.get("as_of_date") or "")
@@ -347,6 +375,43 @@ def _incident_recovery_file_errors(
         or _file_digest(path) != str(recovery.get("incident_sha256") or "")
     ):
         return ["incident_recovery_evidence_identity_invalid"]
+    if stage == "shadow_validation":
+        original_request_id = str(incident.get("original_request_id") or "")
+        original_outbox_path = research_root / "outbox" / f"{original_request_id}.json"
+        original_response_path = (
+            research_root / "inbox" / original_request_id / "response.raw.json"
+        )
+        original_outbox = _read_json_dict(original_outbox_path)
+        envelope_compact = envelope.get("compact_request")
+        original_bundle_raw = (
+            original_outbox.get("bundle") if original_outbox is not None else None
+        )
+        current_bundle_raw = envelope.get("bundle")
+        original_bundle = (
+            dict(original_bundle_raw)
+            if isinstance(original_bundle_raw, Mapping)
+            else {}
+        )
+        current_bundle = (
+            dict(current_bundle_raw)
+            if isinstance(current_bundle_raw, Mapping)
+            else {}
+        )
+        if (
+            original_outbox is None
+            or not original_response_path.is_file()
+            or _file_digest(original_outbox_path)
+            != str(incident.get("original_outbox_sha256") or "")
+            or _file_digest(original_response_path)
+            != str(incident.get("original_response_sha256") or "")
+            or _canonical_json(original_outbox.get("compact_request"))
+            != _canonical_json(envelope_compact)
+            or original_outbox.get("policy_sha256")
+            != envelope.get("policy_sha256")
+            or original_bundle.get("bundle_sha256")
+            != current_bundle.get("bundle_sha256")
+        ):
+            return ["incident_recovery_source_identity_invalid"]
     return []
 
 

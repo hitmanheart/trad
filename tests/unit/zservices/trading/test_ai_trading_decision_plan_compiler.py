@@ -290,6 +290,80 @@ def test_compiler_preserves_optional_comfortable_buy_price_for_display_only() ->
     assert portfolio_candidate["comfortable_buy_price"] == 12.34
 
 
+def test_compiler_merges_same_symbol_holding_and_raw_rows() -> None:
+    request, response = _current_case()
+    decisions = _dict(response["decisions_by_trader"])
+    trend = _dict(decisions["trend"])
+    targets = [_dict(row) for row in _list(trend["targets"])]
+    # The same held symbol is also a positive RAW symbol.  A provider may
+    # serialize both source occurrences even though the business decision is
+    # one symbol-keyed target.  Equal targets are safely merged by the
+    # compiler and retain both evidence references.
+    targets.append(
+        {
+            "symbol": "000003.SZ",
+            "target_position_seat_local": 0.10,
+            "reason_codes": ["holding_risk"],
+            "evidence_refs": [
+                "/model_input/traders/trend/account/positions/0"
+            ],
+            "comfortable_buy_price": None,
+        }
+    )
+    trend["targets"] = targets
+    decisions["trend"] = trend
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    assert result["status"] == "ready"
+    compiled_trend = _dict(_dict(result["seats"])["trend"])
+    assert compiled_trend["status"] == "accepted"
+    held_rows = [
+        _dict(row)
+        for row in _list(compiled_trend["targets"])
+        if _dict(row)["symbol"] == "000003.SZ"
+    ]
+    assert len(held_rows) == 1
+    assert set(_list(held_rows[0]["reason_codes"])) == {
+        "raw_confirm",
+        "holding_risk",
+    }
+    assert set(_list(held_rows[0]["evidence_refs"])) == {
+        "/model_input/traders/trend/policy_raw_target_rows/0",
+        "/model_input/traders/trend/account/positions/0",
+    }
+
+
+def test_compiler_rejects_conflicting_same_symbol_rows() -> None:
+    request, response = _current_case()
+    decisions = _dict(response["decisions_by_trader"])
+    trend = _dict(decisions["trend"])
+    targets = [_dict(row) for row in _list(trend["targets"])]
+    targets.append(
+        {
+            "symbol": "000003.SZ",
+            "target_position_seat_local": 0.20,
+            "reason_codes": ["raw_confirm"],
+            "evidence_refs": [
+                "/model_input/traders/trend/policy_raw_target_rows/0"
+            ],
+            "comfortable_buy_price": None,
+        }
+    )
+    trend["targets"] = targets
+    decisions["trend"] = trend
+    response["decisions_by_trader"] = decisions
+
+    result = _compile(request, response)
+
+    compiled_trend = _dict(_dict(result["seats"])["trend"])
+    assert compiled_trend["status"] == "fallback"
+    assert "target[2]:symbol_target_conflict" in _list(
+        compiled_trend["rejection_reasons"]
+    )
+
+
 def test_unified_portfolio_does_not_sum_same_symbol_across_seats() -> None:
     request = _compact_request()
     response = _response()
@@ -1044,6 +1118,41 @@ def test_v2_positive_target_must_beat_cash() -> None:
     result = _compile(request, response)
 
     assert "portfolio_target[0]:cash_comparison_not_better" in _list(
+        _dict(result["diagnostics"])["response_errors"]
+    )
+
+
+def test_v2_cash_comparison_may_reference_an_alternative_candidate() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    target_row = rows[0]
+    alternative_row = rows[1]
+    alternative_ref = str(_list(alternative_row["supporting_evidence_refs"])[0])
+    target_row["cash_comparison_evidence_refs"] = [
+        *_list(target_row["cash_comparison_evidence_refs"]),
+        alternative_ref,
+    ]
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert result["status"] == "ready"
+    response_errors = _list(_dict(result["diagnostics"])["response_errors"])
+    assert "portfolio_target[0]:cash_evidence_refs_invalid" not in response_errors
+
+
+def test_v2_exposure_increase_cash_comparison_requires_account_evidence() -> None:
+    request, response = _current_case()
+    rows = _portfolio_rows(response)
+    target_row = rows[0]
+    target_row["cash_comparison_evidence_refs"] = [
+        "/model_input/market/market_breadth/health_state",
+    ]
+    response["portfolio_targets"] = rows
+
+    result = _compile(request, response)
+
+    assert "portfolio_target[0]:cash_comparison_evidence_insufficient" in _list(
         _dict(result["diagnostics"])["response_errors"]
     )
 

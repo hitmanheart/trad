@@ -789,7 +789,7 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
     assert result["alpha_eligible"] is False
     assert result["fallback_used"] is True
     assert result["target_rows"] == []
-    assert _dict(result["selected_plan"])["track_id"] == "A"
+    assert "selected_plan" not in result
 
 
 def test_unsealed_validated_target_is_not_displayed_as_business_plan(tmp_path: Path) -> None:
