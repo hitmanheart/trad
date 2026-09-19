@@ -1984,6 +1984,10 @@ def build_request_fingerprint(
         "selector_snapshot_content_digest": str(
             request_payload.get("selector_snapshot_content_digest") or ""
         ),
+        "selection_identity": _dict_value_or_empty(
+            request_payload,
+            "selection_identity",
+        ),
         "account_seed_content_digest": str(request_payload.get("account_seed_content_digest") or ""),
         "account_seed_contract_version": str(
             request_payload.get("account_seed_contract_version") or ""

@@ -94,6 +94,46 @@ def test_build_trader_plan_context_uses_schedule_v11_without_alias_conflict() ->
     assert meta["observation_profile"] == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
 
 
+def test_formal_plan_context_reuses_selector_lineage_from_canonical_candidate_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    candidate_path = tmp_path / "runtime_data" / "candidate_history" / "2026-09-18_candidate_symbols_by_trader.json"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "request": {
+                    "as_of_date": "2026-09-18",
+                    "stock_selector_version_id": "selector_current_v1",
+                },
+                "candidate_symbols_by_trader": {"opportunistic": ["000001.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    args = _build_args(observation_profile="")
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg={
+            "window_days": 80,
+            "formal_repeat_runs": 1,
+            "repeat_seed_stride": 1,
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        },
+        args=args,
+        mode="formal",
+        batch_id="batch_selector_lineage",
+        as_of_date="2026-09-18",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["expected_candidate_stock_selector_version_id"] == "selector_current_v1"
+    assert meta["formal_candidate_snapshot_binding"]["expected_stock_selector_version_id"] == "selector_current_v1"
+
+
 def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     inputs = tmp_path / "inputs"

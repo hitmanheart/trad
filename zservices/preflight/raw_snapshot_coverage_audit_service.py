@@ -715,7 +715,7 @@ def _audit_registered_data_types(
                 "nonempty_files": 0,
                 "latest_file": None,
                 "repair_supported": False,
-                "note": "AI 运行时通过 MCP/Web 获取；本地历史文件不作为每日缺口 SSOT",
+                "note": "AI 运行时通过当前明确配置的外部工具获取（日级无人值守当前仅 Tushare MCP）；本地历史文件不作为每日缺口 SSOT",
             }
             continue
         if data_type is DataType.INDEX_MINUTE_30M:

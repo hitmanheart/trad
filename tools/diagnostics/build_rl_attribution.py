@@ -52,8 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"output_root {output_root.as_posix()}")
     print(f"as_of_date {str(payload.get('as_of_date') or 'unknown')}")
     print(f"wrote {out_path.as_posix()}")
-    print("说明 reads=formal_ssot writes=runtime_data local_only=true")
-    print("note 该摘要只做 RL 根因导航，不重算正式赚钱指标，不自动改训练参数或晋级结论")
+    print("说明 reads=formal_current_plus_explicit_research_channel writes=runtime_data local_only=true")
+    print("note 研究 fair25d 只用于 RL 根因导航，不冒充 formal-current 晋级证据，不重算收益/回撤/胜率/换手，不自动改训练参数或晋级结论")
     missing_inputs = payload.get("missing_inputs")
     if isinstance(missing_inputs, list) and missing_inputs:
         print(f"missing_inputs={missing_inputs}")

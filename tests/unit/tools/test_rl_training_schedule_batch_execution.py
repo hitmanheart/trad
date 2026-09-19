@@ -2565,6 +2565,76 @@ def test_main_allows_shadow_reset_only_for_explicit_diagnostic_schedule(monkeypa
     assert '"status": "success"' in out
 
 
+def test_main_dry_run_does_not_write_batch_homogeneity_or_receipt_artifacts(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "runtime_data" / "tmp"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "diag_schedule.json").write_text(
+        (
+            '{"__schedule_meta__":{"diagnostic_only":true,"diagnostic_kind":"same_pool"},'
+            '"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "runtime_data/tmp/diag_schedule.json",
+            "--trader-types",
+            "stable",
+            "--allow-diagnostic-schedule",
+            "--dry-run",
+        ],
+    )
+
+    assert mod.main() == 0
+    out = capsys.readouterr().out
+    assert '"status": "success"' in out
+    payload = json.loads(out)
+    assert payload["dry_run"] is True
+    assert payload["result_path"] == ""
+    assert payload["planned_result_path"].endswith(
+        "rl_training_batch/" + payload["batch_id"] + ".json"
+    )
+    assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_batch").exists()
+    assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity").exists()
+    receipts = tmp_path / "runtime_data" / "run_receipts"
+    assert not receipts.exists()
+
+
+def test_regression_dry_run_does_not_create_regression_artifacts(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    calls: list[tuple[str, str]] = []
+
+    def _fake_run_one_batch(*, mode: str, bid: str) -> dict[str, object]:
+        calls.append((mode, bid))
+        return {"dry_run": True, "batch_id": bid}
+
+    args = Namespace(dry_run=True)
+    assert (
+        mod._run_regression_mode(
+            args=args,
+            traders=["trend"],
+            as_of_date="2026-09-18",
+            run_one_batch=_fake_run_one_batch,
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["dry_run"] is True
+    assert [mode for mode, _ in calls] == ["smoke", "formal"]
+    assert not (tmp_path / "runtime_data" / "tmp" / "rl_reward_regression").exists()
+
+
 def test_main_allows_nonformal_observation_only_for_research_diagnostic_schedule(
     monkeypatch, tmp_path, capsys
 ) -> None:

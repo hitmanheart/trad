@@ -194,6 +194,44 @@ def test_production_aligned_replay_request_fingerprint_includes_frozen_input_con
     assert baseline != changed_account
 
 
+def test_production_aligned_replay_request_fingerprint_includes_selection_identity() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request_base = {
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-05",
+        "trader_types": ["stable"],
+        "horizons": [25],
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "window_sampling": "latest_only",
+        "snapshot_root": "runtime_data/research_current_selector_snapshots/demo",
+    }
+    identity_a = {
+        "candidate_snapshot_kind": "selector_snapshot",
+        "candidate_snapshot_as_of_date": "2026-01-05",
+        "broad_symbols_hash": "broad-a",
+        "fine_symbols_hash": "fine-a",
+        "observation_schema_version": "obs-v1",
+    }
+    identity_b = {**identity_a, "fine_symbols_hash": "fine-b"}
+
+    baseline = svc.build_request_fingerprint(
+        request_payload={**request_base, "selection_identity": identity_a},
+        current_incumbents_snapshot=None,
+    )
+    same_identity = svc.build_request_fingerprint(
+        request_payload={**request_base, "selection_identity": dict(identity_a)},
+        current_incumbents_snapshot=None,
+    )
+    changed_identity = svc.build_request_fingerprint(
+        request_payload={**request_base, "selection_identity": identity_b},
+        current_incumbents_snapshot=None,
+    )
+
+    assert baseline == same_identity
+    assert baseline != changed_identity
+
+
 def test_production_aligned_replay_request_fingerprint_includes_artifact_content() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

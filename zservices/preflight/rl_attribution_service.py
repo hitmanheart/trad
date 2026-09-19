@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
+from zservices.preflight.formal_evidence_summary_core_compacts import _build_offline_eval_compact
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 
 SCHEMA_VERSION = "rl_attribution_v1"
@@ -123,6 +124,7 @@ class RlAttributionPayload(TypedDict):
     root_cause_priority: list[RootCausePriorityRow]
     regime_slice_summary: RlAttributionRegimeSliceSummary
     formal_evidence_summary: Mapping[str, object]
+    research_evidence_summary: Mapping[str, object]
     evidence_channels: dict[str, EvidenceChannelSummary]
     by_trader: dict[str, RlAttributionTraderRow]
     upstream_references: RlAttributionUpstreamReferences
@@ -266,7 +268,19 @@ def _build_execution_quality_summary(
 def _build_risk_control_summary(
     formal_evidence_summary: Mapping[str, object],
     trader_type: str,
+    *,
+    formal_channel_status: str = "ok",
 ) -> RiskControlSummary:
+    if formal_channel_status != "ok":
+        return {
+            "status": "unavailable",
+            "headline": (
+                "formal-current 证据通道当前不可用，不能把旧治理 blocker "
+                "解释成该 trader 的 RL 根因。"
+            ),
+            "cand_minus_eq_ret": None,
+            "recommendation_decision": "",
+        }
     promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
     recommendation = _as_dict(promotion.get("recommendation"))
     blockers = [str(item) for item in _as_list(recommendation.get("blockers")) if str(item or "").strip()]
@@ -475,6 +489,16 @@ def _resolve_evidence_channel(
     return summary
 
 
+def _read_research_offline_eval(channel: EvidenceChannelSummary) -> Mapping[str, object] | None:
+    """读取已解析 research channel 的 offline-eval，不把它冒充 formal-current。"""
+
+    path_text = channel.get("offline_eval_report_path")
+    if not isinstance(path_text, str) or not path_text:
+        return None
+    compact = _build_offline_eval_compact(_try_read_json(Path(path_text)))
+    return compact if isinstance(compact, dict) else None
+
+
 def generate_rl_attribution(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
@@ -500,11 +524,23 @@ def generate_rl_attribution(
             target_source="policy_raw_seat_local",
         ),
     }
+    research_offline_eval = _read_research_offline_eval(evidence_channels["policy_raw_seat_local"])
+    research_evidence_summary: dict[str, object] = {
+        "facts_only": True,
+        "source_channel": "policy_raw_seat_local",
+        "status": "ok" if research_offline_eval is not None else "unavailable",
+        "offline_eval": research_offline_eval,
+        "claim_boundary": "研究 fair25d 只用于 RL 归因与训练假设，不构成 formal-current 晋级或替换证据。",
+    }
 
     missing_inputs = [
         key
         for key, exists in (
-            ("offline_eval", isinstance(formal_evidence_summary.get("offline_eval"), dict)),
+            (
+                "offline_eval",
+                isinstance(formal_evidence_summary.get("offline_eval"), dict)
+                or research_offline_eval is not None,
+            ),
             ("promotion_evidence", isinstance(formal_evidence_summary.get("promotion_evidence"), dict)),
             ("stock_selection_quality", isinstance(stock_selection_quality, dict)),
         )
@@ -520,13 +556,24 @@ def generate_rl_attribution(
         or str(stock_selection_quality_payload.get("as_of_date") or "")
         or str(regime_slice_payload.get("as_of_date") or "")
     )
-    window_end = str(offline_eval.get("window_end") or as_of_date or "")
+    window_end = str(
+        offline_eval.get("window_end")
+        or _as_dict(research_offline_eval).get("window_end")
+        or as_of_date
+        or ""
+    )
 
     by_trader: dict[str, RlAttributionTraderRow] = {}
     for trader_type in _TRADERS:
         selection_quality_summary = _build_selection_quality_summary(stock_selection_quality, trader_type)
         execution_quality_summary = _build_execution_quality_summary(formal_evidence_summary, trader_type)
-        risk_control_summary = _build_risk_control_summary(formal_evidence_summary, trader_type)
+        risk_control_summary = _build_risk_control_summary(
+            formal_evidence_summary,
+            trader_type,
+            formal_channel_status=str(
+                evidence_channels["formal_current"].get("status") or "unavailable"
+            ),
+        )
         regime_slice_summary = _build_regime_slice_summary(regime_slice, trader_type)
         root_cause_code = _root_cause_code(
             selection_status=str(selection_quality_summary.get("status") or ""),
@@ -574,6 +621,7 @@ def generate_rl_attribution(
             "summary": "按 trader 汇总市场环境切片，只回答‘哪个盘面更灵/更弱’，不重算正式赚钱指标。",
         },
         "formal_evidence_summary": formal_evidence_summary,
+        "research_evidence_summary": research_evidence_summary,
         "evidence_channels": evidence_channels,
         "by_trader": by_trader,
         "upstream_references": {
@@ -586,8 +634,9 @@ def generate_rl_attribution(
             "stock_selection_quality": (input_root_path / "stock_selection_quality_last.json").as_posix() if isinstance(stock_selection_quality, dict) else None,
             "stock_selection_quality_regime_slice": (input_root_path / "stock_selection_quality_regime_slice_last.json").as_posix() if isinstance(regime_slice, dict) else None,
             "review_case_pack": (input_root_path / "review" / "review_case_pack_last.json").as_posix() if isinstance(review_case_pack, dict) else None,
+            "research_offline_eval": str(evidence_channels["policy_raw_seat_local"].get("offline_eval_report_path") or "") or None,
         },
-        "note": "该摘要只复用正式 SSOT 做归因导航，不重算收益/回撤/胜率/换手，不自动改参数、不自动晋级。",
+        "note": "该摘要分别读取 formal-current 与 policy_raw_seat_local 证据做归因导航；研究 fair25d 不冒充正式晋级证据，不重算收益/回撤/胜率/换手，不自动改参数、不自动晋级。",
     }
 
     if write:

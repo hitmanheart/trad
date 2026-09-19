@@ -368,6 +368,17 @@ def _build_latest_optuna_batch_summary(
         child_summary_path = str(item.get("summary_path") or "")
         child_summary_resolved = _resolve_repo_local_path(child_summary_path, repo_root=repo_root)
         child_summary = _read_json_dict(child_summary_resolved) if child_summary_resolved is not None else {}
+        if not child_summary:
+            trader_alignment_rows.append(
+                {
+                    "status": "missing_child_summary",
+                    "trader_type": str(item.get("trader_type") or ""),
+                    "child_summary_path": child_summary_path,
+                    "training_manifest_path": "",
+                    "mismatch_keys": [],
+                }
+            )
+            continue
         best_trial = _dict_or_empty(child_summary.get("best_trial"))
         trader_alignment_rows.append(
             _build_rl_optuna_incumbent_alignment(

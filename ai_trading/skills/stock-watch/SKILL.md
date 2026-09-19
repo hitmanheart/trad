@@ -14,7 +14,7 @@ description: Analyze non-held A-share watch candidates with point-in-time histor
 1. 先确认股票来自人工指定、已清仓关注或受控 AI discovery；持仓必须剔除，不能同时进入关注池。
 2. 单次研究在 Docker `app` 中运行 `tools/show_ai_stock_watch.py`；日常批处理读取唯一 `ai_trading/runtime/watchlist/watchlist.json`，由统一 maintenance 调用 `tools/run_ai_stock_watch_maintenance.py`。使用 exact `as_of_date` 的 A 账户快照、项目交易日历、成本配置和本地股票日线；不得复制这些 SSOT。
 3. 读取 H1/H5/H10/H20 的样本数、回退层级、费后收益、MFE、MAE、最大回撤及 Wilson 95% 区间。`insufficient_evidence` 就是数据结论，不得补概率。
-4. 仅对会改变判断的事实，按需使用当前项目已允许的 Tushare MCP 或 Web 核查逐票板块、资金、公告、减持、解禁、龙虎榜、新闻和政策。采用的事实必须保留 HTTPS 来源、证据时间和适用股票；未搜到不等于利空。
+4. 仅对会改变判断的事实，按需使用当前项目已允许的 Tushare MCP 或一次有界网页搜索核查逐票板块、资金、公告、减持、解禁、龙虎榜、新闻和政策；采用的事实必须保留 HTTPS 来源、证据时间和适用股票；未搜到不等于利空。
 5. 重大利空会使既有价格线失效。把核实结果通过 `--event-state-json` 重新生成报告，不得只在叙述中覆盖确定性状态。
 6. 输出观察区、试错区、右侧确认线、取消线和当日触线状态，并解释适用条件。触线只触发 AI/人工复核，始终不是买入指令。
 

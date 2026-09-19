@@ -258,6 +258,47 @@ def _optional_metric_delta(challenger: object, incumbent: object) -> float | Non
     return float(challenger_value - incumbent_value)
 
 
+def _build_selection_identity(*, meta: Mapping[str, object]) -> JsonDict:
+    """Build the immutable effective selection identity used for repeat confirmation.
+
+    A formal repeat intentionally creates the pool once and reuses its artifact
+    on the next seed, so the diagnostic ``selection_mode`` can legitimately
+    differ. The comparison must therefore bind the effective symbols and
+    feature/slot semantics, not run-local output paths.
+    """
+    observation_contract = _dict_value(meta, "observation_contract")
+    return {
+        "candidate_snapshot_kind": str(meta.get("candidate_snapshot_kind") or ""),
+        "candidate_snapshot_as_of_date": str(
+            meta.get("candidate_snapshot_as_of_date") or ""
+        ),
+        "candidate_generation_version_id": str(
+            meta.get("candidate_generation_version_id") or ""
+        ),
+        "candidate_stock_selector_version_id": str(
+            meta.get("candidate_stock_selector_version_id") or ""
+        ),
+        "broad_symbols_hash": str(meta.get("broad_symbols_hash") or ""),
+        "fine_symbols_hash": str(meta.get("fine_symbols_hash") or ""),
+        "broad_symbol_count": _int_or_default(meta.get("broad_symbol_count"), 0),
+        "fine_symbol_count": _int_or_default(meta.get("fine_symbol_count"), 0),
+        "fine_selection_policy": _dict_value(meta, "fine_selection_policy"),
+        "active_symbol_permutation_policy": str(
+            meta.get("active_symbol_permutation_policy_effective")
+            or meta.get("active_symbol_permutation_policy")
+            or ""
+        ),
+        "observation_schema_version": str(
+            meta.get("observation_schema_version")
+            or observation_contract.get("schema_version")
+            or ""
+        ),
+        "observation_feature_set_id": str(
+            observation_contract.get("feature_set_id") or ""
+        ),
+    }
+
+
 def _build_relative_cross_seed_context(
     *,
     meta: Mapping[str, object],
@@ -284,6 +325,7 @@ def _build_relative_cross_seed_context(
             "repeat_total": int(_int_or_default(meta.get("repeat_total"), 0)),
             "candidate_snapshot_path": str(meta.get("candidate_snapshot_path") or ""),
             "candidate_snapshot_as_of_date": str(meta.get("candidate_snapshot_as_of_date") or ""),
+            "selection_identity": _build_selection_identity(meta=meta),
             "incumbent_artifact_id": str((incumbent_candidate or {}).get("artifact_id") or ""),
         },
     }
@@ -1263,6 +1305,7 @@ def _build_formal_reference_eval_sidecar_contract(
     model_artifact_store_base_dir: str = "",
     formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
     frozen_incumbent_registry_path: str = "",
+    selection_identity: Mapping[str, object] | None = None,
     sidecar_dir_override: Path | None = None,
     request_filename: str = "formal_reference_eval_request.json",
 ) -> JsonDict:
@@ -1508,6 +1551,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "evaluation_window_end": str(evaluation_trading_days[-1]),
         "snapshot_root": str(selector_snapshot.get("snapshot_root") or ""),
         "selector_snapshot": dict(selector_snapshot),
+        "selection_identity": dict(selection_identity or {}),
         "trader_types": list(expected_traders),
         "horizons": list(requested_horizons),
         "replay_mode": "rebuild_all_with_current_incumbents",
@@ -1697,6 +1741,7 @@ def _build_policy_raw_compare_sidecar_contract(
     model_artifact_store_base_dir: str = "",
     formal_candidate_snapshot_binding: Mapping[str, object] | None = None,
     frozen_incumbent_registry_path: str = "",
+    selection_identity: Mapping[str, object] | None = None,
     sidecar_dir_override: Path | None = None,
 ) -> JsonDict:
     result = _build_formal_reference_eval_sidecar_contract(
@@ -1714,6 +1759,7 @@ def _build_policy_raw_compare_sidecar_contract(
         model_artifact_store_base_dir=model_artifact_store_base_dir,
         formal_candidate_snapshot_binding=formal_candidate_snapshot_binding,
         frozen_incumbent_registry_path=frozen_incumbent_registry_path,
+        selection_identity=selection_identity,
         sidecar_dir_override=sidecar_dir_override or run_dir / "policy_raw_compare",
         request_filename="policy_raw_compare_request.json",
     )
@@ -2877,7 +2923,6 @@ def _evaluate_policy_raw_promotion_decision(
             "trader_type",
             "as_of_date",
             "repeat_group_id",
-            "candidate_snapshot_path",
             "candidate_snapshot_as_of_date",
             "incumbent_artifact_id",
         ):
@@ -2885,6 +2930,22 @@ def _evaluate_policy_raw_promotion_decision(
             current_value = str(repeat_context.get(key) or "")
             if not prior_value or prior_value != current_value:
                 reasons.append(f"policy_raw_cross_seed_{key}_mismatch")
+        prior_selection_identity = _dict_value(prior_identity, "selection_identity")
+        current_selection_identity = _dict_value(repeat_context, "selection_identity")
+        if not prior_selection_identity or not current_selection_identity:
+            reasons.append("policy_raw_cross_seed_selection_identity_missing")
+        elif json.dumps(
+            prior_selection_identity,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ) != json.dumps(
+            current_selection_identity,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ):
+            reasons.append("policy_raw_cross_seed_selection_identity_mismatch")
         if int(_safe_float_or_none(prior_identity.get("seed")) or -1) == int(_safe_float_or_none(repeat_context.get("seed")) or -1):
             reasons.append("policy_raw_cross_seed_not_independent")
     promoted = not reasons
@@ -3799,6 +3860,7 @@ def run_post_training_eval_flow(
             model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
             formal_candidate_snapshot_binding=(_dict_value(meta, "formal_candidate_snapshot_binding")),
             frozen_incumbent_registry_path=str(meta.get("frozen_incumbent_registry_path") or ""),
+            selection_identity=_build_selection_identity(meta=meta),
         )
         promotion_decision = _evaluate_policy_raw_promotion_decision(
             challenger_artifact_id=str(artifact_id),

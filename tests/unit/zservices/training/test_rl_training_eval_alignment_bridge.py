@@ -589,9 +589,29 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         "repeat_group_id": "batch:trend:formal",
         "candidate_snapshot_path": "candidate.json",
         "candidate_snapshot_as_of_date": "2026-07-16",
+        "selection_identity": {
+            "candidate_snapshot_kind": "formal_selector_snapshot_selected_symbols_v1",
+            "candidate_snapshot_as_of_date": "2026-07-16",
+            "broad_symbols_hash": "broad-v1",
+            "fine_symbols_hash": "fine-v1",
+            "broad_symbol_count": 8,
+            "fine_symbol_count": 8,
+            "fine_selection_policy": {"mode": "candidate_order_prefix_then_seeded_backfill"},
+            "active_symbol_permutation_policy": "episode_static_v1",
+            "observation_schema_version": "obs-v1",
+            "observation_feature_set_id": "features-v1",
+        },
         "incumbent_artifact_id": "incumbent-artifact",
     }
-    current_identity = {**prior_identity, "seed": 102}
+    # A same-pool repeat may materialize the same immutable candidate content
+    # under a different run-local path.  The path is provenance, not selection
+    # semantics, and must not block an otherwise identical repeat.
+    current_identity = {
+        **prior_identity,
+        "seed": 102,
+        "candidate_snapshot_path": "repeat-2/candidate.json",
+        "selection_identity": dict(prior_identity["selection_identity"]),
+    }
     first = _evaluate_policy_raw_promotion_decision(
         challenger_artifact_id="candidate-seed-1",
         policy_raw_compare=compare,
@@ -640,6 +660,30 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
     )
     assert blocked["promoted"] is False
     assert "policy_raw_cross_seed_account_seed_content_digest_mismatch" in blocked["decision_reasons"]
+
+    selection_mismatch = dict(current_identity)
+    selection_mismatch["selection_identity"] = {
+        **current_identity["selection_identity"],
+        "fine_symbols_hash": "fine-v2",
+    }
+    blocked_selection_mismatch = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-2",
+        policy_raw_compare=compare,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": True,
+            "current": selection_mismatch,
+            "prior": {
+                "provenance": "batch_policy_raw_repeat_result_v2",
+                "identity": prior_identity,
+                "policy_raw_compare": dict(compare),
+            },
+        },
+    )
+    assert blocked_selection_mismatch["promoted"] is False
+    assert "policy_raw_cross_seed_selection_identity_mismatch" in blocked_selection_mismatch[
+        "decision_reasons"
+    ]
 
     legacy_static_account = dict(compare)
     legacy_static_account.pop("rolling_research_account_evidence")
@@ -1581,6 +1625,12 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         compatibility_signature={"observation": "v11"},
         selection_as_of_date="2026-08-03",
         fair25d_trading_days=_fair25_days("2026-08-03"),
+        selection_identity={
+            "candidate_snapshot_kind": "selector_snapshot",
+            "candidate_snapshot_as_of_date": "2026-08-03",
+            "fine_symbols_hash": "fine-demo",
+            "observation_schema_version": "obs-v11",
+        },
         frozen_incumbent_registry_path=str(frozen_registry_path),
         sidecar_dir_override=sidecar_dir,
     )
@@ -1591,6 +1641,12 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     assert request["trader_types"] == ["stable", "trend", "opportunistic", "explorer"]
     assert request["runtime_channel"].startswith("research_recheck_trend_")
     assert request["incumbent_runtime_channel"] == f"{request['runtime_channel']}_incumbent"
+    assert request["selection_identity"] == {
+        "candidate_snapshot_kind": "selector_snapshot",
+        "candidate_snapshot_as_of_date": "2026-08-03",
+        "fine_symbols_hash": "fine-demo",
+        "observation_schema_version": "obs-v11",
+    }
     override = json.loads(
         Path(str(request["trader_rl_serving_registry_override_path"])).read_text(
             encoding="utf-8"

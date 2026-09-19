@@ -1,0 +1,106 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_rl_attribution_service.py
+文件名：test_rl_attribution_service.py
+文件职责：保护 RL 归因对 formal-current 与 policy_raw 研究证据通道的明确分离。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import zservices.preflight.rl_attribution_service as service
+
+
+def test_rejected_formal_channel_does_not_turn_stale_blockers_into_rl_cause() -> None:
+    summary = service._build_risk_control_summary(
+        {
+            "promotion_evidence": {
+                "recommendation": {
+                    "blockers": ["paper_trading_feedback_insufficient_days"],
+                    "decision": "propose_pause_and_investigate",
+                }
+            }
+        },
+        "trend",
+        formal_channel_status="rejected",
+    )
+
+    assert summary["status"] == "unavailable"
+    assert "不能把旧治理 blocker" in summary["headline"]
+    assert summary["cand_minus_eq_ret"] is None
+    assert summary["recommendation_decision"] == ""
+
+
+def test_research_offline_eval_channel_is_used_without_becoming_formal(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    report_path = tmp_path / "policy_raw_offline_eval.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-09-18T22:20:16+00:00",
+                "window_end": "2026-09-18",
+                "summary": "research fair25d",
+                "results": {
+                    "trend__25": {
+                        "trader_type": "trend",
+                        "horizon": 25,
+                        "window_start": "2026-08-17",
+                        "window_end": "2026-09-18",
+                        "plan_coverage_ratio": 1.0,
+                        "candidate": {"metrics": {"total_return": -0.1}},
+                        "baselines": {},
+                        "candidate_governed": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_channel(*, input_root: Path, target_source: str):
+        del input_root
+        if target_source == "policy_raw_seat_local":
+            return {
+                "target_source": target_source,
+                "status": "ok",
+                "facts_only": True,
+                "offline_eval_report_path": report_path.as_posix(),
+            }
+        return {
+            "target_source": target_source,
+            "status": "rejected",
+            "facts_only": True,
+            "reason": "formal_current_unavailable",
+        }
+
+    monkeypatch.setattr(service, "_resolve_evidence_channel", fake_channel)
+    monkeypatch.setattr(
+        service,
+        "build_formal_evidence_summary",
+        lambda *, input_root: (
+            {
+                "offline_eval": None,
+                "promotion_evidence": {},
+                "stock_selection_quality": {},
+            },
+            {},
+        ),
+    )
+
+    payload = service.generate_rl_attribution(
+        input_root=tmp_path,
+        output_root=tmp_path / "out",
+        write=False,
+    )
+
+    assert payload["status"] == "partial_missing_inputs"
+    assert payload["missing_inputs"] == ["stock_selection_quality"]
+    assert payload["window_end"] == "2026-09-18"
+    research = payload["research_evidence_summary"]
+    assert research["status"] == "ok"
+    assert research["source_channel"] == "policy_raw_seat_local"
+    assert research["offline_eval"]["window_end"] == "2026-09-18"
+    assert payload["evidence_channels"]["formal_current"]["status"] == "rejected"

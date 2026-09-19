@@ -689,3 +689,41 @@ def test_build_rl_optuna_incumbent_alignment_marks_disabled_by_metadata_with_mat
     assert out["status"] == "research_isolated_signature_aligned"
     assert out["incumbent_candidate_source"] == "disabled_by_metadata"
     assert out["mismatch_keys"] == []
+
+
+def test_build_latest_optuna_batch_summary_distinguishes_missing_child_summary(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    pointer_path = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+    _write_json(
+        pointer_path,
+        {
+            "status": "completed",
+            "batch_id": "optuna_batch_orphaned_child",
+            "trader_types": ["stable"],
+            "completed_trader_count": 1,
+            "failed_trader_count": 0,
+            "trader_runs": [
+                {
+                    "trader_type": "stable",
+                    "returncode": 0,
+                    "summary_path": "/app/runtime_data/experiments/optuna/missing_child/summary.json",
+                }
+            ],
+            "artifacts": {},
+            "aggregate": {},
+        },
+    )
+
+    from zui.services.optional_capabilities_data_service import _build_latest_optuna_batch_summary
+
+    out = _build_latest_optuna_batch_summary(
+        runtime_root,
+        repo_root=repo_root,
+    )
+
+    rows = _json_rows(_json_object(out, "diagnostics"), "incumbent_alignment_rows")
+    assert rows[0]["status"] == "missing_child_summary"
+    assert rows[0]["child_summary_path"] == "/app/runtime_data/experiments/optuna/missing_child/summary.json"

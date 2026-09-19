@@ -110,8 +110,8 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert '"--disable", "plugins"' in text
     assert '"--disable", "remote_plugin"' in text
     assert "function Get-CodexRequiredFlags" in text
-    assert '"--search"' not in text
-    assert "allowlisted MCP" in text
+    assert '"--search"' in text
+    assert "configured tushareMcp tools plus one bounded native web-search pass" in text
     assert '"--json"' in text
     assert text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.rindex('"--output-last-message"')
     assert "Update-ToolActivitySummary" in text
@@ -120,7 +120,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "tool_activity_status" in text
     assert "tool_event_count" in text
     assert "tool_events_sha256" in text
-    assert "configured tushareMcp tools plus native web search" in text
+    assert "use only the configured tushareMcp tools" in text
+    assert "Native web search is not available in this unattended runner" not in text
+    assert "state the endpoint, observation or trade date, metric and window" in text
+    assert "configured tushareMcp tools plus one bounded native web-search pass" in text
+    assert "The unattended lane is intentionally MCP-only" not in text
     assert "Return only one trading_decision_v2 JSON object" in text
     assert "emit top-level portfolio_targets" in text
     assert "the compiler will reject an excess and will not merge maxima or scale weights" in text
@@ -147,8 +151,8 @@ def test_registration_resolves_first_valid_executable_when_path_has_duplicates()
     assert "Get-Command $candidate -CommandType Application -All" in text
     assert "foreach ($command in $commands)" in text
     assert 'throw "scheduled_task_executable_invalid:$candidate"' in text
-    assert "150 -mod $IntervalMinutes" in text
-    assert "155 -mod $IntervalMinutes" in text
+    assert "150 % $IntervalMinutes" in text
+    assert "155 % $IntervalMinutes" in text
 
 
 def test_host_runner_consumes_only_exact_request_returned_by_ensure() -> None:
@@ -294,6 +298,12 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "Get-CodexCliVersion -Executable $resolvedCodexCommand" in text
     assert 'Resolve-Executable -Configured $CodexCommand -Fallback "codex.cmd"' in text
     assert "Assert-CodexExecCapabilities" in text
+    assert "scheduled_task_admin_required" in text
+    assert "function Start-ElevatedSelf" in text
+    assert "-Verb RunAs" in text
+    assert "scheduled_task_elevation_unavailable" in text
+    assert '"-Elevated"' in text
+    assert "scheduled_task_registration_failed" in text
     assert "codex_cli_capability_missing" in text
     assert "tested_cli_version" in text
     assert "expected_cli_version" not in text
@@ -311,8 +321,8 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert 'docker_bootstrap_principal = "current_user_s4u"' in text
     assert "$firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)" in text
     assert "for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes)" in text
-    assert "150 -mod $IntervalMinutes" in text
-    assert "155 -mod $IntervalMinutes" in text
+    assert "150 % $IntervalMinutes" in text
+    assert "155 % $IntervalMinutes" in text
     assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text

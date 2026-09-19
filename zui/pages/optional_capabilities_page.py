@@ -28,6 +28,7 @@ _STATUS_LABELS: dict[str, str] = {
     "fallback_best_eligible": "历史兼容 incumbent（仅限历史诊断，不应用于正式/研究 compare 或续训）",
     "no_incumbent_candidate": "没有 incumbent 候选",
     "missing_training_manifest": "缺少训练清单",
+    "missing_child_summary": "缺少子批次 summary",
     "missing_registry_entry": "缺少 registry 条目",
     "retired_entrypoint": "已退役入口",
     "missing": "缺失",

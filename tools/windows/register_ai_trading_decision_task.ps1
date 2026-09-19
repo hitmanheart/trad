@@ -13,7 +13,9 @@ param(
     [string]$CodexCommand = "",
     [string]$DockerCommand = "",
     [string]$PowerShellCommand = "",
-    [switch]$RunAsCurrentUser
+    [switch]$RunAsCurrentUser,
+    # Internal guard used only by the one-time UAC self-elevation path.
+    [switch]$Elevated
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,6 +34,75 @@ function Resolve-Executable {
         }
     }
     throw "scheduled_task_executable_invalid:$candidate"
+}
+
+function Test-IsAdministrator {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [System.Security.Principal.WindowsPrincipal]::new($identity)
+    return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-CurrentPowerShellExecutable {
+    $path = (Get-Process -Id $PID -ErrorAction Stop).Path
+    if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return [System.IO.Path]::GetFullPath($path)
+    }
+    $pwshPath = Join-Path $PSHOME "pwsh.exe"
+    if (Test-Path -LiteralPath $pwshPath -PathType Leaf) {
+        return [System.IO.Path]::GetFullPath($pwshPath)
+    }
+    $powershellPath = Join-Path $env:WINDIR "System32\WindowsPowerShell\v1.0\powershell.exe"
+    if (Test-Path -LiteralPath $powershellPath -PathType Leaf) {
+        return [System.IO.Path]::GetFullPath($powershellPath)
+    }
+    throw "scheduled_task_powershell_executable_missing"
+}
+
+function Start-ElevatedSelf {
+    param([Parameter(Mandatory = $true)][System.Collections.IDictionary]$OriginalParameters)
+
+    if ($WhatIfPreference -or $RunAsCurrentUser -or $Elevated -or (Test-IsAdministrator)) {
+        return $false
+    }
+
+    $argumentList = @(
+        "-NoLogo",
+        "-NoProfile",
+        "-ExecutionPolicy", "Bypass",
+        "-File", (Quote-TaskArgument -Value $PSCommandPath)
+    )
+    foreach ($entry in $OriginalParameters.GetEnumerator()) {
+        if ($entry.Key -eq "Elevated") {
+            continue
+        }
+        if ($entry.Value -is [System.Management.Automation.SwitchParameter]) {
+            if ($entry.Value.IsPresent) {
+                $argumentList += "-$($entry.Key)"
+            }
+            continue
+        }
+        if ($null -ne $entry.Value) {
+            $argumentList += "-$($entry.Key)"
+            $argumentList += Quote-TaskArgument -Value ([string]$entry.Value)
+        }
+    }
+    $argumentList += "-Elevated"
+
+    try {
+        $child = Start-Process `
+            -FilePath (Get-CurrentPowerShellExecutable) `
+            -ArgumentList $argumentList `
+            -Verb RunAs `
+            -Wait `
+            -PassThru `
+            -ErrorAction Stop
+    } catch {
+        throw "scheduled_task_elevation_unavailable:$($_.Exception.Message)"
+    }
+    if ($child.ExitCode -ne 0) {
+        throw "scheduled_task_registration_failed:$($child.ExitCode)"
+    }
+    return $true
 }
 
 function Get-CodexCliVersion {
@@ -68,6 +139,10 @@ function Quote-TaskArgument {
         throw "scheduled_task_argument_contains_quote"
     }
     return '"' + $Value + '"'
+}
+
+if (Start-ElevatedSelf -OriginalParameters $PSBoundParameters) {
+    exit 0
 }
 
 function Grant-ScheduledTaskReadExecute {
@@ -140,6 +215,10 @@ $resolvedPowerShell = Resolve-Executable -Configured $PowerShellCommand -Fallbac
 $resolvedCodexVersion = Get-CodexCliVersion -Executable $resolvedCodexCommand
 Assert-CodexExecCapabilities -Executable $resolvedCodexCommand
 $currentIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$currentPrincipal = [System.Security.Principal.WindowsPrincipal]::new($currentIdentity)
+if (-not $WhatIfPreference -and -not $RunAsCurrentUser -and -not $currentPrincipal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "scheduled_task_admin_required:self_elevation_did_not_complete"
+}
 $resolvedUserSid = $currentIdentity.User.Value
 
 $argumentParts = @(
@@ -174,12 +253,12 @@ for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes) {
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset))
     )
 }
-if ($IntervalMinutes -gt 150 -or (150 -mod $IntervalMinutes) -ne 0) {
+if ($IntervalMinutes -gt 150 -or (150 % $IntervalMinutes) -ne 0) {
     $premarketTriggers.Add(
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(150))
     )
 }
-if ($IntervalMinutes -gt 155 -or (155 -mod $IntervalMinutes) -ne 0) {
+if ($IntervalMinutes -gt 155 -or (155 % $IntervalMinutes) -ne 0) {
     $premarketTriggers.Add(
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(155))
     )

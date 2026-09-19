@@ -251,6 +251,7 @@ def build_training_setup_context(
         "fine_data_stats": fine_stats,
         "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
         "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
+        "candidate_snapshot_kind": str(candidate_snapshot_facts.get("candidate_snapshot_kind") or ""),
         "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
         "candidate_snapshot_requested_traders": _list_or_empty(
             candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
@@ -261,6 +262,7 @@ def build_training_setup_context(
         "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
         "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
         "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
+        "candidate_stock_selector_version_id": str(candidate_snapshot_facts.get("candidate_stock_selector_version_id") or ""),
         "fine_pool_policy": "required_no_broad_fallback",
         "selection_mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,

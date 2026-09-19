@@ -704,13 +704,19 @@ def _should_use_parallel_batch_runner(*, args: argparse.Namespace, traders: list
 
 
 def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> dict[str, Any]:
+    dry_run = bool(results.get("dry_run"))
+    result_path = str(results.get("result_path") or "")
+    extra_fields: dict[str, Any] = {
+        "batch_id": batch_id,
+        "result_path": "" if dry_run else results.get("result_path"),
+        "dry_run": dry_run,
+    }
+    if dry_run:
+        extra_fields["planned_result_path"] = result_path
     return _build_batch_status_payload(
         status="success",
         reason="",
-        extra_fields={
-            "batch_id": batch_id,
-            "result_path": results.get("result_path"),
-        },
+        extra_fields=extra_fields,
     )
 
 
@@ -1159,6 +1165,7 @@ def _build_initial_batch_results(
     execution = _build_serial_execution_record(args=args)
     return {
         "status": "running",
+        "dry_run": bool(args.dry_run),
         "batch_id": bid,
         "mode": str(mode),
         "as_of_date": as_of_date,
@@ -1185,7 +1192,10 @@ def _initialize_training_batch_runtime(
     publish_last: bool,
 ) -> dict[str, Any]:
     out_dir = _RL_TRAINING_BATCH_DIR
-    out_dir.mkdir(parents=True, exist_ok=True)
+    # dry-run is a read-only planning/preflight mode.  Keep the intended path
+    # in memory for the printed plan, but do not create the output directory.
+    if not bool(args.dry_run):
+        out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{bid}.json"
     results = _build_initial_batch_results(
         mode=str(mode),
@@ -1201,7 +1211,9 @@ def _initialize_training_batch_runtime(
     return {
         "out_path": out_path,
         "results": results,
-        "should_publish_active_training_task": not bool(args.inner_child_run),
+        "should_publish_active_training_task": (
+            not bool(args.inner_child_run) and not bool(args.dry_run)
+        ),
     }
 
 
@@ -1219,22 +1231,23 @@ def _start_training_batch_runtime(
 ) -> dict[str, Any]:
     job_key = _derive_training_job_key(mode=str(mode))
     batch_started_at = time.monotonic()
-    best_effort_write_run_receipt(
-        tool="run_rl_training_from_schedule",
-        kind="rl_training_batch",
-        stage="start",
-        receipt_id=bid,
-        payload=_build_batch_start_receipt_payload(
-            bid=bid,
-            mode=str(mode),
-            args=args,
-            traders=traders,
-            as_of_date=str(as_of_date),
-            sched_path=sched_path,
-            auto_ymd=str(auto_ymd or ""),
-            training_preflight=training_preflight,
-        ),
-    )
+    if not bool(args.dry_run):
+        best_effort_write_run_receipt(
+            tool="run_rl_training_from_schedule",
+            kind="rl_training_batch",
+            stage="start",
+            receipt_id=bid,
+            payload=_build_batch_start_receipt_payload(
+                bid=bid,
+                mode=str(mode),
+                args=args,
+                traders=traders,
+                as_of_date=str(as_of_date),
+                sched_path=sched_path,
+                auto_ymd=str(auto_ymd or ""),
+                training_preflight=training_preflight,
+            ),
+        )
     batch_runtime = _initialize_training_batch_runtime(
         mode=str(mode),
         bid=bid,

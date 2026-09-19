@@ -312,6 +312,8 @@
     - 用途：云端 AI 返回结果本地落盘
   - `tools/diagnostics/build_rl_attribution.py`
     - 用途：生成 RL 归因只读摘要，先回答更像上游选股、执行、治理还是市场环境在拖累结果
+    - 证据口径：分别记录 `formal_current` 与显式 `policy_raw_seat_local` 研究通道；研究 fair25d 只用于归因和训练假设，不得冒充正式晋级或替换证据
+    - 若 `formal_current` 被 resolver 拒绝或不可用，旧的 promotion / governance blocker 只作历史事实，不得继续作为 RL 根因；摘要应降为证据不完整，等待同源正式证据补齐
 
 ### 5.3 运维工具
 

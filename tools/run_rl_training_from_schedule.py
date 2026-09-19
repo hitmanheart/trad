@@ -1042,6 +1042,22 @@ def _build_trader_plan_context(
             if explicit_candidate_snapshot_path
             else _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
         )
+        # Canonical formal candidate history already carries selector lineage
+        # in request.stock_selector_version_id. Reuse that fact for the
+        # formal binding instead of leaving expected selector empty unless
+        # the caller repeats it on the CLI.
+        resolved_candidate_selector_version_id = explicit_candidate_selector_version_id
+        if not resolved_candidate_selector_version_id and candidate_snapshot_path.is_file():
+            try:
+                candidate_snapshot = _read_json(candidate_snapshot_path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                candidate_snapshot = {}
+            snapshot_request = _as_dict(candidate_snapshot.get("request"))
+            resolved_candidate_selector_version_id = str(
+                candidate_snapshot.get("stock_selector_version_id")
+                or snapshot_request.get("stock_selector_version_id")
+                or ""
+            ).strip()
         meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
         # Repeat identity must carry the candidate snapshot date into every
         # formal seed. Runtime selection also records it, but the promotion
@@ -1056,15 +1072,15 @@ def _build_trader_plan_context(
             ),
             "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
             "expected_as_of_date": str(as_of_date),
-            "expected_stock_selector_version_id": explicit_candidate_selector_version_id,
+            "expected_stock_selector_version_id": resolved_candidate_selector_version_id,
         }
         if explicit_candidate_snapshot_root:
             meta["formal_candidate_snapshot_binding"]["source_snapshot_root"] = (
                 explicit_candidate_snapshot_root
             )
-        if explicit_candidate_selector_version_id:
+        if resolved_candidate_selector_version_id:
             meta["expected_candidate_stock_selector_version_id"] = (
-                explicit_candidate_selector_version_id
+                resolved_candidate_selector_version_id
             )
         if explicit_candidate_snapshot_path and candidate_snapshot_path.is_file():
             try:
@@ -2304,6 +2320,27 @@ def _run_regression_mode(
 ) -> int:
     reg_id = uuid.uuid4().hex[:12]
     reg_dir = Path("runtime_data/tmp/rl_reward_regression")
+    if bool(args.dry_run):
+        smoke_id = uuid.uuid4().hex[:12]
+        formal_id = uuid.uuid4().hex[:12]
+        run_one_batch(mode="smoke", bid=smoke_id)
+        run_one_batch(mode="formal", bid=formal_id)
+        print(
+            json.dumps(
+                {
+                    "status": "success",
+                    "reason": "",
+                    "regression_id": reg_id,
+                    "dry_run": True,
+                    "planned_smoke_batch_id": smoke_id,
+                    "planned_formal_batch_id": formal_id,
+                    "planned_output_dir": str(reg_dir.as_posix()),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
     reg_dir.mkdir(parents=True, exist_ok=True)
     base_path = _resolve_regression_baseline_path(
         requested_path=str(args.baseline_path or ""),
@@ -2532,6 +2569,8 @@ def main() -> int:
                 )
 
             def _write_results() -> None:
+                if bool(args.dry_run):
+                    return
                 _write_batch_results(
                     results=results,
                     out_path=out_path,
@@ -2554,17 +2593,18 @@ def main() -> int:
                     last_event="batch_interrupted",
                     last_event_detail={"message": message},
                 )
-                best_effort_write_run_receipt(
-                    tool="run_rl_training_from_schedule",
-                    kind="rl_training_batch",
-                    stage="exception",
-                    receipt_id=str(bid),
-                    payload={
-                        "batch_id": str(bid),
-                        "reason": "interrupted_by_signal_or_keyboard_interrupt",
-                        "message": message,
-                    },
-                )
+                if not bool(args.dry_run):
+                    best_effort_write_run_receipt(
+                        tool="run_rl_training_from_schedule",
+                        kind="rl_training_batch",
+                        stage="exception",
+                        receipt_id=str(bid),
+                        payload={
+                            "batch_id": str(bid),
+                            "reason": "interrupted_by_signal_or_keyboard_interrupt",
+                            "message": message,
+                        },
+                    )
 
             def _mark_failed_from_exception(exc: Exception) -> None:
                 if str(results.get("status") or "").strip().lower() != "running":
@@ -2583,17 +2623,18 @@ def main() -> int:
                     last_event="batch_failed",
                     last_event_detail={"message": message},
                 )
-                best_effort_write_run_receipt(
-                    tool="run_rl_training_from_schedule",
-                    kind="rl_training_batch",
-                    stage="exception",
-                    receipt_id=str(bid),
-                    payload={
-                        "batch_id": str(bid),
-                        "reason": message,
-                        "message": message,
-                    },
-                )
+                if not bool(args.dry_run):
+                    best_effort_write_run_receipt(
+                        tool="run_rl_training_from_schedule",
+                        kind="rl_training_batch",
+                        stage="exception",
+                        receipt_id=str(bid),
+                        payload={
+                            "batch_id": str(bid),
+                            "reason": message,
+                            "message": message,
+                        },
+                    )
 
             try:
                 _write_results()
@@ -2693,20 +2734,21 @@ def main() -> int:
                     )
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────
-                try:
-                    _write_style_divergence_for_batch(
-                        sched=sched,
-                        traders=traders,
-                        batch_id=str(bid),
-                        mode=str(mode),
-                        as_of_date=str(as_of_date),
-                        results=results,
-                        write_results=_write_results,
-                        publish_last=bool(publish_last),
-                    )
-                except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-                    # best-effort only; never break training batch.
-                    pass
+                if not bool(args.dry_run):
+                    try:
+                        _write_style_divergence_for_batch(
+                            sched=sched,
+                            traders=traders,
+                            batch_id=str(bid),
+                            mode=str(mode),
+                            as_of_date=str(as_of_date),
+                            results=results,
+                            write_results=_write_results,
+                            publish_last=bool(publish_last),
+                        )
+                    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
+                        # best-effort only; never break training batch.
+                        pass
 
                 _finalize_successful_training_batch(
                     results=results,
@@ -2714,15 +2756,16 @@ def main() -> int:
                 )
 
                 # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
-                _write_finish_receipt_for_batch(
-                    args=args,
-                    bid=bid,
-                    as_of_date=str(as_of_date),
-                    out_path=out_path,
-                    results=results,
-                    traders=traders,
-                    publish_last=bool(publish_last),
-                )
+                if not bool(args.dry_run):
+                    _write_finish_receipt_for_batch(
+                        args=args,
+                        bid=bid,
+                        as_of_date=str(as_of_date),
+                        out_path=out_path,
+                        results=results,
+                        traders=traders,
+                        publish_last=bool(publish_last),
+                    )
                 return results
             except KeyboardInterrupt as exc:
                 _mark_interrupted(exc)

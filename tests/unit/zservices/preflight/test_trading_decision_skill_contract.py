@@ -157,6 +157,8 @@ def test_three_daily_skills_split_discovery_research_and_portfolio_decision() ->
     assert "Do not read other local runtime files" in market_skill
     assert "common examples, not an exhaustive checklist" in market_skill
     assert "allocate the bounded research budget by expected decision impact" in market_skill
+    assert "status=no_matching_events" in market_skill
+    assert "first research action must therefore be one bounded allowlisted MCP or web-search scan" in market_skill
     assert "Do not produce targets" in market_skill
     assert "Do not perform additional browsing or MCP calls" in decision_skill
     assert "read-only calculations, comparisons, statistics, and counterexample checks" in decision_skill
@@ -190,6 +192,11 @@ def test_daily_skills_define_the_quality_funnel_without_a_new_score_contract() -
     assert "cash only as opportunity-cost baselines" in discovery_skill
     assert "historical background as the sole positive catalyst" in market_skill
     assert "cannot independently justify new exposure" in source_policy
+    assert "may perform one bounded native web-search pass" in source_policy
+    assert "endpoint, observation or trade date, metric and window" in source_policy
+    assert "https://tushare.pro/" in source_policy
+    assert "event_risk.scan_due=true" in source_policy
+    assert "not a fresh scan result" in source_policy
     assert "Do not impose a fixed count of exposure increases" in decision_skill
     assert "Every target that increases exposure must include it" in decision_skill
     assert "A RAW zero-to-positive change must include `raw_override`" in decision_skill

@@ -50,8 +50,9 @@ $script:IncidentId = ""
 $script:IncidentSha256 = ""
 
 function Get-CodexRequiredFlags {
-    # The installed Codex CLI removed search_tool and its --search flag.
-    # Live external research is provided by the allowlisted MCP server.
+    # The installed Codex CLI exposes bounded native web search through
+    # --search; capability probing remains separate because the flag is only
+    # added for the normal (not authorized-rerun) lane.
     $flags = [System.Collections.Generic.List[string]]::new()
     foreach ($flag in @(
         "--json",
@@ -1420,7 +1421,7 @@ try {
         $researchInstruction = if ($script:RecoveryMode -eq "authorized_rerun") {
             "In the market-research step, analyze only the frozen local facts in this compact request. Do not browse, call MCP, or use any other external tool, and return external_evidence as an empty array."
         } else {
-            "In the market-research step, independently analyze the local facts and use only the configured tushareMcp tools plus native web search for one bounded external-evidence pass. External facts may extend beyond the local cutoff only when they had already occurred by this call start $startedAt, and they must never be later than the explicit premarket deadline $externalEvidenceDeadline."
+            "In the market-research step, independently analyze the local facts and use only the configured tushareMcp tools plus one bounded native web-search pass for external evidence. For an adopted Tushare structured fact, use https://tushare.pro/ as source_url unless the tool result supplies another attributable HTTPS source, and state the endpoint, observation or trade date, metric and window, and applicable market or symbol scope in fact. External facts may extend beyond the local cutoff only when they had already occurred by this call start $startedAt, and they must never be later than the explicit premarket deadline $externalEvidenceDeadline."
         }
         $prompt = @"
 Use `$stock-discovery first, then `$market-research, then `$trading-decision, for the research-only compact request below.
@@ -1494,8 +1495,27 @@ $outboxJson
             "-"
         )
         if ($script:RecoveryMode -eq "authorized_rerun") {
+            # An authorized rerun is deliberately local-facts-only. Keep the
+            # same deny list as the normal lane, including web search, so a
+            # recovery cannot introduce new external facts after the cutoff.
             foreach ($externalFeature in @(
                 "standalone_web_search",
+                "browser_use",
+                "browser_use_external",
+                "in_app_browser",
+                "computer_use",
+                "shell_tool",
+                "unified_exec",
+                "code_mode_host"
+            )) {
+                $codexArguments += @("--disable", $externalFeature)
+            }
+        } else {
+            # Normal unattended decisions may use one bounded native web
+            # search pass in addition to the allowlisted Tushare MCP. Keep
+            # browser automation, shell and other host surfaces disabled.
+            $codexArguments += "--search"
+            foreach ($externalFeature in @(
                 "browser_use",
                 "browser_use_external",
                 "in_app_browser",
