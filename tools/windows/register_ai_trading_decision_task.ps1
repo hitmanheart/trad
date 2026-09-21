@@ -118,6 +118,13 @@ function Get-CodexCliVersion {
 function Assert-CodexExecCapabilities {
     param([Parameter(Mandatory = $true)][string]$Executable)
 
+    $globalHelpText = (& $Executable --help 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($globalHelpText)) {
+        throw "codex_global_help_probe_failed"
+    }
+    if (-not $globalHelpText.Contains("--search")) {
+        throw "codex_cli_capability_missing:--search"
+    }
     $helpText = (& $Executable exec --help 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($helpText)) {
         throw "codex_exec_help_probe_failed"

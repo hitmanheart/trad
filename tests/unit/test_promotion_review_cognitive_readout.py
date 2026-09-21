@@ -304,6 +304,9 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "rl_attribution_by_trader": {
                 "stable": {
                     "root_cause_code": "selection_quality_weak",
+                    "execution_quality_summary": {
+                        "evidence_source": "research_policy_raw_seat_local",
+                    },
                     "recommended_next_focus": "先回看 `stable` 的 ICIR / 因子治理。",
                 }
             },
@@ -394,7 +397,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     ]
     assert display["rl_attribution_trader_header"] == "- RL 按 Trader 提示："
     assert display["rl_attribution_trader_lines"] == [
-        "  - stable：上游选股质量偏弱｜下一步：先回看 `stable` 的 ICIR / 因子治理。"
+        "  - stable：上游选股质量偏弱｜执行事实来源：research-only policy RAW 回放｜下一步：先回看 `stable` 的 ICIR / 因子治理。"
     ]
     assert (
         display["source_caption"]

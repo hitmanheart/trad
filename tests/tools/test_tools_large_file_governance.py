@@ -23,10 +23,10 @@ _ALLOWLISTED_LARGE_TOOLS = {
 _LARGE_ZSERVICES_LINE_THRESHOLD = 1500
 _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/data/core/unified_download_core.py": {
-        "max_lines": 3089,
+        "max_lines": 3115,
         "category": "canonical_data_core",
         "state": "frozen",
-        "baseline_reason": "authorized_gap_analysis_constructor_injection",
+        "baseline_reason": "authorized_gap_analysis_constructor_injection_and_ths_daily_pit_completeness_guard",
     },
     "zservices/data/data_download_web_service.py": {
         "max_lines": 2505,
@@ -67,6 +67,12 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_semantic.py": {"max_lines": 2019, "category": "readout_diagnostics", "state": "candidate"},
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
+    "zservices/preflight/ai_trading_decision_exchange_service.py": {
+        "max_lines": 1584,
+        "category": "ai_decision_runtime",
+        "state": "candidate",
+        "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",
+    },
     "zservices/preflight/ai_trading_decision_request_service.py": {
         "max_lines": 2689,
         "category": "ai_decision_runtime",
@@ -74,7 +80,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary",
     },
     "zservices/preflight/ai_trading_decision_shadow_service.py": {
-        "max_lines": 3365,
+        "max_lines": 3735,
         "category": "ai_decision_runtime",
         "state": "candidate",
         "baseline_reason": "authorized_rerun_transaction_recovery_and_unified_A_account_finalization_boundary",
@@ -84,6 +90,12 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "category": "offline_compare",
         "state": "candidate",
         "baseline_reason": "run_scoped_calibration_posterior_evidence_resolution",
+    },
+    "zservices/trading/ai_trading_decision_plan_compiler.py": {
+        "max_lines": 1519,
+        "category": "ai_decision_runtime",
+        "state": "candidate",
+        "baseline_reason": "validated_ai_target_compilation_and_account_exposure_boundary",
     },
     "zservices/trading/position_sizing_mode_offline_compare_service.py": {
         "max_lines": 1910,
@@ -138,7 +150,12 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "state": "candidate",
     },
     "zservices/training/rl_training_runtime_eval.py": {"max_lines": 2029, "category": "training_runtime", "state": "frozen"},
-    "zservices/training/rl_training_runtime_eval_flow_helpers.py": {"max_lines": 4108, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_eval_flow_helpers.py": {
+        "max_lines": 4171,
+        "category": "training_runtime",
+        "state": "frozen",
+        "baseline_reason": "current_evaluation_flow_contract_selection_identity_and_evidence_boundary",
+    },
     "zservices/training/rl_training_runtime_metadata.py": {"max_lines": 2428, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_promotion.py": {"max_lines": 2481, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_seat_env.py": {"max_lines": 2331, "category": "training_runtime", "state": "frozen"},

@@ -8,6 +8,7 @@ from zui.services.rl_training_data_service import (
     _build_incumbent_rows,
     _build_offline_eval_rows,
     _build_rl_root_cause_rows,
+    _build_rl_trader_hint_rows,
     build_rl_training_workspace_view_model,
 )
 
@@ -135,6 +136,28 @@ def test_build_rl_root_cause_rows_humanizes_weights() -> None:
             "摘要": "先回看ICIR",
         }
     ]
+
+
+def test_build_rl_trader_hint_rows_labels_research_execution_source() -> None:
+    rows = _build_rl_trader_hint_rows(
+        {
+            "by_trader": {
+                "trend": {
+                    "root_cause_code": "evidence_still_incomplete",
+                    "execution_quality_summary": {
+                        "evidence_source": "research_policy_raw_seat_local",
+                    },
+                    "recommended_next_focus": "先核对当前窗口，再决定是否需要第二窗口。",
+                    "current_claim_boundary": "不能外推为正式收益损耗。",
+                }
+            }
+        }
+    )
+
+    trend = next(row for row in rows if row["Trader"] == "trend")
+    assert trend["执行证据来源"] == "research-only policy RAW 回放"
+    assert trend["当前根因"] == "evidence_still_incomplete"
+    assert trend["结论边界"] == "不能外推为正式收益损耗。"
 
 
 def test_build_rl_training_workspace_view_model_ignores_retired_cloud_review(

@@ -86,7 +86,8 @@
 - 文件存在只证明接口返回，不证明全市场覆盖。当前实盘抽查显示最新快照可能只含沪/北交易所而缺少深市，因此在进入 AI 或风险规则前必须按日期、交易所和行数做覆盖审计；`raw_snapshot_coverage_audit` 对最近五个交易日逐日记录 `trailing_coverage_status` 与缺失交易所，不能只看 latest 文件。
 - AI 数据健康任务发现 margin 缺文件或交易所不完整时，只能通过 scheduler inbox 提交单日重拉请求；请求日期接受 `YYYY-MM-DD` 或 `YYYYMMDD`，scheduler 统一规范为 ISO 后再做交易日判断。下载器对 `margin_detail` 返回的交易所覆盖执行失败关闭：缺少应有的 `SH/SZ`（以及 2021-11-15 起的 `BJ`）时不发布、不覆盖既有文件，并由后续重试重新请求；已有 partial 文件不能被当作已完成。不能把“任务 completed”当作内容完整。
 - 覆盖不足时事实状态为 `partial` 或 `unknown`，仅供研究提示；不得生成“全市场融资融券”聚合、不得单因子触发加减仓，也不得阻断其他正式日更数据。
-- 两融数据暂不进入 selector/RL observation 或正式 Team Gate。只有完成同口径历史覆盖审计、缺失率可解释且经独立回测证明增量价值后，才可另行提交消费者变更。
+- 两融数据已作为现役 LGBM selector 的 `margin_balance_ratio / margin_buy_chg_5d` 特征输入；缺失时保留为 `NaN` 由 LightGBM 处理，因此它仍是日更非阻塞数据，不得因当日尚未发布而阻断 selector 或交易计划。两融不进入 RL observation、正式 Team Gate，也不得单独触发交易或仓位规则。
+- selector 训练与 serving 当前均按目标日读取同日两融快照，但供应商数据通常到下一交易日早盘后才稳定可得，存在训练样本与正式运行可获得时点不一致的风险。在完成同口径覆盖审计和 research-only 对照前，不得静默切换到 T-1、移除两融特征或修改正式 registry/latest；后续若证明移除特征不损害两个不重叠 OOS 窗口的排序、费后收益和风险表现，或证明保留特征有明确增量价值，再按模型治理流程提交正式口径变更。
 - `scheduler_iofast` 读取的是冻结快照卷；实时下载和最新覆盖检查必须使用 `scheduler`/`app`，完成后按既有流程刷新 `trad_data_unified_snapshot` 再供长跑读取。
 
 ### 市场广度与板块资金覆盖边界（2026-08-29）
@@ -95,7 +96,7 @@
 - 市场广度是由同日 `stock_daily` 和既有板块事实确定性生成的 facts-only 派生数据；原始数据完整时允许复用 `tools/diagnostics/backfill_market_breadth_daily_history.py` 补真实缺日，禁止用 latest 前向填充历史。历史回填只能前进或同日刷新 `market_breadth_daily_last.json`，不得因补旧区间而回退 latest 指针。
 - `moneyflow_ind_ths / moneyflow_cnt_ths` 当前上游可验证历史从 `2024-09-10` 开始；更早日期以及已确认上游返回空结果的日期只能记录为历史限制，不得伪造文件或让其永久阻断当前窗口。
 - 当前交易日和当前 RL 研究窗口内的数据缺口仍必须 fail-closed 或修复后再消费；窗口外历史限制不得升级成正式 serving、交易计划、订单或仓位门禁。
-- AI 数据检查只能在 `daily_workflow` 完成后运行，优先只读审计；发现可修缺口时必须调用既有统一下载/市场广度回填入口，禁止新增下载器或与 `scheduler` 并发写同一日期。上游无数据、超出真实消费者窗口或已达有限重试上限时停止重试并保留事实状态。融资融券按供应商通常滞后一交易日发布；若 daily 检查的截止日就是当前本地交易日，当前日缺口只记录为 `deferred_current_day`，不提交无效补拉，下一交易日请求沿用既有 `effective_trade_date` 规则获取该日数据。当前实现入口为 `tools/run_ai_data_health_check.py`，主机转发为 `tools/windows/run_ai_data_health_host.ps1`。`--dry-run` 仅返回内存审计与拟议补缺，不更新覆盖率 last/history 或 AI automation receipt；只有正式调度运行才可写入运行态事实。
+- AI 数据检查只能在 `daily_workflow` 完成后运行，优先只读审计；发现可修缺口时必须调用既有统一下载/市场广度回填入口，禁止新增下载器或与 `scheduler` 并发写同一日期。上游无数据、超出真实消费者窗口或已达有限重试上限时停止重试并保留事实状态。融资融券按供应商通常滞后一交易日发布；若 daily 检查的截止日就是当前本地交易日，当前日缺口只记录为 `deferred_current_day`，不提交无效补拉；若 daily/weekly 检查发生在该日下一交易日 `08:45` 发布窗口之前，则复用 scheduler 的同一发布时间计算，把既有 request 以 `not_before` 延后消费，而不是先请求空数据再派生重试。发布时间已过的历史缺口仍可立即提交。当前实现入口为 `tools/run_ai_data_health_check.py`，主机转发为 `tools/windows/run_ai_data_health_host.ps1`。`--dry-run` 仅返回内存审计与拟议补缺，不更新覆盖率 last/history 或 AI automation receipt；只有正式调度运行才可写入运行态事实。
 - 当前已注册 Codex 工作日 21:00 的 `trad 每日数据健康检查与有限补缺` 自动任务（Windows 名称：`trad-ai-data-health-daily`，晚于 17:30 `daily_workflow`）；21:00 是在晚间计划链通常完成后进行检查的协调点，不代表外部供应商在 17:30 已经提供全部数据。任务先确认日更结束，再按数据类型自身频率检查全部仍在管理中的数据：每日类型检查最新交易日和近期窗口，月度/global_versioned 类型检查版本新鲜度，季度类型按报告期和披露截止日检查，symbol 派生/按需类型检查 metadata 与实际文件，不把低频或按需数据误判成“缺少每日快照”。发现当前窗口内、上游可提供且既有统一链路可修复的缺口时，才调用既有补缺入口并复验。该任务是 facts-only 运维编排，不替代 scheduler，不直接接入交易或模型裁决。
 - `team_account_exposure_last.json` 与 `team_seat_budget_last.json` 的更新必须在各自快照根的跨进程锁内完成“读取 last → 日期比较 → 原子写 last/history”；锁只保护写入顺序，不改变快照字段或历史覆盖语义。拿不到锁时必须显式失败并由既有任务重试，禁止跳过比较后写入，也禁止把 `.lock` 文件当作业务事实。该护栏覆盖 scheduler 线程池、启动补跑和显式研究调用在同一输出根上的并发，研究根仍必须与正式根隔离。
 - 当前另注册每周六 03:00 的 `trad 周度数据完整性检查与有限补缺` 本地项目自动任务（Windows 名称：`trad-ai-data-health-weekly`）；它复用同一套审计和统一下载入口检查上一周实际交易日，补齐周内可修缺口并复验。若 scheduler、周训或其他下载仍在写入，任务必须 deferred，不得并发写。每日与周度任务均不得下载已退役的 `index_minute_30m`；`news / policy` 按 AI 研究 request 的外部事实口径留痕，不伪装成统一 Tushare 日更文件；`fina_indicator` 的 PIT 与 quarterly 必须分开解释，混合 metadata 提示不得直接触发覆盖下载。

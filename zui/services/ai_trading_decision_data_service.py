@@ -31,6 +31,9 @@ DEFAULT_AI_RESEARCH_ROOT = Path("ai_trading/runtime")
 _TRADERS = tuple(str(value) for value in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_LEGACY_VALIDATED_DIAGNOSTIC_KEYS = frozenset(
+    {"fallback_mode", "a_fallback_order_adapter"}
+)
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -94,6 +97,63 @@ def _plan_root_digest(plan_root: Path) -> str:
     if any(not digest for digest in digests.values()):
         return ""
     return _content_digest(digests)
+
+
+def _project_validated_plan_read_model(plan: JsonDict) -> JsonDict:
+    """Return a read-only projection without historical fallback diagnostics.
+
+    Older validated A artifacts were created by copying the RAW continuity
+    plan and retained fallback-only diagnostics.  Those artifacts are
+    immutable evidence: rewriting them would invalidate their sealed digest.
+    The page therefore projects only the known stale keys away and aligns
+    order-count readouts with the selected plan's actual orders.  No file is
+    written and no selection/account semantics are changed.
+    """
+    projected = dict(plan)
+    diagnostics = _dict_or_empty(projected.get("diagnostics"))
+    for key in _LEGACY_VALIDATED_DIAGNOSTIC_KEYS:
+        diagnostics.pop(key, None)
+
+    trading_plan = _dict_or_empty(projected.get("trading_plan"))
+    orders = trading_plan.get("orders")
+    order_rows = orders if isinstance(orders, list) else []
+    order_count = len(order_rows)
+
+    executable_orders = _dict_or_empty(diagnostics.get("executable_orders"))
+    if executable_orders:
+        executable_orders["order_count"] = order_count
+        summary = _dict_or_empty(executable_orders.get("summary"))
+        if summary:
+            summary["order_count"] = order_count
+            executable_orders["summary"] = summary
+        diagnostics["executable_orders"] = executable_orders
+
+    ai_adapter = _dict_or_empty(diagnostics.get("ai_target_order_adapter"))
+    if ai_adapter:
+        ai_adapter["order_count"] = order_count
+        nested = _dict_or_empty(ai_adapter.get("order_diagnostics"))
+        if nested:
+            nested["order_count"] = order_count
+            nested_summary = _dict_or_empty(nested.get("summary"))
+            if nested_summary:
+                nested_summary["order_count"] = order_count
+                nested["summary"] = nested_summary
+            ai_adapter["order_diagnostics"] = nested
+        diagnostics["ai_target_order_adapter"] = ai_adapter
+
+    for root_key in ("trade_gate", "trader_evidence"):
+        root = _dict_or_empty(projected.get(root_key))
+        summary_parent = _dict_or_empty(root.get("evidence")) if root_key == "trade_gate" else root
+        summary = _dict_or_empty(summary_parent.get("plan_summary"))
+        if summary:
+            summary["order_count"] = order_count
+            summary_parent["plan_summary"] = summary
+            if root_key == "trade_gate":
+                root["evidence"] = summary_parent
+            projected[root_key] = root
+
+    projected["diagnostics"] = diagnostics
+    return projected
 
 
 def _load_selected_plan(
@@ -201,6 +261,10 @@ def _load_selected_plan(
             errors.append("ai_selected_plan_identity_mismatch")
     if errors:
         return None, selection, errors
+    if selected_plan is None:
+        return None, selection, ["ai_selected_plan_missing_or_invalid"]
+    if selection_source == "validated":
+        selected_plan = _project_validated_plan_read_model(selected_plan)
     return selected_plan, selection, []
 
 

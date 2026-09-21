@@ -284,6 +284,10 @@ def _seed_outcome(
                     "reasoning_effort": "high",
                     "tool_activity_status": "none_observed",
                     "tool_event_count": 0,
+                    "tool_call_count": 0,
+                    "tool_completed_count": 0,
+                    "tool_failed_count": 0,
+                    "tool_incomplete_count": 0,
                 },
                 "research_evidence": {
                     "status": "local_only",
@@ -479,6 +483,10 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
         "external_evidence_count": 0,
         "tool_activity_status": "none_observed",
         "tool_event_count": 0,
+        "tool_call_count": 0,
+        "tool_completed_count": 0,
+        "tool_failed_count": 0,
+        "tool_incomplete_count": 0,
     }
     quality = result["selection_evidence"][0]["decision_quality"]
     assert quality["status"] == "facts_available"
@@ -490,6 +498,27 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     assert len(quality["buy_target_facts"]) == 4
     assert quality["adopted_external_evidence"] == []
     assert quality["referenced_external_evidence"] == []
+
+
+def test_research_evidence_attribution_keeps_legacy_missing_call_summary_readable() -> None:
+    result = svc._research_evidence_attribution(
+        {
+            "runner_identity": {
+                "tool_activity_status": "observed",
+                "tool_event_count": 2,
+            },
+            "research_evidence": {
+                "status": "local_only",
+                "external_evidence_count": 0,
+            },
+        }
+    )
+
+    assert result["tool_event_count"] == 2
+    assert result["tool_call_count"] is None
+    assert result["tool_completed_count"] is None
+    assert result["tool_failed_count"] is None
+    assert result["tool_incomplete_count"] is None
 
 
 def test_unified_a_account_compares_team_without_fake_trader_returns(
@@ -943,6 +972,9 @@ def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -
     assert result["outcome_valid_day_count"] == 1
     assert result["ai_call_valid_day_count"] == 0
     assert result["fallback_day_count"] == 1
+    assert result["metric_semantics"]["failed_ai_days"] == (
+        "included_via_A_no_order_carry_forward_intention_to_treat"
+    )
     assert result["selection_evidence"][0]["fallback_used"] is True
     assert result["selection_evidence"][0]["alpha_eligible"] is False
 

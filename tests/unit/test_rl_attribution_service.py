@@ -134,7 +134,7 @@ def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_p
     assert payload["by_trader"]["stable"]["selection_quality_summary"]["status"] == "supportive"
     assert payload["by_trader"]["stable"]["execution_quality_summary"]["status"] == "warn"
     assert payload["by_trader"]["stable"]["regime_slice_summary"]["best_slice"]["slice_value"] == "trend_up"
-    assert payload["root_cause_priority"][0]["code"] in {"execution_constraint_drag", "governance_or_risk_drag"}
+    assert payload["root_cause_priority"][0]["code"] == "evidence_still_incomplete"
     assert (output_root / "rl_attribution_last.json").exists()
     assert len(list((output_root / "rl_attribution_history").glob("*.json"))) == 1
 

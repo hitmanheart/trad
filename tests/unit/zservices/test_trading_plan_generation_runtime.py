@@ -11,6 +11,18 @@ from dataclasses import fields, is_dataclass, replace
 from functools import partial
 
 
+def test_config_protocol_properties_keep_callable_getters() -> None:
+    from zservices.trading.trading_plan_generation_runtime import (
+        TradingPlanGenerationConfigLike,
+    )
+
+    for name in ("offline_eval_report_path", "commission"):
+        descriptor = TradingPlanGenerationConfigLike.__dict__[name]
+        assert isinstance(descriptor, property)
+        assert callable(descriptor.fget)
+        assert not isinstance(descriptor.fget, property)
+
+
 def test_runtime_fields_cover_current_facade_runtime_dependencies() -> None:
     from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
 

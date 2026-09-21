@@ -37,6 +37,26 @@ FORMAL_CURRENT_TARGET_SOURCE = "formal_current"
 POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 
 
+def _research_fair25d_request_fingerprint(
+    *,
+    request: Mapping[str, object],
+    current_incumbents_snapshot: Mapping[str, object],
+) -> str | None:
+    try:
+        # Import lazily: the replay service depends on the public plan-generation
+        # entrypoint that imports this module.
+        from zservices.trading.production_aligned_replay_service import (
+            build_request_fingerprint,
+        )
+
+        return build_request_fingerprint(
+            request_payload=request,
+            current_incumbents_snapshot=current_incumbents_snapshot,
+        )
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+        return None
+
+
 def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, object]) -> str | None:
     """Rebuild the replay fingerprint from the live selector and RL incumbent registry."""
     try:
@@ -44,7 +64,6 @@ def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, objec
         # entrypoint that imports this module.
         from zservices.trading.production_aligned_replay_service import (
             _build_current_incumbents_snapshot,
-            build_request_fingerprint,
         )
 
         requested_traders = request.get("trader_types")
@@ -52,12 +71,53 @@ def _current_research_fair25d_request_fingerprint(*, request: Mapping[str, objec
         if not trader_list:
             return None
         snapshot = _build_current_incumbents_snapshot(trader_types=trader_list)
-        return build_request_fingerprint(
-            request_payload=request,
+        return _research_fair25d_request_fingerprint(
+            request=request,
             current_incumbents_snapshot=snapshot,
         )
     except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
         return None
+
+
+def _classify_research_fair25d_fingerprint_mismatch(
+    *,
+    runtime_payload: Mapping[str, object],
+    request: Mapping[str, object],
+    recorded_fingerprint: str,
+    expected_fingerprint: str,
+) -> JsonDict:
+    """Distinguish a stale fingerprint contract from changed live incumbents."""
+    replay_path = Path(str(runtime_payload.get("report_last_path") or ""))
+    replay_payload = _read_json_dict_readonly(replay_path)
+    replay_results = _dict_or_empty(
+        replay_payload.get("results") if replay_payload else None
+    )
+    frozen_snapshot = _dict_or_empty(replay_results.get("current_incumbents_snapshot"))
+    frozen_expected_fingerprint = (
+        _research_fair25d_request_fingerprint(
+            request=request,
+            current_incumbents_snapshot=frozen_snapshot,
+        )
+        if frozen_snapshot
+        else None
+    )
+    current_incumbents_match_frozen = bool(
+        frozen_expected_fingerprint
+        and expected_fingerprint
+        and frozen_expected_fingerprint == expected_fingerprint
+    )
+    return {
+        "status": "rejected",
+        "reason": (
+            "research_fair25d_request_fingerprint_contract_mismatch"
+            if current_incumbents_match_frozen
+            else "research_fair25d_current_incumbents_fingerprint_mismatch"
+        ),
+        "recorded_fingerprint": recorded_fingerprint or None,
+        "expected_fingerprint": expected_fingerprint or None,
+        "frozen_snapshot_expected_fingerprint": frozen_expected_fingerprint,
+        "current_incumbents_match_frozen": current_incumbents_match_frozen,
+    }
 
 
 class _SeatAllocationConfigLike(Protocol):
@@ -320,11 +380,13 @@ def resolve_current_research_fair25d_evidence(
         expected_fingerprint = _current_research_fair25d_request_fingerprint(request=request)
         if not recorded_fingerprint or not expected_fingerprint or recorded_fingerprint != expected_fingerprint:
             if first_rejection is None:
-                first_rejection = {
-                    "status": "rejected",
-                    "reason": "research_fair25d_current_incumbents_fingerprint_mismatch",
-                    "runtime_path": runtime_path.as_posix(),
-                }
+                first_rejection = _classify_research_fair25d_fingerprint_mismatch(
+                    runtime_payload=runtime_payload,
+                    request=request,
+                    recorded_fingerprint=recorded_fingerprint,
+                    expected_fingerprint=str(expected_fingerprint or ""),
+                )
+                first_rejection["runtime_path"] = runtime_path.as_posix()
             continue
         try:
             from zservices.trading.replay.index_service import (

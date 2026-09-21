@@ -785,6 +785,82 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     assert str(delayed.get("not_before") or "").startswith(f"{next_day}T01:45:00Z")
 
 
+def test_margin_retry_does_not_guess_natural_day_when_calendar_has_no_next_session(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    today = date.today().isoformat()
+    cal = _StubCalendar(trading_days={today})
+
+    class _MarginRetryWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            self._calls.append(
+                {
+                    "date": str(date),
+                    "force": bool(force),
+                    "post_process_symbol": bool(post_process_symbol),
+                    "data_types": data_types,
+                }
+            )
+            return {
+                "date": str(date),
+                "status": "completed",
+                "results": [
+                    {
+                        "data_type": "margin",
+                        "status": "failed",
+                        "error": "empty provider result",
+                    }
+                ],
+            }
+
+    svc = _MarginRetryWebService(calendar=cal, calls=calls)
+
+    import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    submitted: list[dict[str, Any]] = []
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        lambda **kwargs: submitted.append(dict(kwargs)),
+    )
+
+    task = DataUpdateTask(
+        task_id="t_margin_retry_calendar_unavailable",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "download_mode": "daily",
+            "date": today,
+            "data_types": [DataType.MARGIN.value],
+            "margin_retry_attempt": 1,
+        },
+    )
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert len(calls) == 1
+    assert submitted == []
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    assert dc.get("success") is True
+    delayed = _require_mapping(dc.get("margin_delayed_retry"))
+    assert delayed.get("scheduled") is False
+    assert delayed.get("reason") == "trading_calendar_unavailable"
+    assert delayed.get("schedule_strategy") == "trading_calendar_unavailable"
+
+
 def test_targeted_non_margin_retry_runs_required_post_processing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

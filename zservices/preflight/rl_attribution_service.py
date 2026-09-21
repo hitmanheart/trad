@@ -38,6 +38,8 @@ class ExecutionQualitySummary(TypedDict):
     headline: str
     reason: NotRequired[str]
     rejected_ratio: NotRequired[object]
+    evidence_source: NotRequired[str]
+    window_end: NotRequired[str]
 
 
 class RiskControlSummary(TypedDict):
@@ -151,6 +153,22 @@ def _try_read_json(path: Path) -> dict[str, object] | None:
         return None
 
 
+def _latest_evidence_date(*values: object) -> str:
+    """Choose the newest valid evidence date instead of a stale review label."""
+
+    dates = sorted(
+        {
+            str(value).strip()
+            for value in values
+            if isinstance(value, str)
+            and len(value.strip()) == 10
+            and value.strip()[4] == "-"
+            and value.strip()[7] == "-"
+        }
+    )
+    return dates[-1] if dates else ""
+
+
 def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -196,7 +214,13 @@ def _normalize_score_status(value: object) -> str:
     return "mixed"
 
 
-def _root_cause_code(*, selection_status: str, execution_status: str, risk_status: str, regime_status: str) -> str:
+def _root_cause_code(
+    *,
+    selection_status: str,
+    execution_status: str,
+    risk_status: str,
+    regime_status: str,
+) -> str:
     if selection_status == "weak":
         return "selection_quality_weak"
     if execution_status in {"fail", "warn"}:
@@ -262,6 +286,74 @@ def _build_execution_quality_summary(
         "reason": str(row.get("reason") or ""),
         "rejected_ratio": rejected_ratio if _is_number(rejected_ratio) else None,
         "headline": headline,
+        "evidence_source": "formal_current_promotion_evidence",
+    }
+
+
+def _build_research_execution_quality_summary(
+    *,
+    channel: EvidenceChannelSummary,
+    trader_type: str,
+    horizon: int = 25,
+) -> ExecutionQualitySummary:
+    """Read execution facts from the explicit research replay only.
+
+    This is a diagnostic fallback for an unavailable formal-current channel;
+    it cannot authorize promotion, capital changes, or formal replacement.
+    """
+
+    path_text = channel.get("offline_eval_report_path")
+    if not isinstance(path_text, str) or not path_text:
+        return {
+            "status": "insufficient_data",
+            "headline": "缺少 research-only offline_eval 路径。",
+            "reason": "research_offline_eval_path_missing",
+            "evidence_source": "research_policy_raw_seat_local",
+        }
+    payload = _try_read_json(Path(path_text))
+    results = _as_dict(_as_dict(payload).get("results"))
+    row = _as_dict(results.get(f"{trader_type}__{int(horizon)}"))
+    candidate = _as_dict(row.get("candidate"))
+    execution = _as_dict(candidate.get("execution_diagnostics"))
+    if not execution:
+        return {
+            "status": "insufficient_data",
+            "headline": "research-only replay 缺少 candidate.execution_diagnostics。",
+            "reason": "research_execution_diagnostics_missing",
+            "evidence_source": "research_policy_raw_seat_local",
+            "window_end": str(_as_dict(payload).get("window_end") or ""),
+        }
+    orders = _as_dict(execution.get("orders"))
+    total = orders.get("total")
+    rejected = orders.get("rejected")
+    cash_partial = orders.get("cash_constrained_partial_fill")
+    total_value = _as_float(total) if _is_number(total) else None
+    rejected_value = _as_float(rejected) if _is_number(rejected) else None
+    cash_partial_value = _as_float(cash_partial) if _is_number(cash_partial) else None
+    if total_value is None:
+        return {
+            "status": "insufficient_data",
+            "headline": "research-only replay 缺少 orders.total，不能判断执行质量。",
+            "reason": "research_orders_total_missing",
+            "evidence_source": "research_policy_raw_seat_local",
+            "window_end": str(_as_dict(payload).get("window_end") or row.get("window_end") or ""),
+        }
+    rejected_ratio: float | None = None
+    if total_value is not None and total_value > 0 and rejected_value is not None:
+        rejected_ratio = rejected_value / total_value
+    headline = (
+        f"research-only orders={int(total_value) if total_value is not None else 'unknown'}, "
+        f"rejected={int(rejected_value) if rejected_value is not None else 'unknown'}, "
+        "cash_partial="
+        f"{int(cash_partial_value) if cash_partial_value is not None else 'unknown'}"
+    )
+    return {
+        "status": "facts_only",
+        "reason": "research_execution_facts_available",
+        "headline": headline,
+        "rejected_ratio": rejected_ratio,
+        "evidence_source": "research_policy_raw_seat_local",
+        "window_end": str(_as_dict(payload).get("window_end") or row.get("window_end") or ""),
     }
 
 
@@ -359,7 +451,12 @@ def _build_regime_slice_summary(
     }
 
 
-def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: Mapping[str, object]) -> str:
+def _build_claim_boundary(
+    *,
+    root_cause_code: str,
+    formal_evidence_summary: Mapping[str, object],
+    formal_channel_status: str,
+) -> str:
     promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
     recommendation = _as_dict(promotion.get("recommendation"))
     decision = str(recommendation.get("decision") or "")
@@ -369,7 +466,7 @@ def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: Mapp
         return "当前不能宣称 RL 无效；更像执行/资金约束把潜在优势漏掉了。"
     if root_cause_code == "governance_or_risk_drag":
         return "当前不能宣称 RL 已稳定可放行；治理或风险门禁仍在压制正式赚钱证明。"
-    if decision:
+    if formal_channel_status == "ok" and decision:
         return f"当前正式建议仍为 {decision}，只能把本摘要当作下一步排查顺序，不是自动放行结论。"
     return "当前正式赚钱证据仍不足，本摘要只用于帮助决定下一步先看哪里。"
 
@@ -551,10 +648,12 @@ def generate_rl_attribution(
     stock_selection_quality_payload = _as_dict(stock_selection_quality)
     regime_slice_payload = _as_dict(regime_slice)
     offline_eval = _as_dict(formal_evidence_summary.get("offline_eval"))
-    as_of_date = (
-        str(review_case_meta.get("as_of_date") or "")
-        or str(stock_selection_quality_payload.get("as_of_date") or "")
-        or str(regime_slice_payload.get("as_of_date") or "")
+    as_of_date = _latest_evidence_date(
+        review_case_meta.get("as_of_date"),
+        stock_selection_quality_payload.get("as_of_date"),
+        regime_slice_payload.get("as_of_date"),
+        _as_dict(research_offline_eval).get("window_end"),
+        offline_eval.get("window_end"),
     )
     window_end = str(
         offline_eval.get("window_end")
@@ -567,6 +666,14 @@ def generate_rl_attribution(
     for trader_type in _TRADERS:
         selection_quality_summary = _build_selection_quality_summary(stock_selection_quality, trader_type)
         execution_quality_summary = _build_execution_quality_summary(formal_evidence_summary, trader_type)
+        if (
+            str(evidence_channels["formal_current"].get("status") or "") != "ok"
+            and execution_quality_summary.get("status") in {"missing", "insufficient_data"}
+        ):
+            execution_quality_summary = _build_research_execution_quality_summary(
+                channel=evidence_channels["policy_raw_seat_local"],
+                trader_type=trader_type,
+            )
         risk_control_summary = _build_risk_control_summary(
             formal_evidence_summary,
             trader_type,
@@ -591,6 +698,9 @@ def generate_rl_attribution(
             "current_claim_boundary": _build_claim_boundary(
                 root_cause_code=root_cause_code,
                 formal_evidence_summary=formal_evidence_summary,
+                formal_channel_status=str(
+                    evidence_channels["formal_current"].get("status") or "unavailable"
+                ),
             ),
             "recommended_next_focus": _build_next_focus(
                 root_cause_code=root_cause_code,
@@ -613,7 +723,7 @@ def generate_rl_attribution(
         "global_summary": {
             "headline": str(top_cause.get("summary") or ""),
             "claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
-            "next_focus": "先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。",
+            "next_focus": "先按 root_cause_priority 的第一项回看对应来源证据，再决定是补训练、补执行还是补治理。",
         },
         "root_cause_priority": root_cause_priority,
         "regime_slice_summary": {

@@ -506,7 +506,11 @@ def get_rl_observation_version_contract() -> JsonDict:
         "reward_contract_version": RL_REWARD_CONTRACT_VERSION,
         "legacy_schema_version": RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
         "base_schema_version": RL_OBSERVATION_SCHEMA_VERSION_BASE,
+        # Compatibility alias: older read-only consumers use this public key.
+        # Keep it while the per-trader field remains the authoritative formal
+        # serving contract and the historical global label is explicit.
         "formal_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "historical_global_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "formal_schema_version_by_trader": dict(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER),
         "formal_rollback_schema_versions_by_trader": {
             trader: list(versions)
@@ -530,8 +534,8 @@ def get_rl_observation_version_contract() -> JsonDict:
                 "v10.2 sector raw no-state 仅保留为 candidate / 历史对照。"
             ),
             (
-                "自 2026-07-30 起，v11 作为四席后续 challenger 的统一正式输入结构；"
-                "当前 registry 中仍使用 v10.3 的冠军继续合法服务，直到同席 v11 challenger 通过公平比较。"
+                "自 2026-07-30 起，四席正式 registry 与 serving 已统一使用 v11 输入结构；"
+                "v10.3 只保留为历史 artifact 解释来源，不属于正式回退或 serving 白名单。"
             ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"

@@ -158,6 +158,78 @@ def test_download_date_snapshot_retries_existing_partial_margin(tmp_path: Path) 
     assert len(pd.read_csv(full)) == 3
 
 
+def _write_ths_index_reference(tmp_path: Path, *, day: str, count: int = 10) -> list[str]:
+    codes = [f"885{i:03d}.TI" for i in range(count)]
+    target = tmp_path / "sector" / "ths_index" / f"ths_index_{day}.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"ts_code": codes}).to_csv(target, index=False)
+    return codes
+
+
+def test_download_date_snapshot_rejects_partial_ths_daily_without_overwrite(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    codes = _write_ths_index_reference(tmp_path, day="20260823")
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame({"ts_code": codes[:5], "trade_date": ["20260828"] * 5})
+    )
+    rel = core._get_snapshot_rel_path(data_type=DataType.THS_DAILY, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text("ts_code,trade_date\nlegacy.TI,20260828\n", encoding="utf-8")
+
+    result = core.download_date_snapshot(DataType.THS_DAILY, trade_date="20260828", force=True)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert "incomplete ths_daily reference coverage" in str(result.error_message)
+    assert full.read_text(encoding="utf-8") == "ts_code,trade_date\nlegacy.TI,20260828\n"
+
+
+def test_download_date_snapshot_retries_existing_partial_ths_daily(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    codes = _write_ths_index_reference(tmp_path, day="20260823")
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame({"ts_code": codes, "trade_date": ["20260828"] * len(codes)})
+    )
+    rel = core._get_snapshot_rel_path(data_type=DataType.THS_DAILY, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"ts_code": codes[:2], "trade_date": ["20260828"] * 2}).to_csv(
+        full, index=False
+    )
+
+    result = core.download_date_snapshot(DataType.THS_DAILY, trade_date="20260828", force=False)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert len(pd.read_csv(full)) == len(codes)
+
+
+def test_download_date_snapshot_rejects_ths_daily_without_pit_reference(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame({"ts_code": ["885001.TI"], "trade_date": ["20260228"]})
+    )
+
+    result = core.download_date_snapshot(DataType.THS_DAILY, trade_date="20260228", force=True)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert "status=reference_missing" in str(result.error_message)
+
+
 def test_get_date_based_file_name_keeps_fund_flow_special_case() -> None:
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore

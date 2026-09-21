@@ -78,6 +78,8 @@ def test_raw_snapshot_coverage_audit_lists_every_registered_data_type(tmp_path: 
     assert set(inventory) == {data_type.value for data_type in DataType}
     assert inventory["news"]["status"] == "external_runtime_only"
     assert inventory["policy"]["status"] == "external_runtime_only"
+    assert "Tushare MCP 加一次有界原生网页搜索" in str(inventory["news"]["note"])
+    assert "Tushare MCP 加一次有界原生网页搜索" in str(inventory["policy"]["note"])
     assert inventory["index_minute_30m"]["status"] == "retired_not_auto_repair"
     assert inventory["fina_indicator"]["storage_mode"] == "period_based"
 
@@ -199,6 +201,76 @@ def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets(
     assert required_map["margin_detail_snapshot"] is False
 
 
+def test_raw_snapshot_coverage_treats_partial_ths_daily_as_missing(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260827", "20260828"])
+    index_dir = tmp_path / "trad_data" / "unified" / "raw" / "sector" / "ths_index"
+    index_dir.mkdir(parents=True)
+    codes = [f"885{i:03d}.TI" for i in range(10)]
+    (index_dir / "ths_index_20260823.csv").write_text(
+        "ts_code\n" + "\n".join(codes) + "\n",
+        encoding="utf-8",
+    )
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "sector" / "ths_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20260827_ths_daily.csv").write_text(
+        "ts_code\n" + "\n".join(codes[:5]) + "\n",
+        encoding="utf-8",
+    )
+    (daily_dir / "20260828_ths_daily.csv").write_text(
+        "ts_code\n" + "\n".join(codes[:9]) + "\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "ths_daily_snapshot"],
+    )
+
+    row = payload["datasets"][0]
+    assert row["missing_days_if_small"] == ["20260827"]
+    assert row["latest_present_day"] == "20260828"
+    assert payload["summary"]["missing_required_total"] == 1
+
+
+def test_raw_snapshot_coverage_keeps_pre_reference_ths_history_as_present(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20250102"])
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "sector" / "ths_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20250102_ths_daily.csv").write_text(
+        "ts_code\n885001.TI\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20250102",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "ths_daily_snapshot"],
+    )
+
+    row = payload["datasets"][0]
+    assert row["missing_in_window"] == 0
+    assert row["latest_present_day"] == "20250102"
+
+
 def test_raw_snapshot_coverage_audits_margin_exchange_completeness(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DATASETS_DEFAULT,
@@ -237,6 +309,30 @@ def test_raw_snapshot_coverage_audits_margin_exchange_completeness(tmp_path: Pat
     assert row["trailing_missing_exchanges"]["20260813"] == []
     assert row["trailing_coverage_status"]["20260827"] == "partial"
     assert payload["registered_data_types"]["margin"]["status"] == "partial"
+
+
+def test_raw_snapshot_coverage_margin_note_matches_active_selector_boundary(
+    tmp_path: Path,
+) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "calendar.csv"
+    calendar.write_text("20260828,1\n", encoding="utf-8")
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "margin_detail_snapshot"],
+    )
+
+    note = str(payload["datasets"][0]["note"])
+    assert "现役 LGBM selector 的可选特征输入" in note
+    assert "日更非阻塞" in note
 
 
 def test_raw_snapshot_coverage_audit_uses_macro_yearly_layout(tmp_path: Path) -> None:
@@ -442,10 +538,11 @@ def test_raw_env_readiness_does_not_block_on_gaps_before_rl_research_window(tmp_
     for day in ("20260101", "20260102", "20260103"):
         dashed = f"{day[:4]}-{day[4:6]}-{day[6:]}"
         (breadth_dir / f"{dashed}_demo_market_breadth_daily.json").write_text("{}", encoding="utf-8")
-    for name in ("ths_index", "ths_member"):
-        root = tmp_path / "trad_data" / "unified" / "raw" / "sector" / name
-        root.mkdir(parents=True, exist_ok=True)
-        (root / f"{name}_20260103.csv").write_text("x\n", encoding="utf-8")
+        for name in ("ths_index", "ths_member"):
+            root = tmp_path / "trad_data" / "unified" / "raw" / "sector" / name
+            root.mkdir(parents=True, exist_ok=True)
+            content = "ts_code\n885001.TI\n" if name == "ths_index" else "x\n"
+            (root / f"{name}_20260101.csv").write_text(content, encoding="utf-8")
 
     sector_specs = [
         DatasetSpec(
@@ -478,7 +575,8 @@ def test_raw_env_readiness_does_not_block_on_gaps_before_rl_research_window(tmp_
             "ths_concept_moneyflow_snapshot": "moneyflow_cnt_ths",
         }[spec.key]
         for day in ("20260101", "20260102", "20260103"):
-            (root / f"{day}_{suffix}.csv").write_text("x\n", encoding="utf-8")
+            content = "ts_code\n885001.TI\n" if spec.key == "ths_daily_snapshot" else "x\n"
+            (root / f"{day}_{suffix}.csv").write_text(content, encoding="utf-8")
 
     payload = generate_raw_snapshot_coverage_audit_report(
         end_day="20260103",

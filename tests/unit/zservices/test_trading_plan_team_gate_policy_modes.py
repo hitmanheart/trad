@@ -230,3 +230,57 @@ def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channe
         "reason": "research_current_incumbents_policy_raw_fair25d_missing",
         "evaluation_target_source": "policy_raw_seat_local",
     }
+
+
+def test_fair25d_fingerprint_mismatch_distinguishes_contract_upgrade(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replay_path = tmp_path / "replay.json"
+    _write_json(
+        replay_path,
+        {"results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}}},
+    )
+    monkeypatch.setattr(
+        weights_service,
+        "_research_fair25d_request_fingerprint",
+        lambda **_kwargs: "current-contract-fingerprint",
+    )
+
+    result = weights_service._classify_research_fair25d_fingerprint_mismatch(
+        runtime_payload={"report_last_path": str(replay_path)},
+        request={"trader_types": ["stable"]},
+        recorded_fingerprint="legacy-contract-fingerprint",
+        expected_fingerprint="current-contract-fingerprint",
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_fair25d_request_fingerprint_contract_mismatch"
+    assert result["current_incumbents_match_frozen"] is True
+
+
+def test_fair25d_fingerprint_mismatch_keeps_incumbent_change_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replay_path = tmp_path / "replay.json"
+    _write_json(
+        replay_path,
+        {"results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}}},
+    )
+    monkeypatch.setattr(
+        weights_service,
+        "_research_fair25d_request_fingerprint",
+        lambda **_kwargs: "frozen-incumbents-fingerprint",
+    )
+
+    result = weights_service._classify_research_fair25d_fingerprint_mismatch(
+        runtime_payload={"report_last_path": str(replay_path)},
+        request={"trader_types": ["stable"]},
+        recorded_fingerprint="recorded-fingerprint",
+        expected_fingerprint="current-incumbents-fingerprint",
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_fair25d_current_incumbents_fingerprint_mismatch"
+    assert result["current_incumbents_match_frozen"] is False

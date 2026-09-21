@@ -189,11 +189,19 @@ def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
     runner = _dict_or_empty(manifest.get("runner_identity"))
     count = _finite_float(evidence.get("external_evidence_count"))
     event_count = _finite_float(runner.get("tool_event_count"))
+    call_count = _finite_float(runner.get("tool_call_count"))
+    completed_count = _finite_float(runner.get("tool_completed_count"))
+    failed_count = _finite_float(runner.get("tool_failed_count"))
+    incomplete_count = _finite_float(runner.get("tool_incomplete_count"))
     return {
         "status": str(evidence.get("status") or "").strip() or "unknown",
         "external_evidence_count": int(count) if count is not None else None,
         "tool_activity_status": str(runner.get("tool_activity_status") or "").strip() or None,
         "tool_event_count": int(event_count) if event_count is not None else None,
+        "tool_call_count": int(call_count) if call_count is not None else None,
+        "tool_completed_count": int(completed_count) if completed_count is not None else None,
+        "tool_failed_count": int(failed_count) if failed_count is not None else None,
+        "tool_incomplete_count": int(incomplete_count) if incomplete_count is not None else None,
     }
 
 
@@ -637,6 +645,10 @@ def _selection_rows(
             "external_evidence_count": None,
             "tool_activity_status": None,
             "tool_event_count": None,
+            "tool_call_count": None,
+            "tool_completed_count": None,
+            "tool_failed_count": None,
+            "tool_incomplete_count": None,
         }
         decision_quality: JsonDict = {"status": "not_applicable_fallback"}
         decision_timing = str(selection.get("decision_timing") or "")
@@ -1453,7 +1465,7 @@ def build_ai_trading_decision_forward_evaluation(
             "max_drawdown": "positive_loss_magnitude",
             "main_comparison": "A-F",
             "diagnostic_comparisons": ["F-R", "A-R"],
-            "failed_ai_days": "included_via_A_fallback_intention_to_treat",
+            "failed_ai_days": "included_via_A_no_order_carry_forward_intention_to_treat",
             "statistical_unit": "daily_seat_portfolio_return",
         },
     }

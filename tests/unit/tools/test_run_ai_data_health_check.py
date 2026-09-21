@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -142,6 +142,84 @@ def test_submit_margin_repairs_uses_scheduler_inbox_and_iso_date(
     assert payload["extra_metadata"]["force_download"] is True
 
 
+def test_submit_margin_repairs_defers_until_existing_margin_publish_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    submitted: list[dict[str, object]] = []
+
+    from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
+
+    class FakeCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            assert start_date == "2026-09-18"
+            assert end_date == "2026-09-28"
+            return ["2026-09-18", "2026-09-21"]
+
+    class FakeService:
+        calendar = FakeCalendar()
+
+    isolated_paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
+        classmethod(lambda cls: isolated_paths),
+    )
+
+    def fake_submit(**kwargs: object) -> dict[str, object]:
+        submitted.append(dict(kwargs))
+        return {"payload_hash": "hash"}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        fake_submit,
+    )
+    monkeypatch.setattr(health, "_health_request_already_terminal", lambda request_id: False)
+
+    result = health._submit_margin_repairs(
+        mode="weekly",
+        days=["20260918"],
+        service=FakeService(),
+        now_utc=datetime(2026, 9, 18, 19, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "submitted"
+    assert submitted[0]["not_before"] == "2026-09-21T00:45:00Z"
+
+
+def test_margin_repair_runs_immediately_after_publish_window() -> None:
+    class FakeCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            return ["2026-09-18", "2026-09-21"]
+
+    class FakeService:
+        calendar = FakeCalendar()
+
+    assert health._margin_repair_not_before(
+        service=FakeService(),
+        day="20260918",
+        now_utc=datetime(2026, 9, 21, 1, 0, tzinfo=timezone.utc),
+    ) is None
+
+
+def test_margin_repair_does_not_guess_natural_day_when_calendar_is_unavailable() -> None:
+    class EmptyCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            _ = (start_date, end_date)
+            return []
+
+    class FakeService:
+        calendar = EmptyCalendar()
+
+    with pytest.raises(
+        ValueError,
+        match="margin_publish_window_unavailable:trading_calendar",
+    ):
+        health._margin_repair_not_before(
+            service=FakeService(),
+            day="20260918",
+            now_utc=datetime(2026, 9, 18, 19, 0, tzinfo=timezone.utc),
+        )
+
+
 def test_submit_margin_repairs_skips_same_day_pending_request(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -189,7 +267,9 @@ def test_health_request_terminal_guard_reads_receipt(monkeypatch: pytest.MonkeyP
 
     paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
     paths.receipts_dir.mkdir(parents=True)
-    (paths.receipts_dir / "health-id.json").write_text("{}\n", encoding="utf-8")
+    (paths.receipts_dir / "health-id.json").write_text(
+        '{"status":"skipped","request_id":"health-id"}\n', encoding="utf-8"
+    )
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
         classmethod(lambda cls: paths),
@@ -197,6 +277,23 @@ def test_health_request_terminal_guard_reads_receipt(monkeypatch: pytest.MonkeyP
 
     assert health._health_request_already_terminal("health-id") is True
     assert health._health_request_already_terminal("other-id") is False
+
+
+def test_health_request_accepted_receipt_is_not_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths
+
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    paths.receipts_dir.mkdir(parents=True)
+    (paths.receipts_dir / "health-id.json").write_text(
+        '{"status":"accepted","request_id":"health-id","created_task_ids":["task-1"]}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.TaskRequestPaths.default",
+        classmethod(lambda cls: paths),
+    )
+
+    assert health._health_request_already_terminal("health-id") is False
 
 
 def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest.MonkeyPatch) -> None:

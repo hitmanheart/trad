@@ -29,7 +29,7 @@
 ## 3. 固定实验流程
 
 - 入口：`tools/run_stock_selector_quality_repair.py`
-- 公平验证：使用 paired-control，同一批考题只改一个因子范围或标签语义。标签 A/B 必须继承当前正式的 trader-specific feature scope；`baseline_shared` 仅是配对基线角色名，不得把 v11.1 正式 scope 静默降回共享输入。若基线需要 formal current scope，request 必须显式声明 `scope_delta_base=formal_current`。
+- 公平验证：使用 paired-control，同一批考题只改一个因子范围或标签语义。标签 A/B 和基于当前正式模型做全局因子增删的 A/B 必须继承当前正式的 trader-specific feature scope；`baseline_shared` 仅是配对基线角色名，不得把 v11.1 正式 scope 静默降回共享输入。若基线或 `shared_feature_set_delta` 候选需要 formal current scope，request 必须显式声明 `scope_delta_base=formal_current`。
 - 判断指标：看 `final_score_layer.by_trader[*].weighted_total_score`、top10 多周期收益、正收益率、回撤和换票方向。
 - 机器矩阵：实验结论必须写入 `runtime_data/stock_selector_factor_matrix.json`。
 - 生产动作：只有 `shared_scope / per_trader_scope / per_trader_label_version` 且证据足够时，才允许写正式 selector registry。

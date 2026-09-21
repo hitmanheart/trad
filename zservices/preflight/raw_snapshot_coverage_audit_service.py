@@ -23,6 +23,7 @@ from typing import NotRequired, TypedDict, cast
 
 from config.data_download_config import STORAGE_MODE_CONFIG
 from share.types import DataType
+from zservices.data.core.ths_daily_completeness import assess_ths_daily_file
 
 # 默认 SSOT 路径（与 tools/diagnostics/raw_snapshot_coverage_audit.py 对齐）
 CALENDAR_SSOT_DEFAULT = Path("trad_data/unified/trading_calendar.csv")
@@ -322,7 +323,7 @@ DATASETS_DEFAULT: list[DatasetSpec] = [
         rel_dir="trad_data/unified/raw/stock/margin/daily",
         filename_regex=r"^(\d{8})_margin\.csv$",
         required_each_open_day=False,
-        note="融资融券（margin_detail 个股级别日快照；消费端特征接入需独立回测验证）",
+        note="融资融券（margin_detail 个股级别日快照；现役 LGBM selector 的可选特征输入，日更非阻塞；缺失时由 LightGBM 按 NaN 处理）",
     ),
 ]
 
@@ -374,7 +375,17 @@ def _present_days_for_dataset(*, root_dir: Path, spec: DatasetSpec) -> set[str]:
     for p in root.glob("*.csv"):
         m = pat.match(p.name)
         if m:
-            out.add(m.group(1))
+            day = m.group(1)
+            if spec.key == "ths_daily_snapshot":
+                data_root = root_dir / "trad_data" / "unified" / "raw"
+                completeness = assess_ths_daily_file(
+                    data_root=data_root,
+                    trade_date=day,
+                    path=p,
+                )
+                if completeness["status"] in {"partial", "invalid"}:
+                    continue
+            out.add(day)
     return out
 
 
@@ -715,7 +726,7 @@ def _audit_registered_data_types(
                 "nonempty_files": 0,
                 "latest_file": None,
                 "repair_supported": False,
-                "note": "AI 运行时通过当前明确配置的外部工具获取（日级无人值守当前仅 Tushare MCP）；本地历史文件不作为每日缺口 SSOT",
+                "note": "AI 运行时通过当前明确配置的外部工具获取（日级无人值守当前为 Tushare MCP 加一次有界原生网页搜索）；本地历史文件不作为每日缺口 SSOT",
             }
             continue
         if data_type is DataType.INDEX_MINUTE_30M:

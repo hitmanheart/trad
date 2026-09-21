@@ -534,6 +534,10 @@ def _publish_and_inbox(
                 "observed" if response.get("external_evidence") else "none_observed"
             ),
             "tool_event_count": 1 if response.get("external_evidence") else 0,
+            "tool_call_count": 1 if response.get("external_evidence") else 0,
+            "tool_completed_count": 1 if response.get("external_evidence") else 0,
+            "tool_failed_count": 0,
+            "tool_incomplete_count": 0,
             "tool_names": ["mcp_tool_call"] if response.get("external_evidence") else [],
             "tool_events_sha256": hashlib.sha256(b"mcp_tool_call").hexdigest()
             if response.get("external_evidence")
@@ -1028,6 +1032,37 @@ def test_external_evidence_requires_observed_tool_activity(tmp_path: Path) -> No
     assert "external_evidence_without_observed_tool_activity" in _list(
         result["errors"]
     )
+
+
+def test_runner_tool_call_summary_must_balance(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    response = _response()
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    receipt.update(
+        {
+            "tool_activity_status": "observed",
+            "tool_event_count": 2,
+            "tool_call_count": 2,
+            "tool_completed_count": 1,
+            "tool_failed_count": 0,
+            "tool_incomplete_count": 0,
+            "tool_names": ["mcp_tool_call"],
+            "tool_events_sha256": hashlib.sha256(b"mcp_tool_call").hexdigest(),
+        }
+    )
+    _write_json(receipt_path, receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "runner_tool_call_summary_mismatch" in _list(result["errors"])
 
 
 def test_external_evidence_after_runner_finish_is_rejected(tmp_path: Path) -> None:

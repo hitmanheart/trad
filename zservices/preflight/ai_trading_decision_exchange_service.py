@@ -37,6 +37,9 @@ from zservices.preflight.ai_trading_decision_request_service import (
     calculate_ai_input_fingerprint,
     validate_ai_model_input_allowlist,
 )
+from zservices.preflight.ai_trading_decision_tool_activity import (
+    validate_runner_tool_activity_summary,
+)
 from zservices.trading.ai_trading_decision_plan_compiler import (
     compile_ai_trading_decision_target_plan,
     validate_external_ai_decision_evidence,
@@ -1061,8 +1064,6 @@ def _runner_receipt_errors(
     if receipt.get("exit_code") != 0:
         errors.append("runner_exit_code_not_zero")
     tool_activity_status = str(receipt.get("tool_activity_status") or "")
-    if tool_activity_status not in {"observed", "none_observed"}:
-        errors.append("runner_tool_activity_status_invalid")
     raw_tool_event_count = receipt.get("tool_event_count")
     if isinstance(raw_tool_event_count, bool) or not isinstance(raw_tool_event_count, int):
         errors.append("runner_tool_event_count_invalid")
@@ -1071,26 +1072,14 @@ def _runner_receipt_errors(
         tool_event_count = raw_tool_event_count
         if tool_event_count < 0:
             errors.append("runner_tool_event_count_invalid")
-    tool_names = receipt.get("tool_names")
-    if not isinstance(tool_names, list) or any(not isinstance(item, str) for item in tool_names):
-        errors.append("runner_tool_names_invalid")
-    if tool_activity_status == "observed" and tool_event_count <= 0:
-        errors.append("runner_tool_activity_count_mismatch")
-    if tool_activity_status == "none_observed" and tool_event_count != 0:
-        errors.append("runner_tool_activity_count_mismatch")
-    if incident_recovery is not None:
-        if (
-            str(receipt.get("mcp_server") or "")
-            or str(receipt.get("mcp_status") or "")
-            != "disabled_for_authorized_rerun"
-            or receipt.get("mcp_enabled_tools_count") != 0
-        ):
-            errors.append("authorized_rerun_mcp_not_disabled")
-        if tool_event_count != 0:
-            errors.append("authorized_rerun_external_tool_activity_forbidden")
-    tool_events_sha256 = str(receipt.get("tool_events_sha256") or "")
-    if tool_event_count > 0 and not _SHA256_PATTERN.fullmatch(tool_events_sha256):
-        errors.append("runner_tool_events_digest_invalid")
+    errors.extend(
+        validate_runner_tool_activity_summary(
+            receipt=receipt,
+            tool_activity_status=tool_activity_status,
+            tool_event_count=tool_event_count,
+            incident_recovery=incident_recovery,
+        )
+    )
     outbox_file_sha256 = str(receipt.get("outbox_file_sha256") or "")
     if (
         not _SHA256_PATTERN.fullmatch(outbox_file_sha256)
@@ -1440,6 +1429,10 @@ def validate_and_publish_ai_trading_decision_response(
             "cli_version": runner_receipt.get("cli_version"),
             "tool_activity_status": runner_receipt.get("tool_activity_status"),
             "tool_event_count": runner_receipt.get("tool_event_count"),
+            "tool_call_count": runner_receipt.get("tool_call_count"),
+            "tool_completed_count": runner_receipt.get("tool_completed_count"),
+            "tool_failed_count": runner_receipt.get("tool_failed_count"),
+            "tool_incomplete_count": runner_receipt.get("tool_incomplete_count"),
         },
         "research_evidence": {
             "status": "external_adopted"

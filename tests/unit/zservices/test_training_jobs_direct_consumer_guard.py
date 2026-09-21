@@ -106,8 +106,9 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("zui/services/system_tools_data_service.py", "zservices.jobs.data_update_scheduler.defaults"),
         ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.defaults"),
         ("zui/services/trading_plan_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-        ("tools/run_ai_data_health_check.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
-    }
+            ("tools/run_ai_data_health_check.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
+            ("tools/run_ai_data_health_check.py", "zservices.jobs.data_update_scheduler.margin_retry_timing"),
+        }
 
     found = _collect_imports(
         module_prefix="zservices.jobs",

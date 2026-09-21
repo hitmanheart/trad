@@ -11851,6 +11851,12 @@
   - `backtest/strategies/ma_crossover_strategy.py` 显式目标模式清到无命中。
   - `backtest` 目录当前仅剩 `backtest/engine/real_daily_backtest.py` 命中目标模式；该文件属于回测事实生成引擎，后续应单独 no-write 设计后再治理。
 
+### backtest 无消费者示例资产退役（2026-09-20，北京时间）
+
+- 经生产、测试、工具、文档入口和 Git 引用复核，`backtest/configs/*`、`backtest/strategies/ma_crossover_strategy.py`、`backtest/data_handling/__init__.py` 与 `backtest/utils/__init__.py` 已无消费者，作为早期示例与空包壳物理删除。
+- `backtest/engine/real_daily_backtest.py` 仍是统一训练评估器使用的 T+1 日级回测执行内核，必须保留；本次退役不改变 replay、fair25d、RL 评估或正式交易语义。
+- 本条是对上述 2026-07-09 历史治理记录的后续状态更新；旧段落保留当时事实，不再代表当前可用入口。
+
 ### strategy registry/factory/base 低风险类型边界专项（2026-07-09，北京时间）
 
 - 我们想做什么

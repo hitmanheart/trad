@@ -6,15 +6,20 @@
 import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
-from zoneinfo import ZoneInfo
 
 from share.tasks.task_scheduler import TaskContext
 from share.types import DataType, TaskStatus
 from zinfra.logging import get_logger
 
+from .margin_retry_timing import (
+    MARGIN_RETRY_MIN_DELAY,
+    MARGIN_RETRY_SECOND_ATTEMPT_DELAY,
+    MARGIN_RETRY_TZ,
+    resolve_margin_publish_ready_local,
+)
 from .state_store import DataUpdateTask
 
 logger = get_logger(__name__)
@@ -37,10 +42,6 @@ SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
 )
-SCHEDULER_MARGIN_RETRY_TZ = ZoneInfo("Asia/Shanghai")
-SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME = dt_time(hour=8, minute=45)
-SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY = timedelta(hours=1)
-SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
 SCHEDULER_DATA_DOWNLOAD_MODES = {
     "daily",
     "initial_download",
@@ -468,6 +469,15 @@ class DataUpdateSchedulerHandlersMixin:
             next_attempt=int(next_attempt),
         )
         not_before = str(retry_plan.get("not_before") or "").strip()
+        if not not_before:
+            return {
+                "scheduled": False,
+                "next_attempt": int(next_attempt),
+                "reason": "trading_calendar_unavailable",
+                "retry_reason": str(reason),
+                "schedule_strategy": retry_plan.get("strategy"),
+                "schedule_timezone": retry_plan.get("timezone"),
+            }
         req = submit_task_request(
             request_type="data_download",
             payload={
@@ -504,23 +514,27 @@ class DataUpdateSchedulerHandlersMixin:
         next_attempt: int,
     ) -> JsonDict:
         now_utc = datetime.now(timezone.utc)
-        now_local = now_utc.astimezone(SCHEDULER_MARGIN_RETRY_TZ)
-        publish_ready_local = (
-            self._resolve_margin_publish_ready_local(svc=svc, trade_date=str(trade_date))
-            or datetime.combine(
-                (now_local + timedelta(days=1)).date(),
-                SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME,
-                tzinfo=SCHEDULER_MARGIN_RETRY_TZ,
-            )
+        now_local = now_utc.astimezone(MARGIN_RETRY_TZ)
+        publish_ready_local = self._resolve_margin_publish_ready_local(
+            svc=svc,
+            trade_date=str(trade_date),
         )
+        if publish_ready_local is None:
+            return {
+                "not_before": None,
+                "delay_hours": None,
+                "strategy": "trading_calendar_unavailable",
+                "timezone": "Asia/Shanghai",
+                "publish_ready_local_time": None,
+            }
         desired_local = publish_ready_local
         strategy = "next_trading_day_publish_window"
         if int(next_attempt) >= 2:
-            desired_local = publish_ready_local + SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY
+            desired_local = publish_ready_local + MARGIN_RETRY_SECOND_ATTEMPT_DELAY
             strategy = "publish_window_followup"
         scheduled_local = max(
             desired_local,
-            now_local + SCHEDULER_MARGIN_RETRY_MIN_DELAY,
+            now_local + MARGIN_RETRY_MIN_DELAY,
         )
         scheduled_utc = scheduled_local.astimezone(timezone.utc).replace(microsecond=0)
         delay_hours = round(
@@ -544,39 +558,9 @@ class DataUpdateSchedulerHandlersMixin:
         svc: _SchedulerDataDownloadServiceLike,
         trade_date: str,
     ) -> datetime | None:
-        raw_trade_date = str(trade_date or "").strip()
-        if not raw_trade_date:
-            return None
-        try:
-            parsed_trade_date = datetime.strptime(raw_trade_date, "%Y-%m-%d").date()
-        except ValueError:
-            return None
-        try:
-            trading_days = svc.calendar.get_trading_dates(
-                raw_trade_date,
-                (parsed_trade_date + timedelta(days=10)).isoformat(),
-            )
-        except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS:
-            trading_days = []
-        next_trading_day = next(
-            (
-                str(day).strip()
-                for day in trading_days
-                if str(day).strip() > raw_trade_date
-            ),
-            "",
-        )
-        if not next_trading_day:
-            next_day = parsed_trade_date + timedelta(days=1)
-        else:
-            try:
-                next_day = datetime.strptime(next_trading_day, "%Y-%m-%d").date()
-            except ValueError:
-                next_day = parsed_trade_date + timedelta(days=1)
-        return datetime.combine(
-            next_day,
-            SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME,
-            tzinfo=SCHEDULER_MARGIN_RETRY_TZ,
+        return resolve_margin_publish_ready_local(
+            calendar=svc.calendar,
+            trade_date=trade_date,
         )
 
     def _required_raw_snapshot_complete(self, day: str) -> tuple[bool, JsonDict]:

@@ -50,7 +50,16 @@ def test_research_offline_eval_channel_is_used_without_becoming_formal(
                         "window_start": "2026-08-17",
                         "window_end": "2026-09-18",
                         "plan_coverage_ratio": 1.0,
-                        "candidate": {"metrics": {"total_return": -0.1}},
+                        "candidate": {
+                            "metrics": {"total_return": -0.1},
+                            "execution_diagnostics": {
+                                "orders": {
+                                    "total": 10,
+                                    "rejected": 1,
+                                    "cash_constrained_partial_fill": 0,
+                                }
+                            },
+                        },
                         "baselines": {},
                         "candidate_governed": {},
                     }
@@ -104,3 +113,93 @@ def test_research_offline_eval_channel_is_used_without_becoming_formal(
     assert research["source_channel"] == "policy_raw_seat_local"
     assert research["offline_eval"]["window_end"] == "2026-09-18"
     assert payload["evidence_channels"]["formal_current"]["status"] == "rejected"
+    trend = payload["by_trader"]["trend"]
+    assert trend["root_cause_code"] == "evidence_still_incomplete"
+    assert trend["execution_quality_summary"]["status"] == "facts_only"
+    assert (
+        trend["execution_quality_summary"]["reason"]
+        == "research_execution_facts_available"
+    )
+    assert (
+        trend["execution_quality_summary"]["evidence_source"]
+        == "research_policy_raw_seat_local"
+    )
+    assert "正式赚钱证据仍不足" in trend["current_claim_boundary"]
+    assert "当前正式建议仍为" not in trend["current_claim_boundary"]
+    assert payload["root_cause_priority"][0]["code"] == "evidence_still_incomplete"
+
+
+def test_research_execution_quality_remains_facts_only(tmp_path: Path) -> None:
+    report_path = tmp_path / "policy_raw_offline_eval.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-09-18",
+                "results": {
+                    "trend__25": {
+                        "candidate": {
+                            "execution_diagnostics": {
+                                "orders": {
+                                    "total": 10,
+                                    "rejected": 2,
+                                    "cash_constrained_partial_fill": 0,
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = service._build_research_execution_quality_summary(
+        channel={
+            "target_source": "policy_raw_seat_local",
+            "status": "ok",
+            "facts_only": True,
+            "offline_eval_report_path": report_path.as_posix(),
+        },
+        trader_type="trend",
+    )
+
+    assert summary["status"] == "facts_only"
+    assert summary["reason"] == "research_execution_facts_available"
+    assert summary["rejected_ratio"] == 0.2
+
+
+def test_research_execution_quality_requires_orders_total(tmp_path: Path) -> None:
+    report_path = tmp_path / "policy_raw_offline_eval.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-09-18",
+                "results": {
+                    "trend__25": {
+                        "candidate": {
+                            "execution_diagnostics": {
+                                "orders": {
+                                    "rejected": 0,
+                                    "cash_constrained_partial_fill": 0,
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    summary = service._build_research_execution_quality_summary(
+        channel={
+            "target_source": "policy_raw_seat_local",
+            "status": "ok",
+            "facts_only": True,
+            "offline_eval_report_path": report_path.as_posix(),
+        },
+        trader_type="trend",
+    )
+
+    assert summary["status"] == "insufficient_data"
+    assert summary["reason"] == "research_orders_total_missing"

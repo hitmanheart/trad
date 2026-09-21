@@ -38,6 +38,10 @@ $script:McpEnabledToolsSha256 = ""
 # state rather than an unclassified observation state.
 $script:ToolActivityStatus = "none_observed"
 $script:ToolEventCount = 0
+$script:ToolCallCount = 0
+$script:ToolCompletedCount = 0
+$script:ToolFailedCount = 0
+$script:ToolIncompleteCount = 0
 $script:ToolNames = @()
 $script:ToolEventsSha256 = ""
 $script:ResolvedUserSid = ""
@@ -122,11 +126,18 @@ function Get-CodexCliVersion {
 function Get-MissingCodexExecCapabilities {
     param([Parameter(Mandatory = $true)][string]$Executable)
 
+    $globalHelpText = (& $Executable --help 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($globalHelpText)) {
+        return @("global_help_probe")
+    }
     $helpText = (& $Executable exec --help 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($helpText)) {
         return @("exec_help_probe")
     }
     $missing = [System.Collections.Generic.List[string]]::new()
+    if (-not $globalHelpText.Contains("--search")) {
+        $missing.Add("--search")
+    }
     foreach ($option in @(
         "-C",
         "--model",
@@ -287,24 +298,50 @@ function Update-ToolActivitySummary {
 
     $events = [System.Collections.Generic.List[string]]::new()
     $names = [System.Collections.Generic.HashSet[string]]::new()
+    $callStates = @{}
+    $eventOrdinal = 0
     foreach ($line in ($Jsonl -split "`r?`n")) {
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         try { $event = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+        $eventOrdinal += 1
         $type = [string]$event.type
         $item = $event.item
         $itemType = if ($null -ne $item) { [string]$item.type } else { "" }
         $name = if ($null -ne $item) { [string]$item.name } else { [string]$event.name }
         if (
+            $itemType -in @("mcp_tool_call", "web_search") -or
             $type -match "(?i)(mcp|web_search|browser|computer_use|shell|command|exec).*call" -or
             $itemType -match "(?i)(mcp|web_search|browser|computer_use|shell|command|exec).*(call|execution)" -or
             $name -match "(?i)(mcp|web_search|browser|computer_use|shell|command|exec)"
         ) {
             $label = if ($name) { $name } elseif ($itemType) { $itemType } else { $type }
             if ($label) { $null = $names.Add($label) }
-            $events.Add((@($type, $itemType, $label) -join ":"))
+            $callId = if ($null -ne $item -and [string]$item.id) {
+                [string]$item.id
+            } elseif ([string]$event.id) {
+                [string]$event.id
+            } else {
+                "event-$eventOrdinal"
+            }
+            $status = if ($null -ne $item) { ([string]$item.status).ToLowerInvariant() } else { "" }
+            if ($type -eq "item.completed" -and -not $status) {
+                $status = "completed"
+            }
+            if ($status -eq "failed") {
+                $callStates[$callId] = "failed"
+            } elseif ($status -eq "completed") {
+                $callStates[$callId] = "completed"
+            } elseif (-not $callStates.ContainsKey($callId)) {
+                $callStates[$callId] = "in_progress"
+            }
+            $events.Add((@($type, $itemType, $label, $status, $callId) -join ":"))
         }
     }
     $script:ToolEventCount = $events.Count
+    $script:ToolCallCount = $callStates.Count
+    $script:ToolCompletedCount = @($callStates.Values | Where-Object { $_ -eq "completed" }).Count
+    $script:ToolFailedCount = @($callStates.Values | Where-Object { $_ -eq "failed" }).Count
+    $script:ToolIncompleteCount = @($callStates.Values | Where-Object { $_ -eq "in_progress" }).Count
     $script:ToolNames = @($names | Sort-Object)
     $script:ToolActivityStatus = if ($events.Count -gt 0) { "observed" } else { "none_observed" }
     $summary = @($events) -join "`n"
@@ -867,6 +904,10 @@ function New-Receipt {
         mcp_enabled_tools_sha256 = [string]$script:McpEnabledToolsSha256
         tool_activity_status = [string]$script:ToolActivityStatus
         tool_event_count = [int]$script:ToolEventCount
+        tool_call_count = [int]$script:ToolCallCount
+        tool_completed_count = [int]$script:ToolCompletedCount
+        tool_failed_count = [int]$script:ToolFailedCount
+        tool_incomplete_count = [int]$script:ToolIncompleteCount
         tool_names = @($script:ToolNames)
         tool_events_sha256 = [string]$script:ToolEventsSha256
         model = [string]$script:Policy.model
@@ -1479,7 +1520,13 @@ $outboxJson
         }
         $processInfo.Environment["CODEX_HOME"] = $script:EphemeralCodexHome
         $processInfo.Environment[$providerEnvironmentKey] = $providerCredential
-        $codexArguments = @(
+        $codexArguments = @()
+        if ($script:RecoveryMode -ne "authorized_rerun") {
+            # --search is a Codex global option and must precede the `exec`
+            # subcommand. Authorized reruns remain local-facts-only.
+            $codexArguments += "--search"
+        }
+        $codexArguments += @(
             "exec", "-C", $script:WorkspaceRoot,
             "--json",
             "--model", [string]$script:Policy.model,
@@ -1514,7 +1561,6 @@ $outboxJson
             # Normal unattended decisions may use one bounded native web
             # search pass in addition to the allowlisted Tushare MCP. Keep
             # browser automation, shell and other host surfaces disabled.
-            $codexArguments += "--search"
             foreach ($externalFeature in @(
                 "browser_use",
                 "browser_use_external",

@@ -1696,6 +1696,21 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
 ) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
+    fallback_root = research / "plans" / "A" / "fallback" / "2026-01-05"
+    for path in svc._plan_files(fallback_root):
+        stale_payload = json.loads(path.read_text(encoding="utf-8"))
+        stale_payload["diagnostics"] = {
+            "fallback_mode": "trader_models",
+            "a_fallback_order_adapter": {"order_count": 99},
+            "executable_orders": {"order_count": 99},
+        }
+        stale_payload["trade_gate"] = {
+            "evidence": {"plan_summary": {"order_count": 99}}
+        }
+        stale_payload["trader_evidence"] = {
+            "plan_summary": {"order_count": 99}
+        }
+        _write_json(path, stale_payload)
     _write_validated_exchange_history(
         research,
         current_request=current_request,
@@ -1769,9 +1784,20 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert stable["shadow_plan"]["plan_kind"] == "a_validated"
     assert stable["trading_plan"]["source"] == "ai_trading_decision_source_signals_v1"
     assert stable["trading_plan"]["orders"] == []
+    assert stable["diagnostics"]["ai_target_order_adapter"]["order_count"] == 0
+    assert "fallback_mode" not in stable["diagnostics"]
+    assert "a_fallback_order_adapter" not in stable["diagnostics"]
+    assert "trade_gate" not in stable
+    assert stable["trader_evidence"]["plan_summary"]["order_count"] == 0
     assert len(final["trading_plan"]["orders"]) == 1
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
     assert final["diagnostics"]["ai_target_order_adapter"]["execution_scope"] == "unified_a_account"
+    assert final["diagnostics"]["ai_target_order_adapter"]["order_count"] == 1
+    assert final["diagnostics"]["executable_orders"]["order_count"] == 1
+    assert "fallback_mode" not in final["diagnostics"]
+    assert "a_fallback_order_adapter" not in final["diagnostics"]
+    assert final["trader_evidence"]["plan_summary"]["order_count"] == 1
+    assert final["trade_gate"]["evidence"]["plan_summary"]["order_count"] == 1
     assert final["plan_metadata"]["portfolio_target_source"] == (
         expected_portfolio_source
     )

@@ -60,6 +60,10 @@ from zservices.trading.replay.index_service import build_replay_plan_generation_
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_executable_orders_from_signals,
+    build_plan_summary,
+    build_signals_summary,
+    build_trade_gate_fact,
+    build_trader_evidence_snapshot,
 )
 
 JsonDict = dict[str, object]
@@ -2215,13 +2219,25 @@ def _build_validated_plan_payloads(
         )
         payload["trading_plan"] = trading_plan
         payload["signals"] = list(signals.values())
-        diagnostics_root = _dict_or_empty(payload.get("diagnostics"))
-        diagnostics_root["ai_target_order_adapter"] = {
-            "status": "ok",
-            "decision_source": seat_plan.get("decision_source"),
-            "execution_role": "source_attribution_only",
+        diagnostics_root: JsonDict = {
+            "ai_target_order_adapter": {
+                "status": "ok",
+                "decision_source": seat_plan.get("decision_source"),
+                "execution_role": "source_attribution_only",
+                "order_count": 0,
+            }
         }
         payload["diagnostics"] = diagnostics_root
+        payload.pop("trade_gate", None)
+        payload["trader_evidence"] = build_trader_evidence_snapshot(
+            as_of_date=as_of_date,
+            trader_type=trader,
+            plan_inputs=_dict_or_empty(payload.get("plan_inputs")),
+            diagnostics=diagnostics_root,
+            signals_list=list(signals.values()),
+            trading_plan=trading_plan,
+            governance=_dict_or_empty(payload.get("governance")),
+        )
     final_payload = payloads.get("trading_plan_final.json")
     if final_payload is None:
         raise ValueError("fallback_final_plan_missing")
@@ -2291,16 +2307,41 @@ def _build_validated_plan_payloads(
     )
     final_payload["trading_plan"] = final_trading_plan
     final_payload["signals"] = list(unified_signals.values())
-    final_diagnostics = _dict_or_empty(final_payload.get("diagnostics"))
-    final_diagnostics["ai_target_order_adapter"] = {
-        "status": "ok",
-        "order_builder": "build_executable_orders_from_signals",
-        "execution_scope": "unified_a_account",
-        "source_trader_plan_count": len(_TRADERS),
-        "order_count": len(aggregate_orders),
-        "order_diagnostics": dict(aggregate_diagnostics),
+    executable_orders_diagnostics = dict(aggregate_diagnostics)
+    executable_orders_diagnostics["order_count"] = len(aggregate_orders)
+    final_diagnostics: JsonDict = {
+        "executable_orders": executable_orders_diagnostics,
+        "ai_target_order_adapter": {
+            "status": "ok",
+            "order_builder": "build_executable_orders_from_signals",
+            "execution_scope": "unified_a_account",
+            "source_trader_plan_count": len(_TRADERS),
+            "order_count": len(aggregate_orders),
+            "order_diagnostics": dict(aggregate_diagnostics),
+        },
     }
     final_payload["diagnostics"] = final_diagnostics
+    final_trader_type = str(
+        _dict_or_empty(final_payload.get("plan_metadata")).get("trader_type")
+        or "default"
+    )
+    final_plan_summary = build_plan_summary(final_trading_plan)
+    final_payload["trade_gate"] = build_trade_gate_fact(
+        as_of_date=as_of_date,
+        trader_type=final_trader_type,
+        selected_symbols=list(unified_signals),
+        signals_summary=build_signals_summary(unified_signals),
+        plan_summary=final_plan_summary,
+    )
+    final_payload["trader_evidence"] = build_trader_evidence_snapshot(
+        as_of_date=as_of_date,
+        trader_type=final_trader_type,
+        plan_inputs=_dict_or_empty(final_payload.get("plan_inputs")),
+        diagnostics=final_diagnostics,
+        signals_list=list(unified_signals.values()),
+        trading_plan=final_trading_plan,
+        governance=_dict_or_empty(final_payload.get("governance")),
+    )
     shadow_identity: JsonDict = {
         "schema_version": AI_SHADOW_PLAN_SCHEMA_VERSION,
         "as_of_date": as_of_date,

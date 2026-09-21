@@ -1383,6 +1383,55 @@ def test_build_effective_paired_control_scope_spec_uses_flow_helper_and_preserve
     assert "factor delta" in audit["warning"]
 
 
+def test_shared_factor_delta_can_explicitly_inherit_formal_current_scope() -> None:
+    repair_tool = _repair_tool()
+
+    baseline_spec, _baseline_audit = repair_tool._build_effective_paired_control_scope_spec(
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        feature_scope_spec_by_trader={
+            "scope_delta_base": "formal_current",
+        },
+        paired_control_run_id="pair_margin_pit_20260921_v1",
+        paired_control_role="baseline_shared",
+    )
+    effective_spec, audit = repair_tool._build_effective_paired_control_scope_spec(
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        feature_scope_spec_by_trader={
+            "scope_delta_base": "formal_current",
+        },
+        paired_control_run_id="pair_margin_pit_20260921_v1",
+        paired_control_role="shared_feature_set_delta",
+    )
+
+    by_trader = effective_spec["by_trader"]
+    assert baseline_spec["by_trader"] == by_trader
+    assert baseline_spec["scope_decision_note"] == (
+        "paired_control:baseline_shared; target=none; baseline inherits formal_current"
+    )
+    assert by_trader["stable"]["scope_id"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    assert by_trader["stable"]["excluded_features"] == [
+        "amount_ratio_10v10",
+        "volume_ratio_10v10",
+        "energy_confirm_uptrend",
+        "energy_stall_risk",
+        "quiet_pullback_quality",
+    ]
+    for trader_type in ("trend", "opportunistic", "explorer"):
+        assert by_trader[trader_type]["scope_id"].endswith("_v11_1_structure_plus_energy_v1")
+        assert by_trader[trader_type]["excluded_features"] == [
+            "relative_strength_20d",
+            "volume_ratio_10d",
+        ]
+    assert effective_spec["scope_decision_note"] == (
+        "paired_control:shared_feature_set_delta; target=stable,trend,opportunistic,explorer; "
+        "shared factor delta inherits formal_current"
+    )
+    assert audit["effective_scope_ids_by_trader"] == {
+        trader_type: by_trader[trader_type]["scope_id"]
+        for trader_type in ("stable", "trend", "opportunistic", "explorer")
+    }
+
+
 def test_factor_matrix_shell_helpers_use_flow_helper_and_preserve_payload() -> None:
     repair_tool = _repair_tool()
     from tools import stock_selector_quality_repair_flow_helpers as flow_helpers

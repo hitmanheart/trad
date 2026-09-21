@@ -232,6 +232,41 @@ def test_production_aligned_replay_request_fingerprint_includes_selection_identi
     assert baseline != changed_identity
 
 
+def test_production_aligned_replay_request_contract_preserves_selection_identity(
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    selection_identity = {
+        "candidate_snapshot_kind": "selector_snapshot",
+        "broad_symbols_hash": "broad-a",
+        "fine_symbols_hash": "fine-a",
+    }
+    request = svc.ProductionAlignedReplayRequest(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        selection_identity=selection_identity,
+    )
+    captured: dict[str, object] = {}
+
+    def _capture_request(value: object) -> dict[str, object]:
+        captured["request"] = value
+        return {"status": "ok"}
+
+    monkeypatch.setattr(svc, "run_production_aligned_replay", _capture_request)
+    result = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        selection_identity=selection_identity,
+    )
+
+    assert svc.asdict(request)["selection_identity"] == selection_identity
+    captured_request = captured["request"]
+    assert isinstance(captured_request, svc.ProductionAlignedReplayRequest)
+    assert captured_request.selection_identity == selection_identity
+    assert result == {"status": "ok"}
+
+
 def test_production_aligned_replay_request_fingerprint_includes_artifact_content() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

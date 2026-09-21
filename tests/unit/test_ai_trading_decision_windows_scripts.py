@@ -23,6 +23,8 @@ def test_host_runner_restores_explicit_codex_user_context() -> None:
     assert "$script:ResolvedCodexCommand = Resolve-CodexExecutable" in text
     assert "Get-CodexCliVersion -Executable $script:ResolvedCodexCommand" in text
     assert "Get-MissingCodexExecCapabilities" in text
+    assert '$globalHelpText = (& $Executable --help 2>&1 | Out-String)' in text
+    assert '$globalHelpText.Contains("--search")' in text
     assert 'FailureReason "cli_capability_missing"' in text
     assert "expected_cli_version" not in text
     assert "$processInfo.FileName = $script:ResolvedCodexCommand" in text
@@ -113,12 +115,20 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert '"--search"' in text
     assert "configured tushareMcp tools plus one bounded native web-search pass" in text
     assert '"--json"' in text
-    assert text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"') < text.rindex('"--output-last-message"')
+    search_position = text.index('$codexArguments += "--search"')
+    exec_position = text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"')
+    assert search_position < exec_position < text.rindex('"--output-last-message"')
+    assert 'if ($script:RecoveryMode -ne "authorized_rerun")' in text
     assert "Update-ToolActivitySummary" in text
     assert '$script:ToolActivityStatus = "none_observed"' in text
     assert '$script:ToolActivityStatus = "not_observed"' not in text
     assert "tool_activity_status" in text
     assert "tool_event_count" in text
+    assert 'itemType -in @("mcp_tool_call", "web_search")' in text
+    assert "tool_call_count" in text
+    assert "tool_completed_count" in text
+    assert "tool_failed_count" in text
+    assert "tool_incomplete_count" in text
     assert "tool_events_sha256" in text
     assert "use only the configured tushareMcp tools" in text
     assert "Native web search is not available in this unattended runner" not in text
@@ -153,6 +163,9 @@ def test_registration_resolves_first_valid_executable_when_path_has_duplicates()
     assert 'throw "scheduled_task_executable_invalid:$candidate"' in text
     assert "150 % $IntervalMinutes" in text
     assert "155 % $IntervalMinutes" in text
+    assert '$globalHelpText = (& $Executable --help 2>&1 | Out-String)' in text
+    assert 'throw "codex_global_help_probe_failed"' in text
+    assert 'throw "codex_cli_capability_missing:--search"' in text
 
 
 def test_host_runner_consumes_only_exact_request_returned_by_ensure() -> None:

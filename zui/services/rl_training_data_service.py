@@ -430,12 +430,21 @@ def _build_rl_trader_hint_rows(rl_attribution_payload: JsonDict | None) -> JsonR
     rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = _as_dict(by_trader.get(trader_type))
+        execution = _as_dict(node.get("execution_quality_summary"))
+        evidence_source = str(execution.get("evidence_source") or "")
         rows.append(
             {
                 "Trader": trader_type,
                 "当前根因": str(node.get("root_cause_code") or "-"),
+                "执行证据来源": (
+                    "research-only policy RAW 回放"
+                    if evidence_source == "research_policy_raw_seat_local"
+                    else "formal-current"
+                    if evidence_source == "formal_current_promotion_evidence"
+                    else "-"
+                ),
                 "下一步": str(node.get("recommended_next_focus") or "-"),
-                "结论边界": str(node.get("claim_boundary") or "-"),
+                "结论边界": str(node.get("current_claim_boundary") or "-"),
             }
         )
     return rows

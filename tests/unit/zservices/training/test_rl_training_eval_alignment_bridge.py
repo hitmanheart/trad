@@ -2033,6 +2033,11 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                 "request_source": "test",
                 "runtime_channel": "research_demo",
                 "alignment_mode": "formal-current",
+                "selection_identity": {
+                    "candidate_snapshot_kind": "selector_snapshot",
+                    "broad_symbols_hash": "broad-fixture",
+                    "fine_symbols_hash": "fine-fixture",
+                },
                 "trader_rl_serving_registry_override_path": "runtime_data/override.json",
             },
             ensure_ascii=False,
@@ -2094,6 +2099,11 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
         (request_path.parent / "trajectories" / "challenger").as_posix()
     )
     assert replay_calls[0]["use_resume"] is True
+    assert replay_calls[0]["selection_identity"] == {
+        "candidate_snapshot_kind": "selector_snapshot",
+        "broad_symbols_hash": "broad-fixture",
+        "fine_symbols_hash": "fine-fixture",
+    }
     result_path = request_path.parent / "formal_reference_eval_result.json"
     result_payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert result_payload["status"] == "executed"

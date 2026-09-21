@@ -175,6 +175,8 @@ def _resolve_paired_control_effective_scope_by_trader(
         return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
 
     if role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES:
+        if scope_delta_base == "formal_current":
+            return _build_formal_current_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
         return _build_shared_scope_by_trader(normalized_traders), sorted(raw_by_trader.keys())
 
     if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
@@ -225,6 +227,8 @@ def _build_effective_paired_control_scope_spec(
     run_id = str(paired_control_run_id or payload.get("paired_control_run_id") or "").strip()
     role = str(paired_control_role or payload.get("paired_control_role") or "").strip()
     target_traders = _paired_control_target_traders_for_role(role)
+    if role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES:
+        target_traders = list(normalized_traders)
     target_trader = str(target_traders[0] if len(target_traders) == 1 else "").strip()
 
     if not role:
@@ -256,6 +260,11 @@ def _build_effective_paired_control_scope_spec(
     default_scope_note = (
         "label-only roles inherit formal_current"
         if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS
+        else "baseline inherits formal_current"
+        if scope_delta_base == "formal_current" and role == PAIRED_CONTROL_BASELINE_ROLE
+        else "shared factor delta inherits formal_current"
+        if scope_delta_base == "formal_current"
+        and (role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES or role in PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES)
         else "non_target_traders_forced_to_shared_scope_for_fair_compare"
     )
     decision_note = provided_note or (

@@ -43,13 +43,14 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.STK_LIMIT,  # 涨跌停价
     DataType.SUSPEND,  # 停复牌信息
     DataType.ADJ_FACTOR,  # 复权因子
-    DataType.MARGIN,  # 融资融券（margin_detail 个股级别；当前仅下载/审计，特征接入需独立回测证据）
+    DataType.MARGIN,  # 融资融券（margin_detail 个股级别；现役 LGBM selector 可选特征，日更仍非阻塞）
     DataType.CYQ_PERF,  # 筹码分布表现（当前按基础股票池做当日增量更新，不走全市场）
 ]
 
 # 默认日更中允许"下载失败但不阻断正式交易计划"的 facts-only/shadow 数据。
 # margin_detail 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；
-# 当前仅用于下载/审计，不作为当晚交易计划的阻断门。
+# 现役 LGBM selector 会读取两融特征，缺失时按 NaN 推理；它不作为当晚交易计划的阻断门，
+# 也不进入 RL observation 或正式 Team Gate。正式特征口径变更必须先有 research-only 对照证据。
 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = [
     DataType.MARGIN,
 ]

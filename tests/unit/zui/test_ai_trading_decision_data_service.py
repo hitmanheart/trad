@@ -329,6 +329,65 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert _dict(result["technical_difference"])["status"] == "ready"
 
 
+def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewriting_history(
+    tmp_path: Path,
+) -> None:
+    _seed_valid_bundle(tmp_path)
+    plan_root = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "ai_trading_decision"
+        / "plans"
+        / "A"
+        / "validated"
+        / AS_OF_DATE
+        / REQUEST_ID
+    )
+    final_path = plan_root / "trading_plan_final.json"
+    original_text = final_path.read_text(encoding="utf-8")
+    final = _dict(json.loads(original_text))
+    final["diagnostics"] = {
+        "fallback_mode": "trader_models",
+        "a_fallback_order_adapter": {"order_count": 99},
+        "executable_orders": {"order_count": 99, "summary": {"order_count": 99}},
+        "ai_target_order_adapter": {
+            "order_count": 99,
+            "order_diagnostics": {"order_count": 99, "summary": {"order_count": 99}},
+        },
+    }
+    final["trade_gate"] = {"evidence": {"plan_summary": {"order_count": 99}}}
+    final["trader_evidence"] = {"plan_summary": {"order_count": 99}}
+    _write_json(final_path, final)
+    sealed_history_text = final_path.read_text(encoding="utf-8")
+    selection_path = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "ai_trading_decision"
+        / "execution_selections"
+        / "A"
+        / "2026-08-27.json"
+    )
+    selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+    selection["selected_plan_content_digest"] = _plan_root_digest(plan_root)
+    _write_json(selection_path, selection)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    selected = _dict(result["selected_plan"])
+    diagnostics = _dict(selected["diagnostics"])
+    assert "fallback_mode" not in diagnostics
+    assert "a_fallback_order_adapter" not in diagnostics
+    assert _dict(diagnostics["executable_orders"])["order_count"] == 1
+    assert _dict(_dict(diagnostics["ai_target_order_adapter"])["order_diagnostics"])["order_count"] == 1
+    assert _dict(_dict(selected["trade_gate"])["evidence"])["plan_summary"]["order_count"] == 1
+    assert _dict(selected["trader_evidence"])["plan_summary"]["order_count"] == 1
+    assert final_path.read_text(encoding="utf-8") == sealed_history_text
+    assert final_path.read_text(encoding="utf-8") != original_text
+
+
 def test_current_policy_upgrade_does_not_hide_sealed_historical_plan(
     tmp_path: Path,
 ) -> None:

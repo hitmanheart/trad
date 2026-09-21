@@ -126,7 +126,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。通过 validator 的结果封存为 validated；到达截止时先再次查找同日 validated，只有仍不存在时才封存不可执行的 fallback。已确认系统故障并获得人工临时授权时，同一执行日内可对冻结 request 补跑一次；prepare 故障和 validator/compiler 故障分别使用不可变 incident 绑定原始事实，validation 补跑还必须复核原 request、response、policy 和 skill/schema bundle 身份。补跑复用正常 outbox、runner、validator、`validated` 计划和开盘执行器，不建立第二条恢复链。fallback 只保留为“AI 未参与”的 RAW 连续性审计记录，`execution_allowed=false`，不得用其中订单推进 A 账户；失败日 A 账户通过无订单结转保持前一日现金和持仓。只有明确通过 validator 的 AI validated 计划才允许推进 A 账户。正式 F 账户不受影响。账户尚未推进时，授权补跑可以先把 selection 切换为 validated，等待真实行情后由正常 T+1 链执行；账户已经结转或已形成后续日 request 时，不追溯改写账户和既有 AI 输入，而是保留该日无 AI 参与事实，由下一交易日基于连续 A 持仓和新 RAW 决策。补跑固定 `alpha_eligible=false`，不进入无偏前瞻 AI 样本；存在成交事件或账户来源不一致时仍关闭式拒绝。系统不再生成单独的故障恢复建议计划。
 
-当前 Codex CLI 不使用已移除的原生 `search_tool` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具和一次有界原生网页搜索完成。Tushare 结构化事实沿用现有 `external_evidence`，网页和 MCP 事实都必须使用可归属 HTTPS 来源，并在事实正文保留日期、指标/窗口和适用范围；工具失败或未命中只保留为 gap。policy 的 `tested_cli_version` 只记录最后验证过的 CLI 版本，不作为精确版本锁；runner 与任务注册入口在启动前通过 `codex exec --help` 核验实际所需参数，缺少能力时关闭式失败，并在 receipt 留存实际版本。v19 要求每席先把 RAW、账户、selector 和 discovery 的重叠输入按股票合并为唯一决策行；v20 取消固定新增股票数量；v21 再由 AI 顶层直接输出统一 A 账户最终组合，并要求每个账户增仓通过独立支持证据、个股专属证据、反证、失效和现金比较校验；v23 恢复有界网页搜索但不开放浏览器自动化、shell 或 computer-use，不新增数据链。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
+当前 Codex CLI 不使用已移除的原生 `search_tool` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具和一次有界原生网页搜索完成。Tushare 结构化事实沿用现有 `external_evidence`，网页和 MCP 事实都必须使用可归属 HTTPS 来源，并在事实正文保留日期、指标/窗口和适用范围；工具失败或未命中只保留为 gap。policy 的 `tested_cli_version` 只记录最后验证过的 CLI 版本，不作为精确版本锁；runner 与任务注册入口在启动前分别通过 `codex --help` 核验全局 `--search`，并通过 `codex exec --help` 核验子命令参数，缺少能力时关闭式失败，并在 receipt 留存实际版本。runner receipt 只保留有界的工具事件、唯一调用及 completed/failed/incomplete 计数和摘要哈希，不保存查询参数或返回正文；这些计数用于区分工具失败、未完成和“成功调用但未采用外部事实”，不直接改变 validator 放行、交易目标或账户。v19 要求每席先把 RAW、账户、selector 和 discovery 的重叠输入按股票合并为唯一决策行；v20 取消固定新增股票数量；v21 再由 AI 顶层直接输出统一 A 账户最终组合，并要求每个账户增仓通过独立支持证据、个股专属证据、反证、失效和现金比较校验；v23 恢复有界网页搜索但不开放浏览器自动化、shell 或 computer-use，不新增数据链。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
 
 ## 5. 学习闭环
 
@@ -153,6 +153,7 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - `runtime/outbox/`：可信 compact request。
 - `runtime/inbox/`：不可信模型响应、runner/validator/finalizer receipt 和单次临时 workspace。
 - `runtime/history/`：通过 Docker validator 的不可变响应、目标和 manifest。
+- 历史 `validated` 计划的 JSON 与 digest 不可改写；交易计划页只读解析时会移除已知的旧 fallback 诊断字段，并按该计划实际 `trading_plan.orders` 重新显示订单计数。该投影不写回文件、不改变 selection、账户或前瞻评价事实。
 - `runtime/accounts/A/`：A 轨独立账户 epoch、事件账本和 exact-date 快照；R 不再拥有运行时账户。迁移前 R 账户只在下述一次性 legacy 清理门满足前保留，且从不作为运行时账户读取。
 - `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前的 A 四席历史不得改写成统一账户历史，只在下述一次性 legacy 清理门满足前保留。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
 - 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；A 隔离账户只能写自身账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。R 为 F_RAW 只读投影，无账户预算或收益账本。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
@@ -196,11 +197,11 @@ F/R/A 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`
 - legacy 清理入口：`tools/run_ai_trading_legacy_cleanup.py`；复用 `trad-ai-data-health-daily`，完成回执存在后自动停止检查。
 - 数据健康主机 runner：`tools/windows/run_ai_data_health_host.ps1`
-- 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验；融资融券按供应商滞后一交易日发布，当前日缺口只记录为 deferred，不提交无效补拉；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）
+- 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验，若下一交易日 `08:45` 发布窗口尚未到达则同一 request 通过 `not_before` 延后消费，不先做注定为空的调用；当前日缺口只记录为 deferred；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）
 
 健康任务对同一日期/季度使用确定性 request_id，并在 receipt/processed/failed 终态存在时跳过重复投递；因此每日与周度任务可安全重复运行，不会为同一缺口堆积下载任务。
 
-数据健康的“所有类型”口径按存储语义覆盖，而不是把每种数据都伪装成按交易日文件：`date_based` 检查交易日和必要字段；`global_versioned` 检查截至 `as_of` 可用的最新版本；`symbol_based` 仅按现有基础股票池/候选池抽样或定向检查；`period_based` 复用报告期和 PIT 新鲜度；`NEWS/POLICY` 标记为 `external_runtime_only`，由 AI 运行时通过当前明确配置的外部工具获取（日级无人值守当前仅 Tushare MCP），不进入本地下载补缺；`INDEX_MINUTE_30M` 标记为 `retired_not_auto_repair`。自动补缺只允许已有统一 handler、日期语义明确且可有界执行的类型，健康审计本身不得直接发起长时间全量下载。
+数据健康的“所有类型”口径按存储语义覆盖，而不是把每种数据都伪装成按交易日文件：`date_based` 检查交易日和必要字段；`global_versioned` 检查截至 `as_of` 可用的最新版本；`symbol_based` 仅按现有基础股票池/候选池抽样或定向检查；`period_based` 复用报告期和 PIT 新鲜度；`NEWS/POLICY` 标记为 `external_runtime_only`，由 AI 运行时通过当前明确配置的 Tushare MCP 和一次有界原生网页搜索获取，不进入本地下载补缺；`INDEX_MINUTE_30M` 标记为 `retired_not_auto_repair`。自动补缺只允许已有统一 handler、日期语义明确且可有界执行的类型，健康审计本身不得直接发起长时间全量下载。
 
 数据健康审计对 `global_versioned` 数据（如板块列表/成分、股票基本信息）严格按请求的 `as_of` 日期选取不晚于该日的最新版本；晚于 `as_of` 的文件只作为未来版本诊断，不得进入历史回放或 RL 输入。若目录只有未来版本，状态为 `future_only`，不会伪装成已就绪。
 

@@ -11,6 +11,7 @@ from share.contracts.model_version_contracts import (
     get_held_action_rl_feedback_policy_contract,
     get_rl_observation_schema_lifecycle,
     get_rl_observation_schema_lifecycle_for_trader,
+    get_rl_observation_version_contract,
     get_stock_selection_feature_set_lifecycle,
     get_style_fit_shadow_supervised_version_contract,
     validate_held_action_rl_feedback_request,
@@ -136,6 +137,13 @@ def test_rl_observation_formal_schema_is_v11_for_all_traders_without_v10_rollbac
         )
         assert v10_serving["is_formal"] is False
         assert v10_serving["formal_scope"] == "not_formal_for_trader"
+
+
+def test_rl_observation_version_contract_keeps_public_global_schema_alias() -> None:
+    contract = get_rl_observation_version_contract()
+
+    assert contract["formal_schema_version"] == contract["historical_global_schema_version"]
+    assert contract["formal_schema_version_by_trader"]
 
 
 def test_rl_observation_v12_holding_age_is_candidate_for_all_traders() -> None:

@@ -40,6 +40,10 @@ from zservices.data.gap_analysis_service import GapAnalysisService
 
 # 新架构组件
 from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.core.ths_daily_completeness import (
+    is_ths_daily_complete,
+    validate_ths_daily_frame,
+)
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
 DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
@@ -635,13 +639,20 @@ class UnifiedDataDownloadCore(UnifiedManager):
             existing_reusable = full_path.exists() and full_path.stat().st_size > 0
             if existing_reusable and data_type == DataType.MARGIN:
                 try:
-                    import pandas as pd
-
                     existing_df = pd.read_csv(full_path)
                     _, _, existing_missing = self._margin_exchange_coverage(
                         existing_df, trade_date_yyyymmdd
                     )
                     existing_reusable = not existing_missing
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and data_type == DataType.THS_DAILY:
+                try:
+                    existing_reusable = is_ths_daily_complete(
+                        data_root=self.data_root,
+                        trade_date=trade_date_yyyymmdd,
+                        frame=pd.read_csv(full_path),
+                    )
                 except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                     existing_reusable = False
             if existing_reusable and not force:
@@ -789,6 +800,21 @@ class UnifiedDataDownloadCore(UnifiedManager):
                             f"expected={','.join(expected)}; "
                             f"missing={','.join(missing)}"
                         ),
+                    )
+            if data_type == DataType.THS_DAILY:
+                completeness_error = validate_ths_daily_frame(
+                    data_root=self.data_root,
+                    trade_date=trade_date_yyyymmdd,
+                    frame=df,
+                )
+                if completeness_error:
+                    return DownloadResult(
+                        status=DownloadStatus.FAILED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=0,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        error_message=completeness_error,
                     )
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")

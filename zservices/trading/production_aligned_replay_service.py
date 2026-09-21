@@ -3138,6 +3138,7 @@ class ProductionAlignedReplayRequest:
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
     alignment_mode: str = "historical-baseline"
     research_experiment_flags: JsonDict | None = None
+    selection_identity: JsonDict | None = None
     trading_policy_override_path: str | None = None
     offline_eval_report_override_path: str | None = None
     offline_eval_horizon_override: int | None = None
@@ -4151,6 +4152,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "runtime_channel",
         "alignment_mode",
         "research_experiment_flags",
+        "selection_identity",
         "trading_policy_override_path",
         "offline_eval_report_override_path",
         "offline_eval_horizon_override",
@@ -4192,6 +4194,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         runtime_channel=_kwargs_str(kwargs, "runtime_channel", DEFAULT_RUNTIME_CHANNEL),
         alignment_mode=_kwargs_str(kwargs, "alignment_mode", "historical-baseline"),
         research_experiment_flags=_kwargs_optional_dict(kwargs, "research_experiment_flags"),
+        selection_identity=_kwargs_optional_dict(kwargs, "selection_identity"),
         trading_policy_override_path=_kwargs_optional_str(kwargs, "trading_policy_override_path"),
         offline_eval_report_override_path=_kwargs_optional_str(kwargs, "offline_eval_report_override_path"),
         offline_eval_horizon_override=(

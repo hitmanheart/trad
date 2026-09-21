@@ -41,13 +41,11 @@ class TradingPlanGenerationConfigLike(Protocol):
     def candidate_ohlcv_lookback_days(self) -> int: ...
 
     @property
-    @property
     def offline_eval_report_path(self) -> str: ...
 
     @property
     def offline_eval_horizon(self) -> int: ...
 
-    @property
     @property
     def commission(self) -> float | None: ...
 

@@ -2324,6 +2324,7 @@ def _execute_formal_reference_eval_sidecar_impl(
             evaluation_seat_allocation_mode=str(request_payload.get("evaluation_seat_allocation_mode") or "equal_seat"),
             evaluation_target_source=str(request_payload.get("evaluation_target_source") or "formal_current"),
             research_experiment_flags=_dict_value(request_payload, "research_experiment_flags"),
+            selection_identity=_dict_value(request_payload, "selection_identity"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(current_incumbents_snapshot_override_path),
             trader_rl_serving_registry_override_path=str(registry_override_path),

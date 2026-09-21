@@ -194,8 +194,14 @@ def build_rl_attribution_trader_lines(
             continue
         root_cause_code = str(row.get("root_cause_code") or "")
         next_focus = str(row.get("recommended_next_focus") or "").strip()
+        execution = _dict_value(row, "execution_quality_summary")
+        evidence_source = str(execution.get("evidence_source") or "").strip()
         label = humanize_rl_root_cause_code(root_cause_code)
         line = f"  - {trader_type}：{label}"
+        if evidence_source == "research_policy_raw_seat_local":
+            line += "｜执行事实来源=research-only policy RAW 回放"
+        elif evidence_source == "formal_current_promotion_evidence":
+            line += "｜执行事实来源=formal-current"
         if next_focus:
             line += f"｜下一步={next_focus}"
         lines.append(line)

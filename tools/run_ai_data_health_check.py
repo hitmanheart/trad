@@ -21,6 +21,7 @@ from zinfra.utils.process_lock import ProcessLock, try_acquire_process_lock
 
 LOCK_PATH = Path("runtime_data/tmp/locks/ai_data_health_check.lock")
 RECEIPT_PATH = Path("ai_trading/runtime/automation/data_health_last.json")
+MAX_HEALTH_REQUEST_ATTEMPTS = 3
 
 
 def _json_dict(value: object) -> dict[str, object]:
@@ -118,20 +119,74 @@ def _iso_day(day: str) -> str:
 
 
 def _health_request_already_terminal(request_id: str) -> bool:
-    """Avoid re-submitting deterministic health requests after terminal handling."""
+    """Return whether a request is complete and should not be retried.
+
+    An ``accepted`` inbox receipt is not task completion: the scheduler may
+    still be running the created download task.  The old implementation
+    treated every receipt as terminal and therefore permanently suppressed a
+    later repair after a transient provider/download failure.
+    """
 
     from zservices.jobs.data_update_scheduler.task_request_inbox import (
         TaskRequestPaths,
-        try_read_task_request_receipt,
+        get_task_request_execution_status,
     )
 
     paths = TaskRequestPaths.default()
-    if try_read_task_request_receipt(request_id=request_id, paths=paths) is not None:
-        return True
-    return any(
-        (directory / f"{request_id}.json").exists()
-        for directory in (paths.processed_dir, paths.failed_dir)
+    status = get_task_request_execution_status(request_id=request_id, paths=paths)
+    if status is None:
+        return False
+    return bool(status.get("terminal"))
+
+
+def _health_request_is_retryable_failure(request_id: str) -> bool:
+    """Identify terminal task failures that may receive a bounded new id."""
+
+    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        TaskRequestPaths,
+        get_task_request_execution_status,
     )
+
+    status = get_task_request_execution_status(
+        request_id=request_id,
+        paths=TaskRequestPaths.default(),
+    )
+    if not status or not bool(status.get("terminal")):
+        return False
+    tasks = status.get("tasks")
+    if not isinstance(tasks, list):
+        return False
+    return any(
+        isinstance(task, Mapping) and str(task.get("status") or "") == "failed"
+        for task in tasks
+    )
+
+
+def _resolve_health_request_id(base_request_id: str) -> tuple[str | None, str]:
+    """Choose a bounded id, preserving idempotency while allowing task retries."""
+
+    for attempt in range(1, MAX_HEALTH_REQUEST_ATTEMPTS + 1):
+        candidate = (
+            base_request_id
+            if attempt == 1
+            else f"{base_request_id}-retry{attempt}"
+        )
+        if not _health_request_already_terminal(candidate):
+            from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                TaskRequestPaths,
+                get_task_request_execution_status,
+            )
+
+            existing = get_task_request_execution_status(
+                request_id=candidate,
+                paths=TaskRequestPaths.default(),
+            )
+            if existing is not None:
+                return candidate, "already_pending"
+            return candidate, "available"
+        if not _health_request_is_retryable_failure(candidate):
+            return None, "already_terminal"
+    return None, "retry_limit_reached"
 
 
 def _pending_margin_request_ids(*, paths: object | None = None) -> dict[str, str]:
@@ -173,7 +228,43 @@ def _pending_margin_request_days(*, paths: object | None = None) -> set[str]:
     return set(_pending_margin_request_ids(paths=paths))
 
 
-def _submit_margin_repairs(*, mode: str, days: list[str]) -> dict[str, object]:
+def _margin_repair_not_before(
+    *,
+    service: object | None,
+    day: str,
+    now_utc: datetime | None = None,
+) -> str | None:
+    """Reuse the scheduler margin publication window for early health checks."""
+
+    calendar = getattr(service, "calendar", None)
+    if calendar is None:
+        return None
+    from zservices.jobs.data_update_scheduler.margin_retry_timing import (
+        resolve_margin_publish_ready_local,
+    )
+
+    publish_ready_local = resolve_margin_publish_ready_local(
+        calendar=calendar,
+        trade_date=_iso_day(day),
+    )
+    if publish_ready_local is None:
+        raise ValueError("margin_publish_window_unavailable:trading_calendar")
+    resolved_now = now_utc or datetime.now(timezone.utc)
+    if resolved_now.tzinfo is None:
+        resolved_now = resolved_now.replace(tzinfo=timezone.utc)
+    publish_ready_utc = publish_ready_local.astimezone(timezone.utc).replace(microsecond=0)
+    if publish_ready_utc <= resolved_now.astimezone(timezone.utc):
+        return None
+    return publish_ready_utc.isoformat().replace("+00:00", "Z")
+
+
+def _submit_margin_repairs(
+    *,
+    mode: str,
+    days: list[str],
+    service: object | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, object]:
     """Queue bounded margin repairs through the scheduler request inbox."""
 
     if not days:
@@ -192,11 +283,20 @@ def _submit_margin_repairs(*, mode: str, days: list[str]) -> dict[str, object]:
                 }
             )
             continue
-        request_id = f"ai-data-health-{mode}-margin-{day}-force"
-        if _health_request_already_terminal(request_id):
-            requests.append({"request_id": request_id, "status": "already_terminal"})
+        base_request_id = f"ai-data-health-{mode}-margin-{day}-force"
+        request_id, request_id_status = _resolve_health_request_id(base_request_id)
+        if request_id is None:
+            requests.append({"request_id": base_request_id, "status": request_id_status})
+            continue
+        if request_id_status == "already_pending":
+            requests.append({"request_id": request_id, "status": request_id_status, "day": day})
             continue
         try:
+            not_before = _margin_repair_not_before(
+                service=service,
+                day=day,
+                now_utc=now_utc,
+            )
             request = submit_task_request(
                 request_type="data_download",
                 payload={
@@ -207,10 +307,14 @@ def _submit_margin_repairs(*, mode: str, days: list[str]) -> dict[str, object]:
                         "force_download": True,
                         "margin_retry_reason": "ai_data_health_incomplete_exchange_coverage",
                         "source": "ai_data_health",
+                        "health_request_attempt": 1
+                        if request_id == base_request_id
+                        else int(request_id.rsplit("retry", 1)[-1]),
                     },
                 },
                 source="ai:data_health",
                 request_id=request_id,
+                not_before=not_before,
             )
             requests.append({"request_id": request_id, "status": "submitted", "payload_hash": request.get("payload_hash")})
         except FileExistsError:
@@ -360,7 +464,11 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
                 "requests": [],
             }
         elif margin_days:
-            optional_repairs = _submit_margin_repairs(mode=mode, days=margin_days)
+            optional_repairs = _submit_margin_repairs(
+                mode=mode,
+                days=margin_days,
+                service=service,
+            )
             result["optional_repairs"] = {
                 "margin_issue_days": margin_days,
                 "deferred_current_day": sorted(deferred_margin_days),

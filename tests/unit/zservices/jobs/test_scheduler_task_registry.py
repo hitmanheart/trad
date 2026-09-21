@@ -9,7 +9,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TypeGuard
 
 import pytest
 
@@ -19,10 +18,6 @@ from zservices.jobs.data_update_scheduler.scheduler_task_registry import (
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
-
-
-def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
-    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 class _Host:
@@ -219,19 +214,13 @@ class _FailStockSelectionHost(_Host):
         return False
 
 
-class _StaleImportTraderPlanHost(_Host):
-    def __init__(self) -> None:
-        self.calls = 0
-
+class _ImportErrorTraderPlanHost(_Host):
     def _execute_trader_plan_export(self, task: object, trace_id: str) -> bool:
         _ = (task, trace_id)
-        self.calls += 1
-        if self.calls == 1:
-            raise ImportError(
-                "cannot import name 'exec_diag_from_result' from "
-                "'zservices.trading.trading_plan_generation_shared'"
-            )
-        return True
+        raise ImportError(
+            "cannot import name 'exec_diag_from_result' from "
+            "'zservices.trading.trading_plan_generation_shared'"
+        )
 
 
 def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
@@ -268,27 +257,14 @@ def test_task_registry_preserves_intentional_skipped_business_task() -> None:
     assert task.error_message == "adjusted_price_candidate_required"
 
 
-def test_trader_plan_export_retries_once_after_stale_import(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import zservices.jobs.data_update_scheduler.scheduler_task_registry as registry_mod
-
-    refresh_calls: list[bool] = []
-    monkeypatch.setattr(
-        registry_mod,
-        "_refresh_trader_plan_export_imports",
-        lambda: refresh_calls.append(True),
-    )
-    host = _StaleImportTraderPlanHost()
+def test_trader_plan_export_import_error_is_not_hidden_by_runtime_reload() -> None:
+    host = _ImportErrorTraderPlanHost()
     registry = SchedulerTaskRegistry(host=host)
     handlers = registry.build_task_handlers()
     task = DataUpdateTask(task_id="trader-plan-export", task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT)
     context = SimpleNamespace(metadata={"trace_id": "trace-1"})
 
-    handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT](task, context)
+    with pytest.raises(ImportError, match="exec_diag_from_result"):
+        handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT](task, context)
 
-    assert host.calls == 2
-    assert refresh_calls == [True]
-    stale_import_recovery = task.metadata["stale_import_recovery"]
-    assert _is_json_dict(stale_import_recovery)
-    assert stale_import_recovery["status"] == "retried_after_refresh"
+    assert "stale_import_recovery" not in task.metadata
