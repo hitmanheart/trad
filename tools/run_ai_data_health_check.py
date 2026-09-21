@@ -351,9 +351,20 @@ def _submit_fina_indicator_repair(*, mode: str, period: str) -> dict[str, object
 
     from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
-    request_id = f"ai-data-health-{mode}-fina-indicator-{period}-repair"
-    if _health_request_already_terminal(request_id):
-        return {"status": "already_terminal", "period": period, "request_id": request_id}
+    base_request_id = f"ai-data-health-{mode}-fina-indicator-{period}-repair"
+    request_id, request_id_status = _resolve_health_request_id(base_request_id)
+    if request_id is None:
+        return {
+            "status": request_id_status,
+            "period": period,
+            "request_id": base_request_id,
+        }
+    if request_id_status == "already_pending":
+        return {
+            "status": request_id_status,
+            "period": period,
+            "request_id": request_id,
+        }
     try:
         request = submit_task_request(
             request_type="data_download",
@@ -364,6 +375,9 @@ def _submit_fina_indicator_repair(*, mode: str, period: str) -> dict[str, object
                 "extra_metadata": {
                     "source": "ai_data_health",
                     "fina_indicator_repair_reason": "period_snapshot_partial_or_missing",
+                    "health_request_attempt": 1
+                    if request_id == base_request_id
+                    else int(request_id.rsplit("retry", 1)[-1]),
                 },
             },
             source="ai:data_health",

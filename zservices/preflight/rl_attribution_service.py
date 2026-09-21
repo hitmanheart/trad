@@ -235,58 +235,172 @@ def _root_cause_code(
 def _build_selection_quality_summary(
     stock_selection_quality: Mapping[str, object] | None,
     trader_type: str,
+    *,
+    expected_selector_version: str = "",
+    expected_as_of_date: str = "",
 ) -> SelectionQualitySummary:
-    by_trader = _as_dict(_as_dict(stock_selection_quality).get("by_trader"))
+    quality = _as_dict(stock_selection_quality)
+    source = str(quality.get("source") or "")
+    quality_as_of_date = str(
+        quality.get("as_of_date") or quality.get("window_end") or ""
+    ).strip()
+    if (
+        expected_as_of_date
+        and quality_as_of_date
+        and quality_as_of_date != expected_as_of_date
+    ):
+        return {
+            "status": "missing",
+            "headline": (
+                f"选股质量快照日期 {quality_as_of_date} 落后当前窗口 "
+                f"{expected_as_of_date}，不能用于当前 RL 根因归因。"
+            ),
+            "source": source,
+        }
+    metadata = _as_dict(quality.get("metadata"))
+    quality_selector_version = str(metadata.get("stock_selector_version_id") or "")
+    if (
+        expected_selector_version
+        and quality_selector_version
+        and quality_selector_version != expected_selector_version
+    ):
+        return {
+            "status": "missing",
+            "headline": (
+                "选股质量快照与当前 fair25d 的 selector 身份不一致，"
+                "不能用于当前 RL 根因归因。"
+            ),
+            "source": source,
+        }
+    if metadata.get("derived_readout_eligible") is False:
+        reason = str(metadata.get("rank_ic_unavailable_reason") or "derived_readout_ineligible")
+        return {
+            "status": "missing",
+            "headline": f"选股质量快照不可进入派生归因读板：{reason}。",
+            "source": source,
+        }
+    if metadata.get("all_requested_traders_mature") is False:
+        return {
+            "status": "missing",
+            "headline": "选股质量快照尚未覆盖全部请求 trader 的成熟标签。",
+            "source": source,
+        }
+    by_trader = _as_dict(quality.get("by_trader"))
     payload = by_trader.get(trader_type)
     if not isinstance(payload, dict):
         return {
             "status": "missing",
             "headline": "缺少 ICIR / 选股质量快照，当前不能判断上游排序是否仍有信息含量。",
+            "source": source,
         }
     horizons = _as_dict(payload.get("rank_ic_by_horizon"))
-    selected_key = next((item for item in ("20d", "10d", "5d") if item in horizons), "")
+    selected_key = next(
+        (
+            item
+            for item in ("20d", "10d", "5d")
+            if isinstance(horizons.get(item), dict)
+            and _is_number(_as_dict(horizons.get(item)).get("ic_ir"))
+        ),
+        "",
+    )
+    if not selected_key:
+        diagnostics = _as_dict(payload.get("diagnostics"))
+        reason = str(
+            diagnostics.get("rank_ic_unavailable_reason")
+            or metadata.get("rank_ic_unavailable_reason")
+            or payload.get("ic_decay_summary")
+            or "rank_ic_by_horizon_missing"
+        )
+        return {
+            "status": "missing",
+            "headline": f"缺少可读 ICIR，当前不能判断上游排序质量：{reason}。",
+            "source": source,
+        }
     selected = horizons.get(selected_key) if selected_key else {}
     ic_ir = selected.get("ic_ir") if isinstance(selected, dict) else None
     rank_ic_mean = selected.get("rank_ic_mean") if isinstance(selected, dict) else None
     status = _normalize_score_status(ic_ir)
-    headline = (
-        f"{selected_key} ICIR={_as_float(ic_ir):.3f}，rank_ic={_as_float(rank_ic_mean):.3f}"
-        if _is_number(ic_ir) and _is_number(rank_ic_mean)
-        else str(payload.get("ic_decay_summary") or "缺少稳定 horizon 摘要")
-    )
+    headline = f"{selected_key} ICIR={_as_float(ic_ir):.3f}"
+    if _is_number(rank_ic_mean):
+        headline += f"，rank_ic={_as_float(rank_ic_mean):.3f}"
     return {
         "status": status,
         "selected_horizon": selected_key,
         "ic_ir": ic_ir if _is_number(ic_ir) else None,
         "rank_ic_mean": rank_ic_mean if _is_number(rank_ic_mean) else None,
         "headline": headline,
-        "source": str(stock_selection_quality.get("source") or "") if isinstance(stock_selection_quality, dict) else "",
+        "source": source,
     }
 
 
-def _build_execution_quality_summary(
-    formal_evidence_summary: Mapping[str, object],
+def _read_channel_selector_version(channel: EvidenceChannelSummary) -> str:
+    path_text = channel.get("replay_last_path")
+    if not isinstance(path_text, str) or not path_text:
+        return ""
+    payload = _as_dict(_try_read_json(Path(path_text)))
+    results = _as_dict(payload.get("results"))
+    current_incumbents = _as_dict(results.get("current_incumbents_snapshot"))
+    stock_selector = _as_dict(current_incumbents.get("stock_selector"))
+    return str(stock_selector.get("version_id") or "")
+
+
+def _read_channel_offline_eval_row(
+    *,
+    channel: EvidenceChannelSummary,
+    trader_type: str,
+) -> tuple[Mapping[str, object], str]:
+    path_text = channel.get("offline_eval_report_path")
+    if not isinstance(path_text, str) or not path_text:
+        return {}, ""
+    payload = _as_dict(_try_read_json(Path(path_text)))
+    results = _as_dict(payload.get("results"))
+    return _as_dict(results.get(f"{trader_type}__25")), str(payload.get("window_end") or "")
+
+
+def _build_formal_execution_quality_summary(
+    *,
+    channel: EvidenceChannelSummary,
     trader_type: str,
 ) -> ExecutionQualitySummary:
-    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
-    execution = _as_dict(promotion.get("execution_sanity"))
-    by_trader = _as_dict(execution.get("by_trader"))
-    row = _as_dict(by_trader.get(trader_type))
-    if not row:
+    if str(channel.get("status") or "") != "ok":
         return {
-            "status": "missing",
-            "headline": "缺少 execution_sanity 按 trader 证据，当前不能确认执行层是否拖累收益。",
+            "status": "unavailable",
+            "headline": "formal-current 同窗证据不可用，不能判断当前下游执行质量。",
+            "reason": str(channel.get("reason") or "formal_current_unavailable"),
+            "evidence_source": "formal_current_offline_eval",
         }
-    rejected_ratio = row.get("rejected_ratio")
-    headline = str(row.get("reason") or row.get("status") or "")
-    if _is_number(rejected_ratio):
-        headline = f"{headline}，rejected_ratio={_as_float(rejected_ratio):.3f}"
+    row, payload_window_end = _read_channel_offline_eval_row(
+        channel=channel,
+        trader_type=trader_type,
+    )
+    candidate = _as_dict(row.get("candidate"))
+    execution = _as_dict(candidate.get("execution_diagnostics"))
+    orders = _as_dict(execution.get("orders"))
+    total = orders.get("total")
+    rejected = orders.get("rejected")
+    cash_partial = orders.get("cash_constrained_partial_fill")
+    if not _is_number(total):
+        return {
+            "status": "insufficient_data",
+            "headline": "formal-current 同窗缺少 candidate.execution_diagnostics.orders.total。",
+            "reason": "formal_current_execution_diagnostics_missing",
+            "evidence_source": "formal_current_offline_eval",
+            "window_end": str(channel.get("window_end") or payload_window_end),
+        }
+    total_value = _as_float(total)
+    rejected_value = _as_float(rejected) if _is_number(rejected) else 0.0
+    cash_partial_value = _as_float(cash_partial) if _is_number(cash_partial) else 0.0
+    rejected_ratio = rejected_value / total_value if total_value > 0 else None
     return {
-        "status": str(row.get("status") or "missing"),
-        "reason": str(row.get("reason") or ""),
-        "rejected_ratio": rejected_ratio if _is_number(rejected_ratio) else None,
-        "headline": headline,
-        "evidence_source": "formal_current_promotion_evidence",
+        "status": "facts_only",
+        "reason": "formal_current_execution_facts_available",
+        "rejected_ratio": rejected_ratio,
+        "headline": (
+            f"formal-current 同窗 orders={int(total_value)}，"
+            f"rejected={int(rejected_value)}，cash_partial={int(cash_partial_value)}。"
+        ),
+        "evidence_source": "formal_current_offline_eval",
+        "window_end": str(channel.get("window_end") or payload_window_end),
     }
 
 
@@ -358,47 +472,51 @@ def _build_research_execution_quality_summary(
 
 
 def _build_risk_control_summary(
-    formal_evidence_summary: Mapping[str, object],
-    trader_type: str,
     *,
-    formal_channel_status: str = "ok",
+    formal_channel: EvidenceChannelSummary,
+    raw_channel: EvidenceChannelSummary,
+    trader_type: str,
 ) -> RiskControlSummary:
-    if formal_channel_status != "ok":
+    if str(formal_channel.get("status") or "") != "ok" or str(raw_channel.get("status") or "") != "ok":
         return {
             "status": "unavailable",
-            "headline": (
-                "formal-current 证据通道当前不可用，不能把旧治理 blocker "
-                "解释成该 trader 的 RL 根因。"
-            ),
+            "headline": "formal-current 或 policy RAW 同窗证据不可用，不能判断下游兑现差异。",
             "cand_minus_eq_ret": None,
             "recommendation_decision": "",
         }
-    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
-    recommendation = _as_dict(promotion.get("recommendation"))
-    blockers = [str(item) for item in _as_list(recommendation.get("blockers")) if str(item or "").strip()]
-    row = next(
-        (
-            item
-            for item in _as_list(promotion.get("by_trader"))
-            if isinstance(item, dict) and str(item.get("trader_type") or "") == trader_type
-        ),
-        {},
+    formal_row, formal_window_end = _read_channel_offline_eval_row(
+        channel=formal_channel,
+        trader_type=trader_type,
     )
-    cand_minus_eq_ret = row.get("cand_minus_eq_ret") if isinstance(row, dict) else None
-    if blockers:
-        status = "fail"
-        headline = f"当前治理 blocker={','.join(blockers[:3])}"
-    elif _is_number(cand_minus_eq_ret) and _as_float(cand_minus_eq_ret) < 0:
-        status = "warn"
-        headline = f"当前 candidate_vs_equal_weight 为负，delta={_as_float(cand_minus_eq_ret):.4f}"
-    else:
-        status = "mixed"
-        headline = "当前未见明确风险治理 blocker，但正式赚钱证明仍不足。"
+    raw_row, raw_window_end = _read_channel_offline_eval_row(
+        channel=raw_channel,
+        trader_type=trader_type,
+    )
+    formal_metrics = _as_dict(_as_dict(formal_row.get("candidate")).get("metrics"))
+    raw_metrics = _as_dict(_as_dict(raw_row.get("candidate")).get("metrics"))
+    formal_return = formal_metrics.get("total_return")
+    raw_return = raw_metrics.get("total_return")
+    if (
+        not formal_window_end
+        or formal_window_end != raw_window_end
+        or not _is_number(formal_return)
+        or not _is_number(raw_return)
+    ):
+        return {
+            "status": "unavailable",
+            "headline": "formal-current 与 policy RAW 缺少严格同窗收益事实，不能判断下游兑现差异。",
+            "cand_minus_eq_ret": None,
+            "recommendation_decision": "",
+        }
+    delta = _as_float(formal_return) - _as_float(raw_return)
     return {
-        "status": status,
-        "headline": headline,
-        "cand_minus_eq_ret": cand_minus_eq_ret if _is_number(cand_minus_eq_ret) else None,
-        "recommendation_decision": str(recommendation.get("decision") or ""),
+        "status": "facts_only",
+        "headline": (
+            f"同窗 formal-current 相对 policy RAW 收益差={delta * 100:+.2f}pp；"
+            "该事实只描述下游兑现差异，不单独证明治理层是收益根因。"
+        ),
+        "cand_minus_eq_ret": None,
+        "recommendation_decision": "",
     }
 
 
@@ -454,20 +572,13 @@ def _build_regime_slice_summary(
 def _build_claim_boundary(
     *,
     root_cause_code: str,
-    formal_evidence_summary: Mapping[str, object],
-    formal_channel_status: str,
 ) -> str:
-    promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
-    recommendation = _as_dict(promotion.get("recommendation"))
-    decision = str(recommendation.get("decision") or "")
     if root_cause_code == "selection_quality_weak":
         return "当前不能宣称 RL 已证明更赚钱；更像上游候选排序本身就在减弱。"
     if root_cause_code == "execution_constraint_drag":
         return "当前不能宣称 RL 无效；更像执行/资金约束把潜在优势漏掉了。"
     if root_cause_code == "governance_or_risk_drag":
         return "当前不能宣称 RL 已稳定可放行；治理或风险门禁仍在压制正式赚钱证明。"
-    if formal_channel_status == "ok" and decision:
-        return f"当前正式建议仍为 {decision}，只能把本摘要当作下一步排查顺序，不是自动放行结论。"
     return "当前正式赚钱证据仍不足，本摘要只用于帮助决定下一步先看哪里。"
 
 
@@ -663,25 +774,37 @@ def generate_rl_attribution(
     )
 
     by_trader: dict[str, RlAttributionTraderRow] = {}
+    expected_selector_version = _read_channel_selector_version(
+        evidence_channels["formal_current"]
+    )
     for trader_type in _TRADERS:
-        selection_quality_summary = _build_selection_quality_summary(stock_selection_quality, trader_type)
-        execution_quality_summary = _build_execution_quality_summary(formal_evidence_summary, trader_type)
+        selection_quality_summary = _build_selection_quality_summary(
+            stock_selection_quality,
+            trader_type,
+            expected_selector_version=expected_selector_version,
+            expected_as_of_date=window_end,
+        )
+        execution_quality_summary = _build_formal_execution_quality_summary(
+            channel=evidence_channels["formal_current"],
+            trader_type=trader_type,
+        )
         if (
             str(evidence_channels["formal_current"].get("status") or "") != "ok"
-            and execution_quality_summary.get("status") in {"missing", "insufficient_data"}
+            and execution_quality_summary.get("status") in {"missing", "insufficient_data", "unavailable"}
         ):
             execution_quality_summary = _build_research_execution_quality_summary(
                 channel=evidence_channels["policy_raw_seat_local"],
                 trader_type=trader_type,
             )
         risk_control_summary = _build_risk_control_summary(
-            formal_evidence_summary,
-            trader_type,
-            formal_channel_status=str(
-                evidence_channels["formal_current"].get("status") or "unavailable"
-            ),
+            formal_channel=evidence_channels["formal_current"],
+            raw_channel=evidence_channels["policy_raw_seat_local"],
+            trader_type=trader_type,
         )
-        regime_slice_summary = _build_regime_slice_summary(regime_slice, trader_type)
+        regime_slice_summary = _build_regime_slice_summary(
+            regime_slice,
+            trader_type,
+        )
         root_cause_code = _root_cause_code(
             selection_status=str(selection_quality_summary.get("status") or ""),
             execution_status=str(execution_quality_summary.get("status") or ""),
@@ -697,10 +820,6 @@ def generate_rl_attribution(
             "root_cause_code": root_cause_code,
             "current_claim_boundary": _build_claim_boundary(
                 root_cause_code=root_cause_code,
-                formal_evidence_summary=formal_evidence_summary,
-                formal_channel_status=str(
-                    evidence_channels["formal_current"].get("status") or "unavailable"
-                ),
             ),
             "recommended_next_focus": _build_next_focus(
                 root_cause_code=root_cause_code,

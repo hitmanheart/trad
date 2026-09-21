@@ -13,9 +13,7 @@ from pathlib import Path
 AUTHORIZED_RERUN_ARCHIVE_SCHEMA_VERSION = (
     "ai_trading_decision_authorized_rerun_archive_v1"
 )
-AUTHORIZED_RERUN_REVISION_SCOPES = frozenset(
-    {"pre_execution_selection", "post_execution_replay"}
-)
+AUTHORIZED_RERUN_REVISION_SCOPES = frozenset({"pre_execution_selection"})
 
 
 def _read_mapping(path: Path) -> dict[str, object] | None:

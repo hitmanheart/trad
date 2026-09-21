@@ -313,7 +313,7 @@
   - `tools/diagnostics/build_rl_attribution.py`
     - 用途：生成 RL 归因只读摘要，先回答更像上游选股、执行、治理还是市场环境在拖累结果
     - 证据口径：分别记录 `formal_current` 与显式 `policy_raw_seat_local` 研究通道；研究 fair25d 只用于归因和训练假设，不得冒充正式晋级或替换证据
-    - 若 `formal_current` 被 resolver 拒绝或不可用，旧的 promotion / governance blocker 只作历史事实，不得继续作为 RL 根因；摘要应降为证据不完整，等待同源正式证据补齐
+    - 执行质量直接读取 resolver 选中的 formal-current 同窗 `candidate.execution_diagnostics`；旧 promotion 不得继续作为当前 RL 根因。选股质量只在 selector 身份一致、派生读板合格、四席标签成熟且存在可读 ICIR 时参与归因；标签成熟日无需追平 fair25d 末日
 
 ### 5.3 运维工具
 

@@ -590,54 +590,6 @@ def _plan_order_symbols(plan_root: Path) -> list[str]:
     return sorted(symbols)
 
 
-def _supplement_execution_market_snapshot(
-    *,
-    market_snapshot: Mapping[str, object],
-    required_symbols: list[str],
-    plan_date: str,
-    execution_date: str,
-) -> tuple[JsonDict, list[str]]:
-    """Add only post-validation execution facts missing from the frozen snapshot."""
-    daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
-    missing_symbols = sorted(set(required_symbols) - set(daily_by_symbol))
-    if not missing_symbols:
-        return dict(market_snapshot), []
-
-    supplement = build_named_seat_execution_market_snapshot(
-        symbols=missing_symbols,
-        plan_date=plan_date,
-        execution_date=execution_date,
-    )
-    if _canonical_json(_dict_or_empty(supplement.get("calendar"))) != _canonical_json(_dict_or_empty(market_snapshot.get("calendar"))):
-        raise ValueError("authorized_rerun_execution_market_calendar_mismatch")
-
-    supplement_daily = _dict_or_empty(supplement.get("daily_by_symbol"))
-    merged_daily = dict(daily_by_symbol)
-    for symbol in missing_symbols:
-        row = supplement_daily.get(symbol)
-        if not isinstance(row, Mapping):
-            raise ValueError(f"authorized_rerun_execution_market_supplement_missing:{symbol}")
-        merged_daily[symbol] = dict(row)
-
-    merged_limits = _dict_or_empty(market_snapshot.get("limits"))
-    supplement_limits = _dict_or_empty(supplement.get("limits"))
-    for symbol in missing_symbols:
-        row = supplement_limits.get(symbol)
-        if isinstance(row, Mapping):
-            merged_limits[symbol] = dict(row)
-
-    merged_suspended = sorted({str(symbol) for symbol in (_list_or_empty(market_snapshot.get("suspended_symbols")) + _list_or_empty(supplement.get("suspended_symbols"))) if str(symbol)})
-    return (
-        {
-            **dict(market_snapshot),
-            "daily_by_symbol": merged_daily,
-            "limits": merged_limits,
-            "suspended_symbols": merged_suspended,
-        },
-        missing_symbols,
-    )
-
-
 def _formal_decision_cutoff(*, formal_plan_path: Path, as_of_date: str) -> str:
     payload = _read_json_dict(formal_plan_path)
     if payload is None:
@@ -1539,37 +1491,26 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         research_root=research,
         seed_account_root=seed_account_root,
     )
-    lane_current_presence = {
-        lane_id: _account_snapshot_path(
-            research / "accounts" / lane_id,
-            day,
-        ).is_file()
-        for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
-    }
-    lane_current_presence[RAW_TRACK_ID] = (research / "plans" / RAW_TRACK_ID / day).is_dir()
-    lane_epoch_presence = {lane_id: (research / "accounts" / lane_id / "account_epoch.json").is_file() for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)}
-    lane_epoch_presence[RAW_TRACK_ID] = True
-    existing_identities: dict[str, JsonDict] = {}
-    for lane_id, epoch_exists in lane_epoch_presence.items():
-        if lane_id == RAW_TRACK_ID:
-            continue
-        if not epoch_exists:
-            continue
-        identity_day = day if lane_current_presence[lane_id] else previous_day
+    a_account_root = research / "accounts" / AI_TRACK_ID
+    a_current_snapshot_present = _account_snapshot_path(a_account_root, day).is_file()
+    if (a_account_root / "account_epoch.json").is_file():
+        identity_day = day if a_current_snapshot_present else previous_day
         if identity_day is None:
             raise ValueError("shadow_lane_account_epoch_presence_misaligned")
         existing_config = build_account_config_from_rolling_snapshot(
-            account_root=research / "accounts" / lane_id,
+            account_root=a_account_root,
             as_of_date=identity_day,
-            lane_id=lane_id,
+            lane_id=AI_TRACK_ID,
         )
         identity = _dict_or_empty(existing_config.get("research_account_identity"))
-        if identity.get("research_only") is not True or str(identity.get("lane_id") or "") != lane_id or not str(identity.get("seed_state_digest") or ""):
-            raise ValueError(f"shadow_account_input_invalid:{lane_id}:research_identity_invalid")
-        existing_identities[lane_id] = identity
-    existing_seed_digests = {str(identity.get("seed_state_digest") or "") for identity in existing_identities.values()}
-    if len(existing_seed_digests) > 1:
-        raise ValueError("shadow_lane_seed_state_digest_mismatch")
+        if (
+            identity.get("research_only") is not True
+            or str(identity.get("lane_id") or "") != AI_TRACK_ID
+            or not str(identity.get("seed_state_digest") or "")
+        ):
+            raise ValueError(
+                "shadow_account_input_invalid:A:research_identity_invalid"
+            )
     selector_path = _resolve_path(project_root=project, value=selector_snapshot_path)
     if not selector_path.is_file():
         raise ValueError("canonical_selector_snapshot_missing")
@@ -1581,7 +1522,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     shared_execution_market_snapshot: JsonDict | None = None
     # Only the A account advances from its prior A selection.  R is a
     # read-only F_RAW projection and must never be an execution dependency.
-    if previous_day is not None and not lane_current_presence[AI_TRACK_ID]:
+    if previous_day is not None and not a_current_snapshot_present:
         _ensure_selection_for_account_advance(
             project_root=project,
             research_root=research,
@@ -1621,56 +1562,51 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
                     shared_execution_market_snapshot,
                 )
 
-    account_configs: dict[str, JsonDict] = {}
-    account_steps: dict[str, JsonDict] = {}
-    account_identities: dict[str, JsonDict] = {}
-    for lane_id in (RAW_TRACK_ID, AI_TRACK_ID):
-        if lane_id == RAW_TRACK_ID:
-            # R is now a read-only F RAW projection.  It has no rolling
-            # account and must never advance or regenerate a research ledger.
-            account_configs[lane_id] = {"research_only": True, "source_lane": "F_RAW"}
-            account_steps[lane_id] = {"status": "f_raw_only", "source_lane": "F_RAW"}
-            account_identities[lane_id] = {
-                "research_only": True,
-                "lane_id": RAW_TRACK_ID,
-                "epoch_id": "formal_f_raw",
-                "seed_state_digest": "formal_f_raw",
-            }
-            continue
-        config, account_step = _ensure_lane_account_for_day(
-            project_root=project,
-            research_root=research,
-            seed_account_root=seed_root,
-            lane_id=lane_id,
-            as_of_date=day,
-            previous_as_of_date=previous_day,
-            execution_market_snapshot=shared_execution_market_snapshot,
+    config, account_step = _ensure_lane_account_for_day(
+        project_root=project,
+        research_root=research,
+        seed_account_root=seed_root,
+        lane_id=AI_TRACK_ID,
+        as_of_date=day,
+        previous_as_of_date=previous_day,
+        execution_market_snapshot=shared_execution_market_snapshot,
+    )
+    account_configs: dict[str, JsonDict] = {
+        RAW_TRACK_ID: {"research_only": True, "source_lane": "F_RAW"},
+        AI_TRACK_ID: config,
+    }
+    account_steps: dict[str, JsonDict] = {
+        RAW_TRACK_ID: {"status": "f_raw_only", "source_lane": "F_RAW"},
+        AI_TRACK_ID: account_step,
+    }
+    _, identity, blockers = build_ai_trading_decision_account_input(
+        project_root=project,
+        a_track_account_root=a_account_root,
+        a_track_account_snapshot_path=_account_snapshot_path(
+            a_account_root,
+            day,
+        ),
+        as_of_date=day,
+    )
+    if blockers:
+        raise ValueError(
+            f"shadow_account_input_invalid:A:{','.join(sorted(set(blockers)))}"
         )
-        account_configs[lane_id] = config
-        account_steps[lane_id] = account_step
-        if lane_id == AI_TRACK_ID:
-            _, identity, blockers = build_ai_trading_decision_account_input(
-                project_root=project,
-                a_track_account_root=research / "accounts" / lane_id,
-                a_track_account_snapshot_path=_account_snapshot_path(
-                    research / "accounts" / lane_id,
-                    day,
-                ),
-                as_of_date=day,
-            )
-            if blockers:
-                raise ValueError(f"shadow_account_input_invalid:{lane_id}:{','.join(sorted(set(blockers)))}")
-        else:
-            identity = _dict_or_empty(config.get("research_account_identity"))
-            if identity.get("research_only") is not True or str(identity.get("lane_id") or "") != RAW_TRACK_ID or not str(identity.get("seed_state_digest") or ""):
-                raise ValueError("shadow_account_input_invalid:R:research_identity_invalid")
-        account_identities[lane_id] = identity
-    if not _account_snapshot_path(research / "accounts" / AI_TRACK_ID, day).is_file():
+    account_identities: dict[str, JsonDict] = {
+        RAW_TRACK_ID: {
+            "research_only": True,
+            "lane_id": RAW_TRACK_ID,
+            "epoch_id": "formal_f_raw",
+            "seed_state_digest": "formal_f_raw",
+        },
+        AI_TRACK_ID: identity,
+    }
+    if not _account_snapshot_path(a_account_root, day).is_file():
         raise ValueError("shadow_lane_current_account_snapshot_misaligned")
     if shared_execution_market_snapshot is not None:
         market_snapshot_digests = {
             str(_dict_or_empty(_dict_or_empty(account_steps[lane_id].get("execution")).get("execution_input_identity")).get("market_snapshot_digest") or "")
-            for lane_id in (RAW_TRACK_ID, AI_TRACK_ID)
+            for lane_id in (AI_TRACK_ID,)
             if str(account_steps[lane_id].get("status") or "") == "advanced"
         }
         if market_snapshot_digests and ("" in market_snapshot_digests or market_snapshot_digests != {_content_digest(shared_execution_market_snapshot)}):
@@ -2496,66 +2432,6 @@ def _execution_facts_exist(
     return False
 
 
-def _account_facts_exist_after(
-    *,
-    research_root: Path,
-    execution_date: str,
-) -> bool:
-    """Fail closed when a recovery would overwrite a later A-account day."""
-    account_root = research_root / "accounts" / AI_TRACK_ID
-    history_root = account_root / "account_snapshot_history"
-    if any(
-        path.name[:10] > execution_date
-        for path in history_root.glob("*_account_snapshot.json")
-    ):
-        return True
-    snapshot_last = _read_json_dict(account_root / "account_snapshot_last.json")
-    if snapshot_last is not None and str(
-        snapshot_last.get("as_of_date") or ""
-    ) > execution_date:
-        return True
-    ledger_path = account_root / "account_events.jsonl"
-    if not ledger_path.exists():
-        return False
-    try:
-        for line in ledger_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                event = json.loads(line)
-            except (TypeError, ValueError, json.JSONDecodeError):
-                # A prepared transaction may have died during this exact file
-                # write. Its archived original is the recovery authority; any
-                # separately appended, parseable later event is still checked.
-                continue
-            if not isinstance(event, Mapping):
-                continue
-            payload = _dict_or_empty(event.get("payload"))
-            source_execution_date = str(
-                payload.get("source_execution_date") or ""
-            ).strip()
-            if source_execution_date:
-                if source_execution_date > execution_date:
-                    return True
-                # Recovery/audit events may be written after the trading day
-                # they describe. The bound business date wins when present.
-                continue
-            event_time_text = str(event.get("event_time") or "").strip()
-            event_time = datetime.fromisoformat(
-                event_time_text.replace("Z", "+00:00")
-            )
-            event_day = (
-                event_time.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
-                if event_time.tzinfo is not None
-                else event_time.date().isoformat()
-            )
-            if event_day > execution_date:
-                return True
-    except OSError:
-        return True
-    return False
-
-
 def _apply_authorized_rerun_before_execution(
     *,
     research_root: Path,
@@ -2804,7 +2680,7 @@ def _apply_authorized_rerun_unlocked(
     policy_version: str,
     incident_recovery: Mapping[str, object],
 ) -> JsonDict:
-    """Replace the latest A fallback day with one authorized validated rerun."""
+    """Replace an A fallback selection only before account advancement."""
     selection_path = _selection_path(
         research_root=research_root,
         execution_date=execution_date,
@@ -2818,401 +2694,41 @@ def _apply_authorized_rerun_unlocked(
     account_root = research_root / "accounts" / AI_TRACK_ID
     history_root = account_root / "account_snapshot_history"
     prior_snapshot_path = history_root / f"{plan_date}_account_snapshot.json"
-    execution_snapshot_path = history_root / f"{execution_date}_account_snapshot.json"
     snapshot_last_path = account_root / "account_snapshot_last.json"
-    ledger_path = account_root / "account_events.jsonl"
     market_snapshot_path = _execution_market_snapshot_path(
         research_root=research_root,
         execution_date=execution_date,
     )
     archive_root = account_root / "revision_history" / execution_date / request_id
     archive_manifest_path = archive_root / "manifest.json"
-    live_paths = {
-        "account_events.jsonl": ledger_path,
-        "account_snapshot.json": execution_snapshot_path,
-        "account_snapshot_last.json": snapshot_last_path,
-        "execution_selection.json": selection_path,
-        "execution_market_snapshot.json": market_snapshot_path,
-    }
-    prior_manifest = _read_json_dict(archive_manifest_path) if archive_root.exists() else None
-    if (
-        prior_manifest is not None
-        and str(prior_manifest.get("revision_scope") or "")
-        == AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
-    ) or (
-        not archive_root.exists()
-        and not _execution_facts_exist(
-            research_root=research_root,
-            execution_date=execution_date,
-        )
-        and not market_snapshot_path.exists()
-    ):
-        return _apply_authorized_rerun_before_execution(
-            research_root=research_root,
-            plan_date=plan_date,
-            execution_date=execution_date,
-            request_id=request_id,
-            target_root=target_root,
-            compact_request=compact_request,
-            policy_version=policy_version,
-            incident_recovery=incident_recovery,
-            selection_path=selection_path,
-            existing=existing,
-            account_root=account_root,
-            history_root=history_root,
-            prior_snapshot_path=prior_snapshot_path,
-            snapshot_last_path=snapshot_last_path,
-            market_snapshot_path=market_snapshot_path,
-            archive_root=archive_root,
-            prior_manifest=prior_manifest,
-        )
-    if archive_root.exists():
-        if (
-            prior_manifest is None
-            or str(prior_manifest.get("schema_version") or "") != "ai_trading_decision_authorized_rerun_archive_v1"
-            or prior_manifest.get("research_only") is not True
-            or str(prior_manifest.get("request_id") or "") != request_id
-            or str(prior_manifest.get("plan_date") or "") != plan_date
-            or str(prior_manifest.get("execution_date") or "") != execution_date
-            or str(prior_manifest.get("incident_id") or "") != str(incident_recovery.get("incident_id") or "")
-        ):
-            raise ValueError("authorized_rerun_archive_identity_invalid")
-        archived_hashes = _dict_or_empty(prior_manifest.get("original_file_sha256"))
-        archived_originals: dict[str, bytes] = {}
-        for filename in live_paths:
-            archived_path = archive_root / filename
-            expected_sha256 = str(archived_hashes.get(filename) or "")
-            if not archived_path.is_file() or not _SHA256_PATTERN.fullmatch(expected_sha256):
-                raise ValueError("authorized_rerun_archive_originals_incomplete")
-            archived_content = archived_path.read_bytes()
-            if hashlib.sha256(archived_content).hexdigest() != expected_sha256:
-                raise ValueError("authorized_rerun_archive_original_digest_mismatch")
-            archived_originals[filename] = archived_content
+    prior_manifest = (
+        _read_json_dict(archive_manifest_path) if archive_root.exists() else None
+    )
+    if _execution_facts_exist(
+        research_root=research_root,
+        execution_date=execution_date,
+    ) or market_snapshot_path.exists():
+        raise ValueError("authorized_rerun_after_account_advance_forbidden")
 
-        archive_status = str(prior_manifest.get("status") or "")
-        if archive_status == "prepared":
-            # A prepared archive is the durable transaction journal. Replaying
-            # this restore is idempotent even when the prior process died
-            # between two live-file writes.
-            if _account_facts_exist_after(
-                research_root=research_root,
-                execution_date=execution_date,
-            ):
-                raise ValueError(
-                    "authorized_rerun_prepared_recovery_later_account_facts_exist"
-                )
-            for filename, live_path in live_paths.items():
-                AtomicFileWriter.write_bytes(
-                    live_path,
-                    archived_originals[filename],
-                    backup=False,
-                )
-            prior_manifest["status"] = "rolled_back"
-            _write_json_atomic(archive_manifest_path, prior_manifest)
-            existing = _read_json_dict(selection_path)
-            if existing is None:
-                raise ValueError("authorized_rerun_restored_selection_invalid")
-            archive_status = "rolled_back"
-        if archive_status == "applied":
-            selected_root = _load_sealed_selection_plan_root(
-                research_root=research_root,
-                plan_date=plan_date,
-                execution_date=execution_date,
-            )
-            execution_snapshot = _read_json_dict(execution_snapshot_path)
-            expected_market_sha256 = str(prior_manifest.get("execution_market_snapshot_sha256") or "")
-            if (
-                str(existing.get("selection_source") or "") != "validated"
-                or str(existing.get("request_id") or "") != request_id
-                or str(existing.get("decision_timing") or "") != "authorized_rerun"
-                or existing.get("alpha_eligible") is not False
-                or str(existing.get("incident_id") or "") != str(incident_recovery.get("incident_id") or "")
-                or selected_root.resolve() != target_root.resolve()
-                or str(existing.get("selected_plan_content_digest") or "") != _plan_root_digest(target_root)
-                or str(existing.get("execution_market_snapshot_sha256") or "") != expected_market_sha256
-                or not market_snapshot_path.is_file()
-                or hashlib.sha256(market_snapshot_path.read_bytes()).hexdigest() != expected_market_sha256
-                or execution_snapshot is None
-            ):
-                raise ValueError("authorized_rerun_applied_state_invalid")
-            provenance_error = validate_rolling_research_account_snapshot_provenance(
-                account_root=account_root,
-                snapshot=execution_snapshot,
-                as_of_date=execution_date,
-                lane_id=AI_TRACK_ID,
-            )
-            if provenance_error is not None:
-                raise ValueError(f"authorized_rerun_applied_snapshot_provenance_invalid:{provenance_error}")
-            return {
-                **existing,
-                "write_status": "exists",
-                "archive_status": "exists",
-                "account_write_performed": True,
-                "selection_path": selection_path.as_posix(),
-            }
-        if archive_status != "rolled_back":
-            raise ValueError("authorized_rerun_archive_status_invalid")
-    elif str(existing.get("selection_source") or "") == "validated" and str(existing.get("request_id") or "") == request_id:
-        raise ValueError("authorized_rerun_applied_archive_missing")
-
-    _load_sealed_selection_plan_root(
+    return _apply_authorized_rerun_before_execution(
         research_root=research_root,
         plan_date=plan_date,
         execution_date=execution_date,
-    )
-    if str(existing.get("selection_source") or "") != "fallback":
-        raise ValueError("authorized_rerun_selection_not_fallback")
-
-    history_days = sorted(path.name[:10] for path in history_root.glob("*_account_snapshot.json"))
-    if not history_days or history_days[-1] != execution_date:
-        raise ValueError("authorized_rerun_requires_latest_execution_day")
-    if not prior_snapshot_path.is_file() or not execution_snapshot_path.is_file():
-        raise ValueError("authorized_rerun_account_snapshot_missing")
-    execution_snapshot = _read_json_dict(execution_snapshot_path)
-    if execution_snapshot is None:
-        raise ValueError("authorized_rerun_account_snapshot_missing")
-    provenance_error = validate_rolling_research_account_snapshot_provenance(
+        request_id=request_id,
+        target_root=target_root,
+        compact_request=compact_request,
+        policy_version=policy_version,
+        incident_recovery=incident_recovery,
+        selection_path=selection_path,
+        existing=existing,
         account_root=account_root,
-        snapshot=execution_snapshot,
-        as_of_date=execution_date,
-        lane_id=AI_TRACK_ID,
+        history_root=history_root,
+        prior_snapshot_path=prior_snapshot_path,
+        snapshot_last_path=snapshot_last_path,
+        market_snapshot_path=market_snapshot_path,
+        archive_root=archive_root,
+        prior_manifest=prior_manifest,
     )
-    if provenance_error is not None:
-        raise ValueError(f"authorized_rerun_account_snapshot_provenance_invalid:{provenance_error}")
-
-    ledger_lines = ledger_path.read_text(encoding="utf-8").splitlines()
-    prefix_lines: list[str] = []
-    replaced_lines: list[str] = []
-    for line in ledger_lines:
-        if not line.strip():
-            continue
-        event = json.loads(line)
-        if not isinstance(event, Mapping):
-            raise ValueError("authorized_rerun_account_event_invalid")
-        payload = _dict_or_empty(event.get("payload"))
-        event_execution_date = str(payload.get("source_execution_date") or "")
-        if event_execution_date > execution_date:
-            raise ValueError("authorized_rerun_later_account_event_exists")
-        if event_execution_date == execution_date:
-            if str(payload.get("source_plan_date") or "") != plan_date or "/plans/A/fallback/" not in str(payload.get("source_plan_path") or "").replace("\\", "/"):
-                raise ValueError("authorized_rerun_target_event_not_fallback")
-            replaced_lines.append(line)
-        else:
-            prefix_lines.append(line)
-    market_snapshot = _read_json_dict(market_snapshot_path)
-    if market_snapshot is None:
-        raise ValueError("authorized_rerun_frozen_market_snapshot_missing_or_invalid")
-    if not snapshot_last_path.is_file() or not ledger_path.is_file():
-        raise ValueError("authorized_rerun_account_state_incomplete")
-    originals = {
-        "account_events.jsonl": ledger_path.read_bytes(),
-        "account_snapshot.json": execution_snapshot_path.read_bytes(),
-        "account_snapshot_last.json": snapshot_last_path.read_bytes(),
-        "execution_selection.json": selection_path.read_bytes(),
-        "execution_market_snapshot.json": market_snapshot_path.read_bytes(),
-    }
-    replay_market_snapshot_path = archive_root / "execution_market_snapshot.replay.json"
-    recorded_replay_sha256 = str((prior_manifest or {}).get("execution_market_snapshot_replay_sha256") or "")
-    if replay_market_snapshot_path.exists() or recorded_replay_sha256:
-        if not replay_market_snapshot_path.is_file() or not _SHA256_PATTERN.fullmatch(recorded_replay_sha256) or _file_digest(replay_market_snapshot_path) != recorded_replay_sha256:
-            raise ValueError("authorized_rerun_execution_market_replay_invalid")
-        replay_market_snapshot = _read_json_dict(replay_market_snapshot_path)
-        if replay_market_snapshot is None:
-            raise ValueError("authorized_rerun_execution_market_replay_invalid")
-        supplemented_symbols = [str(symbol) for symbol in _list_or_empty((prior_manifest or {}).get("execution_market_snapshot_supplemented_symbols")) if str(symbol)]
-    else:
-        replay_market_snapshot, supplemented_symbols = _supplement_execution_market_snapshot(
-            market_snapshot=market_snapshot,
-            required_symbols=_plan_order_symbols(target_root),
-            plan_date=plan_date,
-            execution_date=execution_date,
-        )
-    replay_market_snapshot_bytes = (
-        json.dumps(
-            replay_market_snapshot,
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
-        + "\n"
-    ).encode("utf-8")
-    replay_market_snapshot_sha256 = hashlib.sha256(replay_market_snapshot_bytes).hexdigest()
-    if recorded_replay_sha256 and replay_market_snapshot_sha256 != recorded_replay_sha256:
-        raise ValueError("authorized_rerun_execution_market_replay_digest_mismatch")
-    original_selection_sha256 = hashlib.sha256(originals["execution_selection.json"]).hexdigest()
-    original_market_snapshot_sha256 = hashlib.sha256(originals["execution_market_snapshot.json"]).hexdigest()
-    market_snapshot_sha256 = replay_market_snapshot_sha256
-    archive_manifest: JsonDict = {
-        "schema_version": "ai_trading_decision_authorized_rerun_archive_v1",
-        "status": "prepared",
-        "research_only": True,
-        "revision_scope": "post_execution_replay",
-        "request_id": request_id,
-        "plan_date": plan_date,
-        "execution_date": execution_date,
-        "incident_id": incident_recovery.get("incident_id"),
-        "original_selection_sha256": original_selection_sha256,
-        "original_selected_plan_content_digest": existing.get("selected_plan_content_digest"),
-        "execution_market_snapshot_sha256": market_snapshot_sha256,
-        "original_execution_market_snapshot_sha256": original_market_snapshot_sha256,
-        "execution_market_snapshot_replay_sha256": replay_market_snapshot_sha256,
-        "execution_market_snapshot_supplemented_symbols": supplemented_symbols,
-        "original_file_sha256": {filename: hashlib.sha256(content).hexdigest() for filename, content in originals.items()},
-        "replaced_event_count": len(replaced_lines),
-    }
-    if archive_root.exists():
-        if (
-            prior_manifest is None
-            or str(prior_manifest.get("status") or "") != "rolled_back"
-            or str(prior_manifest.get("request_id") or "") != request_id
-            or str(prior_manifest.get("plan_date") or "") != plan_date
-            or str(prior_manifest.get("execution_date") or "") != execution_date
-        ):
-            raise ValueError("authorized_rerun_archive_already_exists")
-        for filename, live_content in originals.items():
-            archived_path = archive_root / filename
-            if not archived_path.is_file() or archived_path.read_bytes() != live_content:
-                raise ValueError("authorized_rerun_rollback_state_mismatch")
-        archive_manifest = prior_manifest
-        archive_manifest.update(
-            {
-                "status": "prepared",
-                "execution_market_snapshot_sha256": market_snapshot_sha256,
-                "original_execution_market_snapshot_sha256": original_market_snapshot_sha256,
-                "execution_market_snapshot_replay_sha256": replay_market_snapshot_sha256,
-                "execution_market_snapshot_supplemented_symbols": supplemented_symbols,
-            }
-        )
-        if replay_market_snapshot_path.exists():
-            if replay_market_snapshot_path.read_bytes() != replay_market_snapshot_bytes:
-                raise ValueError("authorized_rerun_execution_market_replay_conflict")
-        else:
-            AtomicFileWriter.write_bytes(
-                replay_market_snapshot_path,
-                replay_market_snapshot_bytes,
-                backup=False,
-            )
-        _write_json_atomic(archive_manifest_path, archive_manifest)
-    else:
-        staging_root = archive_root.with_name(f".{request_id}.staging")
-        _remove_abandoned_staging_directory(
-            staging_root=staging_root,
-            target_root=archive_root,
-        )
-        staging_root.mkdir(parents=True, exist_ok=False)
-        try:
-            for filename, content in originals.items():
-                AtomicFileWriter.write_bytes(
-                    staging_root / filename,
-                    content,
-                    backup=False,
-                )
-            AtomicFileWriter.write_bytes(
-                staging_root / "execution_market_snapshot.replay.json",
-                replay_market_snapshot_bytes,
-                backup=False,
-            )
-            _write_json_atomic(staging_root / "manifest.json", archive_manifest)
-            _publish_staged_directory(
-                staging_root=staging_root,
-                target_root=archive_root,
-            )
-        finally:
-            if staging_root.exists() and not archive_root.exists():
-                _remove_abandoned_staging_directory(
-                    staging_root=staging_root,
-                    target_root=archive_root,
-                )
-
-    epoch = _read_json_dict(account_root / "account_epoch.json") or {}
-    existing_revision = _finite_float(existing.get("revision"))
-    receipt: JsonDict = {
-        "schema_version": AI_EXECUTION_SELECTION_SCHEMA_VERSION,
-        "status": "sealed",
-        "research_only": True,
-        "track_id": AI_TRACK_ID,
-        "plan_date": plan_date,
-        "execution_date": execution_date,
-        "selection_source": "validated",
-        "selected_plan_path": _research_relative_path(
-            research_root=research_root,
-            path=target_root,
-        ),
-        "selected_plan_content_digest": _plan_root_digest(target_root),
-        "request_id": request_id,
-        "ai_input_fingerprint": compact_request.get("ai_input_fingerprint"),
-        "policy_version": policy_version,
-        "account_epoch_id": str(epoch.get("epoch_id") or ""),
-        "immutable": True,
-        "revision": int(existing_revision if existing_revision is not None else 1.0) + 1,
-        "revision_scope": "post_execution_replay",
-        "decision_timing": "authorized_rerun",
-        "alpha_eligible": False,
-        "incident_id": incident_recovery.get("incident_id"),
-        "execution_market_snapshot_sha256": market_snapshot_sha256,
-        "supersedes_selection_file_sha256": original_selection_sha256,
-        "supersedes_selected_plan_content_digest": existing.get("selected_plan_content_digest"),
-        "superseded_account_archive_path": _research_relative_path(
-            research_root=research_root,
-            path=archive_root,
-        ),
-    }
-    try:
-        if originals["execution_market_snapshot.json"] != replay_market_snapshot_bytes:
-            AtomicFileWriter.write_bytes(
-                market_snapshot_path,
-                replay_market_snapshot_bytes,
-                backup=False,
-            )
-        AtomicFileWriter.write_text(
-            ledger_path,
-            ("\n".join(prefix_lines) + "\n") if prefix_lines else "",
-            encoding="utf-8",
-            backup=False,
-        )
-        execution_snapshot_path.unlink()
-        snapshot_last_path.unlink()
-        _, execution = append_prior_plan_fills_and_build_next_account_config(
-            account_root=account_root,
-            prior_plan_day_root=target_root,
-            prior_snapshot_date=plan_date,
-            execution_date=execution_date,
-            trader_types=_TRADERS,
-            lane_id=AI_TRACK_ID,
-            execution_market_snapshot=replay_market_snapshot,
-        )
-        _write_json_atomic(selection_path, receipt)
-        archive_manifest.update(
-            {
-                "status": "applied",
-                "validated_plan_path": _research_relative_path(
-                    research_root=research_root,
-                    path=target_root,
-                ),
-                "appended_fill_count": execution.get("appended_fill_count"),
-            }
-        )
-        _write_json_atomic(archive_root / "manifest.json", archive_manifest)
-    except Exception:
-        AtomicFileWriter.write_bytes(ledger_path, originals["account_events.jsonl"], backup=False)
-        AtomicFileWriter.write_bytes(execution_snapshot_path, originals["account_snapshot.json"], backup=False)
-        AtomicFileWriter.write_bytes(snapshot_last_path, originals["account_snapshot_last.json"], backup=False)
-        AtomicFileWriter.write_bytes(selection_path, originals["execution_selection.json"], backup=False)
-        AtomicFileWriter.write_bytes(
-            market_snapshot_path,
-            originals["execution_market_snapshot.json"],
-            backup=False,
-        )
-        archive_manifest["status"] = "rolled_back"
-        _write_json_atomic(archive_root / "manifest.json", archive_manifest)
-        raise
-    return {
-        **receipt,
-        "write_status": "superseded_fallback",
-        "archive_status": "published",
-        "account_write_performed": True,
-        "selection_path": selection_path.as_posix(),
-    }
 
 
 def _apply_authorized_rerun(
@@ -3416,7 +2932,19 @@ def finalize_ai_trading_decision_shadow_plan(
         raise ValueError("validated_shadow_authorized_rerun_identity_invalid")
     late = selection_path.exists() or execution_snapshot.exists()
     existing_selection = _read_json_dict(selection_path)
-    authorized_rerun_can_supersede = is_authorized_rerun and existing_selection is not None and str(existing_selection.get("selection_source") or "") == "fallback"
+    authorized_rerun_can_supersede = (
+        is_authorized_rerun
+        and existing_selection is not None
+        and str(existing_selection.get("selection_source") or "") == "fallback"
+        and not _execution_facts_exist(
+            research_root=research,
+            execution_date=execution_day,
+        )
+        and not _execution_market_snapshot_path(
+            research_root=research,
+            execution_date=execution_day,
+        ).exists()
+    )
     receipt_base: JsonDict = {
         "schema_version": AI_SHADOW_FINALIZE_RECEIPT_SCHEMA_VERSION,
         "research_only": True,
@@ -3642,11 +3170,7 @@ def finalize_ai_trading_decision_shadow_plan(
             "validated_plan_path": target_root.as_posix(),
             "validated_plan_content_digest": _plan_root_digest(target_root),
             "execution_selection": selection,
-            "account_write_performed": (
-                is_authorized_rerun
-                and str(selection.get("revision_scope") or "")
-                != AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
-            ),
+            "account_write_performed": False,
         },
     )
 

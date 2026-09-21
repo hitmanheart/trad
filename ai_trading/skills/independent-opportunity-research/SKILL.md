@@ -41,7 +41,7 @@ description: Discover and evaluate opportunities beyond the trad selector univer
 - 不设固定 H2/H3/H5 持有期。动作由价格结构、股性、市场/板块状态、资金、事件和组合风险共同决定，下一交易日重新评估。
 - 任何单票仓位必须有最大风险、止损/失效线、退出触发和替代动作；无法给出这些条件时只允许 `observe`。
 - 允许发现不在 selector 候选池的股票，但不得绕过交易日历、停牌/流动性、涨跌停、T+1、资金和组合集中度等既有确定性约束。
-- 结果只写入 `ai_trading/runtime/independent_research/` 下的独立日期目录；不写 `runtime_data/accounting`、正式计划、A/R 账户、订单、selector/RL registry、latest/history/manifest。
+- 结果只写入 `ai_trading/runtime/independent_research/` 下的独立日期目录；不写 `runtime_data/accounting`、正式计划、A 账户、R RAW 投影、订单、selector/RL registry、latest/history/manifest。
 
 ## 最小输出契约
 

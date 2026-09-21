@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from zservices.preflight.ai_event_risk_ledger import load_relevant_events, upsert_events
+from zservices.preflight.ai_event_risk_ledger import (
+    load_relevant_events,
+    record_scan_receipt,
+    upsert_events,
+)
 
 
 def _event(**overrides: object) -> dict[str, object]:
@@ -79,6 +83,31 @@ def test_load_excludes_same_day_observation_after_exact_cutoff(tmp_path):
 
     assert before == []
     assert len(after) == 1
+
+
+def test_not_observed_receipt_cannot_downgrade_attempted_same_day(tmp_path):
+    ledger_path = tmp_path / "event-risk" / "events.jsonl"
+    attempted = record_scan_receipt(
+        ledger_path=ledger_path,
+        request_id="request-attempted",
+        as_of_date="2026-09-18",
+        observed_at="2026-09-18T00:30:00+00:00",
+        status="attempted",
+        tool_activity_status="observed",
+    )
+
+    repeated = record_scan_receipt(
+        ledger_path=ledger_path,
+        request_id="request-later-without-tools",
+        as_of_date="2026-09-18",
+        observed_at="2026-09-18T01:00:00+00:00",
+        status="not_observed",
+        tool_activity_status="none_observed",
+    )
+
+    assert repeated == attempted
+    assert repeated["request_id"] == "request-attempted"
+    assert repeated["status"] == "attempted"
 
 
 @pytest.mark.parametrize(

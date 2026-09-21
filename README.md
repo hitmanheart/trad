@@ -106,7 +106,7 @@
 ## 1) 快速开始
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
-    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。必需快照仍缺失时会明确停止，不生成输入不完整的计划。该启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期；是否成功以补洞 metadata 与业务产物共同判断，不把它伪装成标准 task history。current-incumbents policy RAW fair25d、formal-current downstream fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
+    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现已经过去的交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。当天始终交给唯一 `daily_workflow` 或其既有 startup recovery，缺口扫描不得在主链完成前抢跑生成空候选计划；当天若最终失败，过零点后自然进入历史缺口修复范围。必需快照仍缺失时会明确停止，不生成输入不完整的计划。该启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期；是否成功以补洞 metadata 与业务产物共同判断，不把它伪装成标准 task history。current-incumbents policy RAW fair25d、formal-current downstream fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
     - 代码加载保护：正式 `scheduler` 从镜像内 `/opt/trad_release` 加载代码；宿主工作区仍挂载到 `/app`，只用于保持既有相对/绝对 SSOT 路径与业务产物持久化。启动命令使用 `python -P`，且正式 `PYTHONPATH` 只包含 `/opt/trad_release`，禁止从可变工作区误导入代码。启动前会执行正式计划关键导入契约检查，失败即非零退出并由 Docker 重启，不进入任务调度。运行中心跳只读比较已加载镜像源码与宿主候选源码指纹；发现宿主已有未发布变更时显示 `reload_required`，但宿主源码不会被导入，也不会自动强杀正在执行的正式任务。发布完成后应在任务空闲时重建并受控重启唯一 `scheduler` 容器；若本轮代码也会在 `scheduler_iofast` 执行，必须使用同一新镜像重建该空闲容器后再启动长跑。
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`

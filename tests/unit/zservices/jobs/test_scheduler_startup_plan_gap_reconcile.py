@@ -190,6 +190,38 @@ def test_scheduler_startup_gap_scan_detects_existing_snapshot_with_missing_plan(
     assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in _json_string_list(gap, "missing_plan_paths")
 
 
+def test_scheduler_gap_scan_never_repairs_live_same_day_before_daily_workflow_finishes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
+            _ = (start_date, end_date)
+            return _CalendarResult(["2026-09-17", "2026-09-18"])
+
+    class _FixedDatetime(m.datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> _FixedDatetime:
+            return cls(2026, 9, 18, 19, 15, tzinfo=tz)
+
+    monkeypatch.setattr(
+        "zservices.trading.calendar_service.get_calendar_service",
+        lambda: _Calendar(),
+    )
+    monkeypatch.setattr(m, "datetime", _FixedDatetime)
+
+    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
+    gaps = host._collect_recent_formal_plan_gap_days_on_startup(
+        latest_common_trade_date="2026-09-18",
+    )
+
+    assert [item["as_of_date"] for item in gaps] == ["2026-09-17"]
+
+
 def test_scheduler_startup_gap_repair_prefers_live_host_date_over_frozen_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

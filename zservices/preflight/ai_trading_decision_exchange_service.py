@@ -1534,10 +1534,30 @@ def validate_and_publish_ai_trading_decision_response(
                 request_id=request_id,
                 as_of_date=as_of_date,
                 observed_at=validated_at,
+                status="attempted",
+                tool_activity_status=tool_activity_status,
             )
         except (OSError, TypeError, ValueError):
             # Scan receipt is observability only; never invalidate an otherwise
             # valid AI decision because this non-trading file cannot be written.
+            pass
+    elif (
+        compact_event_risk.get("scan_due") is True
+        and not incident_recovery
+    ):
+        try:
+            record_scan_receipt(
+                ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH,
+                request_id=request_id,
+                as_of_date=as_of_date,
+                observed_at=validated_at,
+                status="not_observed",
+                tool_activity_status=tool_activity_status,
+            )
+        except (OSError, TypeError, ValueError):
+            # A missing observability receipt must not invalidate a valid
+            # decision, but scan_is_due will remain true until an observed
+            # attempt is recorded.
             pass
 
     root_manifest = {

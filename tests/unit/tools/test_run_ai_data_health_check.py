@@ -130,7 +130,11 @@ def test_submit_margin_repairs_uses_scheduler_inbox_and_iso_date(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
         fake_submit,
     )
-    monkeypatch.setattr(health, "_health_request_already_terminal", lambda request_id: False)
+    monkeypatch.setattr(
+        health,
+        "_resolve_health_request_id",
+        lambda base_request_id: (base_request_id, "available"),
+    )
 
     result = health._submit_margin_repairs(mode="daily", days=["20260828"])
 
@@ -296,6 +300,62 @@ def test_health_request_accepted_receipt_is_not_terminal(monkeypatch: pytest.Mon
     assert health._health_request_already_terminal("health-id") is False
 
 
+def test_health_request_failure_advances_to_bounded_retry2(monkeypatch: pytest.MonkeyPatch) -> None:
+    statuses = {
+        "health-id": {"terminal": True, "tasks": [{"status": "failed"}]},
+    }
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.get_task_request_execution_status",
+        lambda *, request_id, paths: statuses.get(request_id),
+    )
+
+    request_id, status = health._resolve_health_request_id("health-id")
+
+    assert request_id == "health-id-retry2"
+    assert status == "available"
+
+
+def test_health_request_stops_after_retry3_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    statuses = {
+        request_id: {"terminal": True, "tasks": [{"status": "failed"}]}
+        for request_id in ("health-id", "health-id-retry2", "health-id-retry3")
+    }
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.get_task_request_execution_status",
+        lambda *, request_id, paths: statuses.get(request_id),
+    )
+
+    request_id, status = health._resolve_health_request_id("health-id")
+
+    assert request_id is None
+    assert status == "retry_limit_reached"
+
+
+def test_fina_indicator_repair_uses_bounded_retry_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    submitted: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        health,
+        "_resolve_health_request_id",
+        lambda base_request_id: (f"{base_request_id}-retry2", "available"),
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        lambda **kwargs: submitted.append(kwargs) or {"payload_hash": "hash"},
+    )
+
+    result = health._submit_fina_indicator_repair(mode="weekly", period="20260630")
+
+    assert result["status"] == "submitted"
+    assert result["request_id"] == (
+        "ai-data-health-weekly-fina-indicator-20260630-repair-retry2"
+    )
+    payload = submitted[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["extra_metadata"]["health_request_attempt"] == 2
+
+
 def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
     audit_calls: list[bool] = []
     receipt_calls: list[object] = []
@@ -340,7 +400,11 @@ def test_submit_fina_indicator_repair_uses_single_period_scheduler_mode(monkeypa
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
         fake_submit,
     )
-    monkeypatch.setattr(health, "_health_request_already_terminal", lambda request_id: False)
+    monkeypatch.setattr(
+        health,
+        "_resolve_health_request_id",
+        lambda base_request_id: (base_request_id, "available"),
+    )
 
     result = health._submit_fina_indicator_repair(mode="weekly", period="20260331")
 

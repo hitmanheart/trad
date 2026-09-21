@@ -1303,7 +1303,12 @@ def build_stock_selection_quality_snapshot_from_live_selector_history(
     topk: int = 10,
     quality_run_id: str = "stock_selection_history_live_scores",
 ) -> StockSelectionQualitySnapshot:
-    """Build current-selector TopK posterior from the canonical live selection history."""
+    """Build current-selector posterior from canonical live selection history.
+
+    Complete-rank metrics are available only for signal dates whose formal
+    snapshots retain aligned ranked symbols and scores; older TopK-only dates
+    remain explicit evidence gaps.
+    """
     runtime_root = Path(runtime_dir)
     requested_traders = {
         str(trader or "").strip().lower()

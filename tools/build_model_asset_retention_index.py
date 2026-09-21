@@ -134,6 +134,8 @@ CURRENT_POINTERS = (
 )
 
 CURRENT_POINTER_GLOBS = (
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_*_200kacct.json",
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
     "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
 )

@@ -30,3 +30,4 @@ def test_host_runner_reuses_docker_app_entrypoint() -> None:
     assert "docker compose exec -T app" in text
     assert "run_ai_data_health_check.py" in text
     assert "data_health_end_day_invalid" in text
+    assert "legacy_cleanup" not in text

@@ -18,8 +18,18 @@ EVENT_LEDGER_SCHEMA_VERSION = "ai_event_risk_ledger_v1"
 DEFAULT_LEDGER_RELATIVE_PATH = Path("ai_trading") / "runtime" / "event-risk" / "events.jsonl"
 
 
-def record_scan_receipt(*, ledger_path: str | Path, request_id: str, as_of_date: str, observed_at: str) -> dict[str, object]:
-    """记录一次已验证的有界扫描尝试；无新增事件也必须留痕。"""
+def record_scan_receipt(
+    *,
+    ledger_path: str | Path,
+    request_id: str,
+    as_of_date: str,
+    observed_at: str,
+    status: str = "attempted",
+    tool_activity_status: str | None = None,
+) -> dict[str, object]:
+    """记录一次事件扫描回执；未观察到工具时不能伪装成成功。"""
+    if status not in {"attempted", "not_observed"}:
+        raise ValueError("event_risk_scan_receipt_status_invalid")
     root = Path(ledger_path).parent / "scan_receipts"
     root.mkdir(parents=True, exist_ok=True)
     payload: dict[str, object] = {
@@ -27,10 +37,19 @@ def record_scan_receipt(*, ledger_path: str | Path, request_id: str, as_of_date:
         "request_id": request_id,
         "as_of_date": as_of_date,
         "observed_at": observed_at,
-        "status": "attempted",
+        "status": status,
         "scope": "holdings_candidates_watchlist_and_material_movers",
     }
+    if tool_activity_status:
+        payload["tool_activity_status"] = tool_activity_status
     path = root / f"{as_of_date}.json"
+    if status == "not_observed" and path.exists():
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError):
+            existing = None
+        if isinstance(existing, dict) and existing.get("status") == "attempted":
+            return existing
     AtomicFileWriter.write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8", backup=False)
     return payload
 
@@ -42,8 +61,11 @@ def scan_is_due(*, ledger_path: str | Path, today: date, interval_days: int = 7)
     dates: list[date] = []
     for path in receipt_root.glob("*.json"):
         try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, Mapping) or payload.get("status") != "attempted":
+                continue
             dates.append(date.fromisoformat(path.stem))
-        except ValueError:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return not dates or (today - max(dates)).days >= interval_days
 

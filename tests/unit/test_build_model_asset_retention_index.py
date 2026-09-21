@@ -181,31 +181,38 @@ def test_build_index_keeps_training_run_history_out_of_current_closure(tmp_path:
     assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "recent_candidate"
 
 
-def test_build_index_protects_current_policy_raw_fair25d_replay_closure(tmp_path: Path) -> None:
-    channel = "research_current_incumbents_policy_raw_fair25d_20260804_200kacct"
+def test_build_index_protects_current_fair25d_replay_closures(tmp_path: Path) -> None:
+    channels = (
+        "research_current_incumbents_fair25d_20260804_200kacct",
+        "research_current_incumbents_policy_raw_fair25d_20260804_200kacct",
+    )
     selector_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "fair25d_current"
     account_root = tmp_path / "runtime_data" / "research_accounts" / "cash_200000_current"
-    replay_history = tmp_path / "runtime_data" / f"production_aligned_replay_history__{channel}"
     generated_plans = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "fingerprint"
-    for path in (selector_snapshot, account_root, replay_history, generated_plans):
+    replay_histories = [
+        tmp_path / "runtime_data" / f"production_aligned_replay_history__{channel}"
+        for channel in channels
+    ]
+    for path in (selector_snapshot, account_root, generated_plans, *replay_histories):
         path.mkdir(parents=True, exist_ok=True)
 
-    last_path = tmp_path / "runtime_data" / f"production_aligned_replay_last__{channel}.json"
-    _write_json(
-        last_path,
-        {
-            "request": {
-                "snapshot_root": "runtime_data/research_current_selector_snapshots/fair25d_current",
-                "account_snapshot_root": "runtime_data/research_accounts/cash_200000_current",
+    for channel in channels:
+        last_path = tmp_path / "runtime_data" / f"production_aligned_replay_last__{channel}.json"
+        _write_json(
+            last_path,
+            {
+                "request": {
+                    "snapshot_root": "runtime_data/research_current_selector_snapshots/fair25d_current",
+                    "account_snapshot_root": "runtime_data/research_accounts/cash_200000_current",
+                },
+                "artifacts": {
+                    "history_dir": f"runtime_data/production_aligned_replay_history__{channel}",
+                },
+                "results": {
+                    "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/fingerprint",
+                },
             },
-            "artifacts": {
-                "history_dir": f"runtime_data/production_aligned_replay_history__{channel}",
-            },
-            "results": {
-                "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/fingerprint",
-            },
-        },
-    )
+        )
 
     payload = build_index(tmp_path)
 
@@ -217,7 +224,10 @@ def test_build_index_protects_current_policy_raw_fair25d_replay_closure(tmp_path
 
     assert _status("research_selector_snapshots", "fair25d_current") == "current_protected_reference"
     assert _status("research_accounts", "cash_200000_current") == "current_protected_reference"
-    assert _status("research_replay_history", f"production_aligned_replay_history__{channel}") == "current_protected_reference"
+    for channel in channels:
+        assert _status("research_replay_history", f"production_aligned_replay_history__{channel}") == (
+            "current_protected_reference"
+        )
     assert _status("research_replay_generated_plans", "fingerprint") == "current_protected_reference"
 
 

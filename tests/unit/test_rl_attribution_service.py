@@ -132,7 +132,7 @@ def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_p
     stable_candidate = _require_mapping(stable_offline_eval.get("candidate"))
     assert stable_candidate.get("total_return") == 0.08
     assert payload["by_trader"]["stable"]["selection_quality_summary"]["status"] == "supportive"
-    assert payload["by_trader"]["stable"]["execution_quality_summary"]["status"] == "warn"
+    assert payload["by_trader"]["stable"]["execution_quality_summary"]["status"] == "insufficient_data"
     assert payload["by_trader"]["stable"]["regime_slice_summary"]["best_slice"]["slice_value"] == "trend_up"
     assert payload["root_cause_priority"][0]["code"] == "evidence_still_incomplete"
     assert (output_root / "rl_attribution_last.json").exists()

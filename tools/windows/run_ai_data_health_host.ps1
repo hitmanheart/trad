@@ -47,20 +47,3 @@ if ($payload) {
 if ($exitCode -ne 0) {
     throw "data_health_docker_failed:$exitCode"
 }
-
-if ($Mode -eq "daily") {
-    $cleanupCommand = "cd /app && python tools/run_ai_trading_legacy_cleanup.py"
-    $cleanupOutput = & $docker compose exec -T app sh -lc $cleanupCommand 2>&1
-    $cleanupExitCode = $LASTEXITCODE
-    $cleanupPayload = @(
-        $cleanupOutput | Where-Object { [string]$_ -match '^\s*\{' }
-    ) | Select-Object -Last 1
-    if ($cleanupPayload) {
-        Write-Output $cleanupPayload
-    } else {
-        $cleanupOutput | ForEach-Object { Write-Output $_ }
-    }
-    if ($cleanupExitCode -ne 0) {
-        Write-Warning "legacy_cleanup_blocked:$cleanupExitCode"
-    }
-}

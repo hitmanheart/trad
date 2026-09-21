@@ -200,7 +200,7 @@ def build_rl_attribution_trader_lines(
         line = f"  - {trader_type}：{label}"
         if evidence_source == "research_policy_raw_seat_local":
             line += "｜执行事实来源=research-only policy RAW 回放"
-        elif evidence_source == "formal_current_promotion_evidence":
+        elif evidence_source in {"formal_current_offline_eval", "formal_current_promotion_evidence"}:
             line += "｜执行事实来源=formal-current"
         if next_focus:
             line += f"｜下一步={next_focus}"

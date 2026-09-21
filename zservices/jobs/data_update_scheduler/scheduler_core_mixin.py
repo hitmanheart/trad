@@ -143,8 +143,12 @@ class DataUpdateSchedulerCoreMixin:
 
         now_bj = datetime.now(tz=_BEIJING_TZ)
         today_bj = now_bj.date().isoformat()
-        if (now_bj.hour, now_bj.minute) < (17, 30):
-            trading_days = [day for day in trading_days if day < today_bj]
+        # Gap repair only owns completed business days. The live same-day plan
+        # belongs to the unique daily workflow (or its startup recovery). If
+        # repair races that workflow, it can freeze an interim empty selector
+        # snapshot and force R/A to quarantine the plan again minutes later.
+        # A genuinely missed day becomes eligible naturally after midnight.
+        trading_days = [day for day in trading_days if day < today_bj]
         recent_days = trading_days[-max(1, int(recent_trading_days or 1)) :]
 
         gaps: JsonRows = []

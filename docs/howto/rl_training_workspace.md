@@ -77,6 +77,7 @@
 - RL 归因
   - `runtime_data/rl_attribution_last.json`
   - `evidence_channels.formal_current` 与 `evidence_channels.policy_raw_seat_local` 分开记录 current fair25d resolver 的状态、原因和路径。前者是正式下游/风控兑现通道，后者是模型能力 RAW 通道；任一通道缺失都不能用另一通道的结果冒充。
+  - 当前执行质量直接读取已解析 formal-current 同窗报告的 `candidate.execution_diagnostics`；formal 与 RAW 的收益差只作同窗兑现事实。旧 promotion blocker 不得覆盖当前归因；选股质量按 selector 身份、`derived_readout_eligible`、四席成熟度和可读 ICIR 判断，不要求标签成熟日追平 fair25d 末日。证据不齐时固定输出“证据仍不完整”。
 
 - 当前冠军赚钱证据
   - 通过 `resolve_current_research_fair25d_evidence(...)` 解析 current-incumbents fair25d。

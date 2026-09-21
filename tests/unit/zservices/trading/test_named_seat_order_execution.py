@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/trading/test_named_seat_order_execution.py
 文件名：test_named_seat_order_execution.py
-文件职责：验证 named-seat 冻结市场事实、输入身份和 F/R/A 账户隔离语义。
+文件职责：验证 named-seat 冻结市场事实、输入身份、F/A 账户隔离与 R RAW 投影语义。
 """
 
 from __future__ import annotations
