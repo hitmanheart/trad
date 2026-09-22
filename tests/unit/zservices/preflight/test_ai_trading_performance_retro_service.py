@@ -137,6 +137,53 @@ def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     assert drift["existing_evidence_sha256"] != drift["candidate_evidence_sha256"]
 
 
+def test_prepare_skips_drift_for_period_before_current_a_epoch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    calendar = project / "trad_data/unified/trading_calendar.csv"
+    _write_calendar(calendar)
+    research = project / "ai_trading/test/retro"
+    epoch = research / "accounts/A/account_epoch.json"
+    epoch.parent.mkdir(parents=True, exist_ok=True)
+    epoch.write_text(json.dumps({"seed_as_of_date": "2026-08-29"}), encoding="utf-8")
+    formal = project / "formal"
+    monkeypatch.setattr(
+        service,
+        "build_ai_trading_decision_forward_evaluation",
+        lambda **_: _evaluation(outcome_count=20),
+    )
+    first = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+        calendar_path=calendar,
+    )
+    assert first["status"] == "partial"
+    evidence_path = Path(str(first["evidence_path"]))
+    before = evidence_path.read_text(encoding="utf-8")
+
+    monkeypatch.setattr(
+        service,
+        "build_ai_trading_decision_forward_evaluation",
+        lambda **_: _evaluation(outcome_count=21),
+    )
+    skipped = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=project,
+        research_root=research,
+        formal_account_root=formal,
+        calendar_path=calendar,
+    )
+    assert skipped["status"] == "skipped"
+    assert skipped["reason"] == "period_before_current_a_epoch"
+    assert skipped["write_performed"] is False
+    assert evidence_path.read_text(encoding="utf-8") == before
+
+
 def test_prepare_preserves_forward_unavailable_reason_in_evidence_and_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

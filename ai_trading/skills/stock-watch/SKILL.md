@@ -26,4 +26,4 @@ description: Analyze non-held A-share watch candidates with point-in-time histor
 - 默认只输出 stdout。单次留样仅写 `ai_trading/runtime/watchlist/adhoc/` 或 `ai_trading/test/`；canonical store 和 daily 只能由 maintenance 写，不得创建 latest/history/manifest。
 - maintenance 每个正式交易日自动剔除当前持仓，并在前一交易日 exact A 账户快照可用时把刚完整清仓股票以 `exited` 来源加入关注池；人工或 AI discovery 只能通过显式 additions 输入加入。日期报告和 receipt 必须幂等，同日内容冲突不得覆盖。
 - 自动任务省略 `--as-of-date`；入口只从正式交易日历、exact A 账户历史和日行情快照解析最新共同完整交易日。没有新就绪日期返回 `idle`，禁止按自然日猜测。
-- 历史条件概率用于价格和状态研究，不是 AI alpha 证明；AI 是否改善交易仍以同窗 A-F/A-R 前瞻评价为准。
+- 历史条件概率用于价格和状态研究，不是 AI alpha 证明；AI 是否改善交易仍以同窗 A-F 账户评价为准，A-R 只用于解释 AI 相对 RAW 改了哪些目标和订单。

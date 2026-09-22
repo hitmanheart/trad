@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/preflight/test_ai_trading_decision_shadow_service.py
 文件名：test_ai_trading_decision_shadow_service.py
-文件职责：验证 Phase 2 R/A 日级编排、不可变计划选择和迟到响应隔离。
+文件职责：验证 Phase 2 A 轨日级编排、不可变计划选择和迟到响应隔离。
 """
 
 from __future__ import annotations

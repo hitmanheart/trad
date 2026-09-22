@@ -7,13 +7,13 @@ description: Discover and evaluate opportunities beyond the trad selector univer
 
 文件路径：`ai_trading/skills/independent-opportunity-research/SKILL.md`
 
-文件职责：作为 AI 业务线的一项独立研究能力，在不受 selector 候选池限制的前提下，利用 trad 本地事实和按需外部证据发现股票、判断市场与板块状态，并给出可审计的纸面买卖方案。该能力用于发现 selector 漏选、RL 未覆盖机会和改进交易体系；它不是新的业务 lane，也不单独进入 F/R/A 同窗归因。
+文件职责：作为 AI 业务线的一项独立研究能力，在不受 selector 候选池限制的前提下，利用 trad 本地事实和按需外部证据发现股票、判断市场与板块状态，并给出可审计的纸面买卖方案。该能力用于发现 selector 漏选、RL 未覆盖机会和改进交易体系；它不是新的业务 lane，也不单独进入 F/A 账户评价或 R RAW 动作归因。
 
 ## 与 F/R/A 的关系
 
 - `F/R/A` 只比较 trad 内部同一 selector/RL、同一窗口、同一执行器下的正式、RAW 和 AI 修订结果。
 - 本 skill 不是第四个正式席位或第三条业务线，也不是 F/R/A 的有效样本；不使用新的 lane 标签。
-- 本 skill 可以引用 F/R/A 的公开输入作对照，但不得改写它们的候选、目标、账户或评价；纸面建议不得当作已执行收益。
+- 本 skill 可以引用 F/A/R 的公开输入作对照，但不得改写它们的候选、目标、账户或评价；纸面建议不得当作已执行收益。
 - 独立研究结论不能直接进入 A 轨。若未来要纳入 A，必须先通过反例复核和前瞻验证，再由人工审核改变相应 skill 或交易体系规则。
 
 ## 工作模式

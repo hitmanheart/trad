@@ -88,6 +88,38 @@ def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT)
     return digest.hexdigest(), file_count
 
 
+def _has_active_workflow_tasks(*, scheduler: object, workflow_id: str) -> bool:
+    """Return whether the current scheduler still owns live tasks for a workflow.
+
+    A restart drops in-memory queues while task history remains on disk.  Startup
+    recovery must distinguish that case from a recovery workflow that is still
+    active, otherwise it either silently leaves a gap or creates duplicate DAGs.
+    This helper only inspects the scheduler's existing in-memory task maps/queues;
+    it does not read or write business artifacts.
+    """
+
+    target = str(workflow_id or "").strip()
+    if not target:
+        return False
+
+    candidates: list[object] = []
+    for attr_name in ("running_tasks", "pending_workflow_tasks"):
+        value = getattr(scheduler, attr_name, None)
+        if isinstance(value, dict):
+            candidates.extend(value.values())
+    queues = getattr(scheduler, "task_queues", None)
+    if isinstance(queues, dict):
+        for queue in queues.values():
+            if isinstance(queue, list):
+                candidates.extend(queue)
+
+    for task in candidates:
+        metadata = getattr(task, "metadata", None)
+        if isinstance(metadata, dict) and str(metadata.get("workflow_id") or "").strip() == target:
+            return True
+    return False
+
+
 def _validate_scheduler_import_contract() -> None:
     """Fail before scheduling if the formal plan import graph is incomplete."""
     missing: list[str] = []
@@ -306,7 +338,16 @@ def _recover_missed_daily_workflow(
             if task_id.endswith("_trader_plan_export") and str(payload.get("status") or "") == "completed":
                 completed_export = True
                 break
-    if completed_export or recovery_already_created:
+    if completed_export:
+        return None
+    if recovery_already_created and _has_active_workflow_tasks(
+        scheduler=scheduler,
+        workflow_id=recovery_id,
+    ):
+        logger.info(
+            "scheduler startup recovery already active; keep existing workflow: workflow_id=%s",
+            recovery_id,
+        )
         return None
     created = scheduler.create_daily_workflow(
         as_of_date=day,
@@ -314,7 +355,7 @@ def _recover_missed_daily_workflow(
         force=True,
     )
     logger.warning(
-        "scheduler startup recovery created missed daily workflow: workflow_id=%s",
+        "scheduler startup recovery created or resumed daily workflow: workflow_id=%s",
         created,
     )
     return str(created)

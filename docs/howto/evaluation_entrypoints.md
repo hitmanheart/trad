@@ -106,7 +106,7 @@
 
 ## 0.5B 回测 / 回放工具地图（防拿错工具）
 
-- AI 业务效果使用 `tools/show_ai_trading_decision_forward_evaluation.py` 读取生产侧 F/R/A 同窗前瞻事实，由 `performance-retro` 做只读归因；完整 AI 历史交易回放已退役。下列传统 selector/RL 与生产对齐回放入口不受影响。
+- AI 业务效果使用 `tools/show_ai_trading_decision_forward_evaluation.py` 读取生产侧 F/A 同窗账户事实与 R RAW 目标/订单事实，由 `performance-retro` 分别做账户结果和动作差异的只读归因；R 不形成账户收益，完整 AI 历史交易回放已退役。下列传统 selector/RL 与生产对齐回放入口不受影响。
 - 当前正式语义：
   - 正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境是不同工具，不得混成同一种赚钱证据。
   - 训练快验、历史计划回放、正式赚钱证据混用，会把"研究里看起来强"误判成"真钱里更会赚钱"。

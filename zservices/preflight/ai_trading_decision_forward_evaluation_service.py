@@ -1,7 +1,7 @@
 """
 文件路径：zservices/preflight/ai_trading_decision_forward_evaluation_service.py
 文件名：ai_trading_decision_forward_evaluation_service.py
-文件职责：只读构建 AI 组合决策 F/R/A 同窗前瞻评价读模型。
+文件职责：只读构建 AI 组合决策 F/A 账户结果与 R RAW 动作归因同窗前瞻评价读模型。
 """
 
 from __future__ import annotations
@@ -1284,10 +1284,10 @@ def build_ai_trading_decision_forward_evaluation(
     missing_formal = [day for day in a_days if day not in formal_days]
     if not a_days or a_days[0] != seed_date or missing_formal:
         # A completed retro period may end before the A lane was seeded.  That
-        # is a stable "no complete R/A window" fact, not a changing account
+        # is a stable "no complete F/A window" fact, not a changing account
         # corruption signal; keep the reason idempotent across later reruns.
         no_a_window_reason = (
-            "outcome_end_date_has_no_complete_r_a_window"
+            "outcome_end_date_has_no_complete_f_a_window"
             if outcome_cutoff is not None and outcome_cutoff < seed_date
             else "a_epoch_seed_snapshot_missing"
         )

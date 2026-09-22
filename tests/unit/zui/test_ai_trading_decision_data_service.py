@@ -350,6 +350,15 @@ def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewritin
     final["diagnostics"] = {
         "fallback_mode": "trader_models",
         "a_fallback_order_adapter": {"order_count": 99},
+        "nested": {
+            "items": [
+                {
+                    "fallback_mode": "trader_models",
+                    "a_fallback_order_adapter": {"order_count": 98},
+                    "kept_fact": "unchanged",
+                }
+            ]
+        },
         "executable_orders": {"order_count": 99, "summary": {"order_count": 99}},
         "ai_target_order_adapter": {
             "order_count": 99,
@@ -380,6 +389,12 @@ def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewritin
     diagnostics = _dict(selected["diagnostics"])
     assert "fallback_mode" not in diagnostics
     assert "a_fallback_order_adapter" not in diagnostics
+    nested = _dict(diagnostics["nested"])
+    assert isinstance(nested["items"], list)
+    nested_item = _dict(nested["items"][0])
+    assert "fallback_mode" not in nested_item
+    assert "a_fallback_order_adapter" not in nested_item
+    assert nested_item["kept_fact"] == "unchanged"
     assert _dict(diagnostics["executable_orders"])["order_count"] == 1
     assert _dict(_dict(diagnostics["ai_target_order_adapter"])["order_diagnostics"])["order_count"] == 1
     assert _dict(_dict(selected["trade_gate"])["evidence"])["plan_summary"]["order_count"] == 1

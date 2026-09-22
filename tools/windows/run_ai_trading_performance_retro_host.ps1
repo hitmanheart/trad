@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet("weekly", "monthly")][string]$PeriodKind = "weekly",
-    [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
+    [string]$ProjectRoot = "",
     [string]$ResearchRoot = "ai_trading\runtime",
     [string]$PolicyPath = "config\ai_trading_decision_policy.json",
     [string]$CodexCommand = "codex.cmd",
@@ -17,6 +17,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
+    $ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+}
 . (Join-Path $PSScriptRoot "ai_trading_user_environment.ps1")
 
 function Resolve-Executable {
@@ -105,7 +108,14 @@ function Write-JsonAtomic {
         ($Value | ConvertTo-Json -Depth 30),
         [System.Text.UTF8Encoding]::new($false)
     )
-    [System.IO.File]::Move($temporary, $Path, $true)
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $backup = "$Path.bak"
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+        [System.IO.File]::Replace($temporary, $Path, $backup)
+        Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
+    } else {
+        [System.IO.File]::Move($temporary, $Path)
+    }
 }
 
 $resolvedProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).Path
@@ -150,6 +160,33 @@ if ($prepareExitCode -ne 0) {
     throw "retro_docker_prepare_failed"
 }
 if (-not $prepared -or -not $prepared.period.key) { throw "retro_docker_prepare_output_invalid" }
+if ([string]$prepared.status -eq "skipped") {
+    # A period that predates the current A epoch is historical and cannot
+    # produce a current F/A/R comparison. Docker preserves its sealed
+    # evidence and returns a visible, non-error skip for scheduled runs.
+    # Keep the period receipt current as well; otherwise an older success
+    # receipt would incorrectly describe the latest unattended run.
+    $periodKey = [string]$prepared.period.key
+    $periodRoot = Join-Path $resolvedResearchRoot ("retro\{0}\{1}" -f $PeriodKind, $periodKey)
+    $receiptPath = Join-Path $periodRoot "runner_receipt.json"
+    $skipReceipt = [ordered]@{
+        status = "skipped"
+        period_kind = $PeriodKind
+        period_key = $periodKey
+        reason = [string]$prepared.reason
+        evidence_sha256 = [string]$prepared.evidence_sha256
+        existing_evidence_sha256 = [string]$prepared.existing_evidence_sha256
+        candidate_evidence_sha256 = [string]$prepared.candidate_evidence_sha256
+        validated_review_present = [bool]$prepared.validated_review_present
+        write_performed = [bool]$prepared.write_performed
+        unattended_run_success = $true
+        started_at = [DateTimeOffset]::UtcNow.ToString("o")
+        finished_at = [DateTimeOffset]::UtcNow.ToString("o")
+    }
+    Write-JsonAtomic -Path $receiptPath -Value $skipReceipt
+    Write-Output ($prepared | ConvertTo-Json -Depth 10 -Compress)
+    exit 0
+}
 $periodKey = [string]$prepared.period.key
 $periodRoot = Join-Path $resolvedResearchRoot ("retro\{0}\{1}" -f $PeriodKind, $periodKey)
 if ([bool]$prepared.validated_review_present) {

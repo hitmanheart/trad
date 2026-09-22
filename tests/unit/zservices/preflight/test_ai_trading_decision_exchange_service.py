@@ -1468,6 +1468,59 @@ def test_v4_semantic_seat_errors_reject_atomic_account_portfolio(
     assert not (research / "history" / "2026-08-26" / request_id).exists()
 
 
+def test_v4_cash_constraint_zero_portfolio_target_requires_own_account_evidence(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+
+    response = _response()
+    portfolio_targets = [_dict(item) for item in _list(response["portfolio_targets"])]
+    first = portfolio_targets[0]
+    trader = str(_list(first["source_traders"])[0])
+    first["reason_codes"] = ["cash_constraint"]
+    first["evidence_refs"] = [
+        f"/model_input/traders/{trader}/policy_raw_target_rows/0",
+        f"/model_input/traders/{trader}/account/cash",
+    ]
+    response["portfolio_targets"] = portfolio_targets
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response,
+    )
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+
+    response_without_cash = _response()
+    portfolio_targets_without_cash = [
+        _dict(item) for item in _list(response_without_cash["portfolio_targets"])
+    ]
+    first_without_cash = portfolio_targets_without_cash[0]
+    trader_without_cash = str(_list(first_without_cash["source_traders"])[0])
+    first_without_cash["reason_codes"] = ["cash_constraint"]
+    first_without_cash["evidence_refs"] = [
+        f"/model_input/traders/{trader_without_cash}/policy_raw_target_rows/0"
+    ]
+    response_without_cash["portfolio_targets"] = portfolio_targets_without_cash
+    request_id_without_cash = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=response_without_cash,
+    )
+
+    rejected = _validate(project, policy, research, request_id_without_cash)
+
+    assert rejected["status"] == "rejected"
+    assert any(
+        str(error).startswith("compiled_target_semantic:portfolio_target[0]:reason_evidence_mismatch:cash_constraint")
+        for error in _list(rejected["errors"])
+    )
+
+
 def test_exchange_does_not_import_or_reference_legacy_cloud_review() -> None:
     root = Path(__file__).resolve().parents[4]
     service_text = (root / "zservices/preflight/ai_trading_decision_exchange_service.py").read_text(

@@ -68,7 +68,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
     "zservices/preflight/ai_trading_decision_exchange_service.py": {
-        "max_lines": 1584,
+        "max_lines": 1597,
         "category": "ai_decision_runtime",
         "state": "candidate",
         "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",
@@ -160,7 +160,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/training/rl_training_runtime_promotion.py": {"max_lines": 2481, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_seat_env.py": {"max_lines": 2331, "category": "training_runtime", "state": "frozen"},
     "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py": {"max_lines": 4240, "category": "training_runtime", "state": "frozen", "baseline_reason": "authorized_internal_scan_helper_extraction"},
-    "zservices/training/stock_selection_quality_service.py": {"max_lines": 2101, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/stock_selection_quality_service.py": {"max_lines": 2106, "category": "training_runtime", "state": "frozen"},
 }
 _ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES = {
     "canonical_data_core",

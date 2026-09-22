@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/preflight/test_ai_trading_decision_forward_evaluation_service.py
 文件名：test_ai_trading_decision_forward_evaluation_service.py
-文件职责：验证 AI 组合决策 F/R/A 前瞻评价的固定窗口、身份和只读边界。
+文件职责：验证 AI 组合决策 F/A 账户结果与 R RAW 动作归因前瞻评价的固定窗口、身份和只读边界。
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def test_period_before_a_seed_uses_stable_no_window_reason(tmp_path: Path) -> No
     )
 
     assert result["status"] == "unavailable"
-    assert result["reasons"] == ["outcome_end_date_has_no_complete_r_a_window"]
+    assert result["reasons"] == ["outcome_end_date_has_no_complete_f_a_window"]
 
 
 def test_invalid_a_seed_date_is_rejected_as_invalid_identity(tmp_path: Path) -> None:

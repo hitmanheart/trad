@@ -69,6 +69,23 @@ def _ensure_research_root(project_root: Path, research_root: Path) -> None:
         raise ValueError("ai_performance_retro_research_root_invalid")
 
 
+def _current_a_seed_date(research_root: Path) -> date | None:
+    """Return the current A epoch seed date when the epoch is readable.
+
+    A period ending before the current A epoch cannot form a current F/A/R
+    comparison. Its sealed evidence is historical and must remain immutable;
+    callers may skip re-preparing it. Invalid or missing epoch metadata stays
+    unknown so the normal fail-closed drift path remains active.
+    """
+    epoch_path = research_root / "accounts" / "A" / "account_epoch.json"
+    try:
+        payload = _read_json(epoch_path)
+        raw = str(payload.get("seed_as_of_date") or "").strip()
+        return date.fromisoformat(raw) if raw else None
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
 def _open_days(calendar_path: Path) -> list[date]:
     if not calendar_path.is_file():
         raise ValueError("ai_performance_retro_calendar_missing")
@@ -225,6 +242,26 @@ def prepare_ai_trading_performance_retro(
     if evidence_path.is_file():
         existing_evidence = _read_json(evidence_path)
         if _canonical_json(existing_evidence) != _canonical_json(evidence):
+            current_a_seed = _current_a_seed_date(research)
+            period_end = date.fromisoformat(str(period["trading_date_end"]))
+            if current_a_seed is not None and period_end < current_a_seed:
+                # An epoch reset can naturally change the unavailable reason
+                # or digest for an older period, but it cannot create a valid
+                # current F/A/R comparison. Preserve the sealed historical
+                # evidence and let unattended callers finish visibly.
+                validated_present = (period_root / "review.validated.json").is_file()
+                return {
+                    "status": "skipped",
+                    "reason": "period_before_current_a_epoch",
+                    "period": period,
+                    "period_root": period_root.as_posix(),
+                    "evidence_path": evidence_path.as_posix(),
+                    "evidence_sha256": str(existing_evidence.get("evidence_sha256") or ""),
+                    "existing_evidence_sha256": str(existing_evidence.get("evidence_sha256") or ""),
+                    "candidate_evidence_sha256": str(evidence["evidence_sha256"]),
+                    "validated_review_present": validated_present,
+                    "write_performed": False,
+                }
             return {
                 "status": "drift",
                 "reason": "ai_performance_retro_period_evidence_drift",

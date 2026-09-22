@@ -12,6 +12,14 @@
 - 做完如何判断有没有用：后续协作者只看本文，就能知道 RL 训练的正式治理边界、允许的外壳、必须的留痕和不能越过的职责边界。
 - 文档职责：`PROJECT_CONTRACTS.md` 只保留最高业务边界；本文是 RL 训练与晋级的唯一可执行细则；`RL_MAINLINE_GUIDE.md` 只做入口索引；`RL_CHALLENGER_TRAINING_PLAYBOOK.md` 只记录方法和历史实验。其他 howto 不得复制门禁，发生冲突一律以本文当前章节为准。
 
+### 2026-09-21 当前 incumbent 只读证据审计
+
+- `runtime_data/trader_rl_incumbent_registry.json` 当前仍是历史 incumbent 快照：`trend`、`explorer` 的最近 artifact 为 2026-08-04，`opportunistic` 为 2026-08-12，`stable` 为 2026-07-22；不能把 registry 的更新时间或旧 fair25d 数字解释为近期市场已验证。
+- 四席均记录 `quality_gate_passed=true`、`evidence_gate_passed=true`、`effective_25d_evidence_status=ok`，但 `trend/explorer/opportunistic` 的 `fairness_window_qualification` 为 `research_current_overlap`，`can_be_used_for_replace_decision=false`；只有 `stable` 当前记录为 `full_coverage_current_fair25d`、`can_be_used_for_replace_decision=true`。
+- `opportunistic` 历史 fair25d 费后收益约 `-16.48%`、最大回撤约 `-23.03%`、风险调整收益约 `-3.25`；这是旧窗口诊断事实，不足以单独证明近期应训练或替换。
+- 处理决定：当前没有满足“单席、单职责、单因果变量、至少两个不重叠窗口”的新训练假设，不启动长训、Optuna 或参数枚举；继续使用现有 incumbent，并等待新的同窗、同费用、同账户 policy-RAW 证据。
+- 该审计只读，不改变 registry、serving、模型产物或正式交易链；下次候选训练必须先证明公平窗口为 `can_be_used_for_replace_decision=true`，再进入 seed1。
+
 ## 1）当前正式范围
 
 - RL 训练参数治理

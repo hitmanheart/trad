@@ -5,13 +5,20 @@
 [CmdletBinding()]
 param(
     [ValidateSet("daily", "weekly")][string]$Mode = "daily",
-    [string]$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
+    [string]$ProjectRoot = "",
     [string]$DockerCommand = "docker.exe",
     [string]$EndDay = "",
     [ValidateRange(1, 5)][int]$MaxRepairDays = 5
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ProjectRoot)) {
+    # PowerShell evaluates parameter defaults before $PSScriptRoot is
+    # available in direct -File invocation.  Resolve the repository root
+    # after binding so manual recovery and new-machine registration use the
+    # same default as the registered task.
+    $ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+}
 
 function Resolve-Executable {
     param([Parameter(Mandatory = $true)][string]$Value)

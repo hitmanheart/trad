@@ -2957,7 +2957,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     as_of_date=day.isoformat(),
                     account_snapshot_root=account_snapshot_root,
                     # Team facts are account-owned.  Binding the output root
-                    # to the lane account prevents A/R ``last`` snapshots
+                    # to the lane account prevents sibling lane ``last`` snapshots
                     # from overwriting one another under the replay root.
                     research_root=plan_root.parent.parent / "accounts" / str(research_lane_id),
                     research_lane_id=research_lane_id,

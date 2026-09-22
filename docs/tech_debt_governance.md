@@ -37,6 +37,84 @@
 
 ## 当前状态摘要
 
+### qwen 只读架构评估复核（2026-09-21）
+
+- 评估来源为临时 `qwen_r1_r4_report.txt`；原名 `fix-qwen-1.txt` 当前未在工作区找到，不能把文件名当作已归档事实。
+- R1（preflight 目录搬迁）、R4（放宽 import-linter 合同）和 backtest 退役建议不采纳：现有职责地图、消费者护栏和正式 `RealDailyBacktestEngine` 消费事实不足以支持大范围迁移或退役，贸然处理会制造第二套分类真值。
+- R3 的异常治理判断部分采纳：不新增 `zinfra` 异常体系；后续只对具体调用点逐项收窄，当前未改变正式计划导出主链，避免把“宽异常元组”问题升级成全局重构。
+- R2 的大文件台账缺口已修正：`ai_trading_decision_exchange_service.py` 实际 1,597 行，registry 上限同步为 1,597，仍保持 `candidate`，不提高 1,500 行门槛、不借机拆分业务文件。
+- Docker 验收：大文件治理测试、AI/scheduler 定向测试、Ruff、compileall 和 `git diff --check` 均通过；本轮复核的相关回归共 140 passed，import-linter 为 8 kept / 0 broken；正式 scheduler 已重建并确认 `reload_required=false`。
+
+### qwen 评估结论二次核验（2026-09-22）
+
+- 原始 `fix-qwen-1.txt` 和临时 `qwen_r1_r4_report.txt` 均不在当前仓库或 `G:\gp` 工作区内；本节只记录基于现有代码、消费者、契约和测试的复核事实，不把无法重新读取的原文内容当作事实。
+- A 轨旧诊断治理先于本项完成：全量扫描确认旧键只存在于 2026-09-04 至 2026-09-17 的不可变历史 validated bundle；2026-09-18 与 2026-09-21 新 bundle 均不再生成旧键，UI 读取时仅做内存投影，不回写历史。R 轨计划和 A fallback 原件中的同名字段属于各自审计语义，不纳入 validated 残留清理。
+- 大文件护栏复核通过：`tests/tools/test_tools_large_file_governance.py` 与 AI 交换、UI 读模型定向测试通过；`architecture_report.py --governance-only` 的当前物理行数与 registry 分类一致，`ai_trading_decision_exchange_service.py` 为 1,597 行、`candidate`，没有证据支持现在拆分或搬迁。
+- import-linter 在 Docker/app 中再次通过：8 个合同 `kept`、0 个 `broken`。因此不放宽现有合同，也不搬迁 `zservices/preflight` 目录；这些建议会增加第二套职责真值和迁移风险。
+- `RealDailyBacktestEngine` 仍被统一评估器、正式离线评估、测试和契约文档消费；没有“无消费者可删除”的证据，因此保留其统一 T+1 开盘回测职责，不恢复或新建第二套回测入口。
+- 处理结论：fix-qwen-1 中涉及目录搬迁、放宽架构合同、整体退役回测和新增全局异常体系的方向不采纳；大文件登记、具体调用点类型收窄和旧诊断只读隔离的方向已按现有消费者边界采纳。当前不再为该临时评估新增代码、目录或长期 schema，后续只在出现真实消费者、明确收益和可回滚方案时开展单文件专项治理。
+
+### 月度 AI 复盘历史纪元漂移收口（2026-09-21）
+
+- 根因：`2026-08` 月度证据首次封存时使用的是旧 A 账户纪元；当前 A 纪元从 `2026-09-08` 开始，重新准备同一完整月份时，前瞻评价只能得到“当前 A 纪元之前”的不可比结果，候选 evidence digest 因而与旧封存证据不同。
+- 处理：`zservices/preflight/ai_trading_performance_retro_service.py` 在发现已有证据且完整周期早于当前 A `seed_as_of_date` 时返回 `status=skipped / reason=period_before_current_a_epoch`，不改写 evidence、manifest 或 validated review；只有当前 A 纪元内的 evidence drift 仍返回 `status=drift` 并保持 fail-closed。
+- 接线：`tools/run_ai_trading_performance_retro.py` 将 `skipped` 视为成功状态；Windows host runner 在 Docker prepare 成功返回 skip 时直接结束，不启动云端复盘，不生成第二份历史证据。
+- 验证：Docker/app retro service 与 Windows 脚本测试 8 passed；Ruff、compileall、`git diff --check` 通过；生产 `2026-08/evidence.json` 摘要仍为原值，Docker prepare 返回 `HOST_RC=0`。
+- 后续核验发现两个无人值守入口缺口：历史周期返回 `skipped / period_before_current_a_epoch` 时，Windows host runner 原先直接退出，未刷新该周期的 `runner_receipt.json`；另外脚本默认参数在 PowerShell 参数绑定阶段读取 `$PSScriptRoot`，直接手工运行会因根目录为空失败，回执原子写入还使用了当前环境不存在的三参数 `File.Move` 重载。现已在 skipped 分支写入当前 `status=skipped`、原因、旧/候选 evidence hash、validated 状态和 `unattended_run_success=true`；将项目根目录解析移到参数绑定之后，并用显式备份路径的 `File.Replace` / 两参数 `File.Move` 兼容写入。实际直接运行 monthly skipped 路径成功，未调用云端，未改写 evidence/manifest/review；PowerShell 原生解析与 Docker 定向测试均通过。
+
+### A 轨历史旧诊断残留收口（2026-09-21）
+
+- 只读盘点确认：A 轨 `validated` 历史 bundle 在 2026-09-04、09-07 以及 2026-09-09 至 09-17 的旧版本中，仍可见 `diagnostics.fallback_mode`，其中 09-09 至 09-17 还包含 `diagnostics.a_fallback_order_adapter`。这些字段来自当时“复制 RAW 连续性计划”的旧生成逻辑，不代表这些日期实际由 fallback 执行。
+- 不能物理改写或删除这些历史 JSON：selection 的 `selected_plan_content_digest`、manifest、账户事件来源引用和前瞻评价均以原始内容为审计身份。改写会使历史计划失去可验证性，删除会留下断裂来源，因此本轮不改变历史文件。
+- 当前生成入口 `zservices/preflight/ai_trading_decision_shadow_service.py::_build_validated_plan_payloads` 已只写 `ai_target_order_adapter`；2026-09-18、2026-09-21 两个最新 validated bundle 均不再包含上述旧字段。A fallback bundle 仍保留自身的来源编译诊断，作为“AI 未参与”的审计事实，不得进入 A 账户或主订单表。
+- 只读复核范围覆盖 validated bundle 内全部 `trading_plan_*.json`：2026-09-18 bundle 全部无旧字段；2026-09-04 至 09-17 的旧 bundle 仍按原样保留。`a_fallback_order_adapter` 在 `plans/A/fallback/<date>/` 中仍是当前 fallback compiler 的明确审计字段，不属于 validated 残留，禁止把它从 fallback 原件删除后再冒充“已治理”。
+- UI 只读 resolver `zui/services/ai_trading_decision_data_service.py::_project_validated_plan_read_model` 会在内存深度投影中移除上述两个已知旧键（包括历史嵌套诊断），并按实际 `trading_plan.orders` 对齐订单计数；不写回历史、不改变 digest、selection、账户或前瞻评价。新增回归测试覆盖嵌套旧键和原件不变。
+- Docker/app 验收：A 轨 shadow/finalizer、UI data service、UI panel 定向测试全部通过；当前 09-18、09-21 validated 读取均无旧键，09-21 另有不可执行 fallback 审计记录。
+
+### Windows AI / 数据健康主机入口默认根目录收口（2026-09-22）
+
+- 事实：`run_ai_trading_decision_host.ps1` 与 `run_ai_data_health_host.ps1` 原先在 PowerShell 参数绑定阶段用 `$PSScriptRoot` 计算 `ProjectRoot` 默认值。Windows 注册任务显式传根目录，因此无人值守任务不受影响；但直接用 `-File` 手工补跑或新机器首次检查时，参数绑定阶段的 `$PSScriptRoot` 为空，会在业务逻辑开始前失败。
+- 处理：两个入口统一改为参数默认空值，并在参数绑定完成后再按脚本位置解析仓库根目录；不改变任务参数、Docker/app 调用、数据修复语义或正式 AI 链。
+- 验证：PowerShell 原生 parser 通过；直接运行入口已越过原先的空根目录错误并进入后续 Docker/Codex 可执行文件校验；Docker 定向脚本测试 `20 passed`。
+
+### 两融 2026-09-21 延迟发布后的补缺闭环（2026-09-22）
+
+- 事实：2026-09-21 21:00 的数据健康回执把 `margin_detail` 标为 `partial`，缺失该日文件；当时仍属于供应商发布滞后窗口，未直接请求空数据。
+- 处理：2026-09-22 09:44 在超过约定 08:45 发布窗口后运行同一 `tools/run_ai_data_health_check.py` 正式入口，按既有 scheduler inbox 提交唯一有界 request `ai-data-health-daily-margin-20260921-force`，没有新增下载器、旁路脚本或第二份 SSOT。
+- 结果：scheduler 任务 `15533088-68f9-4134-95a5-f2ecc76983e4` 完成；文件 `20260921_margin.csv` 共 4,448 行，覆盖 SH 2,002、SZ 2,105、BJ 341，三市完整。随后 Docker dry-run 复核 `margin` 为 `ready`、`margin_issue_days=[]`，并再次幂等运行正式健康入口将 `ai_trading/runtime/automation/data_health_last.json` 收口为 `status=success`；RL raw facts readiness 未被改变。
+- 口径：本次补缺只修复数据事实，不改变 selector、RL、A/F 账户、计划或模型产物；供应商正常延迟仍按发布时间语义处理，不能把晚于 08:45 才出现的数据误报为前一晚缺口。
+
+### A 轨历史 fallback 账本污染审计（2026-09-21）
+
+- 事实：同一 A epoch 的 `account_events.jsonl` 中，只有执行日 `2026-09-09` 的 11 条 `fill` 指向 `plans/A/fallback/2026-09-08/trading_plan_final.json`；`2026-09-10` 起可见的成交事件均指向 `validated` 计划。该 11 条事件是历史 append-only 事实，不能改写、删除或伪造补偿事件。
+- 事实：当前账户推进入口已在 `_ensure_selection_for_account_advance()` 中对 `selection_source=fallback` 或 `execution_allowed=false` 走无订单结转，不再把 fallback 订单写入 A 账户；现有回归测试已覆盖该护栏。
+- 推导：`2026-09-09` 是旧实现时期的历史不可归因日，但不构成当前 A 主链仍会执行 fallback 的证据。当前前瞻评价按 policy/bundle identity 分段；截至 `2026-09-18` 的当前段从 `2026-09-17` 起，仅包含 validated 日，未把该旧 fallback 日混入当前 AI alpha 段。
+- 未知：不能仅凭旧 fallback 事件反推出当日若无 fallback 时的反事实收益，也不能安全重建一个“修正版”历史账户而不产生第二账户或破坏已有引用。
+- 处理决定：保留原始事件与快照作为历史审计；不重建当前 A epoch、不删除 fallback 计划、不改写前瞻评价。后续评价继续以 `alpha_eligible=false / fallback_day_count` 标识旧 fallback；若未来出现新的 fallback `fill`，应视为 P0 违规并阻断发布，而不是再加一层兼容回退。
+- 验证：Docker/app 已通过 fallback 不推进账户、validated 旧诊断内存投影、前瞻评价只读审计与相关 Ruff 定向检查。
+
+### A 轨外部证据工具活动审计（2026-09-21）
+
+- 事实：2026-09-17、2026-09-18 两个最近 validated request 的 policy 均为 `gpt-6-astra/high`；runner receipt 显示 MCP `tushareMcp` 已配置、白名单 37 个工具，但 `tool_activity_status=none_observed`、工具事件数为 0，模型响应 `external_evidence=[]`，最终按 `local_only` 通过 validator。
+- 横向事实：2026-09-10 的 v19 request 曾观测到 10 个 `mcp_tool_call` 事件并采用 2 条外部事实；2026-09-16 的 v21 request 观测到 36 个工具事件但采用外部事实数为 0。由此可确认 runner/观测器不是“始终漏报”，但“工具已调用”与“事实被模型采用”是两个独立结果。
+- 事实：2026-09-18 的 v23 request `scan_due=true` 但没有工具活动或外部事实；该历史运行未留下对应的 `not_observed` 扫描回执。当前 exchange validator 已包含 `scan_due=true` 且无工具活动时记录 `not_observed` 的分支，不对历史日期补写伪回执；下一次 v24 正常盘前运行才是该分支的有效验证点。
+- 事实：这两次 request 的 `event_risk.scan_due=true`，skill 和 host prompt 都要求先做一次有界 MCP 或网页搜索；因此“工具配置存在”不能被误读成“本次确实完成了外部扫描”。
+- 推导：当前没有证据表明 MCP URL、凭据或 provider 连接失败；更可能是模型在本地事实足够时没有执行工具调用，或工具活动未被 runner 观测到。两者目前不能混为一谈。
+- 处理决定：暂不把“无工具调用”升级为硬失败，避免无依据地把正常 A 计划变成 fallback；也不放宽 validator 对外部证据身份、时间和工具活动一致性的校验。下一个正常盘前只读观察重点是 `event_risk.scan_due=true` 时是否出现工具事件，以及若工具调用失败是否有明确 receipt 原因。
+- 风险残留：当前 AI 计划可能在有外部扫描要求时仍以 local-only 形式通过；该风险已显式留痕，尚未证明是供应商或网络故障，不能直接修改供应链或新增第二条搜索链。
+
+### Runner 工具活动观测器静态复核（2026-09-21）
+
+- 事实：`tools/windows/run_ai_trading_decision_host.ps1::Update-ToolActivitySummary` 逐行解析 Codex `--json` 输出，覆盖已实际出现的 `item.type=mcp_tool_call`、`item.type=web_search`、`item.completed` 状态以及名称/类型中的 MCP、网页搜索、浏览器、命令等调用标记；工具事件摘要只写入当前 runner receipt，不改变模型输入或账户事实。
+- 事实：历史有工具活动的回执能够稳定记录 `tool_activity_status=observed`（例如 2026-09-07、09-08、09-11、09-17）；没有发现当前解析逻辑会把已出现的标准 `mcp_tool_call` 事件必然漏报为 `none_observed` 的静态证据。
+- 推导：`none_observed` 仍可能表示模型没有调用工具、调用发生在未被 Codex JSONL 输出的供应商内部，或未来 CLI 改变事件格式；仅凭该状态不能判定 MCP/网络故障，也不能凭空升级为硬失败。
+- 当前验证节点：2026-09-21 的 `atd_e477f27ca8d1b9094c39fb88b26e604c` 已按 v24 policy 生成，执行日为 2026-09-22，尚未消费；下一次正式盘前只读观察其 receipt 的工具活动、外部证据和 validator 一致性。若出现标准事件但仍为 0，才做最小兼容修复；在此之前不新增观测链、不修改供应商配置。
+
+### 旧 replay runtime/last 悬空指针收口（2026-09-21）
+
+- 只读引用闭包复核确认 22 个历史 `production_aligned_replay_runtime__*` / `production_aligned_replay_last__*` 指针均不存在有效 history、计划根、当前 registry、活动任务或代码/文档消费者，且未被 Git 追踪；这些指针已物理退役。
+- 仍被历史训练 manifest、冻结 selector 或研究账户引用的输入根未删除；当前 fair25d resolver、selector/RL incumbent 和正式账户不受影响。后续不得按前缀或年龄批量删除 replay 目录，必须重复同一引用闭包检查。
+
 ### RL 训练回执必须跟随隔离 runtime_dir（2026-09-12）
 
 - 发现全量 Docker 测试曾把 `rl_training_runtime` 的开跑/结束/异常回执写入正式挂载的

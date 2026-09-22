@@ -34,7 +34,7 @@
 | `trigger` | 可由当时可得事实判断的触发条件 |
 | `allowed_action` / `prohibited_action` | 对目标仓位允许或禁止的影响 |
 | `invalidation` | 何时不应用或降级 |
-| `evidence` | 成熟窗口、request 身份、A-F/A-R 结果和样本范围 |
+| `evidence` | 成熟窗口、request 身份、A-F 账户结果、A-R 动作归因和样本范围 |
 | `trade_off` | 收益、回撤、换手、暴露或 fallback 的代价 |
 | `rollback` | 恢复上一版本的方法 |
 
@@ -44,4 +44,4 @@
 
 ## Candidate ledger
 
-暂无。候选必须由 `performance-retro` 基于成熟的 F/R/A 前瞻结果提出，并经人工审核后写入。
+暂无。候选必须由 `performance-retro` 基于成熟的 F/A 前瞻账户结果与 R RAW 动作归因提出，并经人工审核后写入。

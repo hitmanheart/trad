@@ -80,6 +80,25 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     root_task = host.queued[0]
     assert root_task.task_type == DataUpdateTaskType.STOCK_PRICE
     assert root_task.metadata["step_name"] == "数据采集"
+    assert root_task.metadata["data_types"] == [
+        "stock",
+        "stock_fundamental",
+        "stock_technical",
+        "share_capital",
+        "fund_data",
+        "enhanced_money_flow",
+        "index_daily",
+        "ths_daily",
+        "moneyflow_ind_ths",
+        "moneyflow_cnt_ths",
+        "dragon_tiger_list",
+        "institutional_flow",
+        "stk_limit",
+        "suspend",
+        "adj_factor",
+        "margin",
+        "cyq_perf",
+    ]
 
     pending = host.pending_workflow_tasks
     assert len(pending) == 8

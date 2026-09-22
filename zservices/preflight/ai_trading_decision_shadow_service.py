@@ -606,7 +606,7 @@ def _formal_decision_cutoff(*, formal_plan_path: Path, as_of_date: str) -> str:
 def _formal_market_env_evidence(*, formal_plan_path: Path, as_of_date: str) -> JsonDict:
     """Read only the formal day's already-recorded MarketEnv evidence.
 
-    Returning an explicit unavailable payload is intentional: daily A/R must
+    Returning an explicit unavailable payload is intentional: daily A preparation must
     use the formal plan's evidence rather than a possibly newer current pointer.
     """
     payload = _read_json_dict(formal_plan_path)
@@ -1453,7 +1453,7 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     calendar_service: TradingCalendarLike | None = None,
     incident_recovery_id: str | None = None,
 ) -> JsonDict:
-    """Prepare one R/A day and publish the A outbox without touching formal state.
+    """Prepare one F_RAW plus A day and publish the A outbox without touching formal state.
 
     The public wrapper below owns the per-research-root process lock.  Keeping
     the implementation unlocked makes the lock boundary explicit and keeps all
@@ -1722,7 +1722,7 @@ def prepare_ai_trading_decision_shadow_day(
     calendar_service: TradingCalendarLike | None = None,
     incident_recovery_id: str | None = None,
 ) -> JsonDict:
-    """Prepare one R/A day under a per-research-root cross-process lock.
+    """Prepare one F_RAW plus A day under a per-research-root cross-process lock.
 
     The lock serializes daily shadow preparation and an authorized latest-day
     A-account revision.  It is not a business fact or a new SSOT; callers

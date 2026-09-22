@@ -109,10 +109,8 @@ def _project_validated_plan_read_model(plan: JsonDict) -> JsonDict:
     order-count readouts with the selected plan's actual orders.  No file is
     written and no selection/account semantics are changed.
     """
-    projected = dict(plan)
+    projected = _strip_legacy_validated_diagnostics(plan)
     diagnostics = _dict_or_empty(projected.get("diagnostics"))
-    for key in _LEGACY_VALIDATED_DIAGNOSTIC_KEYS:
-        diagnostics.pop(key, None)
 
     trading_plan = _dict_or_empty(projected.get("trading_plan"))
     orders = trading_plan.get("orders")
@@ -154,6 +152,31 @@ def _project_validated_plan_read_model(plan: JsonDict) -> JsonDict:
 
     projected["diagnostics"] = diagnostics
     return projected
+
+
+def _strip_legacy_validated_diagnostics(value: object) -> JsonDict:
+    """Project a validated A plan without historical fallback-only keys.
+
+    Historical bundles may contain the old keys below at different nesting
+    levels because the former RAW-copy path assembled several diagnostic
+    payloads independently.  This helper is deliberately a read-only deep
+    projection: it never mutates the loaded object and never writes the
+    projected value back to the sealed artifact.
+    """
+
+    def project(node: object) -> object:
+        if isinstance(node, Mapping):
+            return {
+                str(key): project(child)
+                for key, child in node.items()
+                if str(key) not in _LEGACY_VALIDATED_DIAGNOSTIC_KEYS
+            }
+        if isinstance(node, list):
+            return [project(child) for child in node]
+        return node
+
+    projected = project(value)
+    return dict(projected) if isinstance(projected, Mapping) else {}
 
 
 def _load_selected_plan(

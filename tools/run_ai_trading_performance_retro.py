@@ -53,7 +53,7 @@ def main() -> int:
             review_schema_path=args.review_schema_path,
         )
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
-    return 0 if str(payload.get("status") or "") in {"ready", "partial"} else 2
+    return 0 if str(payload.get("status") or "") in {"ready", "partial", "skipped"} else 2
 
 
 if __name__ == "__main__":

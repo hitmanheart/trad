@@ -292,6 +292,14 @@ class SchedulerWorkflowFactory:
             if workflow_id.endswith("_startup_recovery")
             else "force_regenerate"
         )
+        # Keep the default daily scope explicit on the workflow task. The
+        # handler already uses DAILY_UPDATE_DATA_TYPES when this field is
+        # absent, but retry governance needs the original scope to prove that
+        # a targeted retry is safe instead of conservatively rerunning all
+        # 17 data types.
+        from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+
+        daily_data_type_values = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
 
         task_data_collection = DataUpdateTask(
             task_id=f"{workflow_id}_data_collection",
@@ -306,6 +314,7 @@ class SchedulerWorkflowFactory:
                 "task_timeout_seconds": 3000,
                 "download_mode": "daily",
                 "date": effective_as_of_date,
+                "data_types": list(daily_data_type_values),
             },
             depends_on=[],
             dependent_tasks=[],

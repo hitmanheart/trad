@@ -36,7 +36,7 @@ description: Research an industry chain or a trading method for trad using point
 - 先取得可核验的原始材料。视频或直播方法不能用标题、评论、搜索摘要代替原始内容；无法核验时停止在“线索”层。
 - 把方法拆成环境、触发、动作、退出、风险和不适用条件，避免只摘口号。
 - 用当时可得的本地数据做反例优先的历史检查，明确样本、成本、幸存者偏差、未来泄漏和参数敏感性。
-- 只提出可前瞻验证的候选。未经 F/R/A 或独立前瞻证据，不得写入 `trading_system.md` 的 `trial` 或 `active`。
+- 只提出可前瞻验证的候选。未经 F/A 账户结果、R RAW 动作归因或独立前瞻证据，不得写入 `trading_system.md` 的 `trial` 或 `active`。
 
 ## Output
 

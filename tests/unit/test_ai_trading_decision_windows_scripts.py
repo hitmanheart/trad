@@ -16,6 +16,9 @@ def _root() -> Path:
 def test_host_runner_restores_explicit_codex_user_context() -> None:
     text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
 
+    assert '[string]$ProjectRoot = ""' in text
+    assert 'if ([string]::IsNullOrWhiteSpace($ProjectRoot))' in text
+    assert '$ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\\..")).Path' in text
     assert "[string]$CodexHome = $env:CODEX_HOME" in text
     assert "[string]$UserProfilePath = $env:USERPROFILE" in text
     assert '[string]$CodexCommand = "codex.cmd"' in text
@@ -114,6 +117,14 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "function Get-CodexRequiredFlags" in text
     assert '"--search"' in text
     assert "configured tushareMcp tools plus one bounded native web-search pass" in text
+    assert '$eventRiskScanDue = (' in text
+    assert '$script:Outbox.compact_request.model_input.evidence.event_risk.scan_due -eq $true' in text
+    assert "The first market-research action must be at least one bounded allowlisted" in text
+    assert "A zero-tool-call response violates this request" in text
+    assert "does not provide a file-reading, code-mode, shell, browser, or computer-use tool" in text
+    assert "A disabled code-mode host is not a research failure" in text
+    assert "For every unified portfolio target that carries reason code cash_constraint" in text
+    assert "$researchInstruction $eventScanInstruction" in text
     assert '"--json"' in text
     search_position = text.index('$codexArguments += "--search"')
     exec_position = text.index('"exec", "-C", $script:WorkspaceRoot,\n            "--json"')

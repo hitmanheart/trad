@@ -361,8 +361,9 @@ def _apply_research_snapshot_identity(
     evidence["source"] = f"ssot({(account_root / 'account_events.jsonl').as_posix()})"
     evidence["research_only"] = True
     evidence["not_governed_safe"] = True
-    # ``research_only`` describes the release boundary only.  R/A accounts
-    # are continuous business tracks with their own cash, positions and fills.
+    # ``research_only`` describes the release boundary only.  A accounts are
+    # continuous business tracks with their own cash, positions and fills;
+    # R is only a F_RAW projection and has no account ledger.
     evidence["business_track"] = True
     evidence["release_boundary"] = "non_formal"
     evidence["lane_id"] = str(research_identity.get("lane_id") or "")
@@ -727,7 +728,7 @@ def prepare_rolling_research_account(
     assert_isolated_research_account_root(account_root=output_root)
     normalized_lane = _normalize_lane_id(lane_id)
     # A rolling account may only be seeded from the formal accounting SSOT or
-    # from an explicit static cash seed.  Never clone an existing R/A (or any
+    # from an explicit static cash seed.  Never clone an existing A (or any
     # other research-only) account into a new lane: doing so copies its events
     # and can create a plausible-looking but unverifiable cross-lane history.
     source_root = _account_base_dir(seed_account_root)
@@ -988,7 +989,7 @@ def build_account_config_from_rolling_snapshot(
         "source": f"ssot({account_root.as_posix()})",
         "research_only": True,
         # Team facts are lane-owned; keep ``last`` and history files under the
-        # concrete account root so sibling A/R lanes cannot overwrite them.
+        # concrete account root so sibling research lanes cannot overwrite them.
         "research_root": str(account_root).replace("\\", "/"),
         "account_recovery_evidence_history_dir": str(_snapshot_history_dir(account_root)).replace("\\", "/"),
         "positions_schema_version": "account_positions_v1",

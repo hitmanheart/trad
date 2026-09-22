@@ -1329,7 +1329,7 @@ def _prepare_ai_trading_decision_shadow_after_plan_export(
     output_root: object,
     formal_plan_path: str | None,
 ) -> None:
-    """Best-effort prepare the unique R/A shadow day after formal export succeeds."""
+    """Best-effort prepare the unique A-track AI decision day after formal export succeeds."""
     logger = scheduler.logger
     metadata: JsonDict = {
         "status": "unavailable",

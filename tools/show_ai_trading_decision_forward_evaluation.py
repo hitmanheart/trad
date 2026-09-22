@@ -1,7 +1,7 @@
 """
 文件路径：tools/show_ai_trading_decision_forward_evaluation.py
 文件名：show_ai_trading_decision_forward_evaluation.py
-文件职责：在 Docker 内只读输出 AI 组合决策 F/R/A 前瞻评价。
+文件职责：在 Docker 内只读输出 AI 组合决策 F/A 账户结果与 R RAW 动作归因前瞻评价。
 """
 
 from __future__ import annotations

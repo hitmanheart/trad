@@ -29,6 +29,9 @@ class _DailyWorkflowSchedulerStub:
 
     def __init__(self) -> None:
         self.created: list[dict[str, str]] = []
+        self.running_tasks: dict[str, object] = {}
+        self.pending_workflow_tasks: dict[str, object] = {}
+        self.task_queues: dict[str, list[object]] = {}
 
     def create_daily_workflow(
         self, *, as_of_date: str, workflow_id: str, force: bool = False
@@ -116,12 +119,45 @@ def test_recover_missed_daily_workflow_is_idempotent_after_1730(tmp_path: Path) 
         ),
         encoding="utf-8",
     )
+    scheduler.pending_workflow_tasks["task-1"] = type(
+        "Task",
+        (),
+        {"metadata": {"workflow_id": "daily_workflow_20260902_startup_recovery"}},
+    )()
     assert _recover_missed_daily_workflow(
         scheduler=scheduler,  # type: ignore[arg-type]
         history_dir=tmp_path,
         now=datetime.datetime(2026, 9, 2, 22, 0),
     ) is None
     assert len(scheduler.created) == 1
+
+
+def test_recover_missed_daily_workflow_rebuilds_same_id_after_restart_without_active_tasks(
+    tmp_path: Path,
+) -> None:
+    scheduler = _DailyWorkflowSchedulerStub()
+    recovery_id = "daily_workflow_20260902_startup_recovery"
+    (tmp_path / "recovery.json").write_text(
+        json.dumps(
+            {
+                "status": "failed",
+                "task_id": f"{recovery_id}_selection",
+                "metadata": {"workflow_id": recovery_id},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    created = _recover_missed_daily_workflow(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 9, 2, 22, 0),
+    )
+
+    assert created == recovery_id
+    assert scheduler.created == [
+        {"as_of_date": "2026-09-02", "workflow_id": recovery_id}
+    ]
 
 
 def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_export(

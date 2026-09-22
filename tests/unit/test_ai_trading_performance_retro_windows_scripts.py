@@ -19,10 +19,19 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     ).read_text(encoding="utf-8")
 
     assert "run_ai_trading_performance_retro.py prepare" in text
+    assert '[string]$ProjectRoot = ""' in text
+    assert 'if ([string]::IsNullOrWhiteSpace($ProjectRoot))' in text
     assert "$prepareExitCode = $LASTEXITCODE" in text
     assert 'status -eq "drift"' in text
     assert 'status = "drift"' in text
     assert "retro_evidence_drift:" in text
+    assert '[string]$prepared.status -eq "skipped"' in text
+    assert '$skipReceipt = [ordered]@{' in text
+    assert 'unattended_run_success = $true' in text
+    assert 'Write-JsonAtomic -Path $receiptPath -Value $skipReceipt' in text
+    assert '$backup = "$Path.bak"' in text
+    assert '[System.IO.File]::Replace($temporary, $Path, $backup)' in text
+    assert '[System.IO.File]::Move($temporary, $Path)' in text
     assert "existing_evidence_sha256" in text
     assert "candidate_evidence_sha256" in text
     assert 'status = "success"' in text

@@ -27,6 +27,9 @@ def test_registration_script_has_daily_weekly_system_contract() -> None:
 def test_host_runner_reuses_docker_app_entrypoint() -> None:
     text = (_root() / "tools/windows/run_ai_data_health_host.ps1").read_text(encoding="utf-8")
 
+    assert '[string]$ProjectRoot = ""' in text
+    assert 'if ([string]::IsNullOrWhiteSpace($ProjectRoot))' in text
+    assert '$ProjectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\\..")).Path' in text
     assert "docker compose exec -T app" in text
     assert "run_ai_data_health_check.py" in text
     assert "data_health_end_day_invalid" in text
