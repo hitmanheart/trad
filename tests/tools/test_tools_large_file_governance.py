@@ -74,10 +74,10 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",
     },
     "zservices/preflight/ai_trading_decision_request_service.py": {
-        "max_lines": 2689,
+        "max_lines": 2695,
         "category": "ai_decision_runtime",
         "state": "candidate",
-        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary",
+        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary;source_formal_plan_digest_guard",
     },
     "zservices/preflight/ai_trading_decision_shadow_service.py": {
         "max_lines": 3735,

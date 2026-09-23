@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v4",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260921_v24_event_scan_execution_gpt6astra",
+  "policy_version": "ai_trading_decision_p1_20260922_v26_mcp_allowlist_actual_tools_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
@@ -53,7 +53,6 @@
       "cyq_chips",
       "margin",
       "margin_detail",
-      "margin_target",
       "margin_secs",
       "top_list",
       "top_inst",

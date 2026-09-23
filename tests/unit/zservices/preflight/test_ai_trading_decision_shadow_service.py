@@ -875,6 +875,8 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
     assert signals["600000.SH"]["target_position_account"] == 0.0
     final = json.loads((target / "trading_plan_final.json").read_text(encoding="utf-8"))
     assert final["trading_plan"]["source"] == "f_raw_unified_a_account_projection_v1"
+    assert final["execution_allowed"] is False
+    assert final["alpha_eligible"] is False
     assert final["plan_metadata"]["fallback_compiler_identity"]["compiler_version"] == (
         "f_raw_unified_a_account_projection_v2"
     )
@@ -1791,6 +1793,8 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert stable["trader_evidence"]["plan_summary"]["order_count"] == 0
     assert len(final["trading_plan"]["orders"]) == 1
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
+    assert final["execution_allowed"] is True
+    assert final["alpha_eligible"] is True
     assert final["diagnostics"]["ai_target_order_adapter"]["execution_scope"] == "unified_a_account"
     assert final["diagnostics"]["ai_target_order_adapter"]["order_count"] == 1
     assert final["diagnostics"]["executable_orders"]["order_count"] == 1
@@ -1801,6 +1805,12 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert final["plan_metadata"]["portfolio_target_source"] == (
         expected_portfolio_source
     )
+    for trader in TRADERS:
+        source_payload = json.loads(
+            (plan_root / f"trading_plan_{trader}.json").read_text(encoding="utf-8")
+        )
+        assert source_payload["execution_allowed"] is False
+        assert source_payload["alpha_eligible"] is True
     selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
     assert selection["selection_source"] == "validated"

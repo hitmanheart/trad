@@ -461,6 +461,7 @@ def _build_fixture(
     }
     formal_plan_path = root / "reports" / "trader_plans" / as_of_date / "trading_plan_final.json"
     _write_json(formal_plan_path, plan)
+    formal_plan_content_digest = hashlib.sha256(formal_plan_path.read_bytes()).hexdigest()
 
     account = {
         "as_of_date": as_of_date,
@@ -503,6 +504,7 @@ def _build_fixture(
     raw_plan["research_only"] = True
     raw_plan["plan_metadata"]["plan_type"] = "research"
     raw_plan["plan_metadata"]["decision_cutoff"] = "2026-08-26T19:50:56+08:00"
+    raw_plan["plan_metadata"]["source_formal_plan_sha256"] = formal_plan_content_digest
     raw_plan["account_identity"] = {
         "track_id": "A",
         "lane_id": "A",
@@ -1045,6 +1047,21 @@ def test_compact_request_fingerprint_changes_when_raw_target_changes(tmp_path: P
     assert before["ai_input_fingerprint"] != after["ai_input_fingerprint"]
 
 
+def test_compact_request_rejects_raw_plan_when_formal_source_digest_is_stale(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path)
+    raw_plan_path = Path(str(fixture["raw_plan_path"]))
+    raw_plan = json.loads(raw_plan_path.read_text(encoding="utf-8"))
+    raw_plan["plan_metadata"]["source_formal_plan_sha256"] = "0" * 64
+    _write_json(raw_plan_path, raw_plan)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "unavailable"
+    assert "a_track_raw_formal_plan_digest_mismatch" in _list(
+        _dict(result["preflight"])["blockers"]
+    )
+
+
 def test_stock_discovery_projects_only_rank_21_28_and_excludes_selector_and_holding(
     tmp_path: Path,
 ) -> None:
@@ -1435,7 +1452,9 @@ def test_invalid_optional_stock_behavior_becomes_gap_without_blocking_request(
     assert manifest_ref["source_date"] == "2026-08-25"
 
 
-def test_compact_request_ignores_formal_raw_rows(tmp_path: Path) -> None:
+def test_compact_request_rejects_formal_raw_rows_when_source_formal_plan_changes(
+    tmp_path: Path,
+) -> None:
     fixture = _build_fixture(tmp_path)
     before = _build_request(tmp_path, fixture)
     formal_path = Path(str(fixture["formal_plan_path"]))
@@ -1445,8 +1464,11 @@ def test_compact_request_ignores_formal_raw_rows(tmp_path: Path) -> None:
 
     after = _build_request(tmp_path, fixture)
 
-    assert before["status"] == after["status"] == "ready"
-    assert before["ai_input_fingerprint"] == after["ai_input_fingerprint"]
+    assert before["status"] == "ready"
+    assert after["status"] == "unavailable"
+    assert "a_track_raw_formal_plan_digest_mismatch" in _list(
+        _dict(after["preflight"])["blockers"]
+    )
 
 
 def test_compact_request_requires_explicit_a_track_account(tmp_path: Path) -> None:

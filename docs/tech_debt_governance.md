@@ -53,6 +53,83 @@
 - import-linter 在 Docker/app 中再次通过：8 个合同 `kept`、0 个 `broken`。因此不放宽现有合同，也不搬迁 `zservices/preflight` 目录；这些建议会增加第二套职责真值和迁移风险。
 - `RealDailyBacktestEngine` 仍被统一评估器、正式离线评估、测试和契约文档消费；没有“无消费者可删除”的证据，因此保留其统一 T+1 开盘回测职责，不恢复或新建第二套回测入口。
 - 处理结论：fix-qwen-1 中涉及目录搬迁、放宽架构合同、整体退役回测和新增全局异常体系的方向不采纳；大文件登记、具体调用点类型收窄和旧诊断只读隔离的方向已按现有消费者边界采纳。当前不再为该临时评估新增代码、目录或长期 schema，后续只在出现真实消费者、明确收益和可回滚方案时开展单文件专项治理。
+- 来源摘要收口新增 6 行正式校验逻辑后，`ai_trading_decision_request_service.py` 的大文件审核基线同步为 2,695 行；仍保持 `candidate`，不提高纳管门槛，也不以拆分文件规避治理。
+
+### fix-qwen-2 评估与 F/A 信息集边界复核（2026-09-22）
+
+- 报告指出的 R0-2 是一个合理的潜在风险：如果正式 F 计划在 A 轨封存之后又被 T 轨盘前修订，F/A 的收益比较就可能不是同一信息集。但“该风险已经在近期正式结果中发生”这一更强结论，当前证据不足，不能直接改评价主链。
+- 代码事实：`scheduler_core_mixin.py::_resolve_distribution_t_track_pre_open_as_of_date()` 只接受“当天已经存在正式 team plan”的日期；当天正式计划不存在时 09:00 任务直接跳过。现行 `daily_workflow` 的正式计划在晚间 17:30 主链生成，因此 T 轨 09:00 不是当前通常日程的正式计划生产入口。
+- 运行事实：2026-09-22 scheduler 日志明确记录“当日 formal plan 不存在，跳过 T 轨 09:00 盘前修订”；2026-09-18、2026-09-21 正式计划文件的生成时间分别约为 20:08、20:52，未发现这两个 F/A 评价日期存在 T 轨修订产物。当前只读 F/A 评价截至 2026-09-21 只有 1 个完整结果日，不能据此声称 T 轨已经造成收益偏差。
+- 结论：R0-2 暂不升级为 P0，不新增 `f_with_t_track / f_baseline` 第二套评价链，也不改变 A 轨决策截止时间。保留现有计划哈希、生成时间、same-day outbox audit 和 T 轨“无正式计划则跳过”的契约作为边界证据；若未来调整计划生成时刻、允许当天 09:00 前生成正式计划，必须先重新做同信息集审计。
+- 报告其他建议处理：margin PIT 对照已在 `PROJECT_CONTRACTS.md` 与 `DATA_STORAGE_AND_METADATA_GOVERNANCE.md` 登记为 research-only 待验证事项，当前不接入正式 selector/RL 口径；整体搬迁 `zservices/preflight/ai_trading_decision_*` 不采纳，避免目录迁移制造第二套职责真值；26 GB `runtime_data` 只做按消费者分类，不按体积或年龄直接删除；提交信息风格不影响当前业务主链，不列为治理阻塞。
+- Docker/app 验证：T 轨调度契约、cron 语义、formal pre-review、T 轨调整、AI F/A forward evaluation 定向测试通过（共 65 项）；当前没有因本评估新增代码、schema、调度或正式消费者。
+
+### fix-qwen-2 最小 F/A 来源身份收口（2026-09-22）
+
+- 复核确认：F/A 信息集漂移是合理的潜在风险，但没有证据证明近期已经发生。为消除该类风险的入口，沿用现有 F_RAW 来源字段，不新增评价器、账户或第二条主链。
+- 实施：`zservices/preflight/ai_trading_decision_request_service.py` 现在把当前 canonical F 计划的 SHA-256 写入 compact request 的 `upstream_identity_refs.formal_plan_content_digest`，并要求 A RAW 元数据 `plan_metadata.source_formal_plan_sha256` 与之完全一致；不一致时以 `a_track_raw_formal_plan_digest_mismatch` 关闭式拒绝。既有不可变 outbox 不回写，下一次 prepare/ensure 才使用新契约。
+- 测试语义同步：正式 F 的原始目标内容发生变化后，旧 F_RAW 必须不可用；相关单测已从“忽略正式 RAW 行变化”改为验证关闭式拒绝，Docker 定向 preflight 测试为 `187 passed`，Ruff、compileall 与 `git diff --check` 通过。
+- 影响边界：不改变 F 计划、A 账户、订单、selector/RL、外部工具或评价指标；若正式 F 计划合法修订，既有 shadow producer 会按来源摘要隔离旧投影并原子重建同日 F_RAW，避免旧 RAW 继续被送入 A。
+
+### A validated 计划执行边界字段收口（2026-09-23）
+
+- 只读复核发现：某个已通过 validator 的 A validated 计划，其 selection/manifest 已为 `execution_allowed=true`，但最终 `trading_plan_final.json` 仍残留 fallback 模板的 `false` 字段；这属于生成产物字段漂移，不改变该日既有不可变事实。
+- 修复：`zservices/preflight/ai_trading_decision_shadow_service.py` 生成新 validated 计划时，统一最终计划的 `execution_allowed=true`，并按实际 `alpha_eligible` 写入；席位源信号文件明确 `execution_allowed=false`，避免被误当成可执行组合。
+- 历史计划、selection、manifest、账户和前瞻评价不回写；定向 Docker 回归覆盖最终计划与四席源信号的边界字段。
+
+### A 轨外部工具未调用的边界诊断（2026-09-22）
+
+- 最新正常盘前 request `atd_b429968dfa304f79f1c583cadd2156c4`（计划日 2026-09-21、执行日 2026-09-22、policy v24）已完成 `runner success -> validator validated -> selection sealed`，但 receipt 明确为 `tool_activity_status=none_observed`、`tool_call_count=0`、`external_evidence_count=0`。同一输入的 `event_risk.scan_due=true`，而 runner 提示要求首个 market-research 动作至少调用一次 allowlisted MCP 或有界搜索；这是真实的“提示要求与实际调用不一致”事实。
+- 供应链只读验证：Tushare MCP endpoint 的 initialize 与 tools/list 请求均成功；用同一 `gpt-6-astra + tokenbook` 链进行隔离最小调用，真实 `daily_basic` MCP 调用成功并返回 1 行。由此排除“供应商完全不可用”“Tushare endpoint 不通”“Codex CLI 不支持 MCP”三个解释。
+- 当前仍未知：生产长 prompt 下模型是否看见了 Tushare 工具、是否因输入规模/指令竞争主动跳过，或 runner 生成的正式 MCP 配置与隔离冒烟配置仍有差异。现有 receipt 没有记录“模型可见工具列表”，不能把其中任何一个假设冒充根因。
+- 处理边界：暂不把 `tool_call_count=0` 升级为 validator 硬阻断，不新增第二个 AI 请求链，也不在 Python 中替代 AI 预取数据；保留 validated A 计划和显式 `none_observed/local_only` 证据。下一次正常盘前继续用 receipt 区分：`calls=0`（生产 prompt/工具暴露问题）、`failed>0`（供应链调用失败）、`completed>0` 但未采用（证据筛选问题）。连续出现同一类事实后，再做最小 prompt/runner 修复。
+- 同日身份闭包只读复核：`atd_b429968dfa304f79f1c583cadd2156c4` 的 outbox、runner、validator、finalizer、execution selection 和 manifest 中 request id、计划日、执行日、policy、`ai_input_fingerprint` 与 validated plan digest 均一致；validator=`validated`、selection=`sealed/validated`、`execution_allowed=true`，且未使用 fallback。`2026-09-22` A 快照为空仓、无当日成交事件，与该计划无订单的执行事实一致；本复核不写回任何账户或计划文件。
+- 临时 MCP 冒烟脚本只存在于 `tmp/mcp_smoke/`，验证完成后删除，不进入项目主链或长期运行目录。
+
+### v25 外部工具提示词作用域最小修复（2026-09-22）
+
+- Qwen 只读复核与代码对照共同发现：v24 prompt 同时存在全局“不要尝试调用工具”和分阶段“scan_due 时必须调用 MCP/WebSearch”的表述，未明确禁止语句只适用于 stock-discovery，存在模型把限制泛化到 market-research 的合理风险。该结论是提示词作用域推导，不是对模型内部推理的事实宣称。
+- 已将正常 runner prompt 升为 v25：明确 stock-discovery 只读本地、market-research 仅可使用白名单 MCP/一次有界网页搜索且 `scan_due=true` 时首个动作必须调用、trading-decision 不再外呼；未改变 validator、账户、数据链、fallback、供应商或 CLI 参数。
+- policy 身份同步为 `ai_trading_decision_p1_20260922_v25_event_scan_prompt_scope_gpt6astra`，README 与 PROJECT_CONTRACTS 已同步。
+- Docker/app 定向验证：AI Windows runner、exchange、工具活动相关测试全部通过；下一次正常盘前是唯一真实行为验收点。若仍出现 `scan_due=true + tool_call_count=0`，再检查正式临时 CODEX_HOME 的工具暴露，不继续叠加提示词。
+- 追加收口：authorized rerun 原先会继承 normal 模式的外部工具说明，可能与“事故补跑只允许冻结本地输入”发生提示词冲突；现已按模式注入独立的 `stageScopeInstruction`。authorized rerun 的三个阶段统一 local-only，`market-research` 与 `trading-decision` 必须返回空 `external_evidence`；normal 模式保留 v25 的白名单 MCP/有界搜索作用域。该修复只改变提示词作用域，不改变 policy 身份、validator、账户、订单、fallback、数据链或供应商配置。
+- Docker/app 验证：Windows runner 契约测试 16 passed，exchange/shadow 服务测试 112 passed，Ruff、PowerShell 原生解析和 `git diff --check` 通过；scheduler / scheduler_iofast 已用当前代码重建并受控重启，正式镜像与工作区目标脚本 hash 一致，心跳 `status=running`、`reload_required=false`。
+
+### 数据健康检查两融发布窗口口径收口（2026-09-22）
+
+- 事实：daily 检查会把尚未发布的当前交易日列入 `deferred_current_day`；在供应商发布窗口前，前一交易日的两融文件也可能尚未发布。此前第二种情况仍会被列入 `margin_issue_days`，造成过早补拉或误报。
+- 根因：`tools/run_ai_data_health_check.py` 原 helper 只比较当前自然日，没有复用项目已存在的“下一交易日 08:45 发布窗口”规则。
+- 修复：`_deferred_margin_days(...)` 现在同时复用 `_margin_repair_not_before(...)` 和既有交易日历；当前日或发布窗口尚未到达时都延迟，窗口已到达后才允许进入缺口补拉。下载器、元数据、scheduler、selector、RL 和交易决策语义不变。
+- 验证：Docker/app 单元测试 `22 passed`，Ruff、mypy、compileall 和 `git diff --check` 通过；针对 `20260922` 的 daily 与 weekly dry-run 均实测返回 `status=audited`、`margin_issue_days=[]`、`deferred_current_day=["20260922"]`、`requests=[]`，窗口后才会提交既有 scheduler request。
+- 后续只读核验：`20260908` 至 `20260921` 最近 10 个已落盘两融文件均同时覆盖 `SH/SZ/BJ`，没有发现“文件存在但只下载部分交易所”的残留；`20260921` 文件为 4,448 行，`margin.meta.json` 标记 `coverage_status=complete`、`missing_exchanges=[]`。`20260922` 尚无文件和元数据日期项，仍由既有补数请求等待供应商窗口，不得用旧数据冒充。
+- 风险与回滚：仅影响健康检查分类，不删除或覆盖数据；如需回滚，恢复该 helper 调用前的三行条件即可。该修复不产生第二套健康检查主链。
+
+### 阶段一收口后的 RL readiness 复核（2026-09-22）
+
+- Docker 只读检查 `tools/diagnostics/check_rl_optuna_batch_readiness.py --json` 返回 `status=not_ready`；最近完成批次只有 `stable`，不是四席完整批次，且 incumbent 对齐项为 `missing_child_summary`。
+- 该结果只能证明当前批量训练入口缺少启动条件，不能推出 RL reward、持仓周期或参数应如何修改；当前没有满足“单席、单职责、单因果变量、至少两个不重叠窗口”的可反证训练假设。
+
+### A/F 前瞻评价成熟度复核（2026-09-22）
+
+- Docker 只读入口 `tools/show_ai_trading_decision_forward_evaluation.py --outcome-end-date 2026-09-22` 返回 `status=collecting`、`outcome_valid_day_count=1`、`future_leakage_zero=true`、`fallback_day_count=0`、`write_performed=false`；当前唯一完整 outcome 属于 policy `ai_trading_decision_p1_20260921_v24_event_scan_execution_gpt6astra`。
+- 事实：该日 A 无订单、A 账户日收益为 `0`；F 团队费后日收益约为 `-0.228%`，因此该单日 A-F 差异为正。该结果只能作为第一条正常样本，不能证明 AI alpha、回撤改善或规则有效。
+- `day_5/day_20/day_60` 均未到期，A-R/F-R 仍为 `unavailable_f_raw_diagnostic_only`。当前 policy v26 的下一 request 不能与 v24 的 outcome 混算；在同一身份积累成熟窗口前，不修改 skill、交易体系、账户或 RL 配方。
+
+### stock-watch 可选证据的 PIT 时序复核（2026-09-22）
+
+- 事实：2026-09-21 与 2026-09-22 的 `ai_trading/runtime/watchlist/daily/<as_of_date>/` 报告和 receipt 自身均为有效完成状态，但其生成时间分别晚于正式 F 计划 `generated_at` 约 69 秒和 71 秒；因此 compact request 按 PIT 规则将 `stock_watch_candidate_evidence` 标为 `missing_or_invalid`，同时保留 warning，未形成 preflight blocker。
+- 历史抽样显示该时序并非每天固定方向：2026-09-02 至 2026-09-22 共 37 个 outbox 行中，27 个为 `ready`、3 个为 `not_applicable`、7 个为 `missing_or_invalid`；多日同一计划日同时存在 ready 与 missing request，且更早日期还出现提前生成和次日补生成，不能据此断言 stock-watch 生产者持续失败或正式计划被污染。
+- 结论：保持现有 `decision_cutoff` 与“晚于冻结点的本地事实不进入模型”护栏，不放宽 validator，不把 watchlist 改成第二输入链，也不因可选证据缺口阻断 A 主链。只有后续连续多个正常交易日仍晚于 cutoff，且确有大量候选因该缺口失去高价值证据时，才做一次调度顺序专项评估。
+- 影响：不改变 F/A 计划、A 账户、订单、selector/RL、外部工具或 runtime 数据；当前缺口已在 request `evidence_gaps` 和 `preflight.warnings` 中可审计记录。
+- 处理：继续保留 incumbent，不启动 Optuna、长训或 registry 写入；`scheduler_iofast_scan=status=ok` 且没有冲突长跑。后续只有新的成熟同窗证据和明确假设同时出现时，才重新评估 research-only 实验。
+- 同轮旧 replay 指针复核：此前列出的 22 个精确 `runtime_data/production_aligned_replay_*` 指针均已不存在、未被 Git 追踪且仓内无外部引用；没有额外删除动作，也没有触碰仍被 manifest 引用的研究账户、模型或当前 resolver。
+
+### 外部工具“已调用但未采用”历史样本复核（2026-09-22）
+
+- 事实：request `atd_444b24a232b561d7dcf5640a398b0724`（计划日 2026-09-16，policy v21）runner receipt 记录 `tool_activity_status=observed`、`tool_event_count=36`，但模型响应的 `external_evidence` 为空，历史 manifest 标记 `research_evidence.status=local_only`；validator 仍为 `validated`。
+- 该样本只能证明“工具活动”和“外部事实被采用”是两个独立维度，不能证明工具失败或模型决策错误。历史 receipt 只保存事件数量、工具名和摘要 hash，不保存查询参数、返回正文或模型未采用原因，因此以下解释仍为 unknown：没有可验证事实、工具结果未被引用、模型主动筛除，或历史 prompt/供应链差异。
+- 结论：不把该历史样本升级为 validator 硬阻断，不回填外部事实，不恢复旧 prompt 或建立第二个请求链。下一次 v26 正常盘前继续按 `calls=0`、`failed>0`、`completed>0 but external_evidence=0` 三类事实观测；只有在新 policy 下重复出现且有更强证据时，才做最小 prompt/runner 专项修复。
+- 影响：仅新增治理索引说明，不改变历史 response、manifest、账户、订单、AI policy、MCP 配置或前瞻评价口径。
 
 ### 月度 AI 复盘历史纪元漂移收口（2026-09-21）
 
@@ -97,7 +174,7 @@
 
 - 事实：2026-09-17、2026-09-18 两个最近 validated request 的 policy 均为 `gpt-6-astra/high`；runner receipt 显示 MCP `tushareMcp` 已配置、白名单 37 个工具，但 `tool_activity_status=none_observed`、工具事件数为 0，模型响应 `external_evidence=[]`，最终按 `local_only` 通过 validator。
 - 横向事实：2026-09-10 的 v19 request 曾观测到 10 个 `mcp_tool_call` 事件并采用 2 条外部事实；2026-09-16 的 v21 request 观测到 36 个工具事件但采用外部事实数为 0。由此可确认 runner/观测器不是“始终漏报”，但“工具已调用”与“事实被模型采用”是两个独立结果。
-- 事实：2026-09-18 的 v23 request `scan_due=true` 但没有工具活动或外部事实；该历史运行未留下对应的 `not_observed` 扫描回执。当前 exchange validator 已包含 `scan_due=true` 且无工具活动时记录 `not_observed` 的分支，不对历史日期补写伪回执；下一次 v24 正常盘前运行才是该分支的有效验证点。
+- 事实：2026-09-18 的 v23 request `scan_due=true` 但没有工具活动或外部事实；该历史运行未留下对应的 `not_observed` 扫描回执。当前 exchange validator 已包含 `scan_due=true` 且无工具活动时记录 `not_observed` 的分支，不对历史日期补写伪回执；当时的下一次 v24 正常盘前运行已由下方记录的 v24 request 完成验证，当前同类观察以 v26 policy 为准。
 - 事实：这两次 request 的 `event_risk.scan_due=true`，skill 和 host prompt 都要求先做一次有界 MCP 或网页搜索；因此“工具配置存在”不能被误读成“本次确实完成了外部扫描”。
 - 推导：当前没有证据表明 MCP URL、凭据或 provider 连接失败；更可能是模型在本地事实足够时没有执行工具调用，或工具活动未被 runner 观测到。两者目前不能混为一谈。
 - 处理决定：暂不把“无工具调用”升级为硬失败，避免无依据地把正常 A 计划变成 fallback；也不放宽 validator 对外部证据身份、时间和工具活动一致性的校验。下一个正常盘前只读观察重点是 `event_risk.scan_due=true` 时是否出现工具事件，以及若工具调用失败是否有明确 receipt 原因。
@@ -108,7 +185,7 @@
 - 事实：`tools/windows/run_ai_trading_decision_host.ps1::Update-ToolActivitySummary` 逐行解析 Codex `--json` 输出，覆盖已实际出现的 `item.type=mcp_tool_call`、`item.type=web_search`、`item.completed` 状态以及名称/类型中的 MCP、网页搜索、浏览器、命令等调用标记；工具事件摘要只写入当前 runner receipt，不改变模型输入或账户事实。
 - 事实：历史有工具活动的回执能够稳定记录 `tool_activity_status=observed`（例如 2026-09-07、09-08、09-11、09-17）；没有发现当前解析逻辑会把已出现的标准 `mcp_tool_call` 事件必然漏报为 `none_observed` 的静态证据。
 - 推导：`none_observed` 仍可能表示模型没有调用工具、调用发生在未被 Codex JSONL 输出的供应商内部，或未来 CLI 改变事件格式；仅凭该状态不能判定 MCP/网络故障，也不能凭空升级为硬失败。
-- 当前验证节点：2026-09-21 的 `atd_e477f27ca8d1b9094c39fb88b26e604c` 已按 v24 policy 生成，执行日为 2026-09-22，尚未消费；下一次正式盘前只读观察其 receipt 的工具活动、外部证据和 validator 一致性。若出现标准事件但仍为 0，才做最小兼容修复；在此之前不新增观测链、不修改供应商配置。
+- 当前验证节点：2026-09-21 的 `atd_e477f27ca8d1b9094c39fb88b26e604c` 已按 v24 policy 消费，runner 成功但 validator 因 `compiled_target_not_ready` 及统一目标的 `cash_constraint` 证据引用不完整而拒绝；随后同一计划日的 `atd_b429968dfa304f79f1c583cadd2156c4` 重试成功并完成 `validated -> selection sealed`。该事实证明现有有限重试和 fail-closed 门禁生效，但不能证明模型始终遵守现金证据契约；v26 的真实行为仍待下一正常盘前观察。若再次出现同类拒绝，先区分模型未按契约引用、输入缺少现金事实和 validator 接口问题，再决定是否做最小提示修订，不放宽 validator。
 
 ### 旧 replay runtime/last 悬空指针收口（2026-09-21）
 
@@ -14611,6 +14688,13 @@
 - 验证范围：接口导入与 DI 字符串 key 治理、`DataLoaderImpl` 契约、指标计算器可选依赖路径、既有数据加载/指标集成测试；Docker/app 执行。
 - 回滚方式：恢复本批删除文件与接口/DI 导出即可，不涉及数据迁移或状态回滚。
 
+### 认知复盘 follow-up 死代码收口（2026-09-22，北京时间）
+
+- 静态调用链核对确认：`_enqueue_review_case_pack_followup` 只有定义，没有任何调用方；当前无人值守的 AI 复盘入口是独立的周/月 `performance-retro` 任务，不会经过该 helper。
+- 已删除该无消费者 helper；未删除 `REVIEW_CASE_PACK` 执行器、服务、schema 或测试，因为它们仍被显式诊断/调度注册和只读读板引用，不能仅按“当前快照过期”直接物理删除。
+- `runtime_data/review/review_case_pack_last.json`、`review_memory_last.json`、`strategy_quality_last.json` 最后更新时间为 2026-08-27；它们只能作为历史认知快照，不能解释为当前周/月复盘结果。当前复盘事实以 `ai_trading/runtime/retro/` 下通过 manifest 封存的周/月 `performance-retro` 产物为准。
+- 本批不恢复旧 follow-up、不新增第二套任务、不改账户/订单/调度或正式 AI 决策。后续若要恢复认知快照生产，必须先明确唯一生产者并复用现有 `performance-retro` 周/月节奏。
+
 ### 数据验证收口（2026-07-14，北京时间）
 
 - Pandera 固定 `data_type` 注册从 7 类扩展至 `share_capital`、`ths_daily`、`moneyflow_ind_ths`、`moneyflow_cnt_ths`、`cyq_perf`；字段基于现有正式落盘规范，覆盖股本规模关系、板块行情高低价、资金流结构和 CYQ 成本分位/胜率。
@@ -14649,6 +14733,14 @@
 - `process_lock.py` 现对 Linux 使用 `fcntl.flock`、对 Windows 使用 `msvcrt.locking`；团队快照写入竞争在计划诊断层向上抛出，交由既有 scheduler 重试，不再把“未写入快照”伪装成普通 facts-only 缺口。
 - 新增并发回归覆盖四个日期、两类 writer 的线程竞争，证明 last 不早于最新候选且每个 history 文件仍存在。该修复不改变字段、交易计划、账户资金、模型、调度或研究/正式路径语义。
 - 尚未改变 daily workflow 的日期级幂等；正式部署仍必须保持单一 scheduler。该项应作为后续独立高风险治理，不能与快照锁修复混做。
+
+### v26 MCP 白名单与供应商能力收口（2026-09-22）
+
+- 事实：主机 A runner 的 `TRAD_TUSHARE_MCP_URL` 已配置，MCP `initialize` 与 `tools/list` 均返回成功；当前服务公布 254 个工具。项目 policy 原 allowlist 为 37 个，其中 36 个存在，`margin_target` 不存在。
+- 消费者核对：项目代码、skills、测试和文档没有 `margin_target` 的业务消费者；融资融券实际使用的是本地 `margin_detail` 数据和 MCP `margin_detail`。
+- 处理：policy 版本提升为 `ai_trading_decision_p1_20260922_v26_mcp_allowlist_actual_tools_gpt6astra`，从 allowlist 移除 `margin_target`。不新增 MCP 适配器、下载链、validator 门禁或第二条 AI 链；旧 v25 request/计划按原 policy 身份只读保留。
+- 验收：后续 Docker 定向验证必须覆盖 policy/schema、Windows runner、AI request/exchange、Ruff、mypy、compileall、import-linter 和 `git diff --check`；新 request 应记录 36 个实际 allowlisted 工具。
+- 未解决事项：MCP 端点可达但模型连续运行没有实际工具调用，仍只能归类为“未调用”，不能归类为网络失败；后续正常盘前继续观察，不因本次 allowlist 收口直接改变 validator 放行或账户语义。
 
 ## 历史归档索引
 

@@ -16,6 +16,7 @@
 - `R`（RAW）：从同日正式 F 计划冻结的 selector/RL 原始策略意图，只作隔离研究对照和故障保底，不包含 F 账户持仓语义，也不在研究侧重算第二份 RAW。
 - `A`（AI）：在同日 F RAW 策略意图、本地事实、隔离 A 账户和盘前外部证据上，由 AI 直接形成的独立统一账户组合；其资金、持仓、成交和 UI 读板均由 A 自己持续维护。
 - A 的执行口径为一个统一组合账户：四席 AI 目标只保留为候选、风格和归因信息，不再各自切分四分之一资金。AI 顶层 `portfolio_targets` 直接给出最终账户目标；compiler 只校验，不按股票取四席最大值或机械缩放。单票上限和总敞口仍是硬约束，最终只生成一份 A 订单；R 仍保持既有四席研究口径。
+- R 的 F_RAW 投影必须在文件元数据中冻结来源正式 F 计划的完整内容摘要（`source_formal_plan_sha256`）。compact request 会再次用当前 canonical F 文件摘要核对该值；正式 F 发生任何内容变化时，旧 F_RAW 不得继续进入新的 A request，必须由同一 producer 重新导出。该规则只收口来源身份，不新增评价链或第二份 RAW。
 - 统一账户切换不改写旧四席 A 历史；旧 epoch 只能继续只读或无订单滚动。首次要执行统一订单时，必须先建立带明确身份的新 A unified epoch，代码会拒绝把旧四席成交与统一账户事件混写。
 - 主业务比较是 `A-F`，回答 AI 分支整体是否优于现行正式流程。
 - `A-R` 只归因 AI 覆盖 RAW 的增量，`F-R` 只解释现行下游相对 RAW 做了什么；两者不是新的正式冠军口径。A 的业务事实可运行、可展示、可持续记账，但在发布边界解除前仍不得写入 F 的正式账户或 registry。
@@ -45,7 +46,9 @@ AI 业务不另建第二套“记忆库”。长期积累统一沿用项目已�
 - `strategy_quality`：记录当前最需要修复的问题和证据强度，不直接改交易规则。
 - `trading_system.md`：唯一保存经人工审核、已验证的交易规则；候选经验不得直接生效。
 
-每日决策读取当前规则和相关历史案例；日终只写事实与复盘材料；周/月复盘提出候选。任何模型（云端或本地）都只能生成候选和解释，不能直接修改规则、账户、订单或正式模型。模型更换不会改变记忆格式、生命周期和回滚方式。
+上述链路是职责契约，不等于每个 `runtime_data/review/*_last.json` 都是当前最新结果。当前无人值守的生产复盘入口是周/月 `performance-retro`；认知快照只有在 `generated_at`、`status` 和对应 manifest 新鲜度通过时才能作为当前记忆使用，否则只能作为历史参考。
+
+每日决策只读取冻结输入和当前已审核的 `trial/active` 规则；不直接读取未冻结的 `review_case_pack`、`review_memory` 或其他 runtime 记忆文件。历史案例、重复模式和失败类型由周/月 `performance-retro` 复盘使用，只有经审核并写入 `trading_system.md` 的规则才进入后续每日决策。任何模型（云端或本地）都只能生成候选和解释，不能直接修改规则、账户、订单或正式模型。模型更换不会改变记忆格式、生命周期和回滚方式。
 
 ### 3.2 本地模型助手
 
@@ -126,7 +129,7 @@ prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 
 
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。通过 validator 的结果封存为 validated；到达截止时先再次查找同日 validated，只有仍不存在时才封存不可执行的 fallback。已确认系统故障并获得人工临时授权时，同一执行日内可对冻结 request 补跑一次；prepare 故障和 validator/compiler 故障分别使用不可变 incident 绑定原始事实，validation 补跑还必须复核原 request、response、policy 和 skill/schema bundle 身份。补跑复用正常 outbox、runner、validator、`validated` 计划和开盘执行器，不建立第二条恢复链。fallback 只保留为“AI 未参与”的 RAW 连续性审计记录，`execution_allowed=false`，不得用其中订单推进 A 账户；失败日 A 账户通过无订单结转保持前一日现金和持仓。只有明确通过 validator 的 AI validated 计划才允许推进 A 账户。正式 F 账户不受影响。账户尚未推进时，授权补跑可以先把 selection 切换为 validated，等待真实行情后由正常 T+1 链执行；账户已经结转或已形成后续日 request 时，不追溯改写账户和既有 AI 输入，而是保留该日无 AI 参与事实，由下一交易日基于连续 A 持仓和新 RAW 决策。补跑固定 `alpha_eligible=false`，不进入无偏前瞻 AI 样本；存在成交事件或账户来源不一致时仍关闭式拒绝。系统不再生成单独的故障恢复建议计划。
 
-当前 Codex CLI 不使用已移除的原生 `search_tool` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具和一次有界原生网页搜索完成。Tushare 结构化事实沿用现有 `external_evidence`，网页和 MCP 事实都必须使用可归属 HTTPS 来源，并在事实正文保留日期、指标/窗口和适用范围；工具失败或未命中只保留为 gap。policy 的 `tested_cli_version` 只记录最后验证过的 CLI 版本，不作为精确版本锁；runner 与任务注册入口在启动前分别通过 `codex --help` 核验全局 `--search`，并通过 `codex exec --help` 核验子命令参数，缺少能力时关闭式失败，并在 receipt 留存实际版本。runner receipt 只保留有界的工具事件、唯一调用及 completed/failed/incomplete 计数和摘要哈希，不保存查询参数或返回正文；这些计数用于区分工具失败、未完成和“成功调用但未采用外部事实”，不直接改变 validator 放行、交易目标或账户。v19 要求每席先把 RAW、账户、selector 和 discovery 的重叠输入按股票合并为唯一决策行；v20 取消固定新增股票数量；v21 再由 AI 顶层直接输出统一 A 账户最终组合，并要求每个账户增仓通过独立支持证据、个股专属证据、反证、失效和现金比较校验；v23 恢复有界网页搜索，v24 进一步要求当 `event_risk.scan_due=true` 时 market-research 首先实际尝试一次白名单 MCP 或有界网页搜索，但不开放浏览器自动化、shell 或 computer-use，不新增数据链。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
+当前 Codex CLI 不使用已移除的原生 `search_tool` 参数；盘前实时外部研究通过 policy allowlist 的 Tushare MCP 工具和一次有界原生网页搜索完成。Tushare 结构化事实沿用现有 `external_evidence`，网页和 MCP 事实都必须使用可归属 HTTPS 来源，并在事实正文保留日期、指标/窗口和适用范围；工具失败或未命中只保留为 gap。policy 的 `tested_cli_version` 只记录最后验证过的 CLI 版本，不作为精确版本锁；runner 与任务注册入口在启动前分别通过 `codex --help` 核验全局 `--search`，并通过 `codex exec --help` 核验子命令参数，缺少能力时关闭式失败，并在 receipt 留存实际版本。runner receipt 只保留有界的工具事件、唯一调用及 completed/failed/incomplete 计数和摘要哈希，不保存查询参数或返回正文；这些计数用于区分工具失败、未完成和“成功调用但未采用外部事实”，不直接改变 validator 放行、交易目标或账户。v19 要求每席先把 RAW、账户、selector 和 discovery 的重叠输入按股票合并为唯一决策行；v20 取消固定新增股票数量；v21 再由 AI 顶层直接输出统一 A 账户最终组合，并要求每个账户增仓通过独立支持证据、个股专属证据、反证、失效和现金比较校验；v23 恢复有界网页搜索，v24 要求当 `event_risk.scan_due=true` 时 market-research 首先实际尝试一次白名单 MCP 或有界网页搜索；v25 明确各阶段工具作用域和优先级：stock-discovery 只读本地，market-research 在 scan_due 时必须先尝试一次白名单外部调用，trading-decision 不再调用外部工具；v26 收窄 MCP 白名单到当前服务实际提供且项目有业务用途的工具，移除不存在且无消费者的 `margin_target`；仍不开放浏览器自动化、shell 或 computer-use，不新增数据链。临时 Codex 配置只对该只读白名单写入 `default_tools_approval_mode = "approve"`，不放开 shell 或文件权限；runner 保持 `read-only`、plugins/remote_plugin 关闭，validator 继续核验工具活动、来源和证据时间。
 
 ## 5. 学习闭环
 
@@ -175,7 +178,7 @@ prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 
 
 ## 事件风险事实层
 
-- `runtime/event-risk/events.jsonl` 是 AI 线唯一的跨日解禁/减持/定增/配股/停复牌等事件事实台账；它不属于账户、订单或交易计划 SSOT。
+- `runtime/event-risk/events.jsonl` 是 AI 线唯一的跨日解禁/减持/定增/配股/停复牌等事件事实台账；它不属于账户、订单或交易计划 SSOT。尚未发现任何经 validator 核实的事件时，该空台账文件可以不存在；此时 `scan_receipts/` 仍是扫描尝试状态的事实来源，不能把文件缺失当成扫描完成。
 - 事件由已通过 validator 的 `market-research` 外部证据幂等写入；同一 `event_id` 内容冲突会拒绝写入，不会静默覆盖旧事实。
 - 日级 AI 请求只读取与当前持仓、候选和关注股匹配且观察日期不晚于计划日的 active 事件；事件过期、冲突或来源不足只作为证据缺口。
 - 台账超过 7 天未更新时，下一次日级盘前请求将 `scan_due=true`，要求在有界范围内完成一次周度扫描。扫描范围不是全市场，优先 T-10/T-15 的持仓/候选与近期异常标的；官方/MCP 事实优先，搜索结果必须再由官方或一级来源确认。

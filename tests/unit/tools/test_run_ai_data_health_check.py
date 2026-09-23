@@ -80,6 +80,38 @@ def test_margin_coverage_issues_can_defer_unpublished_current_day() -> None:
     ) == []
 
 
+def test_deferred_margin_days_is_mode_independent() -> None:
+    assert health._deferred_margin_days(
+        resolved_end_day="20260922",
+        current_local_day="20260922",
+    ) == {"20260922"}
+
+
+def test_deferred_margin_days_waits_for_previous_session_publish_window() -> None:
+    class FakeCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            assert start_date == "2026-09-22"
+            assert end_date == "2026-10-02"
+            return ["2026-09-22", "2026-09-23"]
+
+    class FakeService:
+        calendar = FakeCalendar()
+
+    assert health._deferred_margin_days(
+        resolved_end_day="20260922",
+        current_local_day="20260923",
+        service=FakeService(),
+        now_utc=datetime(2026, 9, 22, 21, 0, tzinfo=timezone.utc),
+    ) == {"20260922"}
+
+    assert health._deferred_margin_days(
+        resolved_end_day="20260922",
+        current_local_day="20260923",
+        service=FakeService(),
+        now_utc=datetime(2026, 9, 23, 1, 0, tzinfo=timezone.utc),
+    ) == set()
+
+
 def test_latest_calendar_day_uses_previous_session_before_evening_publish_window(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

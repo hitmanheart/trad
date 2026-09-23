@@ -111,6 +111,31 @@ def _margin_coverage_issues(
     )[:5]
 
 
+def _deferred_margin_days(
+    *,
+    resolved_end_day: str,
+    current_local_day: str | None = None,
+    service: object | None = None,
+    now_utc: datetime | None = None,
+) -> set[str]:
+    """Defer a margin session until its governed supplier window is open."""
+
+    current_day = current_local_day or datetime.now().astimezone().strftime("%Y%m%d")
+    if resolved_end_day == current_day:
+        return {resolved_end_day}
+    if service is not None:
+        try:
+            if _margin_repair_not_before(
+                service=service,
+                day=resolved_end_day,
+                now_utc=now_utc,
+            ):
+                return {resolved_end_day}
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            pass
+    return set()
+
+
 def _iso_day(day: str) -> str:
     token = str(day).replace("-", "")[:8]
     if len(token) != 8 or not token.isdigit():
@@ -460,9 +485,11 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         # run after the evening workflow must not enqueue a repair for the
         # still-unpublished current session; the next session's request uses
         # the same existing effective-date rule and will fetch it.
-        deferred_margin_days = {
-            resolved_end_day
-        } if mode == "daily" and resolved_end_day == current_local_day else set()
+        deferred_margin_days = _deferred_margin_days(
+            resolved_end_day=resolved_end_day,
+            current_local_day=current_local_day,
+            service=service,
+        )
         margin_days = _margin_coverage_issues(
             audit_before,
             end_day=resolved_end_day,

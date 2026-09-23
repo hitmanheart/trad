@@ -178,11 +178,11 @@
 - 固定入口：
   - 总目录：`runtime_data/context_hub/manifest/context_hub_last.json`
   - 日级只读摘要：`runtime_data/market_env_regime_similarity_last.json`、`runtime_data/market_env_validation_last.json`、`runtime_data/trading_plan_brief_last.json`
-  - 复盘资产：`runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`、`runtime_data/review/strategy_quality_last.json`；旧 `cloud_review` 仅保留历史 JSON，不再是当前入口。
+  - 复盘资产：`runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`、`runtime_data/review/strategy_quality_last.json`；旧 `cloud_review` 仅保留历史 JSON，不再是当前入口。读取时必须先核对 `generated_at` / 资产状态；若快照过期，只能作为历史认知参考，不能冒充当前周/月复盘。
   - 测试态 / 临时打包只允许写 `runtime_data/test/*`，不得覆盖正式 `runtime_data/*_last.json`。
 - 固定阅读顺序：
   - 人看 UI：开盘前看简报页；有疑问看交易计划页；收盘后看复盘归因页。
-  - AI / 新窗口：先读 `review_case_pack_last.json`，再读 `review_memory_last.json`，再读 `strategy_quality_last.json`；需要上下文时再补 `trading_plan_brief_last.json` 与 `market_env_regime_similarity_last.json`。
+  - AI / 新窗口：先读复盘资产并核对时间与状态；当前周/月复盘以 `ai_trading/runtime/retro/<weekly|monthly>/` 下有 manifest 的封存产物为准。`review_case_pack_last.json`、`review_memory_last.json`、`strategy_quality_last.json` 只在新鲜度通过时作为认知输入，否则标记为历史快照。
 - 固定红线：
   - 认知层只能只读复用正式 SSOT，不能改订单、仓位、Team Gate、PositionSizing、TradingPolicy、selector registry、RL reward/observation/action/label/serving、模型 latest/history/manifest 或正式调度入口。
   - 长期记忆主链固定为 `facts -> review_case_pack -> review_memory / strategy_quality`；`paper / backfill / replay / cloud_review / RL 训练摘要` 只能作为上游线索或只读附录。
@@ -205,6 +205,7 @@
   - `runtime_data/review/strategy_quality_last.json`
   - 需要日级上下文时再看 `runtime_data/trading_plan_brief_last.json` 与 `runtime_data/market_env_regime_similarity_last.json`
 - 固定判断顺序：
+  - 先检查上述复盘快照的 `generated_at`、`status` 和对应 manifest；过期快照不得作为“当前最新”结论。
   - 先信本地正式事实，再看明确标注为研究或回放的只读附录。
   - `runtime_data/test/*` 只能做临时验证，不能冒充正式最新结果。
   - 只来自 `backfill/replay/research-only` 的结论只能当研究候选，不能直接上线。

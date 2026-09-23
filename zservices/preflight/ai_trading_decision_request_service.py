@@ -814,6 +814,7 @@ def _validate_a_track_raw_plan(
     raw_plan_payload: Mapping[str, object],
     decision_clock: Mapping[str, object],
     account_identity: Mapping[str, object],
+    formal_plan_content_digest: str,
 ) -> list[str]:
     blockers: list[str] = []
     metadata = _dict_or_empty(raw_plan_payload.get("plan_metadata"))
@@ -829,6 +830,8 @@ def _validate_a_track_raw_plan(
     request_cutoff = _parse_aware_datetime(decision_clock.get("decision_cutoff"))
     if raw_cutoff is None or request_cutoff is None or raw_cutoff != request_cutoff:
         blockers.append("a_track_raw_decision_cutoff_mismatch")
+    if str(metadata.get("source_formal_plan_sha256") or "") != formal_plan_content_digest:
+        blockers.append("a_track_raw_formal_plan_digest_mismatch")
 
     raw_account_identity = _dict_or_empty(raw_plan_payload.get("account_identity"))
     for field in (
@@ -2509,6 +2512,7 @@ def build_ai_trading_decision_request(
     plan_metadata = _dict_or_empty(formal_plan_payload.get("plan_metadata"))
     if str(plan_metadata.get("plan_type") or "") != "official":
         blockers.append("formal_plan_type_not_official")
+    formal_plan_content_digest = _file_digest(formal_plan_file)
     cutoff = _parse_aware_datetime(decision_clock.get("decision_cutoff"))
     resolved_breadth_path = _project_path(market_breadth_path, project_root=root)
     if resolved_breadth_path is None:
@@ -2543,6 +2547,7 @@ def build_ai_trading_decision_request(
         raw_plan_payload=raw_plan_payload,
         decision_clock=decision_clock,
         account_identity=account_ref,
+        formal_plan_content_digest=formal_plan_content_digest,
     )
     execution_contract, execution_blockers = _build_execution_contract(plan_payload=raw_plan_payload)
     market_input, market_blockers = _build_market_input(
@@ -2601,6 +2606,7 @@ def build_ai_trading_decision_request(
     )
 
     upstream_refs = {
+        "formal_plan_content_digest": formal_plan_content_digest,
         "selector": selector_refs,
         "rl_serving": rl_refs,
         "account_state": account_ref,

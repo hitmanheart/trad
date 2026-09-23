@@ -119,9 +119,18 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "configured tushareMcp tools plus one bounded native web-search pass" in text
     assert '$eventRiskScanDue = (' in text
     assert '$script:Outbox.compact_request.model_input.evidence.event_risk.scan_due -eq $true' in text
-    assert "The first market-research action must be at least one bounded allowlisted" in text
+    assert "Before any market-research conclusion or trading-decision output, its first action must be at least one bounded call" in text
     assert "A zero-tool-call response violates this request" in text
-    assert "does not provide a file-reading, code-mode, shell, browser, or computer-use tool" in text
+    assert "Scope and priority are explicit" in text
+    assert "market-research allowance becomes a required first action" in text
+    assert "trading-decision must not make further external calls" in text
+    assert '$stageScopeInstruction = if ($script:RecoveryMode -eq "authorized_rerun")' in text
+    assert '$eventScanInstruction = if ($script:RecoveryMode -eq "authorized_rerun")' in text
+    assert '} elseif ($eventRiskScanDue) {' in text
+    assert "This is an authorized rerun. All stages are local-only" in text
+    assert "market-research and trading-decision must return external_evidence as an empty array" in text
+    assert '$stageScopeInstruction Do not read local skill/reference files' in text
+    assert "does not provide file-reading, code-mode, shell, browser, or computer-use tools" in text
     assert "A disabled code-mode host is not a research failure" in text
     assert "For every unified portfolio target that carries reason code cash_constraint" in text
     assert "$researchInstruction $eventScanInstruction" in text

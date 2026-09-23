@@ -908,11 +908,14 @@ def _project_raw_plan_to_ai_fallback(
                 plan_kind="a_fallback",
             )
             final = _read_json_dict(target_root / "trading_plan_final.json")
-            final_plan = _dict_or_empty(_dict_or_empty(final).get("trading_plan"))
-            final_metadata = _dict_or_empty(_dict_or_empty(final).get("plan_metadata"))
+            final_payload = _dict_or_empty(final)
+            final_plan = _dict_or_empty(final_payload.get("trading_plan"))
+            final_metadata = _dict_or_empty(final_payload.get("plan_metadata"))
             if (
                 str(final_plan.get("source") or "") != "f_raw_unified_a_account_projection_v1"
-                or _dict_or_empty(_dict_or_empty(final).get("account_identity")) != dict(account_identity)
+                or final_payload.get("execution_allowed") is not False
+                or final_payload.get("alpha_eligible") is not False
+                or _dict_or_empty(final_payload.get("account_identity")) != dict(account_identity)
                 or str(final_metadata.get("decision_cutoff") or "") != decision_cutoff
                 or str(final_metadata.get("source_plan_content_digest") or "") != source_plan_content_digest
                 or _dict_or_empty(final_metadata.get("fallback_compiler_identity"))
@@ -2165,6 +2168,10 @@ def _build_validated_plan_payloads(
         }
         payload["diagnostics"] = diagnostics_root
         payload.pop("trade_gate", None)
+        # Per-trader files are source signals only.  They are part of a
+        # validated AI decision, but are never the executable A plan.
+        payload["execution_allowed"] = False
+        payload["alpha_eligible"] = alpha_eligible
         payload["trader_evidence"] = build_trader_evidence_snapshot(
             as_of_date=as_of_date,
             trader_type=trader,
@@ -2243,6 +2250,12 @@ def _build_validated_plan_payloads(
     )
     final_payload["trading_plan"] = final_trading_plan
     final_payload["signals"] = list(unified_signals.values())
+    # Keep the artifact's own execution boundary aligned with the immutable
+    # selection/manifest.  Authorized reruns remain executable but are marked
+    # alpha-ineligible by the caller; fallback artifacts are produced by a
+    # separate compiler and stay explicitly non-executable.
+    final_payload["execution_allowed"] = True
+    final_payload["alpha_eligible"] = alpha_eligible
     executable_orders_diagnostics = dict(aggregate_diagnostics)
     executable_orders_diagnostics["order_count"] = len(aggregate_orders)
     final_diagnostics: JsonDict = {

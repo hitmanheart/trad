@@ -217,6 +217,12 @@ def compile_f_raw_unified_a_fallback_payloads(
         }
     )
     final["trading_plan"] = final_plan
+    # A fallback may contain deterministically compiled RAW orders for audit
+    # and continuity analysis, but it is never an executable A decision. Keep
+    # that boundary explicit on the artifact itself; selection receipts remain
+    # the authoritative execution gate.
+    final["execution_allowed"] = False
+    final["alpha_eligible"] = False
     final["signals"] = sorted(unified_signals.values(), key=lambda row: str(row.get("symbol") or ""))
     diagnostics = _dict_or_empty(final.get("diagnostics"))
     diagnostics["a_fallback_order_adapter"] = {

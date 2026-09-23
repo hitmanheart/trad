@@ -1351,34 +1351,6 @@ def _refresh_generated_offline_eval_evidence(
     )
 
 
-def _enqueue_review_case_pack_followup(
-    *,
-    self_obj: _TradingPlanOfflineEvalHost,
-    task: DataUpdateTask,
-    report: Mapping[str, object],
-) -> None:
-    try:
-        review_case_pack_task_id = self_obj.create_task(
-            DataUpdateTaskType.REVIEW_CASE_PACK,
-            priority=TaskPriority.LOW,
-            metadata={
-                "as_of_date": str(report.get("window_end") or ""),
-                "source_lane": "real",
-                "trigger_source": "trading_plan_offline_eval",
-                "upstream_offline_eval_task_id": str(task.task_id),
-            },
-        )
-        task.metadata["review_case_pack_followup"] = {
-            "created": True,
-            "task_id": str(review_case_pack_task_id),
-        }
-    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-        task.metadata["review_case_pack_followup"] = {
-            "created": False,
-            "error": str(exc),
-        }
-
-
 def _execute_trading_plan_offline_eval(self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str) -> bool:
     """只承载 current-incumbents fair25d 研究基线补洞，不执行历史生产计划回放。"""
     try:
