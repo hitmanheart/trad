@@ -33,6 +33,7 @@ from zservices.training.rl_training_runtime_schedule import resolve_canonical_re
 
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
 _POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
+_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 
 
 def _read_json(path: Path) -> JsonDict:
@@ -1023,11 +1024,19 @@ def main() -> int:
     status = str(batch_obj.get("status") or "")
     as_of_date = str(batch_obj.get("as_of_date") or "")
     traders = _as_list(batch_obj.get("trader_types"))
+    normalized_traders = tuple(dict.fromkeys(str(x).strip().lower() for x in traders if str(x).strip()))
+    missing_formal_traders = tuple(trader for trader in _FORMAL_TRADER_TYPES if trader not in normalized_traders)
 
     dur = _infer_batch_duration_from_receipts(batch_id)
     homo_avg, homo_path = _load_homogeneity_summary(batch_obj)
 
     print(f"batch_id={batch_id} mode={mode} status={status} as_of_date={as_of_date} duration={dur}")
+    if mode == "formal" and missing_formal_traders:
+        print(
+            "batch_readiness="
+            f"incomplete_trader_set missing={','.join(missing_formal_traders)} "
+            "formal_four_trader_conclusion=unavailable"
+        )
     print(_APPROX_WINDOW_GUIDE)
     if homo_path and homo_path != "-":
         print(f"homogeneity.action_rates_cosine.avg={homo_avg} report={homo_path}")

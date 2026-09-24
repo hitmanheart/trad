@@ -139,7 +139,7 @@ def test_ensure_current_outbox_reuses_daily_prepare_with_canonical_inputs(
     assert captured["as_of_date"] == "2026-09-10"
 
 
-def test_ensure_current_outbox_stops_at_existing_selection(
+def test_ensure_current_outbox_does_not_stop_at_prior_day_selection(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -155,10 +155,51 @@ def test_ensure_current_outbox_stops_at_existing_selection(
         },
     )
     monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(svc, "_account_snapshot_path", lambda _root, _day: tmp_path / "missing.json")
     monkeypatch.setattr(
         svc,
         "prepare_ai_trading_decision_shadow_day",
-        lambda **_kwargs: pytest.fail("sealed execution must not prepare again"),
+        lambda **_kwargs: {
+            "status": "prepared",
+            "outbox": {"status": "published", "request_id": "atd_" + "1" * 32},
+        },
+    )
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "input_unavailable"
+
+
+def test_ensure_current_outbox_stops_when_execution_day_account_is_advanced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    _write_json(
+        research / "execution_selections/A/2026-09-11.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "execution_date": "2026-09-11",
+        },
+    )
+    _write_json(
+        research / "accounts/A/account_snapshot_history/2026-09-11_account_snapshot.json",
+        {"status": "ok", "as_of_date": "2026-09-11"},
+    )
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("advanced account must not prepare again"),
     )
 
     result = svc.ensure_current_ai_trading_decision_outbox(
@@ -170,7 +211,7 @@ def test_ensure_current_outbox_stops_at_existing_selection(
     )
 
     assert result["status"] == "idle"
-    assert result["reason"] == "execution_selection_already_sealed"
+    assert result["reason"] == "execution_day_account_already_advanced"
 
 
 def test_ensure_current_outbox_does_not_prepare_after_deadline(

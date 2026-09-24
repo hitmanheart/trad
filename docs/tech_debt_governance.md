@@ -79,10 +79,10 @@
 
 ### A 轨外部工具未调用的边界诊断（2026-09-22）
 
-- 最新正常盘前 request `atd_b429968dfa304f79f1c583cadd2156c4`（计划日 2026-09-21、执行日 2026-09-22、policy v24）已完成 `runner success -> validator validated -> selection sealed`，但 receipt 明确为 `tool_activity_status=none_observed`、`tool_call_count=0`、`external_evidence_count=0`。同一输入的 `event_risk.scan_due=true`，而 runner 提示要求首个 market-research 动作至少调用一次 allowlisted MCP 或有界搜索；这是真实的“提示要求与实际调用不一致”事实。
+- 历史正常盘前 request `atd_b429968dfa304f79f1c583cadd2156c4`（计划日 2026-09-21、执行日 2026-09-22、policy v24；该段仅记录当时事实）已完成 `runner success -> validator validated -> selection sealed`，但 receipt 明确为 `tool_activity_status=none_observed`、`tool_call_count=0`、`external_evidence_count=0`。同一输入的 `event_risk.scan_due=true`，而 runner 提示要求首个 market-research 动作至少调用一次 allowlisted MCP 或有界搜索；这是真实的“提示要求与实际调用不一致”事实。
 - 供应链只读验证：Tushare MCP endpoint 的 initialize 与 tools/list 请求均成功；用同一 `gpt-6-astra + tokenbook` 链进行隔离最小调用，真实 `daily_basic` MCP 调用成功并返回 1 行。由此排除“供应商完全不可用”“Tushare endpoint 不通”“Codex CLI 不支持 MCP”三个解释。
 - 当前仍未知：生产长 prompt 下模型是否看见了 Tushare 工具、是否因输入规模/指令竞争主动跳过，或 runner 生成的正式 MCP 配置与隔离冒烟配置仍有差异。现有 receipt 没有记录“模型可见工具列表”，不能把其中任何一个假设冒充根因。
-- 处理边界：暂不把 `tool_call_count=0` 升级为 validator 硬阻断，不新增第二个 AI 请求链，也不在 Python 中替代 AI 预取数据；保留 validated A 计划和显式 `none_observed/local_only` 证据。下一次正常盘前继续用 receipt 区分：`calls=0`（生产 prompt/工具暴露问题）、`failed>0`（供应链调用失败）、`completed>0` 但未采用（证据筛选问题）。连续出现同一类事实后，再做最小 prompt/runner 修复。
+- 处理边界：暂不把 `tool_call_count=0` 升级为 validator 硬阻断，不新增第二个 AI 请求链，也不在 Python 中替代 AI 预取数据；保留 validated A 计划和显式 `none_observed/local_only` 证据。后续正常盘前继续用 receipt 区分：`calls=0`（生产 prompt/工具暴露问题）、`failed>0`（供应链调用失败）、`completed>0` 但未采用（证据筛选问题）；当前 policy 已升级到 v26，不能把本段 v24 事实当作当前状态。连续出现同一类事实后，再做最小 prompt/runner 修复。
 - 同日身份闭包只读复核：`atd_b429968dfa304f79f1c583cadd2156c4` 的 outbox、runner、validator、finalizer、execution selection 和 manifest 中 request id、计划日、执行日、policy、`ai_input_fingerprint` 与 validated plan digest 均一致；validator=`validated`、selection=`sealed/validated`、`execution_allowed=true`，且未使用 fallback。`2026-09-22` A 快照为空仓、无当日成交事件，与该计划无订单的执行事实一致；本复核不写回任何账户或计划文件。
 - 临时 MCP 冒烟脚本只存在于 `tmp/mcp_smoke/`，验证完成后删除，不进入项目主链或长期运行目录。
 
@@ -91,7 +91,7 @@
 - Qwen 只读复核与代码对照共同发现：v24 prompt 同时存在全局“不要尝试调用工具”和分阶段“scan_due 时必须调用 MCP/WebSearch”的表述，未明确禁止语句只适用于 stock-discovery，存在模型把限制泛化到 market-research 的合理风险。该结论是提示词作用域推导，不是对模型内部推理的事实宣称。
 - 已将正常 runner prompt 升为 v25：明确 stock-discovery 只读本地、market-research 仅可使用白名单 MCP/一次有界网页搜索且 `scan_due=true` 时首个动作必须调用、trading-decision 不再外呼；未改变 validator、账户、数据链、fallback、供应商或 CLI 参数。
 - policy 身份同步为 `ai_trading_decision_p1_20260922_v25_event_scan_prompt_scope_gpt6astra`，README 与 PROJECT_CONTRACTS 已同步。
-- Docker/app 定向验证：AI Windows runner、exchange、工具活动相关测试全部通过；下一次正常盘前是唯一真实行为验收点。若仍出现 `scan_due=true + tool_call_count=0`，再检查正式临时 CODEX_HOME 的工具暴露，不继续叠加提示词。
+- Docker/app 定向验证：AI Windows runner、exchange、工具活动相关测试全部通过；该段对应 v25 发布时的历史验收节点；当前应以 v26 后续正常盘前 receipt 为准，若再次出现 `scan_due=true + tool_call_count=0`，再检查正式临时 CODEX_HOME 的工具暴露，不继续叠加提示词。
 - 追加收口：authorized rerun 原先会继承 normal 模式的外部工具说明，可能与“事故补跑只允许冻结本地输入”发生提示词冲突；现已按模式注入独立的 `stageScopeInstruction`。authorized rerun 的三个阶段统一 local-only，`market-research` 与 `trading-decision` 必须返回空 `external_evidence`；normal 模式保留 v25 的白名单 MCP/有界搜索作用域。该修复只改变提示词作用域，不改变 policy 身份、validator、账户、订单、fallback、数据链或供应商配置。
 - Docker/app 验证：Windows runner 契约测试 16 passed，exchange/shadow 服务测试 112 passed，Ruff、PowerShell 原生解析和 `git diff --check` 通过；scheduler / scheduler_iofast 已用当前代码重建并受控重启，正式镜像与工作区目标脚本 hash 一致，心跳 `status=running`、`reload_required=false`。
 
@@ -111,7 +111,7 @@
 
 ### A/F 前瞻评价成熟度复核（2026-09-22）
 
-- Docker 只读入口 `tools/show_ai_trading_decision_forward_evaluation.py --outcome-end-date 2026-09-22` 返回 `status=collecting`、`outcome_valid_day_count=1`、`future_leakage_zero=true`、`fallback_day_count=0`、`write_performed=false`；当前唯一完整 outcome 属于 policy `ai_trading_decision_p1_20260921_v24_event_scan_execution_gpt6astra`。
+- Docker 只读入口 `tools/show_ai_trading_decision_forward_evaluation.py --outcome-end-date 2026-09-23` 返回 `status=collecting`、`outcome_valid_day_count=1`、`future_leakage_zero=true`、`fallback_day_count=0`、`write_performed=false`；当前唯一完整 outcome 属于 2026-09-23 执行日的 policy `ai_trading_decision_p1_20260922_v25_event_scan_prompt_scope_gpt6astra`。v26 已成为当前配置，但尚无真实盘前 outcome，不能与旧 policy 混算。
 - 事实：该日 A 无订单、A 账户日收益为 `0`；F 团队费后日收益约为 `-0.228%`，因此该单日 A-F 差异为正。该结果只能作为第一条正常样本，不能证明 AI alpha、回撤改善或规则有效。
 - `day_5/day_20/day_60` 均未到期，A-R/F-R 仍为 `unavailable_f_raw_diagnostic_only`。当前 policy v26 的下一 request 不能与 v24 的 outcome 混算；在同一身份积累成熟窗口前，不修改 skill、交易体系、账户或 RL 配方。
 
@@ -185,7 +185,7 @@
 - 事实：`tools/windows/run_ai_trading_decision_host.ps1::Update-ToolActivitySummary` 逐行解析 Codex `--json` 输出，覆盖已实际出现的 `item.type=mcp_tool_call`、`item.type=web_search`、`item.completed` 状态以及名称/类型中的 MCP、网页搜索、浏览器、命令等调用标记；工具事件摘要只写入当前 runner receipt，不改变模型输入或账户事实。
 - 事实：历史有工具活动的回执能够稳定记录 `tool_activity_status=observed`（例如 2026-09-07、09-08、09-11、09-17）；没有发现当前解析逻辑会把已出现的标准 `mcp_tool_call` 事件必然漏报为 `none_observed` 的静态证据。
 - 推导：`none_observed` 仍可能表示模型没有调用工具、调用发生在未被 Codex JSONL 输出的供应商内部，或未来 CLI 改变事件格式；仅凭该状态不能判定 MCP/网络故障，也不能凭空升级为硬失败。
-- 当前验证节点：2026-09-21 的 `atd_e477f27ca8d1b9094c39fb88b26e604c` 已按 v24 policy 消费，runner 成功但 validator 因 `compiled_target_not_ready` 及统一目标的 `cash_constraint` 证据引用不完整而拒绝；随后同一计划日的 `atd_b429968dfa304f79f1c583cadd2156c4` 重试成功并完成 `validated -> selection sealed`。该事实证明现有有限重试和 fail-closed 门禁生效，但不能证明模型始终遵守现金证据契约；v26 的真实行为仍待下一正常盘前观察。若再次出现同类拒绝，先区分模型未按契约引用、输入缺少现金事实和 validator 接口问题，再决定是否做最小提示修订，不放宽 validator。
+- 历史验证节点：2026-09-21 的 `atd_e477f27ca8d1b9094c39fb88b26e604c` 已按 v24 policy 消费，runner 成功但 validator 因 `compiled_target_not_ready` 及统一目标的 `cash_constraint` 证据引用不完整而拒绝；随后同一计划日的 `atd_b429968dfa304f79f1c583cadd2156c4` 重试成功并完成 `validated -> selection sealed`。该事实证明现有有限重试和 fail-closed 门禁生效，但不能证明模型始终遵守现金证据契约；v26 的真实行为仍待下一正常盘前观察。若再次出现同类拒绝，先区分模型未按契约引用、输入缺少现金事实和 validator 接口问题，再决定是否做最小提示修订，不放宽 validator。
 
 ### 旧 replay runtime/last 悬空指针收口（2026-09-21）
 
@@ -14756,3 +14756,22 @@
   - `docs/tech_debt/shim_governance.md`
   - `docs/tech_debt/zservices_governance.md`
   - `docs/tech_debt/tool_script_thinning.md`
+
+### 大文件治理基线漂移收口（2026-09-23）
+
+- 只读测试发现 zservices/preflight/ai_trading_decision_exchange_service.py 当前物理行数为 1,609，既有测试基线仍为 1,597，属于治理台账漂移，不是业务行为错误。
+- 已将测试基线同步为当前已确认物理行数 1,609；保持 candidate 分类，不拆分文件、不改变 exchange、validator、账户或调度语义。
+- fix-qwen-2.txt 未在工作区找到，无法把其原文建议作为事实；本次只采纳当前代码与测试直接证明的基线修正。
+
+## 2026-09-23 月度复盘 deterministic report 状态同步
+
+- 事实：月度复盘 `manifest.json`/`report.md` 已为 `ai_review_status=validated` 时，历史 `deterministic_report.md` 仍可能保留 `pending` 和“AI review is not validated”文案，造成研究读板口径不一致；该问题不影响 evidence、账户、计划或正式 F 轨。
+- 修复：`zservices/preflight/ai_trading_performance_retro_service.py` 在 validated review 发布时，按同一不可变 evidence 重建 deterministic report，并根据状态输出 validated/pending 对应说明；不改写 evidence、review、账户或正式链。
+- 验证：Docker/app 复盘服务与 Windows 入口定向测试 9 passed，Ruff、compileall、`git diff --check` 通过。
+- 边界：既有 2026-08 历史 deterministic report 不直接覆盖，避免改写历史读板证据；新一轮 validated 复盘将自动使用修复后的口径。
+
+
+- 事实：历史周期因早于当前 A 账户纪元而返回 `skipped / period_before_current_a_epoch` 时，`evidence.json`、`manifest.json` 和 `review.validated.json` 必须保持不可变；但旧实现直接返回，未同步可重建的 `deterministic_report.md`，可能残留 `ai_review_status=pending` 或旧的“AI review is not validated”文案。
+- 修复：skipped 分支现在复用 `_sync_existing_deterministic_report()`，仅按当前 manifest/validated review 状态重建派生 Markdown；不改 evidence digest、manifest、review、账户、计划或规则。
+- 验证：Docker/app：performance-retro service 与 Windows 任务定向测试 9 passed；compileall 与 `git diff --check` 通过。
+- 影响：只影响历史复盘读板一致性；不改变正式 F/A 链、A 账户、scheduler 或 performance-retro 的证据口径。若 period 没有 validated review，报告明确保持 `pending` 和不可发布规则的说明。

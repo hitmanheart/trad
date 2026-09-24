@@ -69,6 +69,36 @@ def _ensure_research_root(project_root: Path, research_root: Path) -> None:
         raise ValueError("ai_performance_retro_research_root_invalid")
 
 
+def _sync_existing_deterministic_report(
+    period_root: Path,
+    evidence: Mapping[str, object],
+    *,
+    ai_status: str,
+) -> None:
+    """Keep the read-only deterministic report aligned with its manifest.
+
+    The evidence/review/manifest files are immutable identity-bearing artifacts;
+    this helper only repairs the derived Markdown readout when a prior run left
+    a stale pending/validated label behind.
+    """
+    manifest_path = period_root / "manifest.json"
+    report_path = period_root / "deterministic_report.md"
+    if not manifest_path.is_file() or not report_path.is_file():
+        return
+    manifest = _read_json(manifest_path)
+    expected = str(manifest.get("ai_review_status") or ai_status)
+    if expected not in {"pending", "validated"}:
+        return
+    current = report_path.read_text(encoding="utf-8")
+    marker = f"- ai_review_status: {expected}"
+    if marker in current and (
+        expected == "pending"
+        or "AI review is validated" in current
+    ):
+        return
+    _write_text_atomic(report_path, _deterministic_report(evidence, ai_status=expected))
+
+
 def _current_a_seed_date(research_root: Path) -> date | None:
     """Return the current A epoch seed date when the epoch is readable.
 
@@ -193,14 +223,14 @@ def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> 
         lines.append(f"- {trader} A-F: {_comparison_line(evaluation, 'A-F', trader)}")
         lines.append(f"- {trader} A-R: {_comparison_line(evaluation, 'A-R', trader)}")
         lines.append(f"- {trader} F-R: {_comparison_line(evaluation, 'F-R', trader)}")
-    lines.extend(
-        [
-            "",
-            "AI review is not validated. This deterministic evidence report does not complete the performance-retro loop and cannot publish rules.",
-            "",
-        ]
+    review_note = (
+        "AI review is validated. This deterministic evidence report is read-only; proposals remain subject to separate human review."
+        if ai_status == "validated"
+        else "AI review is not validated. This deterministic evidence report does not complete the performance-retro loop and cannot publish rules."
     )
+    lines.extend(["", review_note, ""])
     return "\n".join(lines)
+
 
 
 def prepare_ai_trading_performance_retro(
@@ -250,6 +280,13 @@ def prepare_ai_trading_performance_retro(
                 # current F/A/R comparison. Preserve the sealed historical
                 # evidence and let unattended callers finish visibly.
                 validated_present = (period_root / "review.validated.json").is_file()
+                # Evidence and manifest are immutable identity artifacts; only
+                # repair the derived markdown status for an intentionally skipped period.
+                _sync_existing_deterministic_report(
+                    period_root,
+                    existing_evidence,
+                    ai_status=("validated" if validated_present else "pending"),
+                )
                 return {
                     "status": "skipped",
                     "reason": "period_before_current_a_epoch",
@@ -290,8 +327,9 @@ def prepare_ai_trading_performance_retro(
     }
     _write_json_atomic(period_root / "manifest.json", manifest)
     deterministic_path = period_root / "deterministic_report.md"
-    if not deterministic_path.is_file():
-        _write_text_atomic(deterministic_path, _deterministic_report(evidence, ai_status="pending"))
+    report = _deterministic_report(evidence, ai_status=str(manifest["ai_review_status"]))
+    if not deterministic_path.is_file() or deterministic_path.read_text(encoding="utf-8") != report:
+        _write_text_atomic(deterministic_path, report)
     return {
         "status": manifest["status"],
         "period": period,
@@ -384,6 +422,10 @@ def validate_ai_trading_performance_retro(
             raise ValueError("ai_performance_retro_validated_review_drift")
     else:
         _write_json_atomic(validated_path, review)
+    _write_text_atomic(
+        root / "deterministic_report.md",
+        _deterministic_report(evidence, ai_status="validated"),
+    )
     _write_text_atomic(root / "report.md", _final_report(evidence, review))
     manifest: JsonDict = {
         "schema_version": "ai_trading_performance_retro_manifest_v1",

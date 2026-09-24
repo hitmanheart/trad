@@ -1522,10 +1522,25 @@ def validate_and_publish_ai_trading_decision_response(
         if isinstance(compact_event_risk_raw, Mapping)
         else {}
     )
+    event_tool_names = {
+        "share_float", "stk_holdertrade", "repurchase", "anns_d",
+        "stk_shock", "stk_high_shock", "stk_alert", "forecast", "express",
+        "cn_schedule", "news", "web_search",
+    }
+    tool_names = runner_receipt.get("tool_names")
     scan_was_observed = (
         compact_event_risk.get("scan_due") is True
         and tool_activity_status == "observed"
         and tool_event_count > 0
+        and isinstance(tool_names, list)
+        and any(
+            isinstance(name, str)
+            and (name == "web_search" or (
+                name.startswith("tushareMcp.")
+                and name.rsplit(".", 1)[-1] in event_tool_names
+            ))
+            for name in tool_names
+        )
     )
     if scan_was_observed:
         try:
@@ -1541,10 +1556,7 @@ def validate_and_publish_ai_trading_decision_response(
             # Scan receipt is observability only; never invalidate an otherwise
             # valid AI decision because this non-trading file cannot be written.
             pass
-    elif (
-        compact_event_risk.get("scan_due") is True
-        and not incident_recovery
-    ):
+    elif compact_event_risk.get("scan_due") is True and not incident_recovery:
         try:
             record_scan_receipt(
                 ledger_path=root / DEFAULT_LEDGER_RELATIVE_PATH,

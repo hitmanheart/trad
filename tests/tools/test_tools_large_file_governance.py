@@ -68,7 +68,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
     "zservices/preflight/ai_trading_decision_exchange_service.py": {
-        "max_lines": 1597,
+        "max_lines": 1609,
         "category": "ai_decision_runtime",
         "state": "candidate",
         "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",

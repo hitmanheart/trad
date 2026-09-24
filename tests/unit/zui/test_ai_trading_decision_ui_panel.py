@@ -168,6 +168,94 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     )
 
 
+def test_due_event_scan_without_tool_call_is_explicit_in_ai_panel() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["research_activity"] = {
+        "external_evidence_count": 0,
+        "tool_call_count": 0,
+        "event_scan_due": True,
+        "event_scan_status": "not_observed",
+    }
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    assert any("本次采用外部事实：0 条" in text for text in captions)
+    assert any("事件风险扫描到期" in text and "扫描未完成" in text for text in warnings)
+
+
+def test_due_event_scan_with_tool_call_does_not_claim_risk_cleared() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["research_activity"] = {
+        "external_evidence_count": 0,
+        "tool_call_count": 1,
+        "event_scan_due": True,
+        "event_scan_status": "attempted",
+    }
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    assert any("不证明覆盖完整或已排除风险" in text for text in captions)
+
+
+def test_due_event_scan_market_only_call_is_not_completion() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["research_activity"] = {
+        "external_evidence_count": 0,
+        "tool_call_count": 1,
+        "event_scan_due": True,
+        "event_scan_status": "not_observed",
+    }
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+    assert any(
+        "未观察到事件类工具调用" in str(call.args[0])
+        for call in mock_st.warning.call_args_list
+    )
+
+
+def test_old_request_without_event_scan_field_shows_unknown() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["research_activity"] = {
+        "external_evidence_count": None,
+        "tool_call_count": None,
+        "event_scan_due": None,
+        "event_scan_status": None,
+    }
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    assert any("事件风险扫描状态：未知" in text for text in captions)
+
+
 def test_current_ui_labels_raw_only_candidate_and_valid_all_cash() -> None:
     mock_st = _streamlit_mock()
     view = _research_view()

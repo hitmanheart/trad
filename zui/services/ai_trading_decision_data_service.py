@@ -685,6 +685,54 @@ def _resolve_candidate(
     )
     if selected_plan is None:
         return None, selected_plan_errors
+    evidence = _dict_or_empty(manifest.get("research_evidence"))
+    runner = _dict_or_empty(manifest.get("runner_identity"))
+    model_input = _dict_or_empty(compact.get("model_input"))
+    supplied_evidence = _dict_or_empty(model_input.get("evidence"))
+    event_risk = _dict_or_empty(supplied_evidence.get("event_risk"))
+    runner_receipt = _read_json_dict(
+        research_root / "inbox" / request_id / "runner_receipt.json"
+    )
+    event_scan_status = None
+    if (
+        event_risk.get("scan_due") is True
+        and runner_receipt is not None
+        and runner_receipt.get("request_id") == request_id
+        and runner_receipt.get("status") == "success"
+        and runner_receipt.get("schema_version") == "ai_trading_decision_runner_receipt_v2"
+    ):
+        tool_names = runner_receipt.get("tool_names")
+        activity_status = runner_receipt.get("tool_activity_status")
+        if activity_status == "none_observed" and tool_names == []:
+            event_scan_status = "not_observed"
+        elif activity_status == "observed" and isinstance(tool_names, list):
+            if all(isinstance(name, str) for name in tool_names):
+                event_tools = {
+                    "share_float", "stk_holdertrade", "repurchase", "anns_d",
+                    "stk_shock", "stk_high_shock", "stk_alert", "forecast",
+                    "express", "cn_schedule", "news",
+                }
+                event_scan_status = "attempted" if any(
+                    name == "web_search" or (
+                        name.startswith("tushareMcp.")
+                        and name.rsplit(".", 1)[-1] in event_tools
+                    )
+                    for name in tool_names
+                ) else "not_observed"
+    external_count = evidence.get("external_evidence_count")
+    tool_count = runner.get("tool_call_count")
+    research_activity: JsonDict = {
+        "external_evidence_count": external_count
+        if isinstance(external_count, int) and not isinstance(external_count, bool) and external_count >= 0
+        else None,
+        "tool_call_count": tool_count
+        if isinstance(tool_count, int) and not isinstance(tool_count, bool) and tool_count >= 0
+        else None,
+        "event_scan_due": event_risk.get("scan_due")
+        if isinstance(event_risk.get("scan_due"), bool)
+        else None,
+        "event_scan_status": event_scan_status,
+    }
     technical = build_ai_trading_decision_technical_difference_view_model(
         formal_plan=formal_plan,
         compact_request=compact,
@@ -715,6 +763,7 @@ def _resolve_candidate(
         "target_rows": target_rows,
         "selected_plan": selected_plan,
         "technical_difference": technical,
+        "research_activity": research_activity,
         "source_paths": {
             "manifest": manifest_path.as_posix(),
             "target": target_path.as_posix(),

@@ -1497,6 +1497,34 @@ def test_show_rl_training_batch_summary_default_prefers_mainline_batch_over_evid
     assert "evidence-batch" not in out
 
 
+def test_show_rl_training_batch_summary_marks_incomplete_formal_trader_set(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    (batch_dir / "single-seat.json").write_text(
+        json_dumps(
+            {
+                "status": "finished",
+                "batch_id": "single-seat",
+                "mode": "formal",
+                "as_of_date": "2026-09-18",
+                "trader_types": ["opportunistic"],
+                "results_by_trader_type": {"opportunistic": {"status": "done"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--auto-mode", "formal"])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "batch_readiness=incomplete_trader_set" in out
+    assert "formal_four_trader_conclusion=unavailable" in out
+    assert "missing=stable,trend,explorer" in out
+
+
 def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_current_sidecar(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:

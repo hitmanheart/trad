@@ -400,6 +400,21 @@ def render_ai_trading_decision_comparison_panel(
             f"执行日={research_view.get('execution_date') or '-'}，"
             f"策略版本={research_view.get('policy_version') or '-'}。"
         )
+        activity = _dict_or_empty(research_view.get("research_activity"))
+        external_count = activity.get("external_evidence_count")
+        scan_status = activity.get("event_scan_status")
+        if isinstance(external_count, int) and not isinstance(external_count, bool):
+            st.caption(f"本次采用外部事实：{external_count} 条；零条不代表没有尝试查询。")
+        else:
+            st.caption("本次外部事实数量：未知（历史记录未提供）。")
+        if activity.get("event_scan_due") is True and scan_status == "not_observed":
+            st.warning("事件风险扫描到期，但本次未观察到事件类工具调用；扫描未完成，不能视为已排除解禁等风险。")
+        elif activity.get("event_scan_due") is True and scan_status == "attempted":
+            st.caption("事件风险扫描已观察到尝试；调用本身不证明覆盖完整或已排除风险。")
+        elif activity.get("event_scan_due") is True:
+            st.caption("事件风险扫描到期；本次请求缺少可识别的工具活动记录，无法确认是否尝试。")
+        elif activity.get("event_scan_due") is None:
+            st.caption("事件风险扫描状态：未知（历史请求未提供）。")
 
     account_status = str(account_readout.get("status") or "missing").strip().lower()
     _render_ai_account_metrics(st=st, readout=account_readout)

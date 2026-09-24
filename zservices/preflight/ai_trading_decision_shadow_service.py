@@ -1819,27 +1819,6 @@ def ensure_current_ai_trading_decision_outbox(
             "research_only": True,
             "write_performed": False,
         }
-    selection_path = _selection_path(
-        research_root=research,
-        execution_date=execution_day,
-    )
-    if selection_path.is_file():
-        selection = _read_json_dict(selection_path)
-        if (
-            selection is None
-            or str(selection.get("status") or "") != "sealed"
-            or selection.get("research_only") is not True
-            or str(selection.get("track_id") or "") != AI_TRACK_ID
-            or str(selection.get("execution_date") or "") != execution_day
-        ):
-            raise ValueError("current_execution_selection_invalid")
-        return {
-            "status": "idle",
-            "reason": "execution_selection_already_sealed",
-            "execution_date": execution_day,
-            "research_only": True,
-            "write_performed": False,
-        }
     calendar = calendar_service or get_calendar_service()
     start_day = (date.fromisoformat(execution_day) - timedelta(days=31)).isoformat()
     trading_days = sorted({_validate_iso_date(str(item), field="trading_calendar_date") for item in calendar.get_trading_dates(start_day, execution_day)})
@@ -1855,6 +1834,50 @@ def ensure_current_ai_trading_decision_outbox(
     if not prior_days:
         raise ValueError("current_execution_previous_trading_day_missing")
     plan_day = prior_days[-1]
+    # The selection for the execution day is the prior day's immutable choice.
+    # It must not suppress preparation of the *new* plan for that same
+    # execution day: preparation consumes the prior selection to advance the A
+    # account, then publishes the next outbox.  Only an already-advanced A
+    # snapshot (or an existing outbox for this exact execution date) makes the
+    # ensure operation idempotently complete.
+    selection_path = _selection_path(
+        research_root=research,
+        execution_date=execution_day,
+    )
+    if selection_path.is_file():
+        selection = _read_json_dict(selection_path)
+        if (
+            selection is None
+            or str(selection.get("status") or "") != "sealed"
+            or selection.get("research_only") is not True
+            or str(selection.get("track_id") or "") != AI_TRACK_ID
+            or str(selection.get("execution_date") or "") != execution_day
+        ):
+            raise ValueError("current_execution_selection_invalid")
+        current_account_snapshot = _account_snapshot_path(
+            research / "accounts" / AI_TRACK_ID,
+            execution_day,
+        )
+        matching_outboxes = []
+        for candidate in sorted((research / "outbox").glob("atd_*.json")):
+            envelope = _read_json_dict(candidate)
+            compact = _dict_or_empty(_dict_or_empty(envelope or {}).get("compact_request"))
+            clock = _dict_or_empty(compact.get("decision_clock"))
+            if str(clock.get("execution_date") or "") == execution_day:
+                matching_outboxes.append(candidate)
+        if current_account_snapshot.is_file() or matching_outboxes:
+            return {
+                "status": "idle",
+                "reason": (
+                    "execution_day_account_already_advanced"
+                    if current_account_snapshot.is_file()
+                    else "execution_day_outbox_already_prepared"
+                ),
+                "execution_date": execution_day,
+                "as_of_date": plan_day,
+                "research_only": True,
+                "write_performed": False,
+            }
     formal_plan_path = project / "reports" / "trader_plans" / plan_day / "trading_plan_final.json"
     selector_snapshot_path = project / "runtime_data" / "stock_selection_history" / f"{plan_day}_stock_selection_by_trader.json"
     if observed_local.time() >= deadline:

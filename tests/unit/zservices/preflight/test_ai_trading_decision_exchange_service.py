@@ -789,7 +789,7 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
     ).exists()
 
 
-def test_validated_response_records_due_scan_only_with_observed_tool_activity(
+def test_market_tool_activity_does_not_satisfy_due_event_scan(
     tmp_path: Path,
 ) -> None:
     project, policy, research = _project_fixture(tmp_path)
@@ -845,6 +845,58 @@ def test_validated_response_records_due_scan_only_with_observed_tool_activity(
         )
     )
     assert receipt["request_id"] == request_id
+    assert receipt["status"] == "not_observed"
+
+    from zservices.preflight.ai_event_risk_ledger import scan_is_due
+
+    assert scan_is_due(
+        ledger_path=project / "ai_trading" / "runtime" / "event-risk" / "events.jsonl",
+        today=date(2026, 8, 27),
+    ) is True
+
+
+def test_due_scan_with_event_tool_activity_records_attempt(
+    tmp_path: Path,
+) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    compact = _compact_request()
+    model_input = _dict(compact["model_input"])
+    evidence = _dict(model_input["evidence"])
+    evidence["event_risk"] = {"status": "no_matching_events", "scan_due": True, "events": []}
+    model_input["evidence"] = evidence
+    compact["model_input"] = model_input
+    compact["ai_input_fingerprint"] = calculate_ai_input_fingerprint(
+        decision_clock=_dict(compact["decision_clock"]),
+        upstream_identity_refs=_dict(compact["upstream_identity_refs"]),
+        model_input=model_input,
+    )
+    response = _response()
+    response["ai_input_fingerprint"] = compact["ai_input_fingerprint"]
+    request_id = _publish_and_inbox(
+        project_root=project, policy_path=policy, research_root=research,
+        compact_request=compact, response=response,
+    )
+    receipt_path = research / "inbox" / request_id / "runner_receipt.json"
+    runner_receipt = _dict(json.loads(receipt_path.read_text(encoding="utf-8")))
+    runner_receipt.update({
+        "tool_activity_status": "observed",
+        "tool_event_count": 1,
+        "tool_call_count": 1,
+        "tool_completed_count": 1,
+        "tool_failed_count": 0,
+        "tool_incomplete_count": 0,
+        "tool_names": ["tushareMcp.share_float"],
+        "tool_events_sha256": hashlib.sha256(b"share_float").hexdigest(),
+    })
+    _write_json(receipt_path, runner_receipt)
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "validated"
+    scan_receipt = _dict(json.loads((
+        project / "ai_trading" / "runtime" / "event-risk" / "scan_receipts" / "2026-08-26.json"
+    ).read_text(encoding="utf-8")))
+    assert scan_receipt["status"] == "attempted"
 
 
 def test_due_scan_without_tool_activity_is_recorded_but_remains_due(

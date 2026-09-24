@@ -137,6 +137,71 @@ def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     assert drift["existing_evidence_sha256"] != drift["candidate_evidence_sha256"]
 
 
+def test_validate_updates_deterministic_report_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    calendar = project / "trad_data/unified/trading_calendar.csv"
+    _write_calendar(calendar)
+    research = project / "ai_trading/test/retro"
+    schema_path = project / "config/schemas/ai_trading_performance_retro_v1.schema.json"
+    schema_path.parent.mkdir(parents=True, exist_ok=True)
+    schema_path.write_text(
+        json.dumps({
+            "type": "object",
+            "required": ["schema_version", "evidence_sha256", "period_kind", "period_key", "status", "summary", "findings", "proposals"],
+            "properties": {
+                "schema_version": {"const": "ai_trading_performance_retro_v1"},
+                "evidence_sha256": {"type": "string"},
+                "period_kind": {"type": "string"},
+                "period_key": {"type": "string"},
+                "status": {"type": "string"},
+                "summary": {"type": "string"},
+                "findings": {"type": "array"},
+                "proposals": {"type": "array"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        service,
+        "build_ai_trading_decision_forward_evaluation",
+        lambda **_: _evaluation(),
+    )
+    prepared = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=project,
+        research_root=research,
+        formal_account_root=project / "formal",
+        calendar_path=calendar,
+    )
+    root = Path(str(prepared["period_root"]))
+    report = root / "deterministic_report.md"
+    assert "- ai_review_status: pending" in report.read_text(encoding="utf-8")
+    review = {
+        "schema_version": "ai_trading_performance_retro_v1",
+        "evidence_sha256": prepared["evidence_sha256"],
+        "period_kind": "weekly",
+        "period_key": "2026-W35",
+        "status": "insufficient_evidence",
+        "summary": "Evidence is not mature enough for a rule proposal.",
+        "findings": [],
+        "proposals": [],
+    }
+    raw_review = root / "review.raw.json"
+    raw_review.write_text(json.dumps(review), encoding="utf-8")
+    service.validate_ai_trading_performance_retro(
+        period_root=root,
+        raw_review_path=raw_review,
+        project_root=project,
+        review_schema_path=Path("config/schemas/ai_trading_performance_retro_v1.schema.json"),
+    )
+    text = report.read_text(encoding="utf-8")
+    assert "- ai_review_status: validated" in text
+    assert "AI review is not validated" not in text
+
+
 def test_prepare_skips_drift_for_period_before_current_a_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -164,6 +229,16 @@ def test_prepare_skips_drift_for_period_before_current_a_epoch(
     assert first["status"] == "partial"
     evidence_path = Path(str(first["evidence_path"]))
     before = evidence_path.read_text(encoding="utf-8")
+    report_path = Path(str(first["period_root"])) / "deterministic_report.md"
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8").replace(
+            "- ai_review_status: pending", "- ai_review_status: validated"
+        ).replace(
+            "AI review is not validated. This deterministic evidence report does not complete the performance-retro loop and cannot publish rules.",
+            "AI review is validated. This deterministic evidence report is read-only; proposals remain subject to separate human review.",
+        ),
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(
         service,
@@ -182,6 +257,9 @@ def test_prepare_skips_drift_for_period_before_current_a_epoch(
     assert skipped["reason"] == "period_before_current_a_epoch"
     assert skipped["write_performed"] is False
     assert evidence_path.read_text(encoding="utf-8") == before
+    repaired = report_path.read_text(encoding="utf-8")
+    assert "- ai_review_status: pending" in repaired
+    assert "AI review is not validated" in repaired
 
 
 def test_prepare_preserves_forward_unavailable_reason_in_evidence_and_report(

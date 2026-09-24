@@ -314,7 +314,25 @@ function Update-ToolActivitySummary {
         $type = [string]$event.type
         $item = $event.item
         $itemType = if ($null -ne $item) { [string]$item.type } else { "" }
-        $name = if ($null -ne $item) { [string]$item.name } else { [string]$event.name }
+        $name = if ($null -ne $item -and [string]$item.type -eq "mcp_tool_call") {
+            if ([string]$item.server -and [string]$item.tool) {
+                ([string]$item.server) + "." + ([string]$item.tool)
+            } elseif ([string]$item.name) {
+                [string]$item.name
+            } else {
+                "mcp_tool_call"
+            }
+        } elseif ($null -ne $item -and [string]$item.type -match "web_search") {
+            "web_search"
+        } elseif ($type -match "web_search") {
+            "web_search"
+        } elseif ($null -ne $item -and [string]$item.name) {
+            [string]$item.name
+        } elseif ($null -ne $item -and [string]$item.tool) {
+            [string]$item.tool
+        } else {
+            [string]$event.name
+        }
         if (
             $itemType -in @("mcp_tool_call", "web_search") -or
             $type -match "(?i)(mcp|web_search|browser|computer_use|shell|command|exec).*call" -or

@@ -327,6 +327,92 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert result["execution_date"] == "2026-08-27"
     assert _dict(result["selected_plan"])["track_id"] == "A"
     assert _dict(result["technical_difference"])["status"] == "ready"
+    assert _dict(result["research_activity"]) == {
+        "external_evidence_count": None,
+        "tool_call_count": None,
+        "event_scan_due": None,
+        "event_scan_status": None,
+    }
+
+
+def test_validated_view_projects_same_request_research_activity(tmp_path: Path) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    outbox_path = research_root / "outbox" / f"{REQUEST_ID}.json"
+    outbox = _dict(json.loads(outbox_path.read_text(encoding="utf-8")))
+    compact = _dict(outbox["compact_request"])
+    model_input = _dict(compact["model_input"])
+    model_input["evidence"] = {"event_risk": {"scan_due": True}}
+    compact["model_input"] = model_input
+    outbox["compact_request"] = compact
+    outbox.pop("outbox_sha256")
+    outbox["outbox_sha256"] = _digest(outbox)
+    _write_json(outbox_path, outbox)
+    manifest_path = research_root / "history" / AS_OF_DATE / REQUEST_ID / "manifest.json"
+    manifest = _dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+    manifest["outbox_sha256"] = outbox["outbox_sha256"]
+    manifest["research_evidence"] = {"external_evidence_count": 0}
+    manifest["runner_identity"] = {"tool_call_count": 0}
+    _write_json(manifest_path, manifest)
+    receipt_path = research_root / "inbox" / REQUEST_ID / "runner_receipt.json"
+    _write_json(receipt_path, {
+        "schema_version": "ai_trading_decision_runner_receipt_v2",
+        "request_id": REQUEST_ID,
+        "status": "success",
+        "tool_activity_status": "none_observed",
+        "tool_names": [],
+    })
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    assert _dict(result["research_activity"]) == {
+        "external_evidence_count": 0,
+        "tool_call_count": 0,
+        "event_scan_due": True,
+        "event_scan_status": "not_observed",
+    }
+
+    date_receipt = research_root / "event-risk" / "scan_receipts" / f"{AS_OF_DATE}.json"
+    _write_json(date_receipt, {"request_id": "atd_" + "c" * 32, "status": "attempted"})
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] == "not_observed"
+
+    _write_json(receipt_path, {
+        "schema_version": "ai_trading_decision_runner_receipt_v2",
+        "request_id": REQUEST_ID,
+        "status": "success",
+        "tool_activity_status": "observed",
+        "tool_names": ["tushareMcp.share_float"],
+    })
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] == "attempted"
+
+    _write_json(date_receipt, {"request_id": "atd_" + "c" * 32, "status": "not_observed"})
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] == "attempted"
+
+    _write_json(receipt_path, {
+        "schema_version": "ai_trading_decision_runner_receipt_v2",
+        "request_id": REQUEST_ID,
+        "status": "success",
+        "tool_activity_status": "observed",
+        "tool_names": ["tushareMcp.daily_basic"],
+    })
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] == "not_observed"
+
+    _write_json(receipt_path, {
+        "schema_version": "ai_trading_decision_runner_receipt_v2",
+        "request_id": REQUEST_ID,
+        "status": "success",
+        "tool_activity_status": "observed",
+    })
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] is None
+
+    _write_json(receipt_path, {
+        "schema_version": "ai_trading_decision_runner_receipt_v2",
+        "request_id": "atd_" + "c" * 32,
+        "status": "success",
+        "tool_activity_status": "observed",
+        "tool_names": ["tushareMcp.share_float"],
+    })
+    assert _dict(_resolve(tmp_path)["research_activity"])["event_scan_status"] is None
 
 
 def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewriting_history(

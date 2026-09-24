@@ -140,6 +140,9 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert search_position < exec_position < text.rindex('"--output-last-message"')
     assert 'if ($script:RecoveryMode -ne "authorized_rerun")' in text
     assert "Update-ToolActivitySummary" in text
+    assert '([string]$item.server) + "." + ([string]$item.tool)' in text
+    assert '"mcp_tool_call"' in text
+    assert '"web_search"' in text
     assert '$script:ToolActivityStatus = "none_observed"' in text
     assert '$script:ToolActivityStatus = "not_observed"' not in text
     assert "tool_activity_status" in text

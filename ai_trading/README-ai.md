@@ -157,6 +157,7 @@ prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 
 - `runtime/inbox/`：不可信模型响应、runner/validator/finalizer receipt 和单次临时 workspace。
 - `runtime/history/`：通过 Docker validator 的不可变响应、目标和 manifest。
 - 历史 `validated` 计划的 JSON 与 digest 不可改写；交易计划页只读解析时会移除已知的旧 fallback 诊断字段，并按该计划实际 `trading_plan.orders` 重新显示订单计数。该投影不写回文件、不改变 selection、账户或前瞻评价事实。
+- 交易计划页 A 轨摘要只读投影同日 validated manifest 的外部证据数和 runner 工具活动；本次到期扫描状态只读当前 request 的 runner receipt 并核对身份，日期级扫描回执仅用于七天周期。同日其他 request 的扫描尝试不能冒充本次尝试；未观察到事件类工具调用时提示未完成，普通行情调用不能替代扫描。零外部证据不等于未尝试扫描；旧记录缺工具名或回执时显示未知。
 - `runtime/accounts/A/`：A 轨独立账户 epoch、事件账本和 exact-date 快照；R 不拥有运行时账户。迁移前 R 账户与切换前 A 四席账户已完成一次性清理，不得恢复或作为运行时账户读取。
 - `runtime/accounts/A/` 的统一账户纪元从切换实施日起生效；切换前历史不得改写成统一账户历史。统一账户的机器事实仍是 JSON/账本，Markdown 仅作读板。
 - 团队暴露/预算快照的路径跟随账户来源：正式 `runtime_data/accounting` 只能写正式 `runtime_data/team_*`；A 隔离账户只能写自身账户根的 `reports/team_account_exposure/` 和 `reports/team_seat_budget/`。R 为 F_RAW 只读投影，无账户预算或收益账本。无法解析合法账户根时直接失败，禁止回退正式路径或与其他 lane 共用 `last` 文件。正式 Context Hub 读板还会校验 `inputs.account_source`，非正式或来源不明的快照不能进入正式计划输入。
@@ -182,7 +183,7 @@ prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 
 - 事件由已通过 validator 的 `market-research` 外部证据幂等写入；同一 `event_id` 内容冲突会拒绝写入，不会静默覆盖旧事实。
 - 日级 AI 请求只读取与当前持仓、候选和关注股匹配且观察日期不晚于计划日的 active 事件；事件过期、冲突或来源不足只作为证据缺口。
 - 台账超过 7 天未更新时，下一次日级盘前请求将 `scan_due=true`，要求在有界范围内完成一次周度扫描。扫描范围不是全市场，优先 T-10/T-15 的持仓/候选与近期异常标的；官方/MCP 事实优先，搜索结果必须再由官方或一级来源确认。
-- `scan_due=true` 但 runner 没有观察到 MCP/Web 工具活动时，validator 仍可保留合法的零暴露/证据缺口结果，但会写入 `scan_receipts/<date>.json` 的 `status=not_observed`；该状态不推进 7 天计时，下一次请求仍会继续要求扫描。只有观察到工具活动的 `status=attempted` 才能推进扫描周期，避免“AI 计划通过”被误当成“事件扫描已完成”。
+- `scan_due=true` 时，普通行情/资金工具活动不算事件扫描；只有 runner 观察到事件类 MCP 工具或有界网页搜索的调用，才写 `scan_receipts/<date>.json` 的 `status=attempted` 并推进 7 天周期。未观察到此类调用时记 `not_observed` 并继续催办；`attempted` 仅证明尝试，不证明搜索成功、范围完整或没有风险事件。validator 仍可保留合法的零暴露/证据缺口结果，不把扫描状态升级为交易硬门禁。
 - 事件事实只能影响 AI 的暂停新增、降低目标、等待确认或重新检查判断，不自动生成卖出指令，也不改变 F/R、selector、RL、正式账户和调度主链。
 
 ## 7. 运维与当前状态查询
