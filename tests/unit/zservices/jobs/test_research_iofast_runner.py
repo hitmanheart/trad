@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -88,6 +89,128 @@ def test_research_job_store_force_rerun_is_idempotent_per_request(tmp_path: Path
         "idempotency_key": second["idempotency_key"],
     }
     assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
+
+
+def test_scheduled_fair25d_supersedes_unclaimed_job_after_a_new_day(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    first_task = _fair25d_research_task("first")
+    first_task.created_at = datetime(2026, 9, 24, 3, 5)
+    next_task = _fair25d_research_task("next")
+    next_task.created_at = datetime(2026, 9, 25, 3, 5)
+
+    first = store.submit(first_task)
+    refreshed = store.submit(next_task)
+    assert refreshed["created"] is True
+    assert refreshed["idempotency_key"] != first["idempotency_key"]
+    assert store.submit(next_task)["created"] is False
+    assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
+    stale = json.loads((tmp_path / "jobs" / "first.json").read_text(encoding="utf-8"))
+    assert stale["status"] == "superseded"
+    assert stale["superseded_by_job_id"] == "next"
+
+
+def test_scheduled_fair25d_does_not_duplicate_an_active_lease_after_a_new_day(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    first_task = _fair25d_research_task("first")
+    first_task.created_at = datetime(2026, 9, 24, 3, 5)
+    next_task = _fair25d_research_task("next")
+    next_task.created_at = datetime(2026, 9, 25, 3, 5)
+
+    store.submit(first_task)
+    store.claim(
+        job_id="first",
+        runner_id="runner-a",
+        now=datetime(2026, 9, 24, 3, 5, tzinfo=timezone.utc),
+    )
+    pending = store.submit(next_task)
+    assert pending["created"] is False
+    assert pending["job_id"] == "first"
+
+
+def test_explicit_fair25d_request_keeps_its_identity_separate_from_scheduled_job(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_fair25d_research_task("scheduled"))
+    requested = _fair25d_research_task("requested")
+    requested.metadata.update({"request_id": "request-a", "request_source": "manual", "as_of_date": "2026-09-24"})
+
+    result = store.submit(requested)
+    assert result["created"] is True
+    assert result["job_id"] == "requested"
+    assert store.submit(requested)["created"] is False
+
+
+def test_explicit_fair25d_rerun_does_not_reuse_pending_scheduled_job(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_fair25d_research_task("scheduled"))
+
+    rerun = store.rerun(job_id="scheduled")
+    assert rerun["created"] is True
+    assert rerun["job_id"] != "scheduled"
+    assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
+
+
+def test_stale_scheduled_fair25d_is_superseded_before_next_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Calendar:
+        def get_trading_dates(self, _start: str, _end: str) -> list[str]:
+            return ["2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25"]
+
+    monkeypatch.setattr(research_iofast_runner, "get_calendar_service", lambda: _Calendar())
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _fair25d_research_task("stale")
+    task.created_at = datetime(2026, 9, 21, 3, 5)
+    task.metadata["max_stale_trading_days"] = 3
+    store.submit(task)
+
+    assert store.next_claimable_job_id(now=datetime(2026, 9, 27, 1, tzinfo=timezone.utc)) is None
+    payload = json.loads((tmp_path / "jobs" / "stale.json").read_text(encoding="utf-8"))
+    assert payload["status"] == "superseded"
+    assert payload["supersede_reason"] == "scheduled_fair25d_stale_beyond_max_trading_days"
+    assert payload["stale_guard"]["trading_day_age"] == 4
+
+
+def test_stale_scheduled_fair25d_direct_claim_is_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Calendar:
+        def get_trading_dates(self, _start: str, _end: str) -> list[str]:
+            return ["2026-09-22", "2026-09-23", "2026-09-24", "2026-09-25"]
+
+    monkeypatch.setattr(research_iofast_runner, "get_calendar_service", lambda: _Calendar())
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _fair25d_research_task("stale")
+    task.created_at = datetime(2026, 9, 21, 3, 5)
+    task.metadata["max_stale_trading_days"] = 3
+    store.submit(task)
+
+    assert (
+        store.claim(
+            job_id="stale",
+            runner_id="runner-a",
+            now=datetime(2026, 9, 27, 1, tzinfo=timezone.utc),
+        )
+        is None
+    )
+    payload = json.loads((tmp_path / "jobs" / "stale.json").read_text(encoding="utf-8"))
+    assert payload["status"] == "superseded"
+
+
+def test_scheduled_fair25d_within_stale_limit_remains_claimable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Calendar:
+        def get_trading_dates(self, _start: str, _end: str) -> list[str]:
+            return ["2026-09-22", "2026-09-23", "2026-09-24"]
+
+    monkeypatch.setattr(research_iofast_runner, "get_calendar_service", lambda: _Calendar())
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _fair25d_research_task("fresh")
+    task.created_at = datetime(2026, 9, 21, 3, 5)
+    task.metadata["max_stale_trading_days"] = 3
+    store.submit(task)
+
+    assert store.next_claimable_job_id(now=datetime(2026, 9, 27, 1, tzinfo=timezone.utc)) == "fresh"
 
 
 def test_research_job_store_recovers_expired_lease_and_applies_retry_backoff(tmp_path: Path) -> None:

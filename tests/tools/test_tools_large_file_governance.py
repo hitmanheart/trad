@@ -68,16 +68,16 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
     "zservices/market_env/validation_report_service.py": {"max_lines": 2597, "category": "report_artifact", "state": "candidate"},
     "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1682, "category": "research_probe", "state": "candidate"},
     "zservices/preflight/ai_trading_decision_exchange_service.py": {
-        "max_lines": 1609,
+        "max_lines": 1661,
         "category": "ai_decision_runtime",
         "state": "candidate",
         "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",
     },
     "zservices/preflight/ai_trading_decision_request_service.py": {
-        "max_lines": 2695,
+        "max_lines": 2781,
         "category": "ai_decision_runtime",
         "state": "candidate",
-        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary;source_formal_plan_digest_guard",
+        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary;source_formal_plan_digest_guard;v9_optional_evidence_wiring_with_extracted_loader_boundary",
     },
     "zservices/preflight/ai_trading_decision_shadow_service.py": {
         "max_lines": 3735,

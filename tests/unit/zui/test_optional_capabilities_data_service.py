@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from tests.fixtures.common import write_json_test_file as _write_json
+from zui.services import optional_capabilities_data_service as _service
 from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
 
 
@@ -40,6 +41,133 @@ def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
     value = parent[key]
     assert isinstance(value, list) and all(isinstance(item, str) for item in value)
     return value
+
+
+def _json_string(parent: Mapping[str, object], key: str) -> str:
+    value = parent[key]
+    assert isinstance(value, str)
+    return value
+
+
+def test_optuna_batch_alignment_reads_legacy_report_copy_but_stays_fail_closed_without_manifest(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    pointer_path = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last_completed.json"
+    legacy_summary = (
+        "/app/runtime_data/experiments/optuna/"
+        "optuna_stable_legacy_20260708/summary.json"
+    )
+    report_copy = repo_root / "reports" / "research" / "optuna" / "optuna_stable_legacy_20260708" / "summary.json"
+    _write_json(
+        pointer_path,
+        {
+            "status": "completed",
+            "batch_id": "optuna_batch_legacy",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "completed_trader_count": 4,
+            "failed_trader_count": 0,
+            "artifacts": {
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_legacy/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_legacy/manifest.json",
+            },
+            "trader_runs": [
+                {
+                    "trader_type": "stable",
+                    "returncode": 0,
+                    "summary_path": legacy_summary,
+                }
+            ],
+        },
+    )
+    _write_json(
+        report_copy,
+        {
+            "best_trial": {
+                "training_manifest_path": "/app/runtime_data/experiments/optuna/optuna_stable_legacy_20260708/missing/manifest.json"
+            }
+        },
+    )
+
+    view = _service._build_latest_optuna_batch_summary(  # noqa: SLF001
+        runtime_root,
+        repo_root=repo_root,
+        pointer_name="optuna_batch_last_completed.json",
+        pointer_kind="last_completed_batch",
+    )
+
+    row = _json_rows(_json_object(view, "diagnostics"), "incumbent_alignment_rows")[0]
+    assert row["status"] == "missing_training_manifest"
+    assert row["child_summary_path"] == legacy_summary
+    assert _json_string(row, "resolved_child_summary_path").endswith(
+        "reports/research/optuna/optuna_stable_legacy_20260708/summary.json"
+    )
+
+
+def test_optuna_batch_alignment_resolves_matching_canonical_training_manifest(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    run_id = "rl_stable_demo_20260708"
+    orphaned_path = (
+        "/app/runtime_data/experiments/optuna/optuna_stable_demo/"
+        "trial_runtime/trial_000/training_runs/rl_stable_demo_20260708/manifest.json"
+    )
+    canonical_path = runtime_root / "training_runs" / run_id / "manifest.json"
+    _write_json(
+        canonical_path,
+        {
+            "run_id": run_id,
+            "trader_type": "stable",
+            "status": "completed",
+            "metadata": {
+                "model_compatibility_signature": {
+                    "feature_set_id": "fs_demo",
+                }
+            },
+        },
+    )
+
+    out = _service._build_rl_optuna_incumbent_alignment(  # noqa: SLF001
+        runtime_root=runtime_root,
+        trader_type="stable",
+        training_manifest_path=orphaned_path,
+        repo_root=repo_root,
+    )
+
+    assert out["status"] == "missing_registry_entry"
+    assert out["training_manifest_path"] == orphaned_path
+    assert _json_string(out, "resolved_training_manifest_path").endswith(
+        f"runtime_data/training_runs/{run_id}/manifest.json"
+    )
+
+
+def test_optuna_batch_alignment_rejects_canonical_manifest_with_wrong_trader(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    run_id = "rl_trend_demo_20260708"
+    orphaned_path = (
+        "/app/runtime_data/experiments/optuna/optuna_stable_demo/"
+        "trial_runtime/trial_000/training_runs/rl_trend_demo_20260708/manifest.json"
+    )
+    _write_json(
+        runtime_root / "training_runs" / run_id / "manifest.json",
+        {"run_id": run_id, "trader_type": "trend", "status": "completed"},
+    )
+
+    out = _service._build_rl_optuna_incumbent_alignment(  # noqa: SLF001
+        runtime_root=runtime_root,
+        trader_type="stable",
+        training_manifest_path=orphaned_path,
+        repo_root=repo_root,
+    )
+
+    assert out["status"] == "missing_training_manifest"
+    assert out["resolved_training_manifest_path"] == ""
 
 
 def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path: Path, monkeypatch) -> None:

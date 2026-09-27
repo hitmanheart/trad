@@ -54,8 +54,11 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
 
 
 class _EnsureCalendar:
+    def __init__(self, days: list[str] | None = None) -> None:
+        self.days = days or ["2026-09-09", "2026-09-10", "2026-09-11"]
+
     def get_trading_dates(self, _start_date: str, _end_date: str) -> list[str]:
-        return ["2026-09-09", "2026-09-10", "2026-09-11"]
+        return self.days
 
 
 def _ensure_policy() -> dict[str, object]:
@@ -70,7 +73,7 @@ def _ensure_policy() -> dict[str, object]:
 @pytest.mark.parametrize(
     ("selection", "expected"),
     [
-        ({"selection_source": "validated"}, True),
+        ({"selection_source": "validated"}, False),
         ({"selection_source": "validated", "execution_allowed": True}, True),
         ({"selection_source": "validated", "execution_allowed": False}, False),
         (
@@ -137,6 +140,155 @@ def test_ensure_current_outbox_reuses_daily_prepare_with_canonical_inputs(
     assert Path(str(captured["formal_plan_path"])) == formal_plan
     assert Path(str(captured["selector_snapshot_path"])) == selector
     assert captured["as_of_date"] == "2026-09-10"
+
+
+def test_ensure_current_outbox_reprepares_when_execution_day_outbox_is_stale_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans/2026-09-10/trading_plan_final.json"
+    selector = project / "runtime_data/stock_selection_history/2026-09-10_stock_selection_by_trader.json"
+    _write_json(formal_plan, {"plan_metadata": {"as_of_date": "2026-09-10"}})
+    _write_json(selector, {"as_of_date": "2026-09-10"})
+    _write_json(
+        research / "execution_selections/A/2026-09-11.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "execution_date": "2026-09-11",
+        },
+    )
+    old_request_id = "atd_" + "1" * 32
+    _write_json(
+        research / "outbox" / f"{old_request_id}.json",
+        {
+            "request_id": old_request_id,
+            "policy_sha256": "old-policy",
+            "bundle": {"bundle_sha256": "old-bundle"},
+            "compact_request": {
+                "decision_clock": {"execution_date": "2026-09-11"},
+            },
+        },
+    )
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "build_ai_trading_decision_outbox_envelope",
+        lambda **_kwargs: {
+            "request_id": "atd_" + "2" * 32,
+            "policy_sha256": "current-policy",
+            "bundle": {"bundle_sha256": "current-bundle"},
+        },
+    )
+
+    def prepare(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        request_id = "atd_" + "2" * 32
+        _write_json(
+            research / "outbox" / f"{request_id}.json",
+            {
+                "request_id": request_id,
+                "policy_sha256": "current-policy",
+                "bundle": {"bundle_sha256": "current-bundle"},
+                "compact_request": {
+                    "decision_clock": {"execution_date": "2026-09-11"},
+                },
+            },
+        )
+        return {
+            "status": "prepared",
+            "outbox": {"status": "published", "request_id": request_id},
+        }
+
+    monkeypatch.setattr(svc, "prepare_ai_trading_decision_shadow_day", prepare)
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-09-11",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(),
+        now=datetime(2026, 9, 11, 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "prepared"
+    assert captured["as_of_date"] == "2026-09-10"
+
+
+@pytest.mark.parametrize(
+    ("plan_day", "execution_day", "calendar_days"),
+    [
+        ("2026-09-10", "2026-09-11", ["2026-09-09", "2026-09-10", "2026-09-11"]),
+        ("2026-09-24", "2026-09-28", ["2026-09-23", "2026-09-24", "2026-09-28"]),
+    ],
+)
+def test_ensure_current_outbox_reprepares_stale_future_outbox_without_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    plan_day: str,
+    execution_day: str,
+    calendar_days: list[str],
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    formal_plan = project / "reports/trader_plans" / plan_day / "trading_plan_final.json"
+    selector = project / "runtime_data/stock_selection_history" / f"{plan_day}_stock_selection_by_trader.json"
+    _write_json(formal_plan, {"plan_metadata": {"as_of_date": plan_day}})
+    _write_json(selector, {"as_of_date": plan_day})
+    old_request_id = "atd_" + "1" * 32
+    _write_json(
+        research / "outbox" / f"{old_request_id}.json",
+        {
+            "request_id": old_request_id,
+            "policy_sha256": "old-policy",
+            "bundle": {"bundle_sha256": "old-bundle"},
+            "compact_request": {
+                "decision_clock": {"execution_date": execution_day},
+            },
+        },
+    )
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+
+    def prepare(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        request_id = "atd_" + "2" * 32
+        _write_json(
+            research / "outbox" / f"{request_id}.json",
+            {
+                "request_id": request_id,
+                "policy_sha256": "current-policy",
+                "bundle": {"bundle_sha256": "current-bundle"},
+                "compact_request": {
+                    "decision_clock": {"execution_date": execution_day},
+                },
+            },
+        )
+        return {
+            "status": "prepared",
+            "outbox": {"status": "published", "request_id": request_id},
+        }
+
+    monkeypatch.setattr(svc, "prepare_ai_trading_decision_shadow_day", prepare)
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date=execution_day,
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(calendar_days),
+        now=datetime(2026, 9, int(execution_day[-2:]), 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "prepared"
+    assert captured["as_of_date"] == plan_day
+    assert result["outbox"]["request_id"] == "atd_" + "2" * 32
+    assert Path(str(captured["formal_plan_path"])) == formal_plan
+    assert Path(str(captured["selector_snapshot_path"])) == selector
 
 
 def test_ensure_current_outbox_does_not_stop_at_prior_day_selection(

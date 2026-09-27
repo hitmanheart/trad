@@ -11,6 +11,14 @@
 - 收益：减少把历史阶段、训练治理和正式验收看混的风险。
 - 验收：`README.md`、`PROJECT_CONTRACTS.md`、howto 与归档文档都指向本文档。
 
+### readiness 的含义（必须区分）
+
+- `RL Optuna batch readiness=not_ready` 只表示当前**较重批量研究 / 同窗比较 / 晋级准备**不具备完整条件，例如最近批次不是四席完整批次，或训练产物与当前 incumbent 的 observation 签名不一致。
+- 它不表示 RL 训练入口失效，也不表示所有 research-only 实验都被禁止。满足明确假设、固定输入和隔离产物的单席研究仍可运行，但只能用于研究，不能据此替换 incumbent、写正式 registry 或宣称赚钱能力提升。
+- 研究训练至少要固定当前正式输入版本（当前为 v11、485 维）、selector、费用、账户、执行语义和窗口；只改变一个可反证因素，并补齐 policy RAW 对照及不重叠窗口证据。没有这些条件时，`not_ready` 应被理解为“暂停扩大实验，先修正可比性”，不是“继续盲调参数”。
+- RL 高原只读诊断会把 `smoke_precheck`、`research_only` 与 `diagnostic_only` 记录保留为运行事实，但不计入“连续未晋升”或晋级率；它们只能说明链路预检/隔离研究，不构成正式 challenger 证据。
+- 读板或新 AI 若只看到 `not_ready`，必须同时说明三件事：训练入口是否可运行、研究实验是否允许、正式晋级是否允许；不得把三者合并成一个结论。
+
 ## 2）当前正式主线
 - 当前正式训练大脑：只有 `trader RL`，不恢复 AutoGen 交易指挥，不新增第二个训练大脑。
 - 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position` 和 `reward_contract_version=causal_daily_mtm_net_fee_cash_accounted_v4`。四席统一按 `T` 日收盘 observation、`T+1` 开盘成交并扣除 `broker_min5_v1` 费用、`T+1` 收盘估值，学习费后账户 MTM 对数收益；止损事实只作输入、轻量奖惩和诊断，不替模型裁剪目标仓位。A 股一手舍入造成的买入未成交只保留诊断，不计为无效策略动作；真实不可交易、价格异常或资金不足仍处罚。旧 future-shaping pack 的配置、注册和执行入口已退役；旧冠军与 v2/v3 causal 产物继续 serving 或 paired RAW 对比，但不能按 v4 reward/动作语义合同续训，v4 challenger 必须 scratch。
@@ -104,7 +112,7 @@
   - 晋级主指标是同窗 policy RAW `profitability_after_fee` 的 challenger-incumbent 差值；回撤、formal 收益与 temporal overlap 只作独立诊断，不得反向否决两个独立 seed 的 RAW 胜出。
   - rolling20 整体已退役，不再生产、展示或参与 Optuna、诊断、门禁、双种子和晋级；旧产物中的相关字段只作历史审计。
   - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
-  - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。
+  - 不预设哪一席是当前最弱项；研究优先级须按最新同身份、同窗的 current-incumbents policy RAW fair25d 和选股/动作/执行归因重新确定。单个窗口的落后只形成诊断线索，不足以直接启动 RL challenger 长训。
 - 当前 active run 若已处于 `stale_running_without_active_task` 或等价悬挂状态，只能作为中断事实，不得再当作有效进行中的 active evidence。
 - 训练运行已创建 manifest 后，如收到 Python 可处理的 `KeyboardInterrupt` 或 `SystemExit`，runtime 必须先将该 manifest 收敛为 `failed`，写明 `training_interrupted:<interrupt_type>`，随后继续向调用方抛出原中断；`SIGKILL`、宿主机断电等不可处理终止仍可能留下 `running` 残留，只能按上述中断事实处置，不能作为可晋级产物。
 - `selector_daily_held_first_v1` 的 PIT 逐日候选并集必须以 `stage2_candidate_scope_semantics=pit_daily_union_v1` 进入 compatibility signature，缺字段的旧 artifact 只能 compare、不得 continuation。新 artifact 先以 `provisional_fail_closed` 保存；policy RAW request 缺失、未执行、未 ready 或证据不完整时必须保持 `keep_incumbent` 且 gate 为 false，但不阻止完整运行在 learning-fields shadow 成功、completed manifest 已落盘后转为 `final`。这里的 `final` 只表示产物结构完整，不表示具备晋级资格；只有正式 RAW 晋级证据通过后才允许发布 registry/serving。失败 artifact 标记 `failed_run_ineligible`，不得进入 best-incumbent fallback。

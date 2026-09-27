@@ -896,7 +896,7 @@ def test_download_single_day_marks_default_margin_partial_exchange_as_non_blocki
     assert asset_index_calls == ["2026-06-15"]
 
 
-def test_download_single_day_daily_margin_uses_previous_trading_day(monkeypatch) -> None:
+def test_download_single_day_daily_margin_keeps_requested_trade_date(monkeypatch) -> None:
     import zservices.data.data_download_web_service as web_mod
 
     _stub_asset_index_refresh(monkeypatch)
@@ -925,12 +925,64 @@ def test_download_single_day_daily_margin_uses_previous_trading_day(monkeypatch)
         post_process_symbol=False,
     )
 
-    expected_previous = (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
+    expected_date = datetime.now().strftime("%Y%m%d")
     assert out["status"] == "completed"
     result_rows = _require_mapping_rows(out["results"])
     assert result_rows[0]["requested_trade_date"] == datetime.now().strftime("%Y-%m-%d")
-    assert result_rows[0]["effective_trade_date"] == expected_previous
-    assert core.calls == [(DataType.MARGIN.value, expected_previous)]
+    assert result_rows[0]["effective_trade_date"] == expected_date
+    assert core.calls == [(DataType.MARGIN.value, expected_date)]
+
+
+def test_download_single_day_current_margin_empty_is_recorded_as_failure_for_requested_date(
+    monkeypatch,
+) -> None:
+    import zservices.data.data_download_web_service as web_mod
+
+    _stub_asset_index_refresh(monkeypatch)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.MARGIN])
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
+
+    class _CurrentMarginEmptyCore(_DummyCore):
+        def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
+            self.calls.append((data_type.value, trade_date))
+            return _FailedDummyResult(
+                f"empty provider result for trade_date snapshot: margin/{trade_date}"
+            )
+
+    status = _RecordingStatusManager()
+    core = _CurrentMarginEmptyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+    svc.metadata_manager = None
+
+    requested_date = datetime.now().strftime("%Y-%m-%d")
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date=requested_date,
+        data_types=None,
+        force=False,
+        post_process_symbol=False,
+    )
+
+    expected_date = requested_date.replace("-", "")
+    assert out["status"] == "completed"
+    assert out["non_blocking_failed_types"] == ["margin"]
+    assert core.calls == [(DataType.MARGIN.value, expected_date)]
+    assert status.attempts == [
+        {
+            "date": requested_date,
+            "data_type": DataType.MARGIN,
+            "status": "failed",
+            "error_msg": (
+                "download_result.failed: data_type=margin "
+                f"date={requested_date} error=empty provider result for trade_date snapshot: "
+                f"margin/{expected_date}"
+            ),
+        }
+    ]
 
 
 class _DummyCalendarForInitial:

@@ -1416,25 +1416,6 @@ class DataDownloadWebService:
                 try:
                     trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
                     effective_trade_date_yyyymmdd = trade_date_yyyymmdd
-                    if data_type == DataType.MARGIN and str(date) == datetime.now().strftime("%Y-%m-%d"):
-                        try:
-                            start = (
-                                datetime.strptime(date, "%Y-%m-%d") - timedelta(days=10)
-                            ).strftime("%Y-%m-%d")
-                            previous_days = self.calendar.get_trading_dates(start, date)
-                            previous_day = next(
-                                (
-                                    str(day).strip()
-                                    for day in reversed(previous_days)
-                                    if str(day).strip() < str(date)
-                                ),
-                                "",
-                            )
-                            if previous_day:
-                                effective_trade_date_yyyymmdd = previous_day.replace("-", "")
-                        except (OSError, TypeError, ValueError, AttributeError):
-                            # 日历不可用时保守回退原请求日期，保持既有任务可观测失败。
-                            pass
                     if data_type == DataType.INDEX_MINUTE_30M:
                         results.append(
                             {

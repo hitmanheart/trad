@@ -119,7 +119,9 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "configured tushareMcp tools plus one bounded native web-search pass" in text
     assert '$eventRiskScanDue = (' in text
     assert '$script:Outbox.compact_request.model_input.evidence.event_risk.scan_due -eq $true' in text
-    assert "Before any market-research conclusion or trading-decision output, its first action must be at least one bounded call" in text
+    assert "After the local-only stock-discovery step completes, the first action when entering market-research must be at least one bounded call" in text
+    assert "This is a required first-action precondition" in text
+    assert "before drafting any market-research conclusion or trading-decision output" in text
     assert "A zero-tool-call response violates this request" in text
     assert "Scope and priority are explicit" in text
     assert "market-research allowance becomes a required first action" in text
@@ -129,7 +131,14 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert '} elseif ($eventRiskScanDue) {' in text
     assert "This is an authorized rerun. All stages are local-only" in text
     assert "market-research and trading-decision must return external_evidence as an empty array" in text
-    assert '$stageScopeInstruction Do not read local skill/reference files' in text
+    assert "function Get-FrozenMethodBundle" in text
+    assert "@($Bundle.skills) + @($Bundle.references)" in text
+    assert "(Get-Sha256 -Path $path) -ne [string]$entry.sha256" in text
+    assert "$script:FrozenMethodText = Get-FrozenMethodBundle" in text
+    assert "<frozen_method_bundle>\n$script:FrozenMethodText\n</frozen_method_bundle>" in text
+    assert "do not read local files at runtime" in text
+    assert "frozen_method_size_exceeded" in text
+    assert "frozen_method_sha256_mismatch" in text
     assert "does not provide file-reading, code-mode, shell, browser, or computer-use tools" in text
     assert "A disabled code-mode host is not a research failure" in text
     assert "For every unified portfolio target that carries reason code cash_constraint" in text

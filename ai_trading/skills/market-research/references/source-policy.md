@@ -60,7 +60,7 @@ Structured data and narrative sources answer different questions. A policy-to-in
 
 Judge catalyst freshness by decision relevance, not age alone. Historical corporate actions may establish background, but a completed small shareholder increase, routine equity incentive, old cooperation announcement, or concept label cannot independently justify new exposure. Treat it as target-changing only when its present materiality is still unresolved or newly advancing and independent current price, sector, funding, earnings, or supply evidence confirms the transmission. Record both the announcement/event date and the evidence time so `trading-decision` can distinguish a live catalyst from stale context.
 
-For funding claims, identify the metric and observation window. Distinguish market liquidity, northbound flow, margin activity, sector flow, stock order flow, and crowding; they are not interchangeable and must not be merged into a generic positive or negative `funding` claim.
+For funding claims, identify the metric, unit, and observation window. Local `funding` comes from Tushare `moneyflow`: `net_mf_amount` and the large/medium/small net amounts are in 10,000 CNY, while `net_mf_vol` is in lots (100 shares per lot). The tier amounts are buy minus sell within each tier; do not add them to reconstruct the separately supplied total or mix these values with yuan, shares, or another endpoint without unit normalization. One day's order flow does not establish a persistent funding trend or a change in actual holdings. Distinguish market liquidity, northbound flow, margin activity, sector flow, stock order flow, and crowding; they are not interchangeable and must not be merged into a generic positive or negative `funding` claim.
 
 ## Failure handling
 

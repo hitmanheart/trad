@@ -28,7 +28,7 @@ TRAINING_HISTORY_PATH = RUNTIME_DIR / "training_history.json"
 TRAINING_RUNS_DIR = RUNTIME_DIR / "training_runs"
 RL_BATCH_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
 RL_MANUAL_COMPAT_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_manual_compat_training_last.json"
-SCHEMA_VERSION = "rl_plateau_diagnostics_v1"
+SCHEMA_VERSION = "rl_plateau_diagnostics_v2"
 DEFAULT_HISTORY_KEEP = 20
 DEFAULT_RECENT_RUNS = 40
 DEFAULT_FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -150,6 +150,7 @@ def _extract_compare_metrics(*, entry: dict[str, Any], meta: dict[str, Any]) -> 
     ).strip()
     reward_mode = str(meta.get("reward_mode") or "").strip()
     training_mode = str(meta.get("training_mode") or "").strip()
+    training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
     compare_score = _coerce_float(meta.get("compare_score"))
     challenger_compare_score = _coerce_float(promotion.get("challenger_compare_score"))
     incumbent_compare_score = _coerce_float(promotion.get("incumbent_compare_score"))
@@ -167,6 +168,7 @@ def _extract_compare_metrics(*, entry: dict[str, Any], meta: dict[str, Any]) -> 
         "observation_schema_version": observation_schema_version,
         "reward_mode": reward_mode,
         "training_mode": training_mode,
+        "training_release_lane": training_release_lane,
         "compare_score": compare_score,
         "challenger_compare_score": challenger_compare_score,
         "incumbent_compare_score": incumbent_compare_score,
@@ -174,6 +176,10 @@ def _extract_compare_metrics(*, entry: dict[str, Any], meta: dict[str, Any]) -> 
         "promoted": promoted,
         "promotion_reason": promotion_reason,
         "registry_write_gate_reason": registry_gate_reason,
+        "promotion_evidence_eligible": bool(
+            training_mode not in {"", "smoke_precheck"}
+            and training_release_lane not in {"research_only", "diagnostic_only"}
+        ),
     }
 
 
@@ -181,79 +187,111 @@ def _build_trader_plateau_summary(*, trader: str, rows: list[dict[str, Any]]) ->
     mode_counter: Counter[str] = Counter()
     schema_counter: Counter[str] = Counter()
     reward_counter: Counter[str] = Counter()
-    promotion_reason_counter: Counter[str] = Counter()
     registry_reason_counter: Counter[str] = Counter()
     compare_scores: list[float] = []
     challenger_scores: list[float] = []
     score_improvements: list[float] = []
     promoted_count = 0
     non_promoted_streak = 0
+    promotion_evidence_run_count = 0
+    smoke_precheck_count = 0
+    research_only_count = 0
+    diagnostic_only_count = 0
+    latest_streak_open = True
 
     latest_runs: list[dict[str, Any]] = []
-    for idx, entry in enumerate(rows):
+    for entry in rows:
         meta = _extract_manifest_metadata(entry)
         metrics = _extract_compare_metrics(entry=entry, meta=meta)
         training_mode = str(metrics.get("training_mode") or "unknown")
+        training_release_lane = str(metrics.get("training_release_lane") or "")
         observation_schema_version = str(metrics.get("observation_schema_version") or "unknown")
         reward_mode = str(metrics.get("reward_mode") or "unknown")
         promotion_reason = str(metrics.get("promotion_reason") or "unknown")
         registry_reason = str(metrics.get("registry_write_gate_reason") or "")
         promoted = bool(metrics.get("promoted"))
+        promotion_evidence_eligible = bool(metrics.get("promotion_evidence_eligible"))
+
+        if training_mode == "smoke_precheck":
+            smoke_precheck_count += 1
+        if training_release_lane == "research_only":
+            research_only_count += 1
+        elif training_release_lane == "diagnostic_only":
+            diagnostic_only_count += 1
 
         mode_counter[training_mode] += 1
         schema_counter[observation_schema_version] += 1
         reward_counter[reward_mode] += 1
-        promotion_reason_counter[promotion_reason] += 1
         if registry_reason:
             registry_reason_counter[registry_reason] += 1
 
-        if metrics.get("compare_score") is not None:
+        if promotion_evidence_eligible and metrics.get("compare_score") is not None:
             compare_scores.append(float(metrics["compare_score"]))
-        if metrics.get("challenger_compare_score") is not None:
+        if promotion_evidence_eligible and metrics.get("challenger_compare_score") is not None:
             challenger_scores.append(float(metrics["challenger_compare_score"]))
-        if metrics.get("score_improvement") is not None:
+        if promotion_evidence_eligible and metrics.get("score_improvement") is not None:
             score_improvements.append(float(metrics["score_improvement"]))
 
-        if promoted:
-            promoted_count += 1
-            if idx == 0:
-                non_promoted_streak = 0
-        elif idx == non_promoted_streak:
-            non_promoted_streak += 1
+        if promotion_evidence_eligible:
+            promotion_evidence_run_count += 1
+            if promoted:
+                promoted_count += 1
+                latest_streak_open = False
+            elif latest_streak_open:
+                non_promoted_streak += 1
 
         latest_runs.append(
             {
                 "timestamp": str(entry.get("timestamp") or ""),
                 "run_id": str(entry.get("run_id") or ""),
                 "training_mode": training_mode,
+                "training_release_lane": training_release_lane or None,
                 "observation_schema_version": observation_schema_version,
                 "reward_mode": reward_mode,
                 "promoted": promoted,
                 "promotion_reason": promotion_reason,
                 "registry_write_gate_reason": registry_reason or None,
                 "score_improvement": metrics.get("score_improvement"),
+                "promotion_evidence_eligible": promotion_evidence_eligible,
             }
         )
 
     total = len(rows)
     dominant_mode = mode_counter.most_common(1)[0][0] if mode_counter else "unknown"
     dominant_schema = schema_counter.most_common(1)[0][0] if schema_counter else "unknown"
-    dominant_reason = promotion_reason_counter.most_common(1)[0][0] if promotion_reason_counter else "unknown"
-    promoted_rate = _rate(promoted_count, total)
+    eligible_reasons = Counter(
+        str(item.get("promotion_reason") or "unknown")
+        for item in latest_runs
+        if bool(item.get("promotion_evidence_eligible"))
+    )
+    dominant_reason = eligible_reasons.most_common(1)[0][0] if eligible_reasons else "unknown"
+    promoted_rate = _rate(promoted_count, promotion_evidence_run_count)
 
     headline_parts: list[str] = [f"{trader} 最近{total}次"]
-    if promoted_count == 0:
+    if promotion_evidence_run_count == 0:
+        headline_parts.append("暂无晋级型证据")
+    elif promoted_count == 0:
         headline_parts.append("未见晋升")
     else:
         headline_parts.append(f"晋升{promoted_count}次")
-    if non_promoted_streak > 0:
+    if promotion_evidence_run_count > 0 and non_promoted_streak > 0:
         headline_parts.append(f"连续未晋升{non_promoted_streak}次")
+    if smoke_precheck_count:
+        headline_parts.append(f"smoke预检{smoke_precheck_count}次不计晋级")
+    if research_only_count:
+        headline_parts.append(f"research-only{research_only_count}次不计晋级")
+    if diagnostic_only_count:
+        headline_parts.append(f"diagnostic-only{diagnostic_only_count}次不计晋级")
     headline_parts.append(f"主训练模式={dominant_mode}")
     headline_parts.append(f"主阻断原因={dominant_reason}")
 
     return {
         "trader_type": trader,
         "recent_run_count": int(total),
+        "promotion_evidence_run_count": int(promotion_evidence_run_count),
+        "smoke_precheck_count": int(smoke_precheck_count),
+        "research_only_count": int(research_only_count),
+        "diagnostic_only_count": int(diagnostic_only_count),
         "promoted_count": int(promoted_count),
         "promoted_rate": promoted_rate,
         "non_promoted_streak": int(non_promoted_streak),
@@ -263,7 +301,7 @@ def _build_trader_plateau_summary(*, trader: str, rows: list[dict[str, Any]]) ->
         "training_mode_counts": dict(mode_counter),
         "observation_schema_counts": dict(schema_counter),
         "reward_mode_counts": dict(reward_counter),
-        "promotion_reason_counts": dict(promotion_reason_counter),
+        "promotion_reason_counts": dict(eligible_reasons),
         "registry_write_gate_reason_counts": dict(registry_reason_counter),
         "compare_score_mean": _mean(compare_scores),
         "challenger_compare_score_mean": _mean(challenger_scores),
@@ -322,11 +360,20 @@ def generate_rl_plateau_diagnostics(
     }
 
     non_promoted_streaks = {trader: int(summary.get("non_promoted_streak") or 0) for trader, summary in trader_summaries.items()}
-    worst_trader = max(non_promoted_streaks.items(), key=lambda item: item[1])[0] if non_promoted_streaks else ""
+    streak_candidates = [(trader, streak) for trader, streak in non_promoted_streaks.items() if streak > 0]
+    worst_trader = max(streak_candidates, key=lambda item: item[1])[0] if streak_candidates else ""
+    promotion_evidence_run_count = sum(
+        int(summary.get("promotion_evidence_run_count") or 0) for summary in trader_summaries.values()
+    )
+    smoke_precheck_count = sum(int(summary.get("smoke_precheck_count") or 0) for summary in trader_summaries.values())
+    research_only_count = sum(int(summary.get("research_only_count") or 0) for summary in trader_summaries.values())
+    diagnostic_only_count = sum(int(summary.get("diagnostic_only_count") or 0) for summary in trader_summaries.values())
     dominant_reasons = Counter(
         str(summary.get("dominant_promotion_reason") or "")
         for summary in trader_summaries.values()
-        if str(summary.get("dominant_promotion_reason") or "")
+        if int(summary.get("promotion_evidence_run_count") or 0) > 0
+        and str(summary.get("dominant_promotion_reason") or "")
+        and str(summary.get("dominant_promotion_reason") or "") != "unknown"
     )
     dominant_training_modes = Counter(
         str(summary.get("dominant_training_mode") or "")
@@ -337,12 +384,20 @@ def generate_rl_plateau_diagnostics(
     batch_last = _load_batch_summary(RL_BATCH_LAST_PATH) if RL_BATCH_LAST_PATH.exists() else {}
     manual_last = _load_batch_summary(RL_MANUAL_COMPAT_LAST_PATH) if RL_MANUAL_COMPAT_LAST_PATH.exists() else {}
 
-    headline = (
-        f"最近{len(history_rows)}条训练记录中，"
-        f"最长连续未晋升 trader={worst_trader or '-'}:{non_promoted_streaks.get(worst_trader, 0)}次；"
-        f"主阻断原因={dominant_reasons.most_common(1)[0][0] if dominant_reasons else 'unknown'}；"
-        f"主训练模式={dominant_training_modes.most_common(1)[0][0] if dominant_training_modes else 'unknown'}"
-    )
+    if promotion_evidence_run_count == 0:
+        headline = (
+            f"最近{len(history_rows)}条训练记录中暂无晋级型证据；"
+            f"smoke预检={smoke_precheck_count}次、research-only={research_only_count}次、"
+            f"diagnostic-only={diagnostic_only_count}次均不计晋级；"
+            f"主训练模式={dominant_training_modes.most_common(1)[0][0] if dominant_training_modes else 'unknown'}"
+        )
+    else:
+        headline = (
+            f"最近{len(history_rows)}条训练记录中，"
+            f"最长连续未晋升 trader={worst_trader or '-'}:{non_promoted_streaks.get(worst_trader, 0)}次；"
+            f"主阻断原因={dominant_reasons.most_common(1)[0][0] if dominant_reasons else 'unknown'}；"
+            f"主训练模式={dominant_training_modes.most_common(1)[0][0] if dominant_training_modes else 'unknown'}"
+        )
 
     payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -360,6 +415,10 @@ def generate_rl_plateau_diagnostics(
         "summary": {
             "headline": headline,
             "recent_training_history_count": int(len(history_rows)),
+            "promotion_evidence_run_count": int(promotion_evidence_run_count),
+            "smoke_precheck_count": int(smoke_precheck_count),
+            "research_only_count": int(research_only_count),
+            "diagnostic_only_count": int(diagnostic_only_count),
             "worst_non_promoted_streak_trader": str(worst_trader or ""),
             "worst_non_promoted_streak": int(non_promoted_streaks.get(worst_trader, 0) if worst_trader else 0),
             "dominant_promotion_reason_overview": dict(dominant_reasons),

@@ -31,15 +31,17 @@ def _write_calendar(path: Path) -> None:
 
 
 def _evaluation(*, outcome_count: int = 20) -> dict[str, object]:
-    metrics = {
-        trader: {
-            "total_return_after_fee": 0.01,
-            "max_drawdown": 0.02,
-            "turnover": 0.03,
-        }
-        for trader in ("stable", "trend", "opportunistic", "explorer")
+    comparisons = {
+        "A-F": {
+            "team": {
+                "total_return_after_fee": 0.01,
+                "max_drawdown": -0.02,
+                "turnover_ratio": 0.03,
+            }
+        },
+        "A-R": {"status": "unavailable_f_raw_diagnostic_only"},
+        "F-R": {"status": "unavailable_f_raw_diagnostic_only"},
     }
-    comparisons = {label: metrics for label in ("A-F", "A-R", "F-R")}
     return {
         "schema_version": "ai_trading_decision_forward_evaluation_v1",
         "status": "ready",
@@ -80,6 +82,24 @@ def test_period_resolution_uses_completed_week_and_previous_month(tmp_path: Path
     assert monthly["trading_date_end"] == "2026-07-31"
 
 
+def test_comparison_line_keeps_legacy_turnover_field() -> None:
+    evaluation = {
+        "comparisons": {
+            "A-F": {
+                "team": {
+                    "total_return_after_fee": 0.1,
+                    "max_drawdown": -0.2,
+                    "turnover": 0.3,
+                }
+            }
+        }
+    }
+
+    assert service._comparison_line(evaluation, "A-F", "team") == (
+        "total_return_after_fee=0.1, max_drawdown=-0.2, turnover=0.3"
+    )
+
+
 def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -114,6 +134,10 @@ def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     assert first["evidence_sha256"] == second["evidence_sha256"]
     period_root = Path(str(first["period_root"]))
     assert (period_root / "deterministic_report.md").is_file()
+    report = (period_root / "deterministic_report.md").read_text(encoding="utf-8")
+    assert "- team A-F: total_return_after_fee=0.01, max_drawdown=-0.02, turnover_ratio=0.03" in report
+    assert "- team A-R: unavailable_f_raw_diagnostic_only" in report
+    assert "- stable A-F:" not in report
     assert json.loads((period_root / "manifest.json").read_text(encoding="utf-8"))[
         "status"
     ] == "partial"
@@ -198,6 +222,7 @@ def test_validate_updates_deterministic_report_status(
         review_schema_path=Path("config/schemas/ai_trading_performance_retro_v1.schema.json"),
     )
     text = report.read_text(encoding="utf-8")
+    assert "- status: ready" in text
     assert "- ai_review_status: validated" in text
     assert "AI review is not validated" not in text
 

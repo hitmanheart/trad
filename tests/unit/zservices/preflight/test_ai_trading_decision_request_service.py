@@ -17,6 +17,8 @@ from pathlib import Path
 import pytest
 
 from zservices.preflight.ai_trading_decision_request_service import (
+    _load_funding_evidence,
+    _load_symbol_sector_evidence,
     _resolve_structure_intent_source,
     build_ai_trading_decision_account_input,
     build_ai_trading_decision_request,
@@ -941,7 +943,7 @@ def test_compact_request_ready_is_deterministic_and_excludes_formal_answers(tmp_
     ]
     assert first["leakage_guard"] == {
         "status": "passed",
-        "allowlist_version": "ai_trading_decision_model_input_allowlist_v8",
+        "allowlist_version": "ai_trading_decision_model_input_allowlist_v10",
         "forbidden_paths": [],
     }
     evidence_refs = _dict(_dict(first["upstream_identity_refs"])["evidence_sources"])
@@ -1652,5 +1654,278 @@ def test_positive_allowlist_rejects_unknown_price_position_field(
 
     assert (
         "model_input.evidence.symbols.000001.SZ.price_position.future_return_5d"
+        in violations
+    )
+
+
+def test_funding_evidence_projects_only_exact_pit_rows(tmp_path: Path) -> None:
+    path = (
+        tmp_path
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "fund"
+        / "flow"
+        / "fund_flow_20260826.csv"
+    )
+    columns = [
+        "ts_code",
+        "trade_date",
+        "net_mf_amount",
+        "net_mf_vol",
+        "buy_lg_amount",
+        "sell_lg_amount",
+        "buy_elg_amount",
+        "sell_elg_amount",
+        "buy_md_amount",
+        "sell_md_amount",
+        "buy_sm_amount",
+        "sell_sm_amount",
+    ]
+    _write_csv(
+        path,
+        [
+            dict(
+                zip(
+                    columns,
+                    [
+                        "000001.SZ",
+                        "20260826",
+                        10,
+                        20,
+                        8,
+                        3,
+                        2,
+                        1,
+                        4,
+                        2,
+                        1,
+                        2,
+                    ],
+                    strict=True,
+                )
+            ),
+            dict(
+                zip(
+                    columns,
+                    [
+                        "000002.SZ",
+                        "20260826",
+                        -2,
+                        -4,
+                        1,
+                        2,
+                        0,
+                        1,
+                        2,
+                        2,
+                        1,
+                        0,
+                    ],
+                    strict=True,
+                )
+            ),
+        ],
+    )
+    _set_fixture_mtime_before_decision_cutoff(path)
+
+    rows, identity, gaps, _ = _load_funding_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ", "000002.SZ", "999999.SZ"},
+    )
+
+    assert gaps == ["funding_evidence_partial"]
+    assert identity["status"] == "ready"
+    assert identity["ready_symbol_count"] == 2
+    assert rows["000001.SZ"] == {
+        "trade_date": "20260826",
+        "net_mf_amount": 10.0,
+        "net_mf_vol": 20.0,
+        "large_net_mf_amount": 6.0,
+        "medium_net_mf_amount": 2.0,
+        "small_net_mf_amount": -1.0,
+    }
+
+
+def test_symbol_sector_evidence_uses_latest_snapshot_not_after_cutoff(tmp_path: Path) -> None:
+    basic_old = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260825.csv"
+    basic_future = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260827.csv"
+    member_old = tmp_path / "trad_data/unified/raw/sector/ths_member/ths_member_20260824.csv"
+    index_old = tmp_path / "trad_data/unified/raw/sector/ths_index/ths_index_20260824.csv"
+    index_future = tmp_path / "trad_data/unified/raw/sector/ths_index/ths_index_20260827.csv"
+    _write_csv(basic_old, [{"ts_code": "000001.SZ", "industry": "银行"}])
+    _write_csv(basic_future, [{"ts_code": "000001.SZ", "industry": "未来行业"}])
+    _write_csv(
+        member_old,
+        [{"ts_code": "881001.TI", "con_code": "000001.SZ", "con_name": "平安银行"}],
+    )
+    _write_csv(index_old, [{"ts_code": "881001.TI", "name": "银行板块", "type": "I", "count": 42}])
+    _write_csv(index_future, [{"ts_code": "881001.TI", "name": "未来板块", "type": "I", "count": 42}])
+    for path in (basic_old, basic_future, member_old, index_old, index_future):
+        _set_fixture_mtime_before_decision_cutoff(path)
+
+    rows, identity, gaps, _ = _load_symbol_sector_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ"},
+    )
+
+    assert gaps == []
+    assert identity["status"] == "ready"
+    assert identity["stock_basic"]["source_date"] == "2026-08-25"
+    assert identity["ths_member"]["source_date"] == "2026-08-24"
+    assert identity["ths_index"]["source_date"] == "2026-08-24"
+    assert rows["000001.SZ"]["industry"] == "银行"
+    assert rows["000001.SZ"]["ths_membership_preview"] == [
+        {"code": "881001.TI", "name": "银行板块", "type": "I"}
+    ]
+
+
+def test_symbol_sector_preview_excludes_broad_indices_and_balances_industry_concept(tmp_path: Path) -> None:
+    basic = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260825.csv"
+    member = tmp_path / "trad_data/unified/raw/sector/ths_member/ths_member_20260824.csv"
+    index = tmp_path / "trad_data/unified/raw/sector/ths_index/ths_index_20260824.csv"
+    _write_csv(basic, [{"ts_code": "000001.SZ", "industry": "银行"}])
+    sectors = [
+        ("700001.TI", "全市场", "BB", 5000),
+        ("700002.TI", "风格盘", "ST", 2000),
+        ("883301.TI", "上证50样本股", "N", 50),
+        ("883302.TI", "上证180成份股", "N", 180),
+        ("700101.TI", "大行业", "I", 1000),
+        ("700102.TI", "细分行业甲", "I", 100),
+        ("700103.TI", "细分行业乙", "I", 30),
+        ("700104.TI", "细分行业丙", "I", 50),
+        ("885101.TI", "大概念", "N", 3000),
+        ("885102.TI", "主题甲", "N", 300),
+        ("885103.TI", "主题乙", "N", 50),
+        ("885104.TI", "主题丙", "N", 20),
+    ]
+    _write_csv(index, [
+        {"ts_code": code, "name": name, "type": kind, "count": size}
+        for code, name, kind, size in sectors
+    ])
+    _write_csv(member, [
+        {"ts_code": code, "con_code": "000001.SZ", "con_name": "平安银行"}
+        for code, _, _, _ in sectors
+    ])
+    for path in (basic, member, index):
+        _set_fixture_mtime_before_decision_cutoff(path)
+
+    rows, identity, gaps, _ = _load_symbol_sector_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ"},
+    )
+
+    assert gaps == []
+    assert identity["status"] == "ready"
+    assert rows["000001.SZ"]["ths_member_count"] == 8
+    assert rows["000001.SZ"]["ths_membership_preview"] == [
+        {"code": "700103.TI", "name": "细分行业乙", "type": "I"},
+        {"code": "700104.TI", "name": "细分行业丙", "type": "I"},
+        {"code": "700102.TI", "name": "细分行业甲", "type": "I"},
+        {"code": "885104.TI", "name": "主题丙", "type": "N"},
+        {"code": "885103.TI", "name": "主题乙", "type": "N"},
+        {"code": "885102.TI", "name": "主题甲", "type": "N"},
+    ]
+    assert rows["000001.SZ"]["ths_membership_preview_truncated"] is True
+
+
+def test_symbol_sector_evidence_never_uses_stock_name_as_sector_name(tmp_path: Path) -> None:
+    basic = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260825.csv"
+    member = tmp_path / "trad_data/unified/raw/sector/ths_member/ths_member_20260824.csv"
+    _write_csv(basic, [{"ts_code": "000001.SZ", "industry": "银行"}])
+    _write_csv(member, [{"ts_code": "881001.TI", "con_code": "000001.SZ", "con_name": "平安银行"}])
+    for path in (basic, member):
+        _set_fixture_mtime_before_decision_cutoff(path)
+
+    rows, identity, gaps, _ = _load_symbol_sector_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ"},
+    )
+
+    assert rows["000001.SZ"]["industry"] == "银行"
+    assert rows["000001.SZ"]["ths_membership_preview"] == []
+    assert identity["ths_index"]["status"] == "missing"
+    assert gaps == ["symbol_sector_evidence_partial"]
+
+
+def test_symbol_sector_evidence_missing_index_type_keeps_industry_only(tmp_path: Path) -> None:
+    basic = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260825.csv"
+    member = tmp_path / "trad_data/unified/raw/sector/ths_member/ths_member_20260824.csv"
+    index = tmp_path / "trad_data/unified/raw/sector/ths_index/ths_index_20260824.csv"
+    _write_csv(basic, [{"ts_code": "000001.SZ", "industry": "银行"}])
+    _write_csv(member, [{"ts_code": "881001.TI", "con_code": "000001.SZ", "con_name": "平安银行"}])
+    _write_csv(index, [{"ts_code": "881001.TI", "name": "未分类指数"}])
+    for path in (basic, member, index):
+        _set_fixture_mtime_before_decision_cutoff(path)
+
+    rows, identity, gaps, _ = _load_symbol_sector_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ"},
+    )
+
+    assert rows["000001.SZ"]["industry"] == "银行"
+    assert rows["000001.SZ"]["ths_member_count"] == 0
+    assert rows["000001.SZ"]["ths_membership_preview"] == []
+    assert identity["status"] == "partial"
+    assert gaps == ["symbol_sector_evidence_partial"]
+
+
+def test_symbol_sector_evidence_rejects_index_published_after_cutoff(tmp_path: Path) -> None:
+    basic = tmp_path / "trad_data/unified/raw/stock/basic/stock_basic_20260825.csv"
+    member = tmp_path / "trad_data/unified/raw/sector/ths_member/ths_member_20260824.csv"
+    index = tmp_path / "trad_data/unified/raw/sector/ths_index/ths_index_20260824.csv"
+    _write_csv(basic, [{"ts_code": "000001.SZ", "industry": "银行"}])
+    _write_csv(member, [{"ts_code": "881001.TI", "con_code": "000001.SZ", "con_name": "平安银行"}])
+    _write_csv(index, [{"ts_code": "881001.TI", "name": "银行板块", "type": "I", "count": 42}])
+    for path in (basic, member):
+        _set_fixture_mtime_before_decision_cutoff(path)
+    _set_fixture_mtime_after_decision_cutoff(index)
+
+    rows, identity, gaps, _ = _load_symbol_sector_evidence(
+        project_root=tmp_path,
+        as_of_date="2026-08-26",
+        decision_cutoff=datetime(2026, 8, 26, 19, 50, 56, tzinfo=timezone(timedelta(hours=8))),
+        eligible_symbols={"000001.SZ"},
+    )
+
+    assert rows["000001.SZ"]["industry"] == "银行"
+    assert rows["000001.SZ"]["ths_membership_preview"] == []
+    assert identity["ths_index"]["cutoff_valid"] is False
+    assert gaps == ["symbol_sector_evidence_partial"]
+
+
+def test_positive_allowlist_rejects_unknown_funding_and_sector_fields(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    request = _build_request(tmp_path, fixture)
+    model_input = _dict(request["model_input"])
+    evidence = _dict(model_input["evidence"])
+    symbols = _dict(evidence["symbols"])
+    stable = _dict(symbols["000001.SZ"])
+    stable["funding"] = {"net_mf_amount": 1.0, "future_net_mf_amount": 2.0}
+    stable["sector_membership"] = {
+        "industry": "银行",
+        "ths_membership_preview": [{"code": "881001.TI", "name": "平安银行", "future": True}],
+    }
+    symbols["000001.SZ"] = stable
+    evidence["symbols"] = symbols
+    model_input["evidence"] = evidence
+
+    violations = validate_ai_model_input_allowlist(model_input)
+
+    assert "model_input.evidence.symbols.000001.SZ.funding.future_net_mf_amount" in violations
+    assert (
+        "model_input.evidence.symbols.000001.SZ.sector_membership.ths_membership_preview[0].future"
         in violations
     )

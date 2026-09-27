@@ -29,6 +29,12 @@ from zservices.preflight.ai_event_risk_ledger import (
     scan_is_due,
 )
 from zservices.preflight.ai_stock_watch_service import resolve_ai_stock_watch_root
+from zservices.preflight.ai_trading_decision_request_evidence import (
+    EvidenceSupport,
+    load_funding_evidence,
+    load_symbol_sector_evidence,
+    validate_optional_symbol_evidence,
+)
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -40,7 +46,10 @@ JsonRows = list[JsonDict]
 
 AI_INPUT_SCHEMA_VERSION = "ai_trading_decision_input_v4"
 AI_REQUEST_SCHEMA_VERSION = "ai_trading_decision_compact_request_v4"
-AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v8"
+# v10 keeps optional funding/sector facts in evidence.symbols, but limits
+# membership previews to typed I/N instead of arbitrary broad indices.
+# The top-level schema remains v4; these facts are additive and optional.
+AI_INPUT_ALLOWLIST_VERSION = "ai_trading_decision_model_input_allowlist_v10"
 AI_TRACK_ID = "A"
 
 _MARKET_ENV_FIELDS: tuple[str, ...] = (
@@ -227,7 +236,13 @@ _EVENT_ROW_KEYS = frozenset(
 )
 _SECTOR_RESONANCE_KEYS = frozenset(("as_of_date", *_SECTOR_RESONANCE_FIELDS))
 _SYMBOL_EVIDENCE_KEYS = frozenset(
-    {"stock_behavior", "structure_intent", "price_position"}
+    {
+        "stock_behavior",
+        "structure_intent",
+        "price_position",
+        "funding",
+        "sector_membership",
+    }
 )
 _STOCK_BEHAVIOR_KEYS = frozenset((*_STOCK_BEHAVIOR_STATUS_FIELDS, *_STOCK_BEHAVIOR_FIELDS))
 _PRICE_POSITION_KEYS = frozenset(_PRICE_POSITION_FIELDS)
@@ -1480,6 +1495,50 @@ def _load_sector_resonance_evidence(
     return projected, identity, [], _path_label(path, project_root=project_root)
 
 
+def _evidence_support() -> EvidenceSupport:
+    return EvidenceSupport(
+        identity_for_file=_identity_for_file,
+        identity_not_after=_identity_not_after,
+        evidence_source_identity=_evidence_source_identity,
+        path_label=_path_label,
+        finite_number=_finite_number,
+        csv_scalar=_csv_scalar,
+        content_digest=_content_digest,
+    )
+
+
+def _load_funding_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    eligible_symbols: set[str],
+) -> tuple[dict[str, JsonDict], JsonDict, list[str], str]:
+    return load_funding_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+        support=_evidence_support(),
+    )
+
+
+def _load_symbol_sector_evidence(
+    *,
+    project_root: Path,
+    as_of_date: str,
+    decision_cutoff: datetime | None,
+    eligible_symbols: set[str],
+) -> tuple[dict[str, JsonDict], JsonDict, list[str], str]:
+    return load_symbol_sector_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+        support=_evidence_support(),
+    )
+
+
 def _build_optional_evidence_input(
     *,
     project_root: Path,
@@ -1508,6 +1567,20 @@ def _build_optional_evidence_input(
         decision_cutoff=decision_cutoff,
         eligible_symbols=eligible_symbols,
     )
+    funding_rows, funding_identity, funding_gaps, funding_path = _load_funding_evidence(
+        project_root=project_root,
+        as_of_date=as_of_date,
+        decision_cutoff=decision_cutoff,
+        eligible_symbols=eligible_symbols,
+    )
+    symbol_sector_rows, symbol_sector_identity, symbol_sector_gaps, symbol_sector_path = (
+        _load_symbol_sector_evidence(
+            project_root=project_root,
+            as_of_date=as_of_date,
+            decision_cutoff=decision_cutoff,
+            eligible_symbols=eligible_symbols,
+        )
+    )
     sector, sector_identity, sector_gaps, sector_path = _load_sector_resonance_evidence(
         project_root=project_root,
         as_of_date=as_of_date,
@@ -1531,6 +1604,12 @@ def _build_optional_evidence_input(
             **({"stock_behavior": stock_rows[symbol]} if symbol in stock_rows else {}),
             **({"price_position": price_rows[symbol]} if symbol in price_rows else {}),
             **({"structure_intent": structure_rows[symbol]} if symbol in structure_rows else {}),
+            **({"funding": funding_rows[symbol]} if symbol in funding_rows else {}),
+            **(
+                {"sector_membership": symbol_sector_rows[symbol]}
+                if symbol in symbol_sector_rows
+                else {}
+            ),
         }
         for symbol in sorted(eligible_symbols)
     }
@@ -1538,6 +1617,8 @@ def _build_optional_evidence_input(
         "stock_behavior": stock_identity,
         "price_position": price_identity,
         "structure_intent": structure_identity,
+        "funding": funding_identity,
+        "sector_membership": symbol_sector_identity,
         "sector_resonance": sector_identity,
         "event_risk": {"status": "ready" if event_rows else "no_matching_events", "scan_due": scan_due},
     }
@@ -1545,6 +1626,8 @@ def _build_optional_evidence_input(
         "stock_behavior": stock_path,
         "price_position": price_path,
         "structure_intent": structure_path,
+        "funding": funding_path,
+        "sector_membership": symbol_sector_path,
         "sector_resonance": sector_path,
         "event_risk": _path_label(event_path, project_root=project_root),
     }
@@ -1563,8 +1646,8 @@ def _build_optional_evidence_input(
                     *price_gaps,
                     *structure_gaps,
                     *sector_gaps,
-                    "symbol_sector_evidence_missing",
-                    "funding_evidence_missing",
+                    *funding_gaps,
+                    *symbol_sector_gaps,
                     "external_evidence_missing",
                 ]
             )
@@ -2382,6 +2465,9 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
                                 prefix=(f"{symbol_prefix}.structure_intent.structure_scores"),
                             )
                         )
+                findings.extend(
+                    validate_optional_symbol_evidence(symbol_value, symbol_prefix=symbol_prefix)
+                )
     evidence_gaps = model_input.get("evidence_gaps")
     if not isinstance(evidence_gaps, list) or any(not isinstance(item, str) for item in evidence_gaps):
         findings.append("model_input.evidence_gaps:expected_string_list")

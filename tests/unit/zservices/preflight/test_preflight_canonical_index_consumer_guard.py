@@ -280,6 +280,10 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zservices.preflight.candidate_opportunity_boundary_service",
         ),
         (
+            "zui/services/ai_trading_decision_data_service.py",
+            "zservices.preflight.ai_trading_decision_exchange_service",
+        ),
+        (
             "tools/run_ai_trading_decision_exchange.py",
             "zservices.preflight.ai_trading_decision_exchange_service",
         ),
@@ -337,6 +341,9 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "zui/services/trading_plan_operations.py": (
             "交易计划 UI facade 统一解析 current fair25d 的只读机会边界产物。"
+        ),
+        "zui/services/ai_trading_decision_data_service.py": (
+            "交易计划页只读核对当前 AI policy 与 skill/schema bundle 身份，不写 exchange 产物。"
         ),
         "tools/run_ai_trading_decision_exchange.py": (
             "AI research exchange 的唯一 CLI 编排入口，直接调用 request 与 exchange canonical 服务。"

@@ -87,11 +87,33 @@ def test_deferred_margin_days_is_mode_independent() -> None:
     ) == {"20260922"}
 
 
+def test_deferred_margin_days_does_not_report_nontrading_current_day() -> None:
+    class FakeCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            assert (start_date, end_date) == ("2026-09-25", "2026-09-25")
+            return []
+
+    class FakeService:
+        calendar = FakeCalendar()
+
+    assert health._deferred_margin_days(
+        resolved_end_day="20260925",
+        current_local_day="20260925",
+        service=FakeService(),
+    ) == set()
+    assert health._deferred_margin_days(
+        resolved_end_day="20260925",
+        current_local_day="20260926",
+        service=FakeService(),
+    ) == set()
+
+
 def test_deferred_margin_days_waits_for_previous_session_publish_window() -> None:
     class FakeCalendar:
         def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
-            assert start_date == "2026-09-22"
-            assert end_date == "2026-10-02"
+            if end_date == "2026-09-22":
+                return ["2026-09-22"]
+            assert (start_date, end_date) == ("2026-09-22", "2026-10-02")
             return ["2026-09-22", "2026-09-23"]
 
     class FakeService:

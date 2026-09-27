@@ -91,7 +91,8 @@ def _sync_existing_deterministic_report(
         return
     current = report_path.read_text(encoding="utf-8")
     marker = f"- ai_review_status: {expected}"
-    if marker in current and (
+    status_marker = f"- status: {'ready' if expected == 'validated' else 'partial'}"
+    if marker in current and status_marker in current and (
         expected == "pending"
         or "AI review is validated" in current
     ):
@@ -172,19 +173,22 @@ def resolve_retro_period(
     }
 
 
-def _comparison_line(evaluation: Mapping[str, object], label: str, trader: str) -> str:
+def _comparison_line(evaluation: Mapping[str, object], label: str, scope: str) -> str:
     comparisons = evaluation.get("comparisons")
     if not isinstance(comparisons, Mapping):
         return "unavailable"
-    by_trader = comparisons.get(label)
-    if not isinstance(by_trader, Mapping):
+    by_scope = comparisons.get(label)
+    if not isinstance(by_scope, Mapping):
         return "unavailable"
-    metrics = by_trader.get(trader)
+    metrics = by_scope.get(scope)
     if not isinstance(metrics, Mapping):
-        return "unavailable"
+        return str(by_scope.get("status") or "unavailable")
+    fields = ["total_return_after_fee", "max_drawdown"]
+    turnover_key = "turnover_ratio" if "turnover_ratio" in metrics else "turnover"
+    fields.append(turnover_key)
     return ", ".join(
         f"{key}={metrics.get(key)}"
-        for key in ("total_return_after_fee", "max_drawdown", "turnover")
+        for key in fields
         if key in metrics
     ) or "unavailable"
 
@@ -205,7 +209,7 @@ def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> 
     lines = [
         f"# AI Trading {period['kind']} Retro {period['key']}",
         "",
-        "- status: partial",
+        f"- status: {'ready' if ai_status == 'validated' else 'partial'}",
         f"- ai_review_status: {ai_status}",
         f"- evidence_sha256: {evidence['evidence_sha256']}",
         f"- report_trigger_period: {period['trading_date_start']} to {period['trading_date_end']}",
@@ -219,10 +223,15 @@ def _deterministic_report(evidence: Mapping[str, object], *, ai_status: str) -> 
         "## Deterministic F/R/A evidence",
         "",
     ]
-    for trader in ("stable", "trend", "opportunistic", "explorer"):
-        lines.append(f"- {trader} A-F: {_comparison_line(evaluation, 'A-F', trader)}")
-        lines.append(f"- {trader} A-R: {_comparison_line(evaluation, 'A-R', trader)}")
-        lines.append(f"- {trader} F-R: {_comparison_line(evaluation, 'F-R', trader)}")
+    comparisons = evaluation.get("comparisons")
+    for label in ("A-F", "A-R", "F-R"):
+        lines.append(f"- team {label}: {_comparison_line(evaluation, label, 'team')}")
+    if isinstance(comparisons, Mapping):
+        for trader in ("stable", "trend", "opportunistic", "explorer"):
+            for label in ("A-F", "A-R", "F-R"):
+                by_scope = comparisons.get(label)
+                if isinstance(by_scope, Mapping) and trader in by_scope:
+                    lines.append(f"- {trader} {label}: {_comparison_line(evaluation, label, trader)}")
     review_note = (
         "AI review is validated. This deterministic evidence report is read-only; proposals remain subject to separate human review."
         if ai_status == "validated"

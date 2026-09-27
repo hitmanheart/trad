@@ -121,6 +121,14 @@ def _deferred_margin_days(
     """Defer a margin session until its governed supplier window is open."""
 
     current_day = current_local_day or datetime.now().astimezone().strftime("%Y%m%d")
+    calendar = getattr(service, "calendar", None)
+    if calendar is not None:
+        try:
+            iso_day = _iso_day(resolved_end_day)
+            if iso_day not in calendar.get_trading_dates(iso_day, iso_day):
+                return set()
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            pass
     if resolved_end_day == current_day:
         return {resolved_end_day}
     if service is not None:

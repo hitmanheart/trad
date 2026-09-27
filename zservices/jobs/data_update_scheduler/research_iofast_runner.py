@@ -11,11 +11,13 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
+from zoneinfo import ZoneInfo
 
 from share.types import TaskStatus
+from zservices.trading.calendar_service import get_calendar_service
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
@@ -27,6 +29,9 @@ _DEFAULT_ROOT = Path("runtime_data/research_runner/jobs")
 _LEASE_SECONDS = 6 * 60 * 60
 _MAX_RETRY_ATTEMPTS = 3
 _RETRY_DELAYS_SECONDS = (5 * 60, 15 * 60, 60 * 60)
+_PENDING_RESEARCH_STATUSES = {"ready", "leased", "retry_wait"}
+_SUPERSEDEABLE_SCHEDULED_STATUSES = {"ready", "retry_wait"}
+_SCHEDULER_TIMEZONE = ZoneInfo("Asia/Shanghai")
 _IDEMPOTENCY_EXCLUDED_METADATA_KEYS = {
     "request_id",
     "request_source",
@@ -99,6 +104,86 @@ def _task_metadata_for_key(metadata: Mapping[str, object]) -> JsonDict:
     return keyed
 
 
+def _is_scheduled_fair25d(metadata: Mapping[str, object]) -> bool:
+    return (
+        str(metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh"
+        and not any(metadata.get(key) for key in ("request_id", "request_source", "force_rerun", "research_rerun_nonce"))
+    )
+
+
+def _scheduled_local_date_from_payload(payload: Mapping[str, object]) -> str | None:
+    """Return the scheduler-local creation date embedded in a research job."""
+
+    task_payload = _json_dict(payload.get("task"))
+    raw_created_at = str(task_payload.get("created_at") or "").strip()
+    raw_date = raw_created_at[:10]
+    try:
+        return date.fromisoformat(raw_date).isoformat()
+    except ValueError:
+        return None
+
+
+def _scheduled_fair25d_stale_info(
+    payload: Mapping[str, object],
+    *,
+    now: datetime,
+) -> JsonDict:
+    """Return facts for the scheduled fair25d stale guard.
+
+    The guard intentionally uses the canonical trading calendar rather than
+    natural-day arithmetic.  If the calendar cannot be read, the result is
+    ``status=unknown`` and the job is left untouched; a missing calendar must
+    not silently discard research work.
+    """
+
+    task_payload = _json_dict(payload.get("task"))
+    metadata = _json_dict(task_payload.get("metadata"))
+    if not _is_scheduled_fair25d(metadata):
+        return {"status": "not_applicable"}
+
+    created_local_date = _scheduled_local_date_from_payload(payload)
+    if created_local_date is None:
+        return {"status": "unknown", "reason": "scheduled_created_date_missing"}
+
+    current_local_date = (
+        now.astimezone(_SCHEDULER_TIMEZONE).date()
+        if now.tzinfo is not None
+        else now.date()
+    )
+    if current_local_date.isoformat() <= created_local_date:
+        return {
+            "status": "fresh",
+            "created_local_date": created_local_date,
+            "current_local_date": current_local_date.isoformat(),
+            "trading_day_age": 0,
+        }
+
+    max_stale = max(_int_or_default(metadata.get("max_stale_trading_days"), 3), 0)
+    try:
+        calendar = get_calendar_service()
+        trading_days = calendar.get_trading_dates(
+            (date.fromisoformat(created_local_date) + timedelta(days=1)).isoformat(),
+            current_local_date.isoformat(),
+        )
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
+        return {
+            "status": "unknown",
+            "reason": "trading_calendar_unavailable",
+            "error": str(exc),
+            "created_local_date": created_local_date,
+            "current_local_date": current_local_date.isoformat(),
+        }
+
+    trading_day_age = len({str(day)[:10] for day in trading_days if str(day).strip()})
+    return {
+        "status": "stale" if trading_day_age > max_stale else "fresh",
+        "created_local_date": created_local_date,
+        "current_local_date": current_local_date.isoformat(),
+        "trading_day_age": trading_day_age,
+        "max_stale_trading_days": max_stale,
+    }
+
+
 def _apply_research_business_result_status(task: DataUpdateTask) -> None:
     if (
         task.task_type != DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL
@@ -132,6 +217,8 @@ def build_research_idempotency_key(task: DataUpdateTask) -> str:
         "task_type": str(task.task_type.value),
         "metadata": _task_metadata_for_key(task.metadata),
     }
+    if _is_scheduled_fair25d(task.metadata):
+        payload["scheduled_local_date"] = task.created_at.date().isoformat()
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -199,11 +286,18 @@ class ResearchJobStore:
         temporary.write_text(json.dumps(dict(payload), ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
         os.replace(temporary, path)
 
-    def _find_by_key(self, key: str) -> JsonDict | None:
+    def _find_by_key(
+        self,
+        key: str,
+        *,
+        scheduled_fair25d: bool = False,
+        scheduled_local_date: str | None = None,
+    ) -> JsonDict | None:
         try:
             paths = sorted(self._root.glob("*.json"))
         except OSError:
             return None
+        exact_match: JsonDict | None = None
         for path in paths:
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
@@ -211,26 +305,113 @@ class ResearchJobStore:
                 continue
             if not isinstance(payload, dict):
                 continue
-            if str(payload.get("idempotency_key") or "") != key:
+            status = str(payload.get("status") or "")
+            if status not in _PENDING_RESEARCH_STATUSES | {"succeeded"}:
                 continue
-            if str(payload.get("status") or "") in {"ready", "leased", "retry_wait", "succeeded"}:
-                return payload
-        return None
+            if scheduled_fair25d and status in _PENDING_RESEARCH_STATUSES:
+                task_payload = _json_dict(payload.get("task"))
+                metadata = _json_dict(task_payload.get("metadata"))
+                if _is_scheduled_fair25d(metadata):
+                    existing_local_date = _scheduled_local_date_from_payload(payload)
+                    if existing_local_date == scheduled_local_date or status == "leased":
+                        return payload
+                    # An older unclaimed scheduled refresh must not block the
+                    # current day's refresh. submit() will preserve it as an
+                    # audit record with status=superseded.
+                    continue
+            if str(payload.get("idempotency_key") or "") == key:
+                exact_match = payload
+                if not scheduled_fair25d:
+                    return exact_match
+        return exact_match
+
+    def _find_stale_scheduled_fair25d_jobs(self, *, scheduled_local_date: str) -> list[JsonDict]:
+        """Find older unclaimed scheduled fair25d jobs for safe supersession."""
+
+        try:
+            paths = sorted(self._root.glob("*.json"))
+        except OSError:
+            return []
+        stale: list[JsonDict] = []
+        for path in paths:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("status") or "") not in _SUPERSEDEABLE_SCHEDULED_STATUSES:
+                continue
+            metadata = _json_dict(_json_dict(payload.get("task")).get("metadata"))
+            if not _is_scheduled_fair25d(metadata):
+                continue
+            existing_local_date = _scheduled_local_date_from_payload(payload)
+            if existing_local_date is not None and existing_local_date < scheduled_local_date:
+                stale.append(payload)
+        return stale
+
+    def _supersede_scheduled_job(
+        self,
+        payload: Mapping[str, object],
+        *,
+        replacement_job_id: str,
+        now: str,
+    ) -> None:
+        superseded = dict(payload)
+        superseded["status"] = "superseded"
+        superseded["updated_at_utc"] = now
+        superseded["superseded_at_utc"] = now
+        superseded["superseded_by_job_id"] = replacement_job_id
+        superseded["supersede_reason"] = "newer_scheduled_fair25d_job"
+        self._write(superseded)
+
+    def _supersede_stale_scheduled_job(
+        self,
+        payload: Mapping[str, object],
+        *,
+        stale_info: Mapping[str, object],
+        now: datetime,
+    ) -> None:
+        superseded = dict(payload)
+        superseded["status"] = "superseded"
+        superseded["updated_at_utc"] = _utc_iso(now)
+        superseded["superseded_at_utc"] = _utc_iso(now)
+        superseded["superseded_by_job_id"] = ""
+        superseded["supersede_reason"] = (
+            "scheduled_fair25d_stale_beyond_max_trading_days"
+        )
+        superseded["stale_guard"] = dict(stale_info)
+        self._write(superseded)
 
     def submit(self, task: DataUpdateTask) -> JsonDict:
         if not is_research_iofast_task(task.metadata):
             raise ValueError("research_job_requires_research_iofast_lane")
         key = build_research_idempotency_key(task)
-        matched = self._find_by_key(key)
+        scheduled_fair25d = _is_scheduled_fair25d(task.metadata)
+        scheduled_local_date = task.created_at.date().isoformat() if scheduled_fair25d else None
+        matched = self._find_by_key(
+            key,
+            scheduled_fair25d=scheduled_fair25d,
+            scheduled_local_date=scheduled_local_date,
+        )
         if matched is not None:
             return {
                 "job_id": str(matched.get("job_id") or ""),
                 "created": False,
                 "status": str(matched.get("status") or ""),
-                "idempotency_key": key,
+                "idempotency_key": str(matched.get("idempotency_key") or key),
             }
         job_id = str(task.task_id or uuid.uuid4().hex)
         now = _utc_iso()
+        if scheduled_fair25d and scheduled_local_date is not None:
+            for stale_payload in self._find_stale_scheduled_fair25d_jobs(
+                scheduled_local_date=scheduled_local_date
+            ):
+                self._supersede_scheduled_job(
+                    stale_payload,
+                    replacement_job_id=job_id,
+                    now=now,
+                )
         payload: JsonDict = {
             "schema_version": _JOB_SCHEMA_VERSION,
             "job_id": job_id,
@@ -251,6 +432,10 @@ class ResearchJobStore:
             return None
         current = now or _utc_now()
         status = str(payload.get("status") or "")
+        stale_info = _scheduled_fair25d_stale_info(payload, now=current)
+        if status in _SUPERSEDEABLE_SCHEDULED_STATUSES and stale_info.get("status") == "stale":
+            self._supersede_stale_scheduled_job(payload, stale_info=stale_info, now=current)
+            return None
         if status == "leased":
             lease_expires = _parse_utc(payload.get("lease_expires_at_utc"))
             if lease_expires is not None and lease_expires > current:
@@ -288,6 +473,10 @@ class ResearchJobStore:
             if not isinstance(payload, dict):
                 continue
             status = str(payload.get("status") or "")
+            stale_info = _scheduled_fair25d_stale_info(payload, now=current)
+            if status in _SUPERSEDEABLE_SCHEDULED_STATUSES and stale_info.get("status") == "stale":
+                self._supersede_stale_scheduled_job(payload, stale_info=stale_info, now=current)
+                continue
             if status == "ready":
                 return str(payload.get("job_id") or "") or None
             if status == "retry_wait":

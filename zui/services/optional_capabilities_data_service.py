@@ -95,6 +95,34 @@ def _resolve_repo_local_path(raw_path: str, *, repo_root: Path) -> Path | None:
     return direct
 
 
+def _resolve_optuna_child_summary_path(raw_path: str, *, repo_root: Path) -> Path | None:
+    """Resolve a child summary without treating an old runtime path as proof of absence.
+
+    Older batch manifests recorded the child study under the pre-migration
+    ``runtime_data/experiments/optuna`` tree while retaining a report copy under
+    ``reports/research/optuna/<study_id>/summary.json``.  The report copy is
+    still read-only evidence; downstream alignment must continue to require the
+    referenced training manifest and therefore remains fail-closed when that
+    manifest is unavailable.
+    """
+
+    resolved = _resolve_repo_local_path(raw_path, repo_root=repo_root)
+    if resolved is not None and resolved.exists():
+        return resolved
+    normalized = str(raw_path or "").strip().replace("\\", "/")
+    marker = "/runtime_data/experiments/optuna/"
+    if marker not in normalized:
+        marker = "runtime_data/experiments/optuna/"
+    if marker not in normalized:
+        return resolved
+    suffix = normalized.split(marker, 1)[1]
+    study_id = suffix.split("/", 1)[0].strip()
+    if not study_id:
+        return resolved
+    report_copy = repo_root / "reports" / "research" / "optuna" / study_id / "summary.json"
+    return report_copy if report_copy.exists() else resolved
+
+
 def _compact_bool(value: object) -> str:
     return "是" if bool(value) else "否"
 
@@ -107,6 +135,59 @@ def _read_training_manifest(path_str: str, *, repo_root: Path) -> JsonDict:
         return _read_json_dict(resolved)
     except (OSError, TypeError, ValueError):
         return {}
+
+
+def _resolve_training_manifest_fallback(
+    path_str: str,
+    *,
+    trader_type: str,
+    repo_root: Path,
+) -> Path | None:
+    """Resolve only the canonical manifest for an orphaned trial path.
+
+    Historical Optuna child summaries can retain a trial-specific path after
+    the trial runtime directory is retired.  The run itself is still a valid
+    training artifact when the canonical ``runtime_data/training_runs``
+    manifest exists.  This helper is deliberately narrow: it only accepts a
+    path containing ``training_runs/<run_id>/manifest.json`` and verifies both
+    the manifest run id and trader type before returning it.
+    """
+
+    normalized = str(path_str or "").strip().replace("\\", "/")
+    marker = "/training_runs/"
+    if marker not in normalized or not normalized.endswith("/manifest.json"):
+        return None
+    run_id = normalized.split(marker, 1)[1].removesuffix("/manifest.json").strip("/")
+    if not run_id or "/" in run_id:
+        return None
+    canonical = repo_root / "runtime_data" / "training_runs" / run_id / "manifest.json"
+    if not canonical.is_file():
+        return None
+    manifest = _read_json_dict(canonical)
+    if str(manifest.get("run_id") or "").strip() != run_id:
+        return None
+    if str(manifest.get("trader_type") or "").strip() != str(trader_type or "").strip():
+        return None
+    return canonical
+
+
+def _read_training_manifest_for_alignment(
+    path_str: str,
+    *,
+    trader_type: str,
+    repo_root: Path,
+) -> tuple[JsonDict, Path | None]:
+    resolved = _resolve_repo_local_path(path_str, repo_root=repo_root)
+    if resolved is not None and resolved.is_file():
+        return _read_json_dict(resolved), resolved
+    fallback = _resolve_training_manifest_fallback(
+        path_str,
+        trader_type=trader_type,
+        repo_root=repo_root,
+    )
+    if fallback is None:
+        return {}, None
+    return _read_json_dict(fallback), fallback
 
 
 def _load_rl_incumbent_registry(runtime_root: Path) -> JsonDict:
@@ -128,12 +209,17 @@ def _build_rl_optuna_incumbent_alignment(
     repo_root: Path,
 ) -> JsonDict:
     raw_trader = str(trader_type or "").strip()
-    manifest = _read_training_manifest(training_manifest_path, repo_root=repo_root)
+    manifest, resolved_manifest_path = _read_training_manifest_for_alignment(
+        training_manifest_path,
+        trader_type=raw_trader,
+        repo_root=repo_root,
+    )
     if not manifest:
         return {
             "status": "missing_training_manifest",
             "trader_type": raw_trader,
             "training_manifest_path": str(training_manifest_path or ""),
+            "resolved_training_manifest_path": "",
             "mismatch_keys": [],
         }
 
@@ -192,6 +278,9 @@ def _build_rl_optuna_incumbent_alignment(
         "status": str(status),
         "trader_type": raw_trader,
         "training_manifest_path": str(training_manifest_path or ""),
+        "resolved_training_manifest_path": (
+            _normalize_path(resolved_manifest_path) if resolved_manifest_path is not None else ""
+        ),
         "incumbent_candidate_source": incumbent_source,
         "seeded_incumbent_registry_path": str(meta.get("seeded_incumbent_registry_path") or ""),
         "schedule_source": str(meta.get("schedule_source") or ""),
@@ -366,7 +455,7 @@ def _build_latest_optuna_batch_summary(
     trader_alignment_rows: JsonRows = []
     for item in trader_runs:
         child_summary_path = str(item.get("summary_path") or "")
-        child_summary_resolved = _resolve_repo_local_path(child_summary_path, repo_root=repo_root)
+        child_summary_resolved = _resolve_optuna_child_summary_path(child_summary_path, repo_root=repo_root)
         child_summary = _read_json_dict(child_summary_resolved) if child_summary_resolved is not None else {}
         if not child_summary:
             trader_alignment_rows.append(
@@ -374,20 +463,28 @@ def _build_latest_optuna_batch_summary(
                     "status": "missing_child_summary",
                     "trader_type": str(item.get("trader_type") or ""),
                     "child_summary_path": child_summary_path,
+                    "resolved_child_summary_path": (
+                        _normalize_path(child_summary_resolved)
+                        if child_summary_resolved is not None and child_summary_resolved.exists()
+                        else ""
+                    ),
                     "training_manifest_path": "",
                     "mismatch_keys": [],
                 }
             )
             continue
         best_trial = _dict_or_empty(child_summary.get("best_trial"))
-        trader_alignment_rows.append(
-            _build_rl_optuna_incumbent_alignment(
-                runtime_root=runtime_root,
-                trader_type=str(item.get("trader_type") or ""),
-                training_manifest_path=str(best_trial.get("training_manifest_path") or ""),
-                repo_root=repo_root,
-            )
+        alignment = _build_rl_optuna_incumbent_alignment(
+            runtime_root=runtime_root,
+            trader_type=str(item.get("trader_type") or ""),
+            training_manifest_path=str(best_trial.get("training_manifest_path") or ""),
+            repo_root=repo_root,
         )
+        alignment["child_summary_path"] = child_summary_path
+        alignment["resolved_child_summary_path"] = (
+            _normalize_path(child_summary_resolved) if child_summary_resolved is not None else ""
+        )
+        trader_alignment_rows.append(alignment)
     registry_aligned_trader_count = sum(
         1 for item in trader_alignment_rows if str(item.get("status") or "") == "aligned_to_registry"
     )

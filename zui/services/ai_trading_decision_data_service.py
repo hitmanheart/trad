@@ -15,6 +15,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from zservices.preflight.ai_trading_decision_exchange_service import (
+    build_ai_trading_decision_policy_identity,
+)
 from zservices.preflight.ai_trading_decision_selection_contract import (
     validate_ai_execution_selection_revision_commit,
 )
@@ -188,6 +191,7 @@ def _load_selected_plan(
     request_id: str,
     ai_input_fingerprint: str,
     policy_version: str,
+    validated_alpha_eligible: bool | None = None,
 ) -> tuple[JsonDict | None, JsonDict, list[str]]:
     selection_path = research_root / "execution_selections" / "A" / f"{execution_date}.json"
     selection = _read_json_dict(selection_path)
@@ -287,7 +291,22 @@ def _load_selected_plan(
     if selected_plan is None:
         return None, selection, ["ai_selected_plan_missing_or_invalid"]
     if selection_source == "validated":
+        # The sealed execution selection is the boundary authority for the
+        # validated plan's execution semantics.  Some older immutable
+        # validated artifacts were copied from the RAW continuity template and
+        # retained fallback-only boundary flags.  Normalize those flags only in
+        # this in-memory UI read model; never rewrite the sealed artifact or its
+        # content digest.
         selected_plan = _project_validated_plan_read_model(selected_plan)
+        # The immutable selection is the execution boundary.  Missing
+        # execution_allowed is historical/incomplete evidence, not permission
+        # to execute a validated plan.
+        selected_plan["execution_allowed"] = selection.get("execution_allowed") is True
+        selected_plan["alpha_eligible"] = (
+            validated_alpha_eligible
+            if validated_alpha_eligible is not None
+            else selection.get("alpha_eligible") is not False
+        )
     return selected_plan, selection, []
 
 
@@ -309,6 +328,52 @@ def _unavailable(*, as_of_date: str, blockers: list[str]) -> JsonDict:
         "technical_difference": {},
         "source_paths": {},
     }
+
+
+def _current_policy_identity(
+    *,
+    policy: Mapping[str, object],
+    policy_path: Path,
+) -> JsonDict:
+    """Resolve current policy identity; bundle identity is best-effort and fail-closed."""
+    identity: JsonDict = {
+        "policy_version": str(policy.get("policy_version") or ""),
+        "policy_sha256": _content_digest(policy),
+        "bundle_sha256": None,
+    }
+    if policy_path.parent.name != "config":
+        return identity
+    try:
+        bundle_identity = build_ai_trading_decision_policy_identity(
+            project_root=policy_path.parent.parent,
+            policy_path=policy_path,
+        )
+    except (OSError, ValueError, TypeError):
+        return identity
+    identity["bundle_sha256"] = bundle_identity.get("bundle_sha256")
+    return identity
+
+
+def _outbox_matches_current_policy(
+    *,
+    envelope: Mapping[str, object],
+    current_identity: Mapping[str, object],
+) -> bool:
+    frozen_policy = _dict_or_empty(envelope.get("policy"))
+    if str(frozen_policy.get("policy_version") or "") != str(
+        current_identity.get("policy_version") or ""
+    ):
+        return False
+    if str(envelope.get("policy_sha256") or "") != str(
+        current_identity.get("policy_sha256") or ""
+    ):
+        return False
+    frozen_bundle = _dict_or_empty(envelope.get("bundle"))
+    frozen_bundle_sha = str(frozen_bundle.get("bundle_sha256") or "")
+    expected_bundle_sha = str(current_identity.get("bundle_sha256") or "")
+    if frozen_bundle_sha:
+        return bool(expected_bundle_sha) and frozen_bundle_sha == expected_bundle_sha
+    return not expected_bundle_sha
 
 
 def _resolve_fallback_selection_status(
@@ -386,6 +451,7 @@ def _resolve_unsealed_fallback_status(
     *,
     as_of_date: str,
     research_root: Path,
+    current_policy_identity: Mapping[str, object],
 ) -> JsonDict | None:
     """Expose a prepared fallback without presenting it as an executable plan."""
     fallback_root = research_root / "plans" / "A" / "fallback" / as_of_date
@@ -403,10 +469,17 @@ def _resolve_unsealed_fallback_status(
     matching_outboxes: list[tuple[Path, JsonDict, datetime | None]] = []
     for path in sorted((research_root / "outbox").glob("atd_*.json")):
         envelope = _read_json_dict(path)
-        request_id = str(_dict_or_empty(envelope).get("request_id") or "").strip()
+        if envelope is None:
+            continue
+        request_id = str(envelope.get("request_id") or "").strip()
         if not _REQUEST_ID_PATTERN.fullmatch(request_id) or request_id != path.stem:
             continue
-        compact = _dict_or_empty(_dict_or_empty(envelope).get("compact_request"))
+        if not _outbox_matches_current_policy(
+            envelope=envelope,
+            current_identity=current_policy_identity,
+        ):
+            continue
+        compact = _dict_or_empty(envelope.get("compact_request"))
         clock = _dict_or_empty(compact.get("decision_clock"))
         execution_date = str(clock.get("execution_date") or "").strip()
         if (
@@ -682,6 +755,7 @@ def _resolve_candidate(
         request_id=request_id,
         ai_input_fingerprint=fingerprint,
         policy_version=historical_policy_version,
+        validated_alpha_eligible=alpha_eligible is not False,
     )
     if selected_plan is None:
         return None, selected_plan_errors
@@ -798,6 +872,10 @@ def resolve_ai_trading_decision_research_view_for_date(
         )
 
     root = Path(research_root)
+    current_policy_identity = _current_policy_identity(
+        policy=policy,
+        policy_path=Path(policy_path),
+    )
     fallback = _resolve_fallback_selection_status(
         as_of_date=requested_date,
         research_root=root,
@@ -805,6 +883,7 @@ def resolve_ai_trading_decision_research_view_for_date(
     unsealed_fallback = _resolve_unsealed_fallback_status(
         as_of_date=requested_date,
         research_root=root,
+        current_policy_identity=current_policy_identity,
     )
     date_root = root / "history" / requested_date
     if not date_root.is_dir():

@@ -99,12 +99,14 @@ def _selection_allows_execution(selection: Mapping[str, object]) -> bool:
 
     ``alpha_eligible`` is deliberately not part of this predicate: an
     authorized rerun is executable but is excluded from unbiased alpha
-    attribution.  Older validated receipts may omit ``execution_allowed``;
-    absence remains compatible, while an explicit false is closed.
+    attribution.  The execution boundary is fail-closed: a validated
+    selection must explicitly carry ``execution_allowed=true``.  Historical
+    selections that predate this field remain audit evidence and cannot be
+    reinterpreted as executable input.
     """
     return (
         _selection_source(selection) == "validated"
-        and selection.get("execution_allowed") is not False
+        and selection.get("execution_allowed") is True
     )
 
 
@@ -637,6 +639,42 @@ def _load_policy_if_enabled(*, project_root: Path, policy_path: str | Path) -> J
         policy_path=policy_path,
     )
     return policy if policy.get("enabled") is True else None
+
+
+def _outbox_matches_current_policy(
+    *,
+    envelope: Mapping[str, object],
+    project_root: Path,
+    policy_path: str | Path,
+) -> bool:
+    """Return whether an immutable outbox is reusable by the current policy.
+
+    The execution date alone is not an identity boundary: a policy or skill
+    bundle can change after an outbox was prepared but before the premarket
+    runner claims it.  Rebuild the deterministic envelope in memory and compare
+    its identity fields without writing or mutating the existing outbox.
+    """
+    compact_request = _dict_or_empty(envelope.get("compact_request"))
+    if not compact_request:
+        return False
+    try:
+        expected = build_ai_trading_decision_outbox_envelope(
+            compact_request=compact_request,
+            project_root=project_root,
+            policy_path=policy_path,
+        )
+    except (OSError, TypeError, ValueError):
+        return False
+    expected_bundle = _dict_or_empty(expected.get("bundle"))
+    actual_bundle = _dict_or_empty(envelope.get("bundle"))
+    return (
+        str(envelope.get("request_id") or "")
+        == str(expected.get("request_id") or "")
+        and str(envelope.get("policy_sha256") or "")
+        == str(expected.get("policy_sha256") or "")
+        and str(actual_bundle.get("bundle_sha256") or "")
+        == str(expected_bundle.get("bundle_sha256") or "")
+    )
 
 
 def _validate_existing_plan_root(
@@ -1863,7 +1901,15 @@ def ensure_current_ai_trading_decision_outbox(
             envelope = _read_json_dict(candidate)
             compact = _dict_or_empty(_dict_or_empty(envelope or {}).get("compact_request"))
             clock = _dict_or_empty(compact.get("decision_clock"))
-            if str(clock.get("execution_date") or "") == execution_day:
+            if (
+                str(clock.get("execution_date") or "") == execution_day
+                and envelope is not None
+                and _outbox_matches_current_policy(
+                    envelope=envelope,
+                    project_root=project,
+                    policy_path=policy_path,
+                )
+            ):
                 matching_outboxes.append(candidate)
         if current_account_snapshot.is_file() or matching_outboxes:
             return {
@@ -1989,35 +2035,6 @@ def _finite_float(value: object) -> float | None:
     except (TypeError, ValueError, OverflowError):
         return None
     return number if math.isfinite(number) else None
-
-
-def _seat_snapshot_from_fallback(*, fallback_plan: Mapping[str, object], trader: str) -> JsonDict:
-    plan_inputs = _dict_or_empty(fallback_plan.get("plan_inputs"))
-    default_input = _dict_or_empty(plan_inputs.get("default"))
-    portfolio_context = _dict_or_empty(default_input.get("portfolio_context"))
-    snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
-    seats = _dict_or_empty(snapshot.get("seats"))
-    seat = _dict_or_empty(seats.get(trader))
-    if not seat:
-        raise ValueError(f"validated_plan_seat_state_missing:{trader}")
-    seat["status"] = "active"
-    seat["constraints_applied"] = [item for item in _list_or_empty(seat.get("constraints_applied")) if str(item) != "no_owned_signals_today"]
-    seats[trader] = seat
-    snapshot["seats"] = seats
-    return snapshot
-
-
-def _seat_shares(*, account_config: Mapping[str, object], trader: str) -> dict[str, float]:
-    seats = _dict_or_empty(account_config.get("seats"))
-    seat = _dict_or_empty(seats.get(trader))
-    positions = _dict_or_empty(seat.get("positions"))
-    shares: dict[str, float] = {}
-    for symbol, value in positions.items():
-        row = _dict_or_empty(value)
-        quantity = _finite_float(row.get("shares_total"))
-        if quantity is not None and quantity > 0.0:
-            shares[str(symbol)] = quantity
-    return shares
 
 
 def _account_shares(*, account_config: Mapping[str, object]) -> dict[str, float]:

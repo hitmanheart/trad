@@ -139,25 +139,6 @@ def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
 
 
-def _outbox_evaluation_identity(payload: Mapping[str, object]) -> JsonDict:
-    policy_raw = payload.get("policy")
-    bundle_raw = payload.get("bundle")
-    if not isinstance(policy_raw, Mapping) or not isinstance(bundle_raw, Mapping):
-        raise ValueError("ai_trading_decision_outbox_identity_invalid")
-    identity: JsonDict = {
-        "policy_version": str(policy_raw.get("policy_version") or ""),
-        "policy_sha256": str(payload.get("policy_sha256") or ""),
-        "transport": str(policy_raw.get("transport") or ""),
-        "provider": str(policy_raw.get("provider") or ""),
-        "model": str(policy_raw.get("model") or ""),
-        "reasoning_effort": str(policy_raw.get("reasoning_effort") or ""),
-        "bundle_sha256": str(bundle_raw.get("bundle_sha256") or ""),
-    }
-    if any(not str(value) for value in identity.values()):
-        raise ValueError("ai_trading_decision_outbox_identity_invalid")
-    return identity
-
-
 def _project_file(*, project_root: Path, relative_path: object) -> Path:
     raw = str(relative_path or "").strip().replace("\\", "/")
     if not raw:
@@ -173,6 +154,35 @@ def _project_file(*, project_root: Path, relative_path: object) -> Path:
     if not resolved.is_file():
         raise ValueError(f"project_file_missing:{raw}")
     return resolved
+
+
+def _current_formal_plan_source_errors(
+    *,
+    request: Mapping[str, object],
+    project_root: Path,
+) -> list[str]:
+    source_paths_raw = request.get("source_paths")
+    source_paths = (
+        dict(source_paths_raw) if isinstance(source_paths_raw, Mapping) else {}
+    )
+    upstream_raw = request.get("upstream_identity_refs")
+    upstream = dict(upstream_raw) if isinstance(upstream_raw, Mapping) else {}
+    formal_plan_path = str(source_paths.get("formal_plan") or "").strip()
+    expected_digest = str(upstream.get("formal_plan_content_digest") or "").strip()
+    if not formal_plan_path:
+        return ["current_formal_plan_path_missing"]
+    if not _SHA256_PATTERN.fullmatch(expected_digest):
+        return ["current_formal_plan_digest_invalid"]
+    try:
+        current_path = _project_file(
+            project_root=project_root,
+            relative_path=formal_plan_path,
+        )
+    except ValueError:
+        return ["current_formal_plan_source_missing_or_invalid"]
+    if _file_digest(current_path) != expected_digest:
+        return ["current_formal_plan_digest_mismatch"]
+    return []
 
 
 def _path_label(path: Path, *, project_root: Path) -> str:
@@ -600,6 +610,22 @@ def _policy_bundle(
     }
     bundle["bundle_sha256"] = _content_digest(bundle)
     return bundle
+
+
+def build_ai_trading_decision_policy_identity(
+    *,
+    project_root: str | Path = ".",
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+) -> JsonDict:
+    """Return the current policy and skill-bundle identity for read-only consumers."""
+    root = Path(project_root)
+    policy = load_ai_trading_decision_policy(project_root=root, policy_path=policy_path)
+    bundle = _policy_bundle(policy=policy, project_root=root)
+    return {
+        "policy_version": str(policy.get("policy_version") or ""),
+        "policy_sha256": _content_digest(policy),
+        "bundle_sha256": str(bundle.get("bundle_sha256") or ""),
+    }
 
 
 def _policy_snapshot(policy: Mapping[str, object]) -> JsonDict:
@@ -1291,6 +1317,12 @@ def validate_and_publish_ai_trading_decision_response(
     if str(envelope.get("compact_request_sha256") or "") != _content_digest(compact):
         errors.append("compact_request_digest_mismatch")
     errors.extend(_compact_request_errors(compact))
+    errors.extend(
+        _current_formal_plan_source_errors(
+            request=compact,
+            project_root=root,
+        )
+    )
     errors.extend(_incident_recovery_errors(envelope=envelope, compact=compact))
     errors.extend(
         _incident_recovery_file_errors(
@@ -1603,6 +1635,7 @@ __all__ = [
     "DEFAULT_RESEARCH_ROOT",
     "AI_TEST_ROOT",
     "build_ai_trading_decision_outbox_envelope",
+    "build_ai_trading_decision_policy_identity",
     "load_ai_trading_decision_policy",
     "publish_ai_trading_decision_outbox",
     "validate_and_publish_ai_trading_decision_response",

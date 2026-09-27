@@ -28,6 +28,15 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _bootstrap_calendar_facades() -> None:
+    """Initialize the existing DI-owned calendar facade before claim checks."""
+
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
 def main() -> int:
     args = _parse_args()
     if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != "research_iofast":
@@ -38,6 +47,7 @@ def main() -> int:
         result = store.rerun(job_id=str(args.rerun_job_id))
         print(json.dumps(result, ensure_ascii=False))
         return 0
+    _bootstrap_calendar_facades()
     job_id = str(args.job_id or "")
     if args.next:
         job_id = str(store.next_claimable_job_id() or "")

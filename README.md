@@ -332,7 +332,7 @@
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`cache/data/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”，旧 `data_cache/data_update_history/` 不是当前读取根。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器只保留给 current-incumbents 读板、下游执行归因和显式研究；RL 冠军晋级只读 run 内 paired policy RAW compare。
-    - current fair25d 能力读板补洞（tue-sat 03:05）：仅轻量检查已校验 current-incumbents policy RAW fair25d 是否落后最新完成交易日超过 3 个交易日；触发时由 `scheduler` 创建任务、由 `scheduler_iofast` 执行重建，只补 `research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。当前混合 selector 尚未积累 26 个严格晚于 registry 启用日的计划日时只报告等待 prospective 窗口，不倒放历史日期。
+    - current fair25d 能力读板补洞（tue-sat 03:05）：`scheduler` 仅创建隔离研究任务；新鲜度（是否落后最新完成交易日超过 3 个交易日）及 prospective selector 窗口检查在显式领取后执行，入队本身不代表已检查或已刷新。当前 `scheduler_iofast` 默认只待命，**不会自动领取**；经长跑确认后，须在该容器内用既有 `tools/run_research_iofast_runner.py --job-id <job_id>` 显式执行。任务只补 `research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。当前混合 selector 未积累 26 个严格晚于 registry 启用日的计划日时，执行预检只报告等待 prospective 窗口，不倒放历史日期。
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物：默认 cron 已停止；仅人工/研究显式触发时刷新 `runtime_data/weekly_governance_review_last.json`（+ history）

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from copy import deepcopy
 from datetime import date
 from pathlib import Path
 
@@ -141,7 +142,7 @@ def _compact_request() -> dict[str, object]:
         "preflight": {"status": "ready", "blockers": [], "warnings": []},
         "leakage_guard": {
             "status": "passed",
-            "allowlist_version": "ai_trading_decision_model_input_allowlist_v8",
+            "allowlist_version": "ai_trading_decision_model_input_allowlist_v10",
             "forbidden_paths": [],
         },
         "source_paths": {},
@@ -470,8 +471,36 @@ def _publish_and_inbox(
     finished_at: str = "2026-08-27T00:21:00+00:00",
     recovery_kind: str = "",
 ) -> str:
+    request = deepcopy(compact_request or _compact_request())
+    original_fingerprint = str(request.get("ai_input_fingerprint") or "")
+    decision_clock = _dict(request["decision_clock"])
+    as_of_date = str(decision_clock["as_of_date"])
+    formal_plan_relative = (
+        Path("reports")
+        / "trader_plans"
+        / as_of_date
+        / "trading_plan_final.json"
+    )
+    formal_plan_path = project_root / formal_plan_relative
+    _write_json(formal_plan_path, {"as_of_date": as_of_date})
+    source_paths = _dict(request["source_paths"])
+    source_paths["formal_plan"] = formal_plan_relative.as_posix()
+    request["source_paths"] = source_paths
+    upstream_identity_refs = _dict(request["upstream_identity_refs"])
+    upstream_identity_refs["formal_plan_content_digest"] = _file_sha256(
+        formal_plan_path
+    )
+    request["upstream_identity_refs"] = upstream_identity_refs
+    request["ai_input_fingerprint"] = calculate_ai_input_fingerprint(
+        decision_clock=decision_clock,
+        upstream_identity_refs=upstream_identity_refs,
+        model_input=_dict(request["model_input"]),
+    )
+    response_payload = deepcopy(response)
+    if str(response_payload.get("ai_input_fingerprint") or "") == original_fingerprint:
+        response_payload["ai_input_fingerprint"] = request["ai_input_fingerprint"]
     published = publish_ai_trading_decision_outbox(
-        compact_request=compact_request or _compact_request(),
+        compact_request=request,
         project_root=project_root,
         policy_path=policy_path,
         research_root=research_root,
@@ -497,7 +526,7 @@ def _publish_and_inbox(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(source.read_bytes())
     response_path = inbox / "response.raw.json"
-    _write_json(response_path, response)
+    _write_json(response_path, response_payload)
     _write_json(
         inbox / "runner_receipt.json",
         {
@@ -532,16 +561,16 @@ def _publish_and_inbox(
                 else b'["daily_basic","moneyflow"]'
             ).hexdigest(),
             "tool_activity_status": (
-                "observed" if response.get("external_evidence") else "none_observed"
+                "observed" if response_payload.get("external_evidence") else "none_observed"
             ),
-            "tool_event_count": 1 if response.get("external_evidence") else 0,
-            "tool_call_count": 1 if response.get("external_evidence") else 0,
-            "tool_completed_count": 1 if response.get("external_evidence") else 0,
+            "tool_event_count": 1 if response_payload.get("external_evidence") else 0,
+            "tool_call_count": 1 if response_payload.get("external_evidence") else 0,
+            "tool_completed_count": 1 if response_payload.get("external_evidence") else 0,
             "tool_failed_count": 0,
             "tool_incomplete_count": 0,
-            "tool_names": ["mcp_tool_call"] if response.get("external_evidence") else [],
+            "tool_names": ["mcp_tool_call"] if response_payload.get("external_evidence") else [],
             "tool_events_sha256": hashlib.sha256(b"mcp_tool_call").hexdigest()
-            if response.get("external_evidence")
+            if response_payload.get("external_evidence")
             else "",
             "sandbox": "read-only",
             "required_flags": [
@@ -787,6 +816,30 @@ def test_fixed_success_sample_publishes_validated_history(tmp_path: Path) -> Non
         / "scan_receipts"
         / "2026-08-26.json"
     ).exists()
+
+
+def test_validator_rejects_formal_plan_changed_after_request(tmp_path: Path) -> None:
+    project, policy, research = _project_fixture(tmp_path)
+    request_id = _publish_and_inbox(
+        project_root=project,
+        policy_path=policy,
+        research_root=research,
+        response=_response(),
+    )
+    envelope = _dict(
+        json.loads(
+            (research / "outbox" / f"{request_id}.json").read_text(encoding="utf-8")
+        )
+    )
+    compact = _dict(envelope["compact_request"])
+    source_paths = _dict(compact["source_paths"])
+    formal_plan_path = project / str(source_paths["formal_plan"])
+    _write_json(formal_plan_path, {"as_of_date": "2026-08-26", "changed": True})
+
+    result = _validate(project, policy, research, request_id)
+
+    assert result["status"] == "rejected"
+    assert "current_formal_plan_digest_mismatch" in _list(result["errors"])
 
 
 def test_market_tool_activity_does_not_satisfy_due_event_scan(

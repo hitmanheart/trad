@@ -27,6 +27,18 @@ def _dict(value: object) -> dict[str, object]:
     return dict(value)
 
 
+def _rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    assert all(isinstance(row, Mapping) for row in value)
+    return [dict(row) for row in value]
+
+
+def _strings(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return list(value)
+
+
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(dict(payload), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -123,6 +135,7 @@ def _write_selected_plan(
             "request_id": request_id,
             "ai_input_fingerprint": fingerprint,
             "policy_version": policy_version,
+            "execution_allowed": selection_source == "validated",
             "immutable": True,
         },
     )
@@ -323,7 +336,7 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert result["status"] == "ready"
     assert result["enabled"] is True
     assert result["research_only"] is True
-    assert len(result["target_rows"]) == 4
+    assert len(_rows(result["target_rows"])) == 4
     assert result["execution_date"] == "2026-08-27"
     assert _dict(result["selected_plan"])["track_id"] == "A"
     assert _dict(result["technical_difference"])["status"] == "ready"
@@ -483,8 +496,8 @@ def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewritin
     assert nested_item["kept_fact"] == "unchanged"
     assert _dict(diagnostics["executable_orders"])["order_count"] == 1
     assert _dict(_dict(diagnostics["ai_target_order_adapter"])["order_diagnostics"])["order_count"] == 1
-    assert _dict(_dict(selected["trade_gate"])["evidence"])["plan_summary"]["order_count"] == 1
-    assert _dict(selected["trader_evidence"])["plan_summary"]["order_count"] == 1
+    assert _dict(_dict(_dict(selected["trade_gate"])["evidence"])["plan_summary"])["order_count"] == 1
+    assert _dict(_dict(selected["trader_evidence"])["plan_summary"])["order_count"] == 1
     assert final_path.read_text(encoding="utf-8") == sealed_history_text
     assert final_path.read_text(encoding="utf-8") != original_text
 
@@ -501,6 +514,74 @@ def test_current_policy_upgrade_does_not_hide_sealed_historical_plan(
 
     assert result["status"] == "ready"
     assert result["policy_version"] == "policy-v1"
+
+
+def test_validated_read_model_aligns_legacy_boundary_flags_without_rewriting_artifact(
+    tmp_path: Path,
+) -> None:
+    _seed_valid_bundle(tmp_path)
+    plan_path = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "ai_trading_decision"
+        / "plans"
+        / "A"
+        / "validated"
+        / AS_OF_DATE
+        / REQUEST_ID
+        / "trading_plan_final.json"
+    )
+    original = _dict(json.loads(plan_path.read_text(encoding="utf-8")))
+    original["execution_allowed"] = False
+    original["alpha_eligible"] = False
+    _write_json(plan_path, original)
+    sealed_text = plan_path.read_text(encoding="utf-8")
+
+    selection_path = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "ai_trading_decision"
+        / "execution_selections"
+        / "A"
+        / "2026-08-27.json"
+    )
+    selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+    selection["execution_allowed"] = True
+    selection["alpha_eligible"] = True
+    plan_root = plan_path.parent
+    selection["selected_plan_content_digest"] = _plan_root_digest(plan_root)
+    _write_json(selection_path, selection)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    selected = _dict(result["selected_plan"])
+    assert selected["execution_allowed"] is True
+    assert selected["alpha_eligible"] is True
+    assert plan_path.read_text(encoding="utf-8") == sealed_text
+
+
+def test_validated_read_model_fails_closed_when_execution_boundary_is_missing(
+    tmp_path: Path,
+) -> None:
+    _, research_root = _seed_valid_bundle(tmp_path)
+    selection_path = (
+        research_root
+        / "execution_selections"
+        / "A"
+        / "2026-08-27.json"
+    )
+    selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+    selection.pop("execution_allowed", None)
+    _write_json(selection_path, selection)
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "ready"
+    selected = _dict(result["selected_plan"])
+    assert selected["execution_allowed"] is False
 
 
 def test_historical_plan_rejects_tampered_frozen_policy(tmp_path: Path) -> None:
@@ -522,8 +603,8 @@ def test_historical_plan_rejects_tampered_frozen_policy(tmp_path: Path) -> None:
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_outbox_policy_version_mismatch" in result["blockers"]
-    assert "ai_outbox_policy_sha256_invalid" in result["blockers"]
+    assert "ai_outbox_policy_version_mismatch" in _strings(result["blockers"])
+    assert "ai_outbox_policy_sha256_invalid" in _strings(result["blockers"])
 
 
 def test_technical_difference_gap_does_not_hide_validated_plan(
@@ -554,7 +635,7 @@ def test_technical_difference_gap_does_not_hide_validated_plan(
     technical = _dict(result["technical_difference"])
     assert technical["status"] == "unavailable"
     assert technical["blockers"] == ["policy_raw_holding_incomplete:stable:000001.SZ"]
-    assert "ai_technical_difference_unavailable" not in result.get("blockers", [])
+    assert "ai_technical_difference_unavailable" not in _strings(result.get("blockers", []))
 
 
 def test_exact_date_authorized_rerun_uses_normal_validated_plan(
@@ -577,7 +658,10 @@ def test_exact_date_authorized_rerun_uses_normal_validated_plan(
     assert result["selection_source"] == "validated"
     assert result["decision_timing"] == "authorized_rerun"
     assert result["alpha_eligible"] is False
-    assert _dict(result["selected_plan"])["track_id"] == "A"
+    selected = _dict(result["selected_plan"])
+    assert selected["track_id"] == "A"
+    assert selected["execution_allowed"] is True
+    assert selected["alpha_eligible"] is False
 
 
 def test_resolver_rejects_outbox_that_no_longer_matches_manifest(tmp_path: Path) -> None:
@@ -606,7 +690,7 @@ def test_resolver_rejects_outbox_that_no_longer_matches_manifest(tmp_path: Path)
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_manifest_outbox_digest_mismatch" in result["blockers"]
+    assert "ai_manifest_outbox_digest_mismatch" in _strings(result["blockers"])
 
 
 def test_resolver_never_uses_previous_date_history(tmp_path: Path) -> None:
@@ -648,10 +732,17 @@ def test_resolver_reports_prepared_but_unsealed_fallback(tmp_path: Path) -> None
             },
         },
     )
+    frozen_policy = {
+        "schema_version": "ai_trading_decision_policy_v4",
+        "enabled": True,
+        "policy_version": "policy-v1",
+    }
     _write_json(
         research_root / "outbox" / f"{REQUEST_ID}.json",
         {
             "request_id": REQUEST_ID,
+            "policy": frozen_policy,
+            "policy_sha256": _digest(frozen_policy),
             "compact_request": {
                 "decision_clock": {
                     "as_of_date": AS_OF_DATE,
@@ -689,7 +780,7 @@ def test_resolver_accepts_legacy_snapshot_epoch_selection(tmp_path: Path) -> Non
     )
 
     assert result["status"] == "ready"
-    assert "ai_execution_selection_account_epoch_mismatch" not in result.get("blockers", [])
+    assert "ai_execution_selection_account_epoch_mismatch" not in _strings(result.get("blockers", []))
 
 
 def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Path) -> None:
@@ -722,8 +813,15 @@ def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Pa
             },
         },
     )
+    frozen_policy = {
+        "schema_version": "ai_trading_decision_policy_v4",
+        "enabled": True,
+        "policy_version": "policy-v1",
+    }
     first = {
         "request_id": REQUEST_ID,
+        "policy": frozen_policy,
+        "policy_sha256": _digest(frozen_policy),
         "compact_request": {
             "decision_clock": {
                 "as_of_date": AS_OF_DATE,
@@ -743,9 +841,63 @@ def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Pa
 
     assert result["status"] == "prepared_unsealed"
     assert result["request_id"] == second_id
-    audit = {row["request_id"]: row for row in result["same_day_outbox_audit"]}
+    audit = {row["request_id"]: row for row in _rows(result["same_day_outbox_audit"])}
     assert audit[second_id]["selected_for_diagnostic"] is True
     assert audit[REQUEST_ID]["selected_for_diagnostic"] is False
+
+
+def test_resolver_ignores_same_day_unsealed_outbox_from_stale_policy(
+    tmp_path: Path,
+) -> None:
+    policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
+    research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
+    current_policy = {
+        "schema_version": "ai_trading_decision_policy_v4",
+        "enabled": True,
+        "policy_version": "policy-v2",
+    }
+    _write_json(policy_path, current_policy)
+    _write_json(
+        research_root
+        / "plans"
+        / "A"
+        / "fallback"
+        / AS_OF_DATE
+        / "trading_plan_final.json",
+        {
+            "shadow_plan": {
+                "as_of_date": AS_OF_DATE,
+                "lane_id": "A",
+                "plan_kind": "a_fallback",
+            },
+            "trading_plan": {
+                "source": "f_raw_unified_a_account_projection_v1",
+                "orders": [],
+            },
+        },
+    )
+    stale_policy = dict(current_policy)
+    stale_policy["policy_version"] = "policy-v1"
+    _write_json(
+        research_root / "outbox" / f"{REQUEST_ID}.json",
+        {
+            "request_id": REQUEST_ID,
+            "policy": stale_policy,
+            "policy_sha256": _digest(stale_policy),
+            "compact_request": {
+                "decision_clock": {
+                    "as_of_date": AS_OF_DATE,
+                    "execution_date": "2026-08-27",
+                    "decision_cutoff": "2026-08-26T20:00:00+08:00",
+                }
+            },
+        },
+    )
+
+    result = _resolve(tmp_path)
+
+    assert result["status"] == "unavailable"
+    assert result["blockers"] == ["ai_exact_date_history_missing"]
 
 
 def test_resolver_keeps_equal_cutoff_outboxes_fail_closed(tmp_path: Path) -> None:
@@ -771,7 +923,14 @@ def test_resolver_keeps_equal_cutoff_outboxes_fail_closed(tmp_path: Path) -> Non
             "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
         },
     )
+    frozen_policy = {
+        "schema_version": "ai_trading_decision_policy_v4",
+        "enabled": True,
+        "policy_version": "policy-v1",
+    }
     payload = {
+        "policy": frozen_policy,
+        "policy_sha256": _digest(frozen_policy),
         "compact_request": {
             "decision_clock": {
                 "as_of_date": AS_OF_DATE,
@@ -906,7 +1065,7 @@ def test_target_digest_tamper_is_rejected(tmp_path: Path) -> None:
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_target_digest_mismatch" in result["blockers"]
+    assert "ai_target_digest_mismatch" in _strings(result["blockers"])
 
 
 def test_validator_rejection_is_not_displayed_as_validated_a_plan(tmp_path: Path) -> None:
@@ -959,7 +1118,7 @@ def test_unsealed_validated_target_is_not_displayed_as_business_plan(tmp_path: P
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_execution_selection_missing_or_invalid" in result["blockers"]
+    assert "ai_execution_selection_missing_or_invalid" in _strings(result["blockers"])
 
 
 def test_uncommitted_revision_selection_is_not_displayed_as_business_plan(
@@ -984,7 +1143,7 @@ def test_uncommitted_revision_selection_is_not_displayed_as_business_plan(
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "a_execution_selection_revision_not_committed" in result["blockers"]
+    assert "a_execution_selection_revision_not_committed" in _strings(result["blockers"])
 
 
 def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> None:
@@ -1004,4 +1163,4 @@ def test_non_a_target_is_rejected_even_with_matching_digest(tmp_path: Path) -> N
     result = _resolve(tmp_path)
 
     assert result["status"] == "unavailable"
-    assert "ai_target_boundary_invalid" in result["blockers"]
+    assert "ai_target_boundary_invalid" in _strings(result["blockers"])

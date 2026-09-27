@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v4",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260922_v26_mcp_allowlist_actual_tools_gpt6astra",
+  "policy_version": "ai_trading_decision_p1_20260927_v28_frozen_method_inline_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.tokenbook.cc/v1",
