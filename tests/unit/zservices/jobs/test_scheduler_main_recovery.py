@@ -16,6 +16,7 @@ import zservices.jobs.data_update_scheduler.__main__ as scheduler_main
 from zservices.jobs.data_update_scheduler.__main__ import (
     _recover_interrupted_task_histories,
     _recover_missed_daily_workflow,
+    _recover_missed_trading_calendar_update,
     _scheduler_source_fingerprint,
     _write_scheduler_heartbeat,
 )
@@ -39,6 +40,20 @@ class _DailyWorkflowSchedulerStub:
         _ = force
         self.created.append({"as_of_date": as_of_date, "workflow_id": workflow_id})
         return workflow_id
+
+
+class _CalendarRecoverySchedulerStub:
+    class _Config:
+        schedule_config = {"weekly_trading_calendar_update": "50 3 * * sun"}
+
+    config = _Config()
+
+    def __init__(self) -> None:
+        self.created: list[dict[str, object]] = []
+
+    def create_task(self, task_type: object, **kwargs: object) -> str:
+        self.created.append({"task_type": task_type, **kwargs})
+        return "calendar-recovery-task"
 
 
 def _write_history(path: Path, payload: dict[str, object]) -> None:
@@ -183,6 +198,57 @@ def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_exp
         scheduler=scheduler,  # type: ignore[arg-type]
         history_dir=tmp_path,
         now=datetime.datetime(2026, 9, 2, 18, 0),
+    ) is None
+    assert scheduler.created == []
+
+
+def test_recover_missed_trading_calendar_update_is_idempotent_and_uses_existing_handler(
+    tmp_path: Path,
+) -> None:
+    scheduler = _CalendarRecoverySchedulerStub()
+    calendar_path = tmp_path / "trading_calendar.csv"
+    calendar_path.write_text("cal_date,is_open\n20260924,1\n", encoding="utf-8")
+
+    created = _recover_missed_trading_calendar_update(
+        scheduler=scheduler,
+        history_dir=tmp_path / "history",
+        calendar_path=calendar_path,
+        now=datetime.datetime(2026, 9, 28, 4, 19),
+    )
+
+    assert created == "calendar-recovery-task"
+    assert len(scheduler.created) == 1
+    metadata = scheduler.created[0]["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["startup_recovery_kind"] == "trading_calendar"
+    assert metadata["calendar_latest_before"] == "20260924"
+
+    (tmp_path / "history").mkdir()
+    (tmp_path / "history" / "recovery.json").write_text(
+        json.dumps({"metadata": dict(metadata)}),
+        encoding="utf-8",
+    )
+    assert _recover_missed_trading_calendar_update(
+        scheduler=scheduler,
+        history_dir=tmp_path / "history",
+        calendar_path=calendar_path,
+        now=datetime.datetime(2026, 9, 28, 5, 0),
+    ) is None
+    assert len(scheduler.created) == 1
+
+
+def test_recover_missed_trading_calendar_update_does_not_infer_before_sunday_slot(
+    tmp_path: Path,
+) -> None:
+    scheduler = _CalendarRecoverySchedulerStub()
+    calendar_path = tmp_path / "trading_calendar.csv"
+    calendar_path.write_text("cal_date,is_open\n20260924,1\n", encoding="utf-8")
+
+    assert _recover_missed_trading_calendar_update(
+        scheduler=scheduler,
+        history_dir=tmp_path / "history",
+        calendar_path=calendar_path,
+        now=datetime.datetime(2026, 9, 27, 3, 49),
     ) is None
     assert scheduler.created == []
 

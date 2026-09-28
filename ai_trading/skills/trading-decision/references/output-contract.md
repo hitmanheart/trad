@@ -30,6 +30,7 @@ The current executable schema is `config/schemas/trading_decision_v2.schema.json
 - `external_evidence.event` is semantically optional and must be JSON `null` for non-event facts. When present, the nested event object includes all declared keys; use `null` for unavailable optional event attributes. This keeps the provider's strict schema and the compiler's facts-only semantics aligned.
 - Use `/model_input/...` or `/external_evidence/<index>` for concrete reasons. Seat-local local evidence stays under the matching trader subtree.
 - Every reason code must have a matching evidence category: selector reasons cite selector rows, RAW reasons cite RAW rows, holding risk cites the account position, and market/sector/price/event reasons cite the corresponding supplied local or external fact.
+- `evidence_gap` has a distinct machine-checkable category: the target must cite at least one exact `/model_input/evidence_gaps/<index>` JSON Pointer in `evidence_refs`. A concrete path whose value is partial or missing does not satisfy this reason by itself. If no matching gap pointer exists, use `partial`/`unavailable` instead of emitting an unsupported `ready` target.
 - `abstain_reason` is null only when the seat decision is usable.
 
 ## Unified A-account decision

@@ -83,6 +83,12 @@
 - 固定持有后验只评价“RL 选中了什么”，不是动态 policy RAW；`learning_intent_independent_producer_shadow_v1` 只是本地学习意图影子，也不是 policy RAW。当前入口若无法生成同源 policy RAW，必须明确标为缺证，不得用二者替代。
 - 新 run 缺少 paired policy RAW 时不得新增冠军写入；不得继续沿用 formal 收益门冒充模型能力门。
 
+### 3.1B 训练历史并发写入
+
+- `runtime_data/training_history.json` 是训练审计历史，不是 incumbent/latest 指针；多个 trader 训练可同时完成，因此追加必须使用 `runtime_data/tmp/locks/training_history.json.lock` 串行化完整的读-改-写事务，并通过 `AtomicFileWriter` 原子替换。禁止恢复无锁直接写文件的实现，否则后完成的席位可能覆盖先完成的历史记录。
+- 历史修复只能依据已完成 manifest 只追加，不覆盖原记录；修复行必须带 `history_repair` 标记，且不能被读成晋级证据。plateau diagnostics 读取 training history 时按 timestamp 排序，并同时读取 manifest metadata 判断 smoke/research/promotion 身份。
+- 该护栏只保护训练审计写入，不改变训练、reward、observation、action、registry、serving、正式计划或账户语义；缺失历史记录不得通过改写 manifest 或 registry 补造。
+
 ### 3.2 训练期 TradingPolicy 配置快照
 
 - 训练环境使用 `TradingPolicy.stop_loss_policy` 时，必须在一个 RL run 启动后只读取一次正式策略配置，并将同一份内存快照传给 stage1、stage2 与训练内 eval 环境的状态构造、风险压力汇总和只读执行诊断。止损事实不得裁剪模型原始目标仓位；训练成交只执行 RL 自己给出的买入、持有、减仓、卖出或观望决策。

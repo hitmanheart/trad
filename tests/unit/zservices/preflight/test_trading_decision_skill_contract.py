@@ -141,6 +141,20 @@ def test_trading_decision_skill_has_only_two_routed_references() -> None:
     assert not (TRADING_DECISION_ROOT / "assets").exists()
 
 
+def test_trading_decision_documents_bind_evidence_gap_to_gap_pointer() -> None:
+    skill = (TRADING_DECISION_ROOT / "SKILL.md").read_text(encoding="utf-8")
+    output_contract = (TRADING_DECISION_ROOT / "references" / "output-contract.md").read_text(
+        encoding="utf-8"
+    )
+    evidence_policy = (TRADING_DECISION_ROOT / "references" / "evidence-policy.md").read_text(
+        encoding="utf-8"
+    )
+
+    for text in (skill, output_contract, evidence_policy):
+        assert "evidence_gap" in text
+        assert "/model_input/evidence_gaps/<index>" in text
+
+
 def test_three_daily_skills_split_discovery_research_and_portfolio_decision() -> None:
     discovery_skill = (STOCK_DISCOVERY_ROOT / "SKILL.md").read_text(encoding="utf-8")
     market_skill = (MARKET_RESEARCH_ROOT / "SKILL.md").read_text(encoding="utf-8")

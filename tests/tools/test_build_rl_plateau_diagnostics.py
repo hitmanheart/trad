@@ -139,6 +139,7 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch: pytest.Mon
     assert stable.get("smoke_precheck_count") == 0
     assert stable.get("dominant_training_mode") == "self_bootstrap_continue"
     assert stable.get("dominant_promotion_reason") == "score_improvement_below_threshold"
+    assert "晋级判定主原因=score_improvement_below_threshold" in str(stable.get("headline"))
     assert trend.get("promoted_count") == 1
     latest_batches = _dict_value(out, "latest_batches")
     formal_or_smoke_last = _dict_value(latest_batches, "formal_or_smoke_last")
@@ -184,6 +185,9 @@ def test_smoke_precheck_is_not_counted_as_promotion_evidence(tmp_path: Path, mon
     assert stable.get("promoted_count") == 0
     assert stable.get("non_promoted_streak") == 0
     assert "暂无晋级型证据" in str(stable.get("headline"))
+    assert "登记门记录主因=promotion_decision_not_promoted" in str(stable.get("headline"))
+    summary = _dict_value(out, "summary")
+    assert "登记门记录主因=promotion_decision_not_promoted" in str(summary.get("headline"))
 
 
 def test_extract_compare_metrics_prefers_actual_registry_commit_and_keeps_legacy_fallback() -> None:

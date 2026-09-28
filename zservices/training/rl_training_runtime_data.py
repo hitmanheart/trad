@@ -23,6 +23,8 @@ import pandas as pd
 from config.path_manager import get_path_manager
 from share.utils.runtime_parse_utils import read_json_dict, safe_int, safe_str
 from zinfra.logging import get_logger
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zinfra.utils.process_lock import acquire_process_lock
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
@@ -345,20 +347,35 @@ def _normalize_window_ready_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame | None:
 
 
 def _append_history(*, history_path: Path, entry: Mapping[str, object], max_keep: int = 200) -> None:
-    history: JsonRows = []
-    if history_path.exists():
-        try:
-            obj = json.loads(history_path.read_text(encoding="utf-8"))
-            if isinstance(obj, list):
-                history = [x for x in obj if isinstance(x, dict)]
-        except (OSError, json.JSONDecodeError):
-            history = []
-    history = [x for x in history if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()]
-    history.append(dict(entry))
-    if len(history) > int(max_keep):
-        history = history[-int(max_keep) :]
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    history_path.write_text(json.dumps(history, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # Parallel trader runs share one JSON history file. Serialize the whole
+    # read-modify-write transaction so one finisher cannot erase another run.
+    lock_path = history_path.parent / "tmp" / "locks" / f"{history_path.name}.lock"
+    lock = acquire_process_lock(path=str(lock_path), timeout_seconds=30.0)
+    try:
+        history: JsonRows = []
+        if history_path.exists():
+            try:
+                obj = json.loads(history_path.read_text(encoding="utf-8"))
+                if isinstance(obj, list):
+                    history = [x for x in obj if isinstance(x, dict)]
+            except (OSError, json.JSONDecodeError):
+                history = []
+        history = [
+            x
+            for x in history
+            if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()
+        ]
+        history.append(dict(entry))
+        if len(history) > int(max_keep):
+            history = history[-int(max_keep) :]
+        history_path.parent.mkdir(parents=True, exist_ok=True)
+        AtomicFileWriter.write_text(
+            history_path,
+            json.dumps(history, ensure_ascii=False, indent=2) + "\n",
+            backup=False,
+        )
+    finally:
+        lock.release()
 
 
 def _load_history_entries(history_path: Path) -> JsonRows:

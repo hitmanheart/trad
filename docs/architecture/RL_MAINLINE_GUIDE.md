@@ -16,7 +16,7 @@
 - `RL Optuna batch readiness=not_ready` 只表示当前**较重批量研究 / 同窗比较 / 晋级准备**不具备完整条件，例如最近批次不是四席完整批次，或训练产物与当前 incumbent 的 observation 签名不一致。
 - 它不表示 RL 训练入口失效，也不表示所有 research-only 实验都被禁止。满足明确假设、固定输入和隔离产物的单席研究仍可运行，但只能用于研究，不能据此替换 incumbent、写正式 registry 或宣称赚钱能力提升。
 - 研究训练至少要固定当前正式输入版本（当前为 v11、485 维）、selector、费用、账户、执行语义和窗口；只改变一个可反证因素，并补齐 policy RAW 对照及不重叠窗口证据。没有这些条件时，`not_ready` 应被理解为“暂停扩大实验，先修正可比性”，不是“继续盲调参数”。
-- RL 高原只读诊断会把 `smoke_precheck`、`research_only` 与 `diagnostic_only` 记录保留为运行事实，但不计入“连续未晋升”或晋级率；它们只能说明链路预检/隔离研究，不构成正式 challenger 证据。
+- RL 高原只读诊断会把 `smoke_precheck`、`research_only` 与 `diagnostic_only` 记录保留为运行事实，但不计入“连续未晋升”或晋级率；它们只能说明链路预检/隔离研究，不构成正式 challenger 证据。没有晋级型证据时，headline 仅以“登记门记录主因”呈现已有 `registry_write_gate_reason`，不是训练阻断或晋级结论；有晋级型证据时才显示“晋级判定主原因”。`dominant_promotion_reason=unknown` 仍表示没有可比较的晋级理由。
 - 读板或新 AI 若只看到 `not_ready`，必须同时说明三件事：训练入口是否可运行、研究实验是否允许、正式晋级是否允许；不得把三者合并成一个结论。
 
 ## 2）当前正式主线

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import importlib
 import json
@@ -118,6 +119,115 @@ def _has_active_workflow_tasks(*, scheduler: object, workflow_id: str) -> bool:
         if isinstance(metadata, dict) and str(metadata.get("workflow_id") or "").strip() == target:
             return True
     return False
+
+
+def _read_calendar_latest_day(*, calendar_path: Path) -> str | None:
+    """Read the latest valid date from the canonical calendar without inference."""
+
+    try:
+        with calendar_path.open("r", encoding="utf-8", newline="") as handle:
+            rows = csv.DictReader(handle)
+            fieldnames = {str(name or "").strip() for name in rows.fieldnames or []}
+            date_field = next(
+                (name for name in ("cal_date", "trade_date", "date") if name in fieldnames),
+                None,
+            )
+            if date_field is None:
+                return None
+            dates: list[str] = []
+            for row in rows:
+                raw = str(row.get(date_field) or "").strip().replace("-", "")
+                if len(raw) != 8 or not raw.isdigit():
+                    continue
+                try:
+                    datetime.strptime(raw, "%Y%m%d")
+                except ValueError:
+                    continue
+                dates.append(raw)
+            return max(dates) if dates else None
+    except (OSError, UnicodeError, csv.Error, TypeError, ValueError):
+        return None
+
+
+def _has_calendar_startup_recovery_attempt(*, history_dir: Path, recovery_key: str) -> bool:
+    """Keep one explicit calendar recovery attempt per scheduler-local day."""
+
+    if not history_dir.is_dir():
+        return False
+    for path in history_dir.glob("*.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, dict):
+            continue
+        if (
+            str(metadata.get("startup_recovery_kind") or "") == "trading_calendar"
+            and str(metadata.get("recovery_key") or "") == recovery_key
+        ):
+            return True
+    return False
+
+
+def _recover_missed_trading_calendar_update(
+    *,
+    scheduler: DataUpdateScheduler,
+    history_dir: Path,
+    now: datetime | None = None,
+    calendar_path: Path = Path("trad_data") / "unified" / "trading_calendar.csv",
+) -> str | None:
+    """Queue the existing calendar handler when a scheduled refresh was missed.
+
+    This is a startup repair for the single calendar SSOT.  It never infers open
+    days or writes a parallel calendar and is idempotent for the local day.
+    """
+
+    config = getattr(scheduler, "config", None)
+    schedule = getattr(config, "schedule_config", {})
+    if not isinstance(schedule, dict) or not str(schedule.get("weekly_trading_calendar_update") or "").strip():
+        return None
+
+    current = now or datetime.now(tz=ZoneInfo("Asia/Shanghai"))
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+    # Do not pre-empt the scheduled Sunday refresh before its 03:50 slot.
+    if current.weekday() == 6 and (current.hour, current.minute) < (3, 50):
+        return None
+
+    today = current.strftime("%Y%m%d")
+    latest = _read_calendar_latest_day(calendar_path=calendar_path)
+    if latest is not None and latest >= today:
+        return None
+
+    recovery_key = f"trading_calendar_startup_{today}"
+    if _has_calendar_startup_recovery_attempt(history_dir=history_dir, recovery_key=recovery_key):
+        return None
+
+    from .task_defs import DataUpdateTaskType, TaskPriority
+
+    task_id = scheduler.create_task(
+        DataUpdateTaskType.TRADING_CALENDAR,
+        priority=TaskPriority.HIGH,
+        metadata={
+            "schedule_job_id": "weekly_trading_calendar_update",
+            "startup_recovery": True,
+            "startup_recovery_kind": "trading_calendar",
+            "recovery_key": recovery_key,
+            "calendar_ssot_path": calendar_path.as_posix(),
+            "calendar_latest_before": latest,
+            "calendar_recovery_reason": "scheduled_refresh_missed_or_calendar_behind_startup_day",
+        },
+    )
+    logger.warning(
+        "scheduler startup queued trading-calendar recovery: task=%s latest=%s today=%s",
+        task_id,
+        latest or "missing",
+        today,
+    )
+    return str(task_id)
 
 
 def _validate_scheduler_import_contract() -> None:
@@ -379,6 +489,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         build_data_update_scheduler(config=config),
     )
     scheduler.initialize()
+    try:
+        _recover_missed_trading_calendar_update(
+            scheduler=scheduler,
+            history_dir=Path(resolve_history_dir(history_dir=config.history_dir)),
+        )
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS as exc:
+        logger.error("scheduler startup trading-calendar recovery failed: %s", exc, exc_info=True)
     try:
         _recover_missed_daily_workflow(
             scheduler=scheduler,

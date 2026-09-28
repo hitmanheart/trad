@@ -283,7 +283,10 @@ def _build_trader_plateau_summary(*, trader: str, rows: list[dict[str, Any]]) ->
     if diagnostic_only_count:
         headline_parts.append(f"diagnostic-only{diagnostic_only_count}次不计晋级")
     headline_parts.append(f"主训练模式={dominant_mode}")
-    headline_parts.append(f"主阻断原因={dominant_reason}")
+    if promotion_evidence_run_count:
+        headline_parts.append(f"晋级判定主原因={dominant_reason}")
+    elif registry_reason_counter:
+        headline_parts.append(f"登记门记录主因={registry_reason_counter.most_common(1)[0][0]}")
 
     return {
         "trader_type": trader,
@@ -375,6 +378,11 @@ def generate_rl_plateau_diagnostics(
         and str(summary.get("dominant_promotion_reason") or "")
         and str(summary.get("dominant_promotion_reason") or "") != "unknown"
     )
+    dominant_registry_reasons: Counter[str] = Counter()
+    for summary in trader_summaries.values():
+        for reason, count in _as_dict(summary.get("registry_write_gate_reason_counts")).items():
+            if str(reason).strip():
+                dominant_registry_reasons[str(reason)] += int(count or 0)
     dominant_training_modes = Counter(
         str(summary.get("dominant_training_mode") or "")
         for summary in trader_summaries.values()
@@ -391,11 +399,13 @@ def generate_rl_plateau_diagnostics(
             f"diagnostic-only={diagnostic_only_count}次均不计晋级；"
             f"主训练模式={dominant_training_modes.most_common(1)[0][0] if dominant_training_modes else 'unknown'}"
         )
+        if dominant_registry_reasons:
+            headline += f"；登记门记录主因={dominant_registry_reasons.most_common(1)[0][0]}"
     else:
         headline = (
             f"最近{len(history_rows)}条训练记录中，"
             f"最长连续未晋升 trader={worst_trader or '-'}:{non_promoted_streaks.get(worst_trader, 0)}次；"
-            f"主阻断原因={dominant_reasons.most_common(1)[0][0] if dominant_reasons else 'unknown'}；"
+            f"晋级判定主原因={dominant_reasons.most_common(1)[0][0] if dominant_reasons else 'unknown'}；"
             f"主训练模式={dominant_training_modes.most_common(1)[0][0] if dominant_training_modes else 'unknown'}"
         )
 
