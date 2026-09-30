@@ -304,8 +304,23 @@ def test_resolve_vector_env_runtime_config_blocks_subproc_when_fundamental_enabl
     assert cfg["compatibility_status"] == "blocked_subproc_fundamental_incompatible_phase_a"
 
 
-def test_formal_schedule_runtime_rejects_legacy_single_symbol_env_family() -> None:
+def test_formal_schedule_runtime_rejects_legacy_single_symbol_env_family_after_date_resolution() -> None:
     with pytest.raises(ValueError, match="legacy_env_family_not_allowed_for_formal_schedule"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="stable",
+            window_days=90,
+            as_of_date="2026-08-14",
+            trigger_source="training_schedule_runner",
+            extra_metadata={
+                "schedule_source": "training_schedule.json",
+                "training_schedule_trigger_source": "training_schedule_runner",
+                "env_family": "single_symbol_episode_v1",
+            },
+        )
+
+
+def test_formal_schedule_runtime_rejects_missing_training_date_before_environment_validation() -> None:
+    with pytest.raises(ValueError, match="training_as_of_date_unresolved"):
         run_scheduled_trader_rl_training_job(
             trader_type="stable",
             window_days=90,
@@ -1025,6 +1040,89 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
         },
         challenger_summary={
             "status": "ready",
+            "promotion_metric_scope": "post_training_oos",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "promotion_metric_scope": "post_training_oos",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
+            },
+            "formal_reference_eval": {
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-06-05",
+                    "compare_window_start": "2026-06-08",
+                    "compare_window_end": "2026-07-10",
+                    "can_be_used_for_replace_decision": True,
+                }
+            },
+        },
+        runtime_metadata={"training_release_lane": "formal_challenger"},
+    )
+
+    assert bool(out.get("allowed")) is True
+    assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
+
+
+def test_evaluate_registry_write_gate_requires_explicit_top_level_metric_scope() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "promotion_metric_scope": "post_training_oos",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
+            },
+            "formal_reference_eval": {
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-06-05",
+                    "compare_window_start": "2026-06-08",
+                    "compare_window_end": "2026-07-10",
+                    "can_be_used_for_replace_decision": True,
+                }
+            },
+        },
+        runtime_metadata={"training_release_lane": "formal_challenger"},
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "formal_challenger_requires_post_training_oos"
+    assert str(out.get("promotion_metric_scope") or "") == "unavailable"
+
+
+def test_evaluate_registry_write_gate_rejects_diagnostic_only_oos_status() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
@@ -1036,12 +1134,13 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
                     "continuity_contract_digest": "continuous-account-contract-v1",
                 },
             },
+            "temporal_overlap_diagnostic": {"status": "ok"},
         },
         runtime_metadata={"training_release_lane": "formal_challenger"},
     )
 
-    assert bool(out.get("allowed")) is True
-    assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "formal_challenger_temporal_oos_evidence_missing"
 
 
 def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_formal_challenger() -> None:
@@ -1066,9 +1165,11 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
         },
         challenger_summary={
             "status": "ready",
+            "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
+                "promotion_metric_scope": "post_training_oos",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",
@@ -1082,7 +1183,13 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
                 "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
-                "temporal_oos_qualification": {"status": "ok"},
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-06-05",
+                    "compare_window_start": "2026-06-08",
+                    "compare_window_end": "2026-07-10",
+                    "can_be_used_for_replace_decision": True,
+                },
                 "incumbent_compare_candidate": {
                     "artifact_id": "incumbent_artifact",
                     "summary": {"effective_25d_evidence_status": "ok"},
@@ -1099,6 +1206,100 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
 
     assert bool(out.get("allowed")) is True
     assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
+
+
+def test_evaluate_registry_write_gate_rejects_metric_scope_mismatch_even_when_temporal_status_is_ok() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "promotion_metric_scope": "overlap_diagnostic",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
+            },
+            "formal_reference_eval": {
+                "status": "executed",
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-06-05",
+                    "compare_window_start": "2026-06-08",
+                    "compare_window_end": "2026-07-10",
+                    "can_be_used_for_replace_decision": True,
+                },
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "as_of_date": "2026-06-16",
+            "compare_baseline_as_of_date": "2026-06-16",
+        },
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "formal_challenger_requires_post_training_oos"
+    assert str(out.get("promotion_metric_scope") or "") == "overlap_diagnostic"
+
+
+def test_evaluate_registry_write_gate_prefers_valid_oos_when_overlap_is_also_present() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "promotion_metric_scope": "post_training_oos",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": {
+                    "status": "ok",
+                    "semantics_version": "account_epoch_events_continuous_t1_v1",
+                    "effective_execution_day_count": 25,
+                    "continuity_contract_digest": "continuous-account-contract-v1",
+                },
+            },
+            "formal_reference_eval": {
+                "fairness_window_qualification": {
+                    "temporal_oos_qualification": {
+                        "status": "research_current_overlap",
+                    }
+                },
+            },
+            "policy_raw_execution_evidence": {
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-07-31",
+                    "compare_window_start": "2026-08-03",
+                    "compare_window_end": "2026-09-04",
+                    "can_be_used_for_replace_decision": True,
+                },
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger",
+            "as_of_date": "2026-09-04",
+        },
+    )
+    assert bool(out.get("allowed")) is True
 
 
 def test_build_post_eval_gate_and_compare_payloads_includes_recent_profitability_fields() -> None:

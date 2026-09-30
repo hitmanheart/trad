@@ -176,7 +176,7 @@
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：按 trader-aware 规则跟随 `share/contracts/model_version_contracts.py` 的正式版本解析；不得在此入口硬编码一个统一 observation 版本。
     - 人话：不同席位可以有不同正式输入版本，训练、serving、registry 必须使用同一个按席位版本。
-    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前对外课程：`80+45+25`；`current_market_window_days=30` 仅为旧 manifest/运行时兼容字段，不是独立业务窗口
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
 - `tools/run_rl_manual_compat_training.py`
@@ -189,7 +189,7 @@
         - 单 seed 诊断必须显式禁用 registry 写入，不得作为正式晋级证据
         - 默认 `disable_incumbent_continue=true`（人话：默认从 0 起训，不续旧冠军）
         - 默认 `disable_shadow_reset=true`
-    - 当前默认课程：`window_days=80`、`recent_adaptation_window_days=30`、`current_market_window_days=30`
+    - 当前对外课程：`80+45+25`；`current_market_window_days=30` 仅为旧 manifest/运行时兼容字段，不是独立业务窗口
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
     - 口径提醒：`25d` 同窗公平确认继续只属于 compare / formal reference，不等于训练课程窗
     - 推荐容器：`scheduler_iofast`
@@ -303,7 +303,7 @@
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
     - 用途：生成"赚钱链条诊断"只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
-  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；模型晋级看 paired policy RAW fair25d，formal profit-path 只看下游效果，selector 单独看 selector quality。
+  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；模型晋级看训练后 paired policy RAW OOS，当前 fair25d 只作适应性诊断，formal profit-path 只看下游效果，selector 单独看 selector quality。
   - `tools/diagnostics/build_context_hub_manifest.py`
     - 用途：训练 / paper / review / 治理 / 账户 / 市场 的统一资产目录
   - `tools/diagnostics/build_cognitive_asset_manifest.py`

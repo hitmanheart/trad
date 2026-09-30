@@ -16,7 +16,6 @@ import hashlib
 import json
 import math
 from collections.abc import Callable, Mapping, MutableMapping
-from datetime import date
 from pathlib import Path
 from typing import Protocol, TypedDict
 
@@ -522,11 +521,10 @@ def _resolve_default_training_as_of_date(meta: MutableMapping[str, object]) -> s
         latest_snapshot_date = ""
     if latest_snapshot_date:
         meta["as_of_date_source"] = "latest_stock_selection_history"
-        meta["as_of_date_fallback_requested_date"] = date.today().isoformat()
         meta["as_of_date_fallback_snapshot_root"] = str(snapshot_root.as_posix())
         return latest_snapshot_date
-    meta["as_of_date_source"] = "system_date_fallback"
-    return date.today().isoformat()
+    meta["as_of_date_source"] = "unavailable"
+    raise ValueError("training_as_of_date_unresolved")
 
 
 def _initialize_fundamental_runtime(

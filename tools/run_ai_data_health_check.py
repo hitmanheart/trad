@@ -64,6 +64,26 @@ def _active_download_status(service: object) -> dict[str, object]:
         return {"status": "error", "has_active_download": None, "error": str(exc)}
 
 
+def _shutdown_health_check_services() -> None:
+    """Stop process-local background helpers created during one health run.
+
+    ``StockPoolManager`` starts an APScheduler retry thread during DI bootstrap.
+    A one-shot health command must release that thread before returning; the
+    persistent scheduler process owns its own manager and is unaffected.
+    """
+
+    try:
+        from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+        manager = get_stock_pool_manager_factory().get_existing_stock_pool_manager()
+        stop_auto_retry = getattr(manager, "stop_auto_retry", None)
+        if callable(stop_auto_retry):
+            stop_auto_retry()
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        # Health cleanup is best-effort; the audit result is already finalized.
+        return
+
+
 def _margin_coverage_issues(
     audit: Mapping[str, object],
     *,
@@ -458,12 +478,15 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
 
         service = get_web_service()
         active_before = _active_download_status(service)
+        load_cyq_symbols = getattr(service, "_load_base_stock_pool_symbols", None)
+        cyq_expected_symbols = load_cyq_symbols() if callable(load_cyq_symbols) else None
         audit_before = _json_dict(
             generate_raw_snapshot_coverage_audit_report(
                 end_day=resolved_end_day,
                 lookback_years=0.2,
                 # A preview must not replace the operational coverage SSOT.
                 write=not dry_run,
+                cyq_expected_symbols=cyq_expected_symbols,
             )
         )
         summary_before = _json_dict(audit_before.get("summary"))
@@ -581,6 +604,7 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             _write_json(RECEIPT_PATH, result)
         return result
     finally:
+        _shutdown_health_check_services()
         lock.release()
 
 

@@ -1054,6 +1054,21 @@ def test_resolve_training_basic_params_keeps_explicit_as_of_date(tmp_path: Path)
     assert str(meta.get("as_of_date_source") or "") == "explicit"
 
 
+def test_resolve_training_basic_params_rejects_missing_as_of_date(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    meta: dict[str, Any] = {"runtime_dir": str(runtime_dir)}
+
+    with pytest.raises(ValueError, match="training_as_of_date_unresolved"):
+        _resolve_trader_rl_training_basic_params(
+            meta=meta,
+            trader_type="trend",
+            window_days=None,
+            trigger_source=None,
+        )
+
+    assert str(meta.get("as_of_date_source") or "") == "unavailable"
+
+
 def _assert_runtime_timing_contract(meta: dict) -> None:
     runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
     segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
@@ -1606,7 +1621,7 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     assert post_eval_semantics["ranked_symbol_date_count"] == 25
     assert post_eval_semantics["projection_content_digest"] == validation["content_digest"]
     assert post_eval_semantics["promotion_authority"] == (
-        "paired_policy_raw_fair25d_only"
+        "paired_policy_raw_post_training_oos_required"
     )
     result_eval = dict((res.get("metrics") or {}).get("eval") or {})
     assert result_eval["evaluation_semantics"] == post_eval_semantics
@@ -2239,7 +2254,7 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
             "challenger_artifact_id": "forced",
             "incumbent_artifact_id": "",
             "policy_raw_compare": {"status": "ready", "winner": "challenger"},
-            "promotion_authority": "paired_policy_raw_fair25d",
+            "promotion_authority": "paired_policy_raw",
             "cross_seed_confirmation_required": True,
             "cross_seed_promotion_final": True,
             "model_gate_passed": True,
@@ -2302,7 +2317,7 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
     assert str((decision or {}).get("decision") or "") == "promote"
     assert bool((decision or {}).get("promoted")) is True
-    assert str((decision or {}).get("promotion_authority") or "") == "paired_policy_raw_fair25d"
+    assert str((decision or {}).get("promotion_authority") or "") == "paired_policy_raw"
 
 
 def test_runtime_registry_lock_paths_are_stable(tmp_path: Path) -> None:
@@ -3122,7 +3137,7 @@ def test_rl_training_runtime_policy_raw_not_ready_overrides_positive_diagnostic(
     assert decision["decision"] == "keep_incumbent"
     assert decision["promoted"] is False
     assert decision["reason"] == "policy_raw_compare_not_ready"
-    assert decision["promotion_authority"] == "paired_policy_raw_fair25d"
+    assert decision["promotion_authority"] == "paired_policy_raw"
     assert quality_gate["passed"] is False
     assert quality_gate["promotion_eligible"] is False
     assert evidence_gate["passed"] is False

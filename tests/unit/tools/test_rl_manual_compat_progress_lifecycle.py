@@ -1665,7 +1665,7 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
     assert show_batch_summary_mod.main() == 0
     out = capsys.readouterr().out
 
-    assert "fair25.trend src=formal_reference_sidecar_recomputed" in out
+    assert "policy_raw.trend scope=unavailable src=formal_reference_sidecar_recomputed" in out
     assert "target=policy_raw_seat_local" in out
     assert "window=2026-05-22->2026-06-26" in out
     assert "challenger25=0.133878" in out

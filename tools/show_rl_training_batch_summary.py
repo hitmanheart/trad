@@ -464,6 +464,7 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
         return {
             "source": "promotion_decision",
             "evaluation_target_source": str(policy_raw_compare.get("evaluation_target_source") or "unspecified").strip(),
+            "promotion_metric_scope": str(policy_raw_compare.get("promotion_metric_scope") or "unavailable").strip(),
             "decision": str(promotion.get("decision") or "").strip(),
             "reason": str(promotion.get("reason") or "").strip(),
             "challenger": {
@@ -516,6 +517,9 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
                 return {
                     "source": "formal_reference_sidecar_result",
                     "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "unspecified").strip(),
+                    "promotion_metric_scope": str(
+                        challenger.get("promotion_metric_scope") or "unavailable"
+                    ).strip(),
                     "decision": str(promotion.get("decision") or "").strip(),
                     "reason": str(promotion.get("reason") or "").strip(),
                     "challenger": {
@@ -1118,8 +1122,9 @@ def main() -> int:
                 challenger = _as_dict(formal_current.get("challenger"))
                 incumbent = _as_dict(formal_current.get("incumbent"))
                 print(
-                    "fair25."
+                    "policy_raw."
                     f"{tt} "
+                    f"scope={str(formal_current.get('promotion_metric_scope') or 'unavailable')} "
                     f"src={str(formal_current.get('source') or '-')} "
                     f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
                     f"window={str(challenger.get('window_start') or '-')}"
@@ -1203,8 +1208,9 @@ def main() -> int:
             challenger = _as_dict(formal_current.get("challenger"))
             incumbent = _as_dict(formal_current.get("incumbent"))
             print(
-                "fair25."
+                "policy_raw."
                 f"{tt} "
+                f"scope={str(formal_current.get('promotion_metric_scope') or 'unavailable')} "
                 f"src={str(formal_current.get('source') or '-')} "
                 f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
                 f"window={str(challenger.get('window_start') or '-')}"

@@ -56,6 +56,7 @@ def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
     return {
         "status": str(compare.get("status") or ""),
         "winner": str(compare.get("winner") or ""),
+        "promotion_metric_scope": str(compare.get("promotion_metric_scope") or ""),
         "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
@@ -294,6 +295,7 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
     return bool(
         str(identity.get("status") or "") == "ready"
         and str(identity.get("winner") or "") == "challenger"
+        and str(identity.get("promotion_metric_scope") or "") == "post_training_oos"
         and bool(str(identity.get("incumbent_artifact_id") or "").strip())
         and bool(str(identity.get("window_start") or "").strip())
         and bool(str(identity.get("window_end") or "").strip())

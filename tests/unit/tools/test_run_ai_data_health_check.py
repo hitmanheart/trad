@@ -28,6 +28,29 @@ def test_run_rejects_invalid_mode() -> None:
         health.run(mode="monthly", end_day="2026-08-28", max_repair_days=5, dry_run=True)
 
 
+def test_shutdown_health_check_services_stops_process_local_retry_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class FakeManager:
+        def stop_auto_retry(self) -> None:
+            calls.append("stopped")
+
+    class FakeFactory:
+        def get_existing_stock_pool_manager(self) -> FakeManager:
+            return FakeManager()
+
+    monkeypatch.setattr(
+        "trad_data.stock_pool_factory.get_stock_pool_manager_factory",
+        lambda: FakeFactory(),
+    )
+
+    health._shutdown_health_check_services()
+
+    assert calls == ["stopped"]
+
+
 def test_margin_coverage_issues_reads_per_day_exchange_status() -> None:
     audit = {
         "datasets": [

@@ -261,7 +261,7 @@ class _DummyCore:
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
 
-    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool, expected_symbols=None):  # noqa: ARG002 - stub
         self.calls.append((data_type.value, trade_date))
         return _DummyResult()
 
@@ -280,7 +280,7 @@ class _DummyCoreForCyqDailySnapshot:
         self.calls: list[tuple[str, str]] = []
         self.range_calls: list[tuple[str, list[str], tuple[str, str]]] = []
 
-    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool, expected_symbols=None):  # noqa: ARG002 - stub
         self.calls.append((f"{data_type.value}_daily_snapshot", trade_date))
         return _DummyResult()
 
@@ -1115,7 +1115,7 @@ class _DummyCoreForCyqDaily:
         self.calls: list[tuple[str, str]] = []
         self.range_calls: list[tuple[str, list[str], tuple[str, str]]] = []
 
-    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool, expected_symbols=None):  # noqa: ARG002 - stub
         self.calls.append((f"{data_type.value}_daily_snapshot", trade_date))
         return _DummyResult()
 

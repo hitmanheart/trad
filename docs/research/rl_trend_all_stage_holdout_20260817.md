@@ -5,7 +5,7 @@
 本研究只改变一个训练变量：`training_symbol_holdout_scope` 从历史的
 `stage1_only_v1` 改为 `all_training_stages_v1`。stage1 和 stage2 都不得读取
 同一轮 broad holdout 股票；训练后 holdout 结果只作泛化诊断，不改变正式 policy
-RAW fair25d 的唯一主裁决和双 seed 晋级契约。该候选现已关闭，不得按原配方重跑。
+按 2026-08-17 当时口径，本报告使用 RAW fair25d 作为主裁决和双 seed 晋级契约；该候选现已关闭，不得按原配方重跑。现行规则已更新：fair25d 仅作适应性诊断，正式晋级须使用训练截止日之后的 paired policy RAW OOS。
 
 ## 实验结果
 

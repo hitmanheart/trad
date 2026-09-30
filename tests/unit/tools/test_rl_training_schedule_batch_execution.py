@@ -87,6 +87,18 @@ def _build_args(**overrides: object) -> Namespace:
     return Namespace(**payload)
 
 
+@pytest.fixture(autouse=True)
+def _provide_authoritative_training_date_for_batch_tests(monkeypatch) -> None:
+    """Keep CLI tests explicit about having a completed snapshot date."""
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    monkeypatch.setattr(
+        helpers,
+        "_latest_snapshot_trade_date_ymd_from_receipts",
+        lambda **kwargs: "20260731",
+    )
+
+
 def test_prepare_formal_batch_freezes_one_incumbent_registry_for_all_repeats(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -326,6 +338,7 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "promotion_metric_scope": "post_training_oos",
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
                     ),
@@ -386,6 +399,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     result = {
         "status": "ready",
         "winner": "challenger",
+        "promotion_metric_scope": "post_training_oos",
         "request_path": str(request_path.as_posix()),
         "request_sha256": helpers._json_sha256(request),
         "challenger_artifact_id": "trend-seed1",
@@ -1373,6 +1387,7 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
+                "promotion_metric_scope": "post_training_oos",
                 "incumbent_artifact_id": "incumbent-artifact",
                 "compare_window_start": "2026-07-13",
                 "compare_window_end": "2026-08-14",
@@ -1492,7 +1507,35 @@ def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_mi
 
     assert out["as_of_date"] == "2026-07-02"
     assert out["auto_stock_selection_as_of_date"] == "2026-07-02"
+    assert out["as_of_date_source"] == "stock_selection_history"
     assert captured["as_of_date"] == "2026-07-02"
+
+
+def test_resolve_batch_input_context_blocks_without_authoritative_date(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(helpers, "_latest_snapshot_trade_date_ymd_from_receipts", lambda **kwargs: "")
+    monkeypatch.setattr(helpers, "_ymd_to_iso", lambda ymd: None)
+    monkeypatch.setattr(helpers, "_latest_stock_selection_history_as_of_date", lambda **kwargs: "")
+    monkeypatch.setattr(helpers, "_parse_reuse_selection_mapping", lambda raw, traders: {})
+    monkeypatch.setattr(helpers, "_parse_run_id_mapping", lambda raw, traders, arg_name: {})
+
+    out = helpers._resolve_batch_input_context(
+        args=_build_args(as_of_date=""),
+        sched={"trend": {}},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["trend"],
+        batch_id="batch_ctx_missing_date",
+    )
+
+    assert out["as_of_date"] == ""
+    assert out["as_of_date_source"] == "unavailable"
+    assert out["training_preflight"]["status"] == "blocked"
+    assert out["blocked_preflight_payload"]["reason"] == "training_as_of_date_unresolved"
 
 
 def test_latest_snapshot_trade_date_ignores_unit_test_receipt(tmp_path) -> None:
@@ -1604,6 +1647,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "promotion_metric_scope": "post_training_oos",
                     "incumbent_artifact_id": "incumbent-artifact",
                     "compare_window_start": "2026-03-01",
                     "compare_window_end": "2026-03-22",
@@ -1773,6 +1817,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "promotion_metric_scope": "post_training_oos",
                     "incumbent_artifact_id": "incumbent-artifact",
                     "compare_window_start": "2026-06-01",
                     "compare_window_end": "2026-06-20",

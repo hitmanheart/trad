@@ -439,7 +439,7 @@ def run_training_flow(
             "symbol_map_source": "stage2_fine_map_effective",
             "recent_eval_semantics": "compatibility_alias_of_eval_metrics",
             "window_sweep_semantics": "not_run_same_trajectory_not_independent",
-            "promotion_authority": "paired_policy_raw_fair25d_only",
+            "promotion_authority": "paired_policy_raw_post_training_oos_required",
             "reason": "reuse_validated_stage2_daily_selector_projection",
         }
     trader_style_profile = _build_trader_style_profile(

@@ -42,6 +42,7 @@ def _policy_raw_compare(
     return {
         "status": "ready",
         "winner": "challenger",
+        "promotion_metric_scope": "post_training_oos",
         "evaluation_target_source": "policy_raw_seat_local",
         "incumbent_artifact_id": "incumbent-artifact",
         "compare_window_start": "2026-06-11",
@@ -244,6 +245,32 @@ def test_model_gate_ignores_formal_overlap_and_failures_when_policy_raw_consensu
     assert bool(consensus.get("passed")) is True
     assert str(consensus.get("reason") or "") == "policy_raw_cross_seed_consensus_passed"
     assert consensus.get("formal_profitability_authority") is False
+
+
+def test_model_gate_does_not_let_cross_seed_consensus_bypass_drawdown_safety_failure() -> None:
+    challenger = _relative_consensus_summary(total_return=0.12, rolling20=0.10, max_drawdown=-0.30)
+    incumbent = _relative_consensus_summary(total_return=0.04, rolling20=0.03, max_drawdown=-0.05)
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="formal_challenger",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context={
+            **_relative_consensus_context(),
+            "confirmation_required": True,
+            "promotion_final": True,
+        },
+    )
+
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "max_drawdown_compensation_requirements_not_met"
+    breakdown = _require_mapping(decision["model_gate_metric_breakdown"])
+    assert bool(breakdown.get("cross_seed_safety_passed")) is False
+    assert "max_drawdown_compensation_requirements_not_met" in list(
+        breakdown.get("cross_seed_safety_failures") or []
+    )
 
 
 def test_model_gate_blocks_first_formal_repeat_even_when_its_single_seed_score_is_strong() -> None:

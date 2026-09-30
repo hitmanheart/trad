@@ -112,8 +112,8 @@ def _execute_rl_training_task_unlocked(
 
     元数据约定 (task.metadata):
     - trader_type: Trader 类型字符串, 如 \"stable\" (必填, 无则默认 stable);
-    - window_days: 可选, 训练窗口天数, 若缺失则尝试从 training_schedule.json 中读取,
-      再缺失时退回默认 90;
+    - window_days: 可选, 训练窗口天数, 若缺失则尝试从 training_schedule.json 中读取；
+      最终默认值由 RL runtime 的当前训练契约决定（当前为 80），不会使用系统自然日猜测训练截止日；
     - 其他字段: 透传到 RL runtime 的 extra_metadata 中, 如 workflow_id / trace_id 等。
     """
     try:

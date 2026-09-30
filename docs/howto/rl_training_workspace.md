@@ -102,8 +102,10 @@
   - 默认 repeat：`formal_repeat_runs=2`
   - 单 seed 仅用于显式诊断，必须禁用 registry 写入，不能作为正式晋级证据
   - 默认行为：`disable_incumbent_continue=true`
-  - 当前课程默认值：`window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`；stage2 为 20 行 observation warmup 加 25 个真实决策步
-  - 当前正式读法：这是 `80+30` 两阶段训练主课程；`current_market_window_days=30` 只用于训练内 current-eval/current-market 切片，不单独算第三段训练
+  - 当前对外课程读法：`80+45+25`；`80` 为较长历史训练，`45` 为近期适应（其中 20 行是 observation warmup、25 行是真实决策），`25` 为最新 F25D 同窗比较。
+  - 兼容说明：`current_market_window_days=30` 仍存在于旧 manifest、运行时和测试契约中，当前只服务训练内 current-eval/最小样本兼容，不是第三段训练，也不是新的业务窗口。不得围绕它新增调度、晋级或报告逻辑；物理删除需另行完成全消费者迁移。
+  - F25D 冻结：手动训练开始时解析最新完整共同数据日 `E`，固定最近连续 25 个交易日并写入 run manifest。训练期间新数据不改写本轮输入、不触发重训；“超过 3 个交易日”只表示下一次人工运行必须刷新窗口，不是自动任务。
+  - 当前不启用每日或每周自动 RL 训练。建议每周只读检查 F25D，约每 20--25 个交易日且存在明确假设时，四个 trader 使用同一 `E` 同步形成 challenger。
   - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前 formal / research 共用基线已经按 `20d` observation + `30d` recent/current 收口，若再缩课程，`recent/current` 仍必须大于 `window_size`
   - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是唯一手工正式训练入口，不维护第二条正式训练主链。
@@ -155,7 +157,7 @@
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
     - 当前允许留痕：`promotion_decision.challenger_profitability_metric_used`
     - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
-  - 正式期望值：`promotion_decision.policy_raw_compare` 指向冻结同窗 paired policy RAW fair25d，主指标为 `profitability_after_fee`。
+  - 正式期望值：`promotion_decision.policy_raw_compare` 指向训练截止日之后的 paired policy RAW OOS；主指标为 `profitability_after_fee`。冻结同窗 paired policy RAW fair25d 只作为 current/适应性诊断，不得替代 OOS 晋级证据。
   - 缺失 RAW 轨迹、身份或费后收益时直接视为缺证，不得回退 formal、训练均值或旧窗口指标。
 
 - 观察点 3：无订单根因拆分

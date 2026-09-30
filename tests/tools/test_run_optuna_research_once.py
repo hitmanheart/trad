@@ -420,7 +420,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert trials[0]["holding_alignment"]["status"] == "aligned"
     assert trials[0]["secondary_acceptance"]["accepted"] is True
     assert trials[0]["artifact_namespace"]["scope"] == "optuna_trial"
-    assert trials[0]["compare_contract"]["promotion_authority"] == "paired_policy_raw_fair25d"
+    assert trials[0]["compare_contract"]["promotion_authority"] == "paired_policy_raw"
     assert trials[0]["failure_breakdown"]["business_bucket"] == "accepted"
 
 

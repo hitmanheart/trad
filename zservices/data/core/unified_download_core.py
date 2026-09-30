@@ -15,7 +15,7 @@ import tempfile
 from datetime import datetime
 import logging
 from pathlib import Path
-from typing import Callable, NotRequired, SupportsFloat, SupportsIndex, TypedDict
+from typing import Callable, NotRequired, Sequence, SupportsFloat, SupportsIndex, TypedDict
 
 import pandas as pd
 
@@ -44,6 +44,11 @@ from zservices.data.core.ths_daily_completeness import (
     is_ths_daily_complete,
     validate_ths_daily_frame,
 )
+from zservices.data.core.cyq_perf_completeness import (
+    assess_cyq_perf_frame,
+    cyq_perf_completeness_error,
+)
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
 DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
@@ -578,6 +583,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         trade_date: str,
         force: bool = False,
+        expected_symbols: Sequence[str] | None = None,
     ) -> DownloadResult:
         """按交易日下载 date snapshot（日期版本文件）。
 
@@ -589,6 +595,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
         trade_date_yyyymmdd = trade_date.replace("-", "")
         rel_path = self._get_snapshot_rel_path(data_type=data_type, trade_date=trade_date_yyyymmdd)
         full_path = self.data_root / rel_path
+
+        if data_type == DataType.CYQ_PERF and expected_symbols is None:
+            return DownloadResult(
+                status=DownloadStatus.FAILED,
+                data_type=data_type.value,
+                total_symbols=0,
+                completed_symbols=0,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                error_message="cyq_perf_expected_symbols_required",
+            )
 
         def _allow_empty_snapshot(dt: DataType) -> bool:
             # Event-driven snapshots: empty provider result can be a legitimate "no_data" day.
@@ -653,6 +669,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         trade_date=trade_date_yyyymmdd,
                         frame=pd.read_csv(full_path),
                     )
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and data_type == DataType.CYQ_PERF and expected_symbols is not None:
+                try:
+                    existing_result = assess_cyq_perf_frame(
+                        frame=pd.read_csv(full_path),
+                        expected_symbols=expected_symbols,
+                        trade_date=trade_date_yyyymmdd,
+                    )
+                    existing_reusable = existing_result["status"] == "complete"
                 except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                     existing_reusable = False
             if existing_reusable and not force:
@@ -816,8 +842,26 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         duration_seconds=(datetime.now() - start_time).total_seconds(),
                         error_message=completeness_error,
                     )
+            if data_type == DataType.CYQ_PERF and expected_symbols is not None:
+                completeness = assess_cyq_perf_frame(
+                    frame=df,
+                    expected_symbols=expected_symbols,
+                    trade_date=trade_date_yyyymmdd,
+                )
+                if completeness["status"] != "complete":
+                    return DownloadResult(
+                        status=DownloadStatus.FAILED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=0,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        error_message=cyq_perf_completeness_error(
+                            trade_date=trade_date_yyyymmdd,
+                            result=completeness,
+                        ),
+                    )
             full_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_csv(full_path, index=False, encoding="utf-8")
+            AtomicFileWriter.write_csv(df, full_path, backup=False, index=False)
             self._update_snapshot_metadata(
                 data_type=data_type,
                 key=trade_date_yyyymmdd,

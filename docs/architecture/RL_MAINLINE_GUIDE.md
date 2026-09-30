@@ -4,7 +4,7 @@
 
 # RL 当前主线总文档
 
-> 2026-08-03：旧周末 `trading_plan_offline_eval` 及其历史产物已退役。RL 模型冠军验收只使用冻结同窗 paired policy RAW fair25d；formal/downstream 仅作生产接线安全检查和独立损耗归因。现行细则唯一由 `RL_TRAINING_GOVERNANCE.md` 定义，本文只提供主线入口，不重复维护门禁。
+> 2026-08-03：旧周末 `trading_plan_offline_eval` 及其历史产物已退役。RL 模型当前适应性诊断使用冻结同窗 paired policy RAW fair25d；正式冠军验收还必须有训练后 prequential OOS，formal/downstream 仅作生产接线安全检查和独立损耗归因。现行细则唯一由 `RL_TRAINING_GOVERNANCE.md` 定义，本文只提供主线入口，不重复维护门禁。
 
 ## 1）结论小结
 - 目标：收口 RL 当前正式主线为单一入口。
@@ -22,19 +22,25 @@
 ## 2）当前正式主线
 - 当前正式训练大脑：只有 `trader RL`，不恢复 AutoGen 交易指挥，不新增第二个训练大脑。
 - 当前正式训练主链：`zservices/training/rl_training_runtime.py`，默认 `seat_portfolio_v1`、`continuous_target_position` 和 `reward_contract_version=causal_daily_mtm_net_fee_cash_accounted_v4`。四席统一按 `T` 日收盘 observation、`T+1` 开盘成交并扣除 `broker_min5_v1` 费用、`T+1` 收盘估值，学习费后账户 MTM 对数收益；止损事实只作输入、轻量奖惩和诊断，不替模型裁剪目标仓位。A 股一手舍入造成的买入未成交只保留诊断，不计为无效策略动作；真实不可交易、价格异常或资金不足仍处罚。旧 future-shaping pack 的配置、注册和执行入口已退役；旧冠军与 v2/v3 causal 产物继续 serving 或 paired RAW 对比，但不能按 v4 reward/动作语义合同续训，v4 challenger 必须 scratch。
-- 训练日期解析：未显式传 `as_of_date` 时，训练入口继续优先读取真实 unified snapshot 刷新回执，再回退最新选股历史；带 `unit_test_refresh` 或 `pytest` 路径的测试回执不得参与自动日期解析，避免测试临时文件污染正式或研究训练窗口。
-- 动作空间研究边界：`bucketed_target_position` 只能通过现有 `tools/run_rl_training_from_schedule.py` 的显式 research-only 覆盖发起，用于验证连续动作边界饱和或种子方差；该覆盖会强制 `training_release_lane=research_only`、`registry_write_enabled=false`、`disable_incumbent_continue=true`，可使用 smoke 或 formal 长度的研究预算，必须在 manifest 写明 `action_space_family_source=cli_research_override`。普通 formal 默认入口不接收该覆盖；研究产物不写入冠军 registry、正式 latest 或资金/订单/仓位链；若有正向结果，仍须对冻结 incumbent 完成 paired policy RAW fair25d 和双种子确认。
+- 训练日期解析：未显式传 `as_of_date` 时，训练批次入口优先读取真实 unified snapshot 刷新回执，再读取最新选股历史；带 `unit_test_refresh` 或 `pytest` 路径的测试回执不得参与自动日期解析。两者都缺失时必须阻断，不得用系统自然日猜测训练截止日；回执中留痕日期来源。
+- 动作空间研究边界：`bucketed_target_position` 只能通过现有 `tools/run_rl_training_from_schedule.py` 的显式 research-only 覆盖发起，用于验证连续动作边界饱和或种子方差；该覆盖会强制 `training_release_lane=research_only`、`registry_write_enabled=false`、`disable_incumbent_continue=true`，可使用 smoke 或 formal 长度的研究预算，必须在 manifest 写明 `action_space_family_source=cli_research_override`。普通 formal 默认入口不接收该覆盖；研究产物不写入冠军 registry、正式 latest 或资金/订单/仓位链；若有正向结果，仍须对冻结 incumbent 完成训练后 paired policy RAW OOS 和双种子确认，fair25d 只作适应性诊断。
 - 算法 seed 拆因只允许通过同一 CLI 的 `--research-algorithm-seed` 发起：canonical `seed` 必须冻结 selection、数据、训练/评估环境，两臂都复用同一个既有 selection artifact，且只允许 `episode_static_v1`。该入口强制 research-only、单次 scratch、禁止 registry write；manifest 必须同时留 effective DataFrame 内容 digest、逐 episode 槽位 schedule digest 和 `training_seed_contract`。任一身份不一致即判实验无效，不得冒充 formal 双 seed 或补第三 seed。
 - 当前正式生产接管：第二阶段默认由 `RL incumbent basket serving` 生成 4 个 trader 的正式建议；第一阶段 learning-fields 继续优先接管已持仓调仓动作。
-- 当前模型能力验收链：`formal training -> paired policy RAW fair25d -> 双 seed 共识 -> registry`。formal/downstream 回放另行检查生产接线安全和量化下游损耗，不参与模型强弱裁决。
-- challenger 训练日期与 fair25d 窗口重叠只标记为过拟合风险诊断，不再阻断 RAW 胜者晋级；窗口、selector、账户、模型身份或 RAW 决策轨迹缺失仍必须拒绝报告。
-- formal-current 订单回放只接受 `execution_semantics=named_seat_t1_open_paper_venue_v1`：canonical order 的计划 `price` 仅用于 T 日估算数量，T+1 fill 必须由真实 open 和 `PaperTradingVenue` 生成。它用于执行安全、下游归因和未来资金公式研究，不得显示为当前冠军模型能力，也不驱动当前生产固定等权；current-incumbents 模型能力读板使用同源 `policy_raw_seat_local`，challenger 晋级仍只认 run 内 paired policy RAW 证据。
+- 当前模型能力验收链：`formal training -> paired policy RAW fair25d 适应性诊断 -> 训练后 prequential OOS -> 双 seed 共识 -> registry`。fair25d overlap 只能作研究诊断；formal/downstream 回放另行检查生产接线安全和量化下游损耗，不替代 OOS 模型强弱证据。
+- `25d` OOS 是当前正式流程的最低评估长度，不是盈利保证；`10d` 只能做近期适应性与严重反例检查。若 OOS 增量接近交易成本或样本噪声，保持 incumbent 并观察，不因综合分略高而替换。
+- 正式 paired RAW compare 沿用该 run 的 `compare_cfg.min_improvement_threshold` 作为最小费后经济增量；低于阈值记为 `tie/observe`，不因微小噪声更换 incumbent。该阈值不替代 OOS、身份、PIT 或风险安全检查。
+- challenger 训练日期与 fair25d 窗口重叠可以继续做研究和当前市场适应性诊断，但只能标记为 `research_current_overlap`，不能作为正式替换的泛化证据。正式 registry 写入必须带训练截止日之后的历史 prequential OOS；窗口、selector、账户、模型身份或 RAW 决策轨迹缺失仍必须拒绝报告。
+- policy-RAW compare 摘要必须声明 `promotion_metric_scope`：`overlap_diagnostic` 只用于适应性诊断，`post_training_oos` 才允许其摘要指标进入正式晋级；仅有独立的 OOS 状态字段、但评分摘要仍来自 overlap 的 payload，必须拒绝 registry 写入。
+- formal-current 订单回放只接受 `execution_semantics=named_seat_t1_open_paper_venue_v1`：canonical order 的计划 `price` 仅用于 T 日估算数量，T+1 fill 必须由真实 open 和 `PaperTradingVenue` 生成。它用于执行安全、下游归因和未来资金公式研究，不得显示为当前冠军模型能力，也不驱动当前生产固定等权；current-incumbents 模型能力读板使用同源 `policy_raw_seat_local`，challenger 正式晋级还必须认 run 内训练后 paired policy RAW OOS 证据。
 - 当前正式 `model_gate` 入口仍在 `zservices/training/rl_training_runtime_promotion.py`，默认 `model_gate_version=rl_model_gate_v2`；自 `2026-05-26` 起，该实现已吸收 `V3-card-1`：
   - trader-aware `window_score_ranges`
   - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取
   - `soft_tol + hard_cap + compensation` 回撤联动门
+  - 双 seed 共识只能替代旧综合分，不能越过 PIT、身份、数据完整性或风险补偿失败等安全边界
   - 旧 `120d recent market window` 已退役为历史口径，只允许按 `business_advisory` 只读提示理解，不再作为正式硬门
-  - 当前训练课程统一按 `window_days=80`、`recent_adaptation_window_days=45`、`current_market_window_days=30`；45 行 stage2 包含 20 行 observation warmup 与 25 个真实决策步。`25d` 同窗公平确认单独属于 compare / formal reference，且默认取最近可获得的连续交易日 `25d` 窗口
+  - 对外训练窗口统一按 `80+45+25` 理解：`80` 是较长历史训练，`45` 是近期适应课程（包含 20 行 observation warmup 与 25 个真实决策步），`25` 是最新 F25D 同窗比较。历史代码中的 `current_market_window_days=30` 不再是独立训练阶段或业务决策窗口，只作为现有训练内评估/最小样本兼容字段保留；新设计不得围绕它新增逻辑或报告。
+  - 手动训练/评估启动时先解析最新完整共同数据日 `E`，固定 `[E-24, E]` 的连续 25 个交易日及其 selector、行情、MarketEnv/板块事实和身份指纹；运行开始后输入不可因新数据到达而改变。已完成报告距其 F25D 末日不超过 3 个交易日时可继续作为当前只读参考，超过 3 个交易日必须在下一次人工运行刷新；3 日阈值不触发自动训练，也不追改正在运行的批次。
+  - 当前四席不启用每日/每周自动 RL 训练。每周只读检查 F25D；约每 20--25 个交易日且存在明确改进假设时，才考虑用同一 `E` 同步形成四席 challenger。
   - 历史 `730d long horizon` 只允许按旧 run 的 manifest metadata 追溯理解，不得再当成当前训练课程 reference
   - 对历史 run 的只读重判统一走 `tools/replay_model_gate_v3.py`
 
@@ -47,7 +53,7 @@
 
 - “五层职责迁移”、Step C / Step D、H2/H3 阶段完成卡、independent override readiness 和 same-direction assist apply-candidate compare 均已退役。
 - 这些内容没有正式交易、资金、订单、仓位、训练或晋级消费者；历史文档、报告和 runtime 文件不得作为当前契约、晋级证据或正式计划输入。
-- 当前仍保留的业务证据只有：held-action 事实归因、Team Gate held-quality shadow、selector quality、paired policy RAW fair25d、formal/downstream 独立归因、profit-path、RL manifest / registry / 晋级证据。
+- 当前仍保留的业务证据只有：held-action 事实归因、Team Gate held-quality shadow、selector quality、paired policy RAW fair25d 适应性诊断、训练后 paired policy RAW OOS、formal/downstream 独立归因、profit-path、RL manifest / registry / 晋级证据。
 - 人话：不再维护“阶段做到了哪一步”的审批展示；只维护能解释真实计划、收益或模型晋级的证据。
 
 ### 学习意图主读口
@@ -93,14 +99,14 @@
 - H5/H10/H20/H60 未来收益、未来峰值和未来回撤只用于 research-only 后验、机会边界和参数假设，不得进入 observation、reward、action 或 serving。
 - 可优先进入候选白名单：使用当时已知事实的防大亏轻量代理项、真实成本代理项。
 - 明确不进 reward：固定买卖节奏、固定持有天数、目标仓位桶、分批买卖、市况阶段、选股提示/显式仓位建议、直接把整体统计值硬塞进 step reward。
-- 升级条件：单变量、scratch、因果反例通过，并在同窗 paired policy RAW 与双 seed 共识中战胜同一冻结 incumbent；训练 reward 变大不算晋级证据。
+- 升级条件：单变量、scratch、因果反例通过，并在训练截止日之后的 paired policy RAW OOS 与双 seed 共识中战胜同一冻结 incumbent；同窗 overlap fair25d 只作适应性诊断，训练 reward 变大不算晋级证据。
 - 已关闭候选：`explorer_short_horizon_capture_candidate_v1` 的同池 smoke 虽提高费后收益和持有持续性，但扩大回撤与费用且未改善平均仓位，已退出可执行 pack；不得原样重跑或枚举相邻时域权重。
 
 ## 6）当前入口与历史关系
 - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、本文档及相关 howto。
 - challenger 研究 / 挑战阶段的方法入口：`docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`。
 - 正式训练与验收入口：实现主入口为 `tools/run_rl_training_from_schedule.py`、运行时为 `zservices/training/rl_training_runtime.py`；`scheduler` 的 `TRAINING_SCHEDULE_RUNNER` 只是批量 CLI 编排适配器，历史兼容的 `RL_TRAINING` 是单席叶子任务，不是第二个环境、reward、评估或 registry 主链。两者最终都调用同一 runtime，并复用 `runtime_data/tmp/locks/rl_training_batch__{trader}.lock` 做运行期互斥；当前默认 cron/训练 schedule 关闭时不会自动启动。模型冠军比较使用冻结同窗 paired policy RAW compare，formal 结果单独检查生产接线安全和下游损耗。
-- “静态路径 / 动态任务”术语只描述执行层：schedule 配置和候选参数是静态输入，scheduler 可以动态创建任务，stage2 也可以按决策日使用已冻结的逐日 selector 快照；它们不代表第二个 RL 模型、第二套环境或第二个正式评估契约。正式晋级契约仍只有 `policy RAW fair25d + 双 seed + 同一冻结 incumbent`。
+- “静态路径 / 动态任务”术语只描述执行层：schedule 配置和候选参数是静态输入，scheduler 可以动态创建任务，stage2 也可以按决策日使用已冻结的逐日 selector 快照；它们不代表第二个 RL 模型、第二套环境或第二个正式评估契约。正式晋级契约为 `训练后 policy RAW OOS + 双 seed + 同一冻结 incumbent`；fair25d overlap 只作适应性诊断。
 - 历史文档：`fix-rl-3.md / fix-rl-4.md` 只作历史背景，不再作为根目录活跃主线。
 
 ## 6.1）恢复 `/goal` 的当前统一口径
@@ -109,7 +115,7 @@
 - 当前恢复 `/goal` 时，至少要同步 6 条事实：
   - 主研究目标先收口到“先做出同窗、同语义、相对 incumbent 结构性更优、可晋级的 challenger”，`3.5%` 仍保留为中期 research 目标，不再压过 challenger-first 主目标。
   - 现任冠军与 challenger 的模型能力 compare，统一使用最近连续交易日 `25d`、同一冻结 selector / 账户 / 费用 / 滑点的 `policy_raw_seat_local` 动态策略回放。
-  - 晋级主指标是同窗 policy RAW `profitability_after_fee` 的 challenger-incumbent 差值；回撤、formal 收益与 temporal overlap 只作独立诊断，不得反向否决两个独立 seed 的 RAW 胜出。
+  - 晋级主指标是训练后 OOS 的 policy RAW `profitability_after_fee` challenger-incumbent 差值；回撤、formal 收益与当前窗口 overlap 只作独立诊断。PIT、身份、账户和数据完整性是当前明确安全阻断；绝对风险、成本和流动性只有在已有风险预算/执行契约提供可验证上限时才阻断，不能把尚未定义的阈值冒充已实现安全门。两个独立 seed 不能把重叠窗口变成 OOS 证据。
   - rolling20 整体已退役，不再生产、展示或参与 Optuna、诊断、门禁、双种子和晋级；旧产物中的相关字段只作历史审计。
   - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
   - 不预设哪一席是当前最弱项；研究优先级须按最新同身份、同窗的 current-incumbents policy RAW fair25d 和选股/动作/执行归因重新确定。单个窗口的落后只形成诊断线索，不足以直接启动 RL challenger 长训。

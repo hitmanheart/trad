@@ -911,6 +911,30 @@ function Get-FrozenMethodBundle {
     return $blocks -join "`n`n"
 }
 
+function Convert-To-IsoTimestamp {
+    param([AllowNull()][object]$Value)
+    if ($null -eq $Value) {
+        return ""
+    }
+    if ($Value -is [DateTimeOffset]) {
+        return $Value.ToString("o")
+    }
+    if ($Value -is [DateTime]) {
+        return ([DateTimeOffset]$Value).ToString("o")
+    }
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return ""
+    }
+    $parsed = [DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse($text, [ref]$parsed)) {
+        return $parsed.ToString("o")
+    }
+    # Preserve the original value so the validator can report the precise
+    # contract failure instead of losing the receipt entirely.
+    return $text
+}
+
 function New-Receipt {
     param(
         [string]$Status,
@@ -935,13 +959,15 @@ function New-Receipt {
             $script:RecoveryKind = [string]$recoveryWindow.recovery_kind
         }
     }
+    $normalizedStartedAt = Convert-To-IsoTimestamp -Value $StartedAt
+    $normalizedFinishedAt = Convert-To-IsoTimestamp -Value $FinishedAt
     return [ordered]@{
         schema_version = "ai_trading_decision_runner_receipt_v2"
         request_id = $script:SelectedRequestId
         status = $Status
         attempt = $Attempt
-        started_at = $StartedAt
-        finished_at = $FinishedAt
+        started_at = $normalizedStartedAt
+        finished_at = $normalizedFinishedAt
         exit_code = $ExitCode
         failure_reason = $FailureReason
         outbox_sha256 = [string]$script:Outbox.outbox_sha256
@@ -1476,7 +1502,7 @@ try {
     $finalExitCode = $null
     $finalFailure = "attempts_exhausted"
     $firstStartedAt = if ($priorAttemptHistory.Count -gt 0) {
-        [string]$priorAttemptHistory[0].started_at
+        Convert-To-IsoTimestamp -Value $priorAttemptHistory[0].started_at
     } else {
         ""
     }

@@ -192,7 +192,7 @@
     - 人话：Optuna 这一步负责"更宽覆盖地找方向"，`cross-seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger，不要把单 trial 结果误读成已经完成跨 seed 复核
     - 一条可复用的较重 research 示例命令：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 80 --stage1-timesteps 400000 --stage2-timesteps 160000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_80d_course --json"`
-    - 人话：如果要让 Optuna 研究更贴近当前正式课程，就把训练量、股票池和评估轮次先拉到与正式主线接近；`schedule_mode=formal` 会继续从 base schedule 继承 `recent/current=30`、`window_size=20` 和 `min_rows_required=30`。当前正式读法要按 `80+30` 两阶段训练主课程理解，其中 `current_market_window_days=30` 只负责 current-eval/current-market 切片，避免研究链又退回旧 `365/120/60` 课表，也避免把 `current=30` 误读成第三段训练。
+    - 人话：如果要让 Optuna 研究更贴近当前正式课程，就把训练量、股票池和评估轮次先拉到与正式主线接近；`schedule_mode=formal` 继承 `80+45` 课程，最新 F25D 只用于同窗比较。`current_market_window_days=30` 仍可能出现在兼容 manifest，但不再是研究窗口或晋级窗口，避免研究链恢复旧 `365/120/60` 课表。
   - 当前产物路径：
     - `runtime_data/research/optuna/s_<study_hash>/...`
     - `reports/research/optuna/...`

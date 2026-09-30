@@ -736,7 +736,7 @@ def _build_compare_contract(
         "plan_coverage_ratio_required": float(_RESEARCH_COMPARE_PLAN_COVERAGE_REQUIRED),
         "money_primary_metric": "profitability_after_fee",
         "money_primary_metric_semantics": "training_side_after_fee_research_ranking",
-        "promotion_authority": "paired_policy_raw_fair25d",
+        "promotion_authority": "paired_policy_raw",
         "window_end": str(as_of_date or ""),
         "compare_baseline_run_id": str(compare_baseline_run_id or ""),
         "compare_baseline_manifest_path": str(compare_baseline_manifest_path or ""),

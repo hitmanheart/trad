@@ -9,7 +9,6 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -470,7 +469,19 @@ def _resolve_batch_input_context(
     auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
     auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
     stock_selection_iso = _latest_stock_selection_history_as_of_date()
-    as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or stock_selection_iso or date.today().isoformat())
+    explicit_as_of_date = str(args.as_of_date or "").strip()
+    if explicit_as_of_date:
+        as_of_date = explicit_as_of_date
+        as_of_date_source = "explicit_cli"
+    elif auto_iso:
+        as_of_date = str(auto_iso)
+        as_of_date_source = "unified_snapshot_receipt"
+    elif stock_selection_iso:
+        as_of_date = str(stock_selection_iso)
+        as_of_date_source = "stock_selection_history"
+    else:
+        as_of_date = ""
+        as_of_date_source = "unavailable"
     reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
     compare_baseline_map = _parse_run_id_mapping(
         str(args.compare_baseline_run_id or ""),
@@ -486,6 +497,32 @@ def _resolve_batch_input_context(
         scheduled_baseline_run_id = str(trader_cfg.get("compare_baseline_run_id") or "").strip()
         if scheduled_baseline_run_id:
             compare_baseline_map[str(trader)] = scheduled_baseline_run_id
+    blocked_preflight_payload: dict[str, object] | None = None
+    if not as_of_date:
+        blocked_preflight_payload = {
+            "status": "blocked",
+            "reason": "training_as_of_date_unresolved",
+            "message": (
+                "未找到 unified snapshot 刷新回执或 stock_selection_history 日期；"
+                "正式/研究训练不得使用系统自然日猜测训练截止日。"
+            ),
+        }
+        return {
+            "auto_ymd": auto_ymd,
+            "auto_stock_selection_as_of_date": stock_selection_iso,
+            "as_of_date": "",
+            "as_of_date_source": str(as_of_date_source),
+            "reuse_selection_map": reuse_selection_map,
+            "compare_baseline_map": compare_baseline_map,
+            "training_preflight": {
+                "facts_only": True,
+                "status": "blocked",
+                "reason": "training_as_of_date_unresolved",
+                "as_of_date_source": str(as_of_date_source),
+            },
+            "blocked_preflight_payload": blocked_preflight_payload,
+        }
+
     training_preflight, blocked_preflight_payload = _build_training_preflight_or_blocked(
         args=args,
         sched=sched,
@@ -496,10 +533,13 @@ def _resolve_batch_input_context(
         reuse_selection_map=reuse_selection_map,
         compare_baseline_map=compare_baseline_map,
     )
+    training_preflight = dict(training_preflight)
+    training_preflight["as_of_date_source"] = str(as_of_date_source)
     return {
         "auto_ymd": auto_ymd,
         "auto_stock_selection_as_of_date": stock_selection_iso,
         "as_of_date": str(as_of_date),
+        "as_of_date_source": str(as_of_date_source),
         "reuse_selection_map": reuse_selection_map,
         "compare_baseline_map": compare_baseline_map,
         "training_preflight": training_preflight,
@@ -1286,6 +1326,7 @@ def _build_batch_start_receipt_payload(
         "device": str(args.device),
         "seed": int(args.seed),
         "as_of_date": str(as_of_date),
+        "as_of_date_source": str(training_preflight.get("as_of_date_source") or "unknown"),
         "schedule_path": str(sched_path.as_posix()),
         "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
         "training_preflight_summary": dict(summary),

@@ -331,7 +331,10 @@ class DataUpdateSchedulerHandlersMixin:
         sync_result = ensure_snapshot_ready(
             required_end_date=str(today),
             refresh_reason="post_stock_price_update",
-            refresh_if_needed=False,
+            # The daily workflow owns the completed SSOT boundary.  Refresh
+            # the research snapshot here so the scheduled research runner can
+            # consume the same completed day without a manual CLI step.
+            refresh_if_needed=True,
         )
         sync_meta = _as_dict(sync_result)
         if not sync_meta:

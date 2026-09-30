@@ -248,6 +248,17 @@ def test_host_runner_keeps_only_redacted_failure_classification() -> None:
     assert "\n            stderr = $stderr" not in text
 
 
+def test_host_runner_normalizes_retry_receipt_timestamps_before_reuse() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
+
+    assert "function Convert-To-IsoTimestamp" in text
+    assert "$normalizedStartedAt = Convert-To-IsoTimestamp -Value $StartedAt" in text
+    assert "$normalizedFinishedAt = Convert-To-IsoTimestamp -Value $FinishedAt" in text
+    assert "started_at = $normalizedStartedAt" in text
+    assert "finished_at = $normalizedFinishedAt" in text
+    assert "Convert-To-IsoTimestamp -Value $priorAttemptHistory[0].started_at" in text
+
+
 def test_forward_evaluation_cli_exposes_bounded_outcome_date() -> None:
     text = (_root() / "tools/show_ai_trading_decision_forward_evaluation.py").read_text(encoding="utf-8")
 

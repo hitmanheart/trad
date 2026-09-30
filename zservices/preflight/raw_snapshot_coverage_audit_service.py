@@ -23,6 +23,7 @@ from typing import NotRequired, TypedDict, cast
 
 from config.data_download_config import STORAGE_MODE_CONFIG
 from share.types import DataType
+from zservices.data.core.cyq_perf_completeness import assess_cyq_perf_file
 from zservices.data.core.ths_daily_completeness import assess_ths_daily_file
 
 # 默认 SSOT 路径（与 tools/diagnostics/raw_snapshot_coverage_audit.py 对齐）
@@ -366,7 +367,12 @@ def _read_open_days_upto(*, calendar_ssot: Path, end_day: str) -> list[str]:
     return sorted(set(open_days))
 
 
-def _present_days_for_dataset(*, root_dir: Path, spec: DatasetSpec) -> set[str]:
+def _present_days_for_dataset(
+    *,
+    root_dir: Path,
+    spec: DatasetSpec,
+    cyq_expected_symbols: list[str] | None = None,
+) -> set[str]:
     root = root_dir / spec.rel_dir
     if not root.exists():
         return set()
@@ -385,8 +391,35 @@ def _present_days_for_dataset(*, root_dir: Path, spec: DatasetSpec) -> set[str]:
                 )
                 if completeness["status"] in {"partial", "invalid"}:
                     continue
+            if spec.key == "cyq_perf_snapshot":
+                expected_count = _resolve_cyq_reference_count(root_dir=root_dir)
+                cyq_completeness = assess_cyq_perf_file(
+                    path=p,
+                    expected_symbols=cyq_expected_symbols,
+                    expected_count=expected_count,
+                    trade_date=day,
+                )
+                if cyq_completeness["status"] in {"partial", "invalid", "reference_missing"}:
+                    continue
             out.add(day)
     return out
+
+
+def _resolve_cyq_reference_count(*, root_dir: Path) -> int | None:
+    """Read the latest persisted base-pool count for facts-only audit fallback."""
+    for name in ("stock_pool_last.json", "stock_pool_full_last.json"):
+        path = root_dir / "runtime_data" / name
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            value = payload.get("stock_count") if isinstance(payload, dict) else None
+            if not isinstance(value, (str, int, float)):
+                continue
+            count = int(value)
+            if count > 0:
+                return count
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+    return None
 
 
 def _audit_one(
@@ -397,8 +430,13 @@ def _audit_one(
     start_day: str,
     latest_expected_open_day: str,
     trailing_expected_open_days: list[str],
+    cyq_expected_symbols: list[str] | None = None,
 ) -> DatasetCoverageAuditRow:
-    present = _present_days_for_dataset(root_dir=root_dir, spec=spec)
+    present = _present_days_for_dataset(
+        root_dir=root_dir,
+        spec=spec,
+        cyq_expected_symbols=cyq_expected_symbols,
+    )
     window = [d for d in open_days if d >= start_day]
     missing = [d for d in window if d not in present]
     missing_set = set(missing)
@@ -1166,6 +1204,7 @@ def generate_raw_snapshot_coverage_audit_report(
     out_last: str | Path = OUT_LAST_DEFAULT,
     datasets: list[DatasetSpec] | None = None,
     readiness_dataset_specs: list[DatasetSpec] | None = None,
+    cyq_expected_symbols: list[str] | None = None,
     now_fn: Callable[[], datetime] | None = None,
 ) -> RawSnapshotCoveragePayload:
     """Generate facts-only coverage audit report.
@@ -1218,6 +1257,7 @@ def generate_raw_snapshot_coverage_audit_report(
             start_day=start_day,
             latest_expected_open_day=latest_expected_open_day,
             trailing_expected_open_days=trailing_expected_open_days,
+            cyq_expected_symbols=cyq_expected_symbols,
         )
         for spec in specs
     ]

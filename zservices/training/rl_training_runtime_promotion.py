@@ -4,7 +4,7 @@
 文件职责：
 - 承载 `rl_training_runtime.py` 中 compare summary、promotion decision、registry write gate 相关纯 helper；
 - 保持 `zservices/training/rl_training_runtime.py` 作为正式训练入口；
-- 不读取、不写入 runtime_data，不改变模型训练、晋级门禁或 registry 落盘语义。
+- 不读取、不写入 runtime_data，不改变模型训练、reward、observation、动作空间或 registry 落盘路径；registry write gate 的时间证据校验在本模块集中实现。
 """
 
 from __future__ import annotations
@@ -320,6 +320,74 @@ def _is_registry_write_diagnostic_only(runtime_metadata: Mapping[str, object] | 
     }
 
 
+def _resolve_formal_temporal_oos_status(
+    challenger_summary: Mapping[str, object],
+) -> str:
+    """Return the persisted temporal qualification for a formal challenger.
+
+    The qualification was nested differently across completed sidecar payloads.
+    Keep this read-only compatibility adapter here so the registry gate does not
+    infer temporal safety from a generic ``status=ready`` field.
+    """
+    formal_reference = _as_dict(challenger_summary.get("formal_reference_eval"))
+    execution_evidence = _as_dict(challenger_summary.get("policy_raw_execution_evidence"))
+    candidates: list[JsonDict] = []
+    for parent in (formal_reference, execution_evidence, challenger_summary):
+        direct = _as_dict(parent.get("temporal_oos_qualification"))
+        if direct:
+            candidates.append(direct)
+        fairness = _as_dict(parent.get("fairness_window_qualification"))
+        nested = _as_dict(fairness.get("temporal_oos_qualification"))
+        if nested:
+            candidates.append(nested)
+        elif fairness.get("temporal_oos_status"):
+            candidates.append(fairness)
+
+    overlap_seen = False
+    for candidate in candidates:
+        status = str(
+            candidate.get("status") or candidate.get("temporal_oos_status") or ""
+        ).strip().lower()
+        if status == "research_current_overlap":
+            overlap_seen = True
+            continue
+        if status != "ok":
+            continue
+        # A generic status is not temporal evidence.  For formal OOS, the
+        # persisted qualification must carry the dates and its own positive
+        # replacement assertion; otherwise a copied/flattened diagnostic can
+        # accidentally authorize registry writes.
+        training_cutoff = _parse_iso_date(candidate.get("challenger_training_as_of_date"))
+        compare_start = _parse_iso_date(candidate.get("compare_window_start"))
+        compare_end = _parse_iso_date(candidate.get("compare_window_end"))
+        if (
+            training_cutoff is not None
+            and compare_start is not None
+            and compare_end is not None
+            and compare_end >= compare_start > training_cutoff
+            and bool(candidate.get("can_be_used_for_replace_decision"))
+        ):
+            return "ok"
+    # ``temporal_overlap_diagnostic`` is deliberately not read here.  It is a
+    # derived diagnostic field and can never establish post-training OOS.
+    if overlap_seen:
+        return "research_current_overlap"
+    return ""
+
+
+def _resolve_formal_promotion_metric_scope(
+    challenger_summary: Mapping[str, object],
+) -> str:
+    """Return the evidence scope of metrics used by a formal candidate."""
+    explicit = str(challenger_summary.get("promotion_metric_scope") or "").strip().lower()
+    if explicit in {"post_training_oos", "overlap_diagnostic"}:
+        return explicit
+    # The scope is part of the persisted compare contract. Do not infer it
+    # from a separate temporal field: legacy/flattened payloads can carry
+    # valid-looking dates while their summary metrics came from overlap.
+    return "unavailable"
+
+
 def _normalize_trader_type(raw: object) -> str:
     trader_type = str(raw or "").strip().lower()
     if trader_type in {"stable", "trend", "opportunistic", "explorer"}:
@@ -568,6 +636,10 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(reasons, f"{label}_policy_raw_compare_not_ready")
         if str(identity.get("winner") or "") != "challenger":
             _append_unique_reason(reasons, f"{label}_policy_raw_challenger_not_winner")
+        if str(identity.get("promotion_metric_scope") or "") != "post_training_oos":
+            _append_unique_reason(
+                reasons, f"{label}_policy_raw_compare_requires_post_training_oos"
+            )
         if str(identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id:
             _append_unique_reason(reasons, f"{label}_policy_raw_incumbent_mismatch")
         if (
@@ -615,7 +687,7 @@ def _evaluate_relative_cross_seed_consensus(
         "passed": not reasons,
         "reason": "policy_raw_cross_seed_consensus_passed" if not reasons else str(reasons[0]),
         "reasons": list(reasons),
-        "promotion_authority": "paired_policy_raw_fair25d",
+        "promotion_authority": "paired_policy_raw",
         "formal_profitability_authority": False,
         "prior_run_id": str(prior.get("run_id") or ""),
         "prior_artifact_id": str(prior.get("artifact_id") or ""),
@@ -1859,13 +1931,31 @@ def _apply_training_model_gate(
     repeat_context = _as_dict(relative_cross_seed_context)
     cross_seed_confirmation_required = bool(repeat_context.get("confirmation_required"))
     repeat_promotion_final = bool(repeat_context.get("promotion_final"))
+    # A second seed can replace the legacy composite score, but it cannot
+    # override evidence or safety failures. Formal/downstream quality gates
+    # are intentionally not in this list: paired policy-RAW is the model
+    # authority, while non-exempt PIT, identity, temporal/account/data and risk
+    # failures stay non-bypassable.
+    cross_seed_exemptions = {
+        "challenger_compare_summary_not_ready",
+        "challenger_quality_gate_failed",
+        "challenger_evidence_gate_failed",
+    }
+    cross_seed_safety_failures = [
+        reason for reason in hard_failures if reason not in cross_seed_exemptions
+    ]
+    cross_seed_safety_passed = not cross_seed_safety_failures
     model_gate_passed = bool(
-        relative_cross_seed_passed and repeat_promotion_final
+        cross_seed_safety_passed
+        and relative_cross_seed_passed
+        and repeat_promotion_final
         if cross_seed_confirmation_required
         else hard_passed and (model_gate_score_passed or relative_cross_seed_passed)
     )
     model_gate_reason = (
-        "policy_raw_cross_seed_consensus_passed"
+        str(cross_seed_safety_failures[0])
+        if cross_seed_confirmation_required and not cross_seed_safety_passed
+        else "policy_raw_cross_seed_consensus_passed"
         if relative_cross_seed_passed and cross_seed_confirmation_required
         else "policy_raw_cross_seed_consensus_passed"
         if hard_passed and relative_cross_seed_passed and not model_gate_score_passed
@@ -1908,6 +1998,8 @@ def _apply_training_model_gate(
             **dict(model_breakdown),
             "hard_failures": list(hard_failures),
             "diagnostic_flags": list(diagnostic_flags),
+            "cross_seed_safety_failures": list(cross_seed_safety_failures),
+            "cross_seed_safety_passed": bool(cross_seed_safety_passed),
             "thresholds": dict(thresholds),
             "deltas": {
                 "profitability_after_fee": float(profitability_delta),
@@ -2369,6 +2461,25 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
         }
+    if formal_challenger:
+        temporal_oos_status = _resolve_formal_temporal_oos_status(challenger_summary)
+        promotion_metric_scope = _resolve_formal_promotion_metric_scope(challenger_summary)
+        if temporal_oos_status != "ok" or promotion_metric_scope != "post_training_oos":
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": (
+                    "formal_challenger_requires_post_training_oos"
+                    if temporal_oos_status
+                    else "formal_challenger_temporal_oos_evidence_missing"
+                ),
+                "compare_summary_status": str(compare_status or "ready"),
+                "training_release_lane": str(training_release_lane),
+                "request_purpose": str(request_purpose),
+                "diagnostic_only": bool(diagnostic_only),
+                "temporal_oos_status": str(temporal_oos_status or "missing"),
+                "promotion_metric_scope": str(promotion_metric_scope),
+            }
     if (
         not formal_challenger
         and has_compare_baseline_identity
@@ -2432,6 +2543,7 @@ __all__ = [
     "_apply_training_release_gate",
     "_apply_observation_schema_lifecycle_promotion_guard",
     "_build_business_advisory_payload",
+    "_resolve_formal_promotion_metric_scope",
     "_build_model_gate_metric_breakdown",
     "_evaluate_promotion_decision",
     "_evaluate_registry_write_gate",

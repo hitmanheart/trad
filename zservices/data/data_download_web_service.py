@@ -1451,8 +1451,14 @@ class DataDownloadWebService:
                             data_type=DataType.CYQ_PERF,
                             trade_date=trade_date_yyyymmdd,
                             force=force,
+                            expected_symbols=list(cyq_symbols),
                         )
-                        if post_process_symbol:
+                        download_status = getattr(
+                            getattr(download_result, "status", None),
+                            "value",
+                            getattr(download_result, "status", None),
+                        )
+                        if post_process_symbol and str(download_status) == "completed":
                             self.facade.service.core.convert_date_snapshot_to_symbol_store(
                                 DataType.CYQ_PERF,
                                 trade_date=trade_date_yyyymmdd,
@@ -1668,6 +1674,7 @@ class DataDownloadWebService:
                 end_day=date_day,
                 lookback_years=0.2,  # ~2-3 months window (cheap) for daily health checks
                 write=False,
+                cyq_expected_symbols=self._load_base_stock_pool_symbols(),
             )
             raw_summ = rep.get("summary")
             summ = _json_dict(raw_summ)
@@ -1688,6 +1695,7 @@ class DataDownloadWebService:
                     end_day=date_day,
                     lookback_years=0.2,
                     write=True,
+                    cyq_expected_symbols=self._load_base_stock_pool_symbols(),
                 )
                 raw_summ = rep.get("summary")
                 summ = _json_dict(raw_summ)
@@ -2059,6 +2067,7 @@ class DataDownloadWebService:
                     end_day=end_day,
                     lookback_years=float(lookback_years or 0.2),
                     write=True,
+                    cyq_expected_symbols=self._load_base_stock_pool_symbols(),
                 )
             )
         except DOWNLOAD_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort
@@ -2133,7 +2142,19 @@ class DataDownloadWebService:
             if dt is None:
                 continue
             try:
-                res = core.download_date_snapshot(dt, trade_date=str(d), force=bool(force))
+                if dt == DataType.CYQ_PERF:
+                    res = core.download_date_snapshot(
+                        dt,
+                        trade_date=str(d),
+                        force=bool(force),
+                        expected_symbols=self._load_base_stock_pool_symbols(),
+                    )
+                else:
+                    res = core.download_date_snapshot(
+                        dt,
+                        trade_date=str(d),
+                        force=bool(force),
+                    )
                 meta = getattr(res, "metadata", None) or {}
                 attempt: JsonDict = {
                     "dataset_key": str(key),
@@ -2147,8 +2168,12 @@ class DataDownloadWebService:
                 # Keep dual storages consistent when available (same-day overwrite; does not drop history).
                 # This only runs on the rare path when a missing snapshot day is detected.
                 try:
-                    conv = core.convert_date_snapshot_to_symbol_store(dt, trade_date=str(d))
-                    attempt["symbol_store_update"] = conv if isinstance(conv, dict) else {"status": "unknown"}
+                    status = str(attempt.get("status") or "")
+                    if status == "completed":
+                        conv = core.convert_date_snapshot_to_symbol_store(dt, trade_date=str(d))
+                        attempt["symbol_store_update"] = conv if isinstance(conv, dict) else {"status": "unknown"}
+                    else:
+                        attempt["symbol_store_update"] = {"status": "skipped", "reason": "snapshot_not_completed"}
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
                     attempt["symbol_store_update"] = {"status": "failed", "error": str(exc)}
 
@@ -2172,6 +2197,7 @@ class DataDownloadWebService:
                     end_day=end_day,
                     lookback_years=float(lookback_years or 0.2),
                     write=True,
+                    cyq_expected_symbols=self._load_base_stock_pool_symbols(),
                 )
             )
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort

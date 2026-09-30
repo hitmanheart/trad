@@ -242,6 +242,123 @@ def test_raw_snapshot_coverage_treats_partial_ths_daily_as_missing(tmp_path: Pat
     assert payload["summary"]["missing_required_total"] == 1
 
 
+def test_raw_snapshot_coverage_treats_partial_cyq_perf_as_missing(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260828"])
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / "stock_pool_last.json").write_text(
+        '{"stock_count": 10}\n',
+        encoding="utf-8",
+    )
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "cyq_perf" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20260828_cyq_perf.csv").write_text(
+        "trade_date,ts_code\n20260828,000001.SZ\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "cyq_perf_snapshot"],
+    )
+
+    row = payload["datasets"][0]
+    assert row["missing_days_if_small"] == ["20260828"]
+    assert payload["summary"]["missing_required_total"] == 1
+
+
+def test_raw_snapshot_coverage_rejects_cyq_missing_exchange_at_high_ratio(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260828"])
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / "stock_pool_last.json").write_text(
+        '{"stock_count": 100}\n',
+        encoding="utf-8",
+    )
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "cyq_perf" / "daily"
+    daily_dir.mkdir(parents=True)
+    rows = [*(f"20260828,60{i:04d}.SH" for i in range(50)), *(f"20260828,00{i:04d}.SZ" for i in range(50))]
+    (daily_dir / "20260828_cyq_perf.csv").write_text(
+        "trade_date,ts_code\n" + "\n".join(rows) + "\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "cyq_perf_snapshot"],
+    )
+
+    row = payload["datasets"][0]
+    assert row["missing_days_if_small"] == ["20260828"]
+    assert payload["summary"]["missing_required_total"] == 1
+
+
+def test_raw_snapshot_coverage_uses_exact_cyq_symbols_when_supplied(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DATASETS_DEFAULT,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    calendar = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(calendar, open_days=["20260828"])
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "cyq_perf" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20260828_cyq_perf.csv").write_text(
+        "trade_date,ts_code\n"
+        "20260828,600001.SH\n"
+        "20260828,000001.SZ\n"
+        "20260828,830001.BJ\n",
+        encoding="utf-8",
+    )
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260828",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=calendar,
+        cyq_expected_symbols=["600001.SH", "000001.SZ", "830001.BJ"],
+        datasets=[spec for spec in DATASETS_DEFAULT if spec.key == "cyq_perf_snapshot"],
+    )
+
+    row = payload["datasets"][0]
+    assert row["present_in_window"] == 1
+    assert row["missing_days_if_small"] == []
+
+
+def test_raw_snapshot_coverage_does_not_call_count_only_complete(tmp_path: Path) -> None:
+    from zservices.data.core.cyq_perf_completeness import assess_cyq_perf_codes
+
+    result = assess_cyq_perf_codes(
+        observed_codes=["600001.SH", "000001.SZ", "830001.BJ"],
+        expected_count=3,
+        trade_date="20260828",
+    )
+
+    assert result["status"] == "count_only"
+    assert result["overlap_count"] == 3
+
+
 def test_raw_snapshot_coverage_keeps_pre_reference_ths_history_as_present(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DATASETS_DEFAULT,

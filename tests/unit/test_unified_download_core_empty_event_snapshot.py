@@ -213,6 +213,113 @@ def test_download_date_snapshot_retries_existing_partial_ths_daily(tmp_path: Pat
     assert len(pd.read_csv(full)) == len(codes)
 
 
+def test_download_date_snapshot_rejects_partial_cyq_perf_without_overwrite(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    expected = [f"0000{i:02d}.SZ" for i in range(1, 11)]
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame({"ts_code": expected[:5], "trade_date": ["20260828"] * 5})
+    )
+    rel = core._get_snapshot_rel_path(data_type=DataType.CYQ_PERF, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text("trade_date,ts_code\n20260828,legacy.SZ\n", encoding="utf-8")
+
+    result = core.download_date_snapshot(
+        DataType.CYQ_PERF,
+        trade_date="20260828",
+        force=True,
+        expected_symbols=expected,
+    )
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert "incomplete cyq_perf base-pool coverage" in str(result.error_message)
+    assert full.read_text(encoding="utf-8") == "trade_date,ts_code\n20260828,legacy.SZ\n"
+
+
+def test_cyq_perf_rejects_missing_exchange_even_when_pool_ratio_is_high() -> None:
+    from zservices.data.core.cyq_perf_completeness import assess_cyq_perf_codes
+
+    expected = [*(f"60{i:04d}.SH" for i in range(80)), *(f"00{i:04d}.SZ" for i in range(80)), "830001.BJ"]
+    observed = [code for code in expected if not code.endswith(".BJ")]
+
+    result = assess_cyq_perf_codes(
+        observed_codes=observed,
+        expected_symbols=expected,
+        trade_date="20260828",
+    )
+
+    assert result["coverage_ratio"] > 0.90
+    assert result["status"] == "partial"
+    assert result["missing_exchanges"] == ["BJ"]
+
+
+def test_cyq_perf_does_not_require_bj_before_exchange_start() -> None:
+    from zservices.data.core.cyq_perf_completeness import assess_cyq_perf_codes
+
+    expected = [*(f"60{i:04d}.SH" for i in range(20)), *(f"00{i:04d}.SZ" for i in range(20)), "830001.BJ"]
+    result = assess_cyq_perf_codes(
+        observed_codes=[code for code in expected if not code.endswith(".BJ")],
+        expected_symbols=expected,
+        trade_date="20200102",
+    )
+
+    assert result["status"] == "complete"
+    assert result["missing_exchanges"] == []
+
+
+def test_download_date_snapshot_fails_closed_without_cyq_reference_pool(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+
+    result = core.download_date_snapshot(
+        DataType.CYQ_PERF,
+        trade_date="20260828",
+        force=False,
+    )
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert result.error_message == "cyq_perf_expected_symbols_required"
+
+
+def test_download_date_snapshot_retries_existing_partial_cyq_perf(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    expected = [f"0000{i:02d}.SZ" for i in range(1, 11)]
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame({"ts_code": expected, "trade_date": ["20260828"] * len(expected)})
+    )
+    rel = core._get_snapshot_rel_path(data_type=DataType.CYQ_PERF, trade_date="20260828")
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_text(
+        "trade_date,ts_code\n20260828,000001.SZ\n",
+        encoding="utf-8",
+    )
+
+    result = core.download_date_snapshot(
+        DataType.CYQ_PERF,
+        trade_date="20260828",
+        force=False,
+        expected_symbols=expected,
+    )
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert len(pd.read_csv(full)) == len(expected)
+
+
 def test_download_date_snapshot_rejects_ths_daily_without_pit_reference(tmp_path: Path) -> None:
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore

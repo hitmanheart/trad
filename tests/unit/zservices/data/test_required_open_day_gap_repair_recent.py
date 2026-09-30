@@ -86,7 +86,7 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
         def __init__(self, **kwargs: object):  # noqa: ARG002 - injected dependency contract
             pass
 
-        def download_date_snapshot(self, data_type, *, trade_date: str, force: bool):  # noqa: ARG002 - stub
+        def download_date_snapshot(self, data_type, *, trade_date: str, force: bool, expected_symbols=None):  # noqa: ARG002 - stub
             core_calls.append((str(getattr(data_type, "value", data_type)), str(trade_date), bool(force)))
             return _DummyResult(status=_DummyStatus("success"), metadata={"relative_path": "x"})
 
@@ -214,7 +214,7 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
         def __init__(self, **kwargs: object):  # noqa: ARG002 - injected dependency contract
             pass
 
-        def download_date_snapshot(self, data_type, *, trade_date: str, force: bool):
+        def download_date_snapshot(self, data_type, *, trade_date: str, force: bool, expected_symbols=None):
             core_calls.append((str(getattr(data_type, "value", data_type)), str(trade_date), bool(force)))
             return _DummyResult(status=_DummyStatus("success"), metadata={"relative_path": "x"})
 

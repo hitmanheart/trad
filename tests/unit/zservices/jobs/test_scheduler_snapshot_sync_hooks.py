@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py
 文件名：test_scheduler_snapshot_sync_hooks.py
-文件职责：验证数据调度器只做快照状态检查，不在日常链路自动刷新快照。
+文件职责：验证数据调度器在日更完成后自动刷新研究快照，启动和日历对账仍只做状态检查。
 """
 
 from __future__ import annotations
@@ -202,7 +202,7 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch: pytest.Mo
     assert called
     assert called[0]["refresh_reason"] == "post_stock_price_update"
     assert called[0]["required_end_date"] == "2026-03-23"
-    assert called[0]["refresh_if_needed"] is False
+    assert called[0]["refresh_if_needed"] is True
     snapshot_sync = _mapping_or_empty(task.metadata.get("trad_data_snapshot_sync"))
     assert str(snapshot_sync.get("status") or "") == "ready_after_refresh"
     assert snapshot_sync.get("non_blocking_for_downstream") is True
