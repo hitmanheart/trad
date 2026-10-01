@@ -53,6 +53,33 @@ from zui.pages.trading_plan_page_modules import trading_plan_page_workflow_reado
 
 
 @pytest.mark.parametrize(
+    ("trading_plan", "expected"),
+    [
+        (
+            {
+                "source": "ai_trading_decision_target_converter_v1",
+                "total_value": 80671.0,
+                "orders": [{"value": 18720.0}, {"value": 11358.0}],
+            },
+            30078.0,
+        ),
+        (
+            {"source": "signal_converter", "total_value": 80671.0, "orders": [{"value": 1.0}]},
+            80671.0,
+        ),
+        (
+            {"source": "ai_trading_decision_target_converter_v1", "total_value": 0.0, "orders": []},
+            0.0,
+        ),
+    ],
+)
+def test_plan_order_total_uses_a_order_rows_and_preserves_formal_semantics(
+    trading_plan: dict[str, object], expected: float
+) -> None:
+    assert workflow_readouts.resolve_plan_total_order_value(trading_plan) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
     ("epoch", "expected"),
     [
         ({}, (False, None)),

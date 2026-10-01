@@ -168,6 +168,29 @@ def _dict_rows_or_empty(value: object) -> JsonRows:
     return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
 
 
+_AI_ORDER_PLAN_SOURCES = frozenset(
+    {
+        "ai_trading_decision_target_converter_v1",
+        "f_raw_unified_a_account_projection_v1",
+    }
+)
+
+
+def resolve_plan_total_order_value(trading_plan: JsonDict) -> float | None:
+    """Resolve the displayed order total without trusting stale A metadata."""
+    declared = _to_float_or_none(trading_plan.get("total_value"))
+    source = str(trading_plan.get("source") or "").strip()
+    if source not in _AI_ORDER_PLAN_SOURCES:
+        return declared
+    orders = _dict_rows_or_empty(trading_plan.get("orders"))
+    if not orders:
+        return 0.0
+    order_values = [_to_float_or_none(row.get("value")) for row in orders]
+    if any(value is None for value in order_values):
+        return declared
+    return float(sum(value or 0.0 for value in order_values))
+
+
 def _read_plan_generated_at_for_status(path: Path) -> str:
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict):
@@ -989,7 +1012,7 @@ def _build_same_day_plan_file_row(
         "signal_count": int(len(signals)),
         "positive_signal_count": int(positive_signal_count),
         "order_count": int(len(orders)),
-        "total_order_value": _to_float_or_none(trading_plan.get("total_value")),
+        "total_order_value": resolve_plan_total_order_value(trading_plan),
     }
 
 

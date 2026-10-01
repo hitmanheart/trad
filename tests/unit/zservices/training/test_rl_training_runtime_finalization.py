@@ -47,6 +47,7 @@ def test_internal_runtime_helpers_preserve_seed_and_selection_artifact_contract(
             "candidate_snapshot_trader_counts": {"stable": 2},
             "candidate_snapshot_is_partial": False,
         },
+        selector_replay_identity={},
         fine_selection_policy={"preserve_candidate_order": True},
         training_symbol_holdout_scope="stage1_only",
         training_symbol_holdout={"excluded_from_fine_count": 0},

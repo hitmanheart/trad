@@ -13,9 +13,7 @@ help:
 	@echo "  make governance      # 周治理正式入口（容器内执行）"
 
 smoke:
-	python -m py_compile zservices/portfolio/position_repository.py zui/pages/system_overview_page.py
-	pytest tests/contracts/test_data_download_facade_contract.py -q --no-cov
-	pytest tests/contracts/test_cache_unification_contract.py -q --no-cov
+	docker compose exec -T app sh -lc "cd /app && python -m py_compile app.py web_ui.py bootstrap_app_services.py zui/pages/system_overview_page.py && pytest tests/contracts/test_data_download_facade_contract.py -q --no-cov && pytest tests/contracts/test_cache_unification_contract.py -q --no-cov"
 
 safe:
 	docker compose exec -T app sh -lc "cd /app && pytest --maxfail=1 --disable-warnings"

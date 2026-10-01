@@ -87,6 +87,7 @@ from zservices.training.rl_training_runtime_data import (
     _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,  # noqa: F401
     _append_history,
     _build_curriculum_window_plan,
+    _build_selector_replay_identity,
     _build_session_ohlcv_window_loader,
     _clip_symbol_map_to_recent_window,
     _filter_symbols_for_local_d1_features,  # noqa: F401
@@ -393,6 +394,7 @@ def _build_selection_artifact_payload(
     selection_reuse_run_id: str,
     selection_reuse_effective_path: Path | None,
     candidate_snapshot_facts: Mapping[str, object],
+    selector_replay_identity: Mapping[str, object] | None,
     fine_selection_policy: Mapping[str, object],
     training_symbol_holdout_scope: str,
     training_symbol_holdout: Mapping[str, object],
@@ -425,8 +427,10 @@ def _build_selection_artifact_payload(
         "candidate_snapshot_requested_traders": requested_traders,
         "candidate_snapshot_trader_counts": trader_counts,
         "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
+        "candidate_stock_selector_version_id": str(candidate_snapshot_facts.get("candidate_stock_selector_version_id") or ""),
         "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
         "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
+        "selector_replay_identity": dict(selector_replay_identity or {}),
         "fine_selection_policy": dict(fine_selection_policy),
         "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
         "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
@@ -1094,11 +1098,19 @@ def _build_formal_candidate_snapshot_alignment(
         candidate_snapshot_facts=facts,
         selection_reuse_effective_path=selection_artifact_path,
     )
+    selector_replay_identity = _build_selector_replay_identity(
+        runtime_dir=runtime_dir,
+        candidate_snapshot_facts=facts,
+        required_traders=["stable", "trend", "opportunistic", "explorer"],
+    )
     actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
     actual_selector_version = str(facts.get("candidate_stock_selector_version_id") or "").strip()
     if binding_required and not expected_selector_version:
         status = "blocked"
         reason = "formal_candidate_snapshot_selector_version_required"
+    elif binding_required and str(selector_replay_identity.get("status") or "") != "ready":
+        status = "blocked"
+        reason = "formal_candidate_snapshot_selector_replay_identity_missing"
     elif not expected_date or actual_date != expected_date:
         status = "blocked"
         reason = "candidate_snapshot_as_of_date_mismatch"
@@ -1118,6 +1130,7 @@ def _build_formal_candidate_snapshot_alignment(
         "candidate_stock_selector_version_id": actual_selector_version,
         "selection_artifact_path": str(selection_artifact_path or ""),
         "selection_source": "selection_artifact" if selection_artifact_path is not None else "candidate_snapshot",
+        "selector_replay_identity": dict(selector_replay_identity),
     }
 
 
@@ -1754,6 +1767,13 @@ def run_scheduled_trader_rl_training_job(
         candidate_snapshot_facts=dict(candidate_snapshot_facts),
         selection_reuse_effective_path=selection_reuse_effective_path,
     )
+    selector_replay_identity = _build_selector_replay_identity(
+        runtime_dir=runtime_dir,
+        candidate_snapshot_facts=candidate_snapshot_facts,
+        required_traders=["stable", "trend", "opportunistic", "explorer"],
+    )
+    candidate_snapshot_facts["selector_replay_identity"] = dict(selector_replay_identity)
+    meta["selector_replay_identity"] = dict(selector_replay_identity)
     _record_timing(
         "selection_broad_load",
         selection_total_started,
@@ -2098,6 +2118,7 @@ def run_scheduled_trader_rl_training_job(
         selection_reuse_run_id=str(selection_reuse_run_id or ""),
         selection_reuse_effective_path=selection_reuse_effective_path,
         candidate_snapshot_facts=candidate_snapshot_facts,
+        selector_replay_identity=selector_replay_identity,
         fine_selection_policy=fine_selection_policy,
         training_symbol_holdout_scope=str(training_symbol_holdout_scope_eff),
         training_symbol_holdout=training_symbol_holdout_diagnostics,

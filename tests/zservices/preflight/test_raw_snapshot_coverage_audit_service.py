@@ -342,6 +342,7 @@ def test_raw_snapshot_coverage_uses_exact_cyq_symbols_when_supplied(tmp_path: Pa
     )
 
     row = payload["datasets"][0]
+    assert row["latest_coverage_status"] == "complete"
     assert row["present_in_window"] == 1
     assert row["missing_days_if_small"] == []
 

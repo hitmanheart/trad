@@ -430,7 +430,7 @@ def _build_curriculum_window_design_preflight(
         min_rows_required = int(cfg.get("min_rows_required") or max(window_size + 2, 30))
         configured_total_window = int(cfg.get("window_days") or 80)
         effective_total_window = max(int(min_rows_required), int(configured_total_window))
-        configured_recent_window = int(cfg.get("recent_adaptation_window_days") or min(effective_total_window, 30))
+        configured_recent_window = int(cfg.get("recent_adaptation_window_days") or min(effective_total_window, 45))
         configured_current_window = int(cfg.get("current_market_window_days") or min(effective_total_window, 30))
         effective_recent_window = max(
             int(min_rows_required),

@@ -5,6 +5,7 @@
   - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
   - AI 研究分支工作区：`ai_trading/README-ai.md`（skills、A 轨运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
   - 本地模型助手工作区：`ai_local/README-local-ai.md`（可替换本地模型的统一入口、运行规范和 research-only 留痕；不属于 AI 业务 skills）
+  - 本地桌面软件操作知识库：`ai_cuse/readme-cuse.txt`（静态导航与只读采集规则；不属于正式行情/交易决策链）
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）

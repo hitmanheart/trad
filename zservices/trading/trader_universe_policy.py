@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from math import log1p
+from math import isfinite, log1p
 
 import pandas as pd
 
@@ -40,7 +40,8 @@ def _safe_float(value: object) -> float | None:
             return None
         if not isinstance(value, (str, int, float)):
             return None
-        return float(value)
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
     except (TypeError, ValueError, OverflowError):
         return None
 

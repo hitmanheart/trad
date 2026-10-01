@@ -37,6 +37,20 @@ def _finite_float(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _sum_positive_order_values(
+    orders: Sequence[Mapping[str, object]],
+    *,
+    error_code: str,
+) -> float:
+    total = 0.0
+    for index, order in enumerate(orders):
+        value = _finite_float(order.get("value"))
+        if value is None or value <= 0.0:
+            raise ValueError(f"{error_code}:{index}")
+        total += value
+    return float(total)
+
+
 def _account_shares(account_config: Mapping[str, object]) -> dict[str, float]:
     shares: dict[str, float] = {}
     for symbol, value in _dict_or_empty(account_config.get("positions")).items():
@@ -212,6 +226,11 @@ def compile_f_raw_unified_a_fallback_payloads(
     final_plan.update(
         {
             "orders": orders,
+            # fallback 也必须报告 A 编译订单金额；F 源 total_value 不能冒充 A 订单事实。
+            "total_value": _sum_positive_order_values(
+                orders,
+                error_code="fallback_a_order_value_invalid",
+            ),
             "status": "success" if orders else "no_orders",
             "source": "f_raw_unified_a_account_projection_v1",
         }

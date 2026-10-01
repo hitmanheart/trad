@@ -312,6 +312,7 @@ diagnose_*.py
 *.txt
 *.log
 !requirements-dev.txt
+!ai_cuse/readme-cuse.txt
 
 # ---------------------------
 # Large Files & Archives

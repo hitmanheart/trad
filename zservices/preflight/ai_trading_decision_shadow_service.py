@@ -43,6 +43,7 @@ from zservices.preflight.ai_trading_decision_selection_contract import (
 )
 from zservices.trading.ai_trading_decision_fallback_compiler import (
     AI_TRADING_DECISION_FALLBACK_COMPILER_VERSION,
+    _sum_positive_order_values,
     compile_f_raw_unified_a_fallback_payloads,
 )
 from zservices.trading.calendar_service import get_calendar_service
@@ -2284,6 +2285,12 @@ def _build_validated_plan_payloads(
     final_trading_plan.update(
         {
             "orders": aggregate_orders,
+            # A 的 total_value 是订单金额合计，不是 F 源计划或账户净值。
+            # 重新编译订单后必须同步重算，避免沿用 F payload 的旧金额。
+            "total_value": _sum_positive_order_values(
+                aggregate_orders,
+                error_code="validated_a_order_value_invalid",
+            ),
             "status": "success" if aggregate_orders else "no_orders",
             "source": "ai_trading_decision_target_converter_v1",
         }

@@ -325,7 +325,9 @@ def build_curriculum_alignment(
 ) -> dict[str, Any]:
     defaults = dict(schedule_defaults or {})
     base_window_days = _safe_int(defaults.get("window_days"), 80)
-    base_recent_days = _safe_int(defaults.get("recent_adaptation_window_days"), 30)
+    # Keep the no-schedule fallback aligned with the current 80+45+25 course.
+    # This is reporting metadata only; an explicit schedule value still wins.
+    base_recent_days = _safe_int(defaults.get("recent_adaptation_window_days"), 45)
     base_current_days = _safe_int(defaults.get("current_market_window_days"), 30)
     base_window_size = _safe_int(defaults.get("window_size"), 20)
     base_min_rows_required = _safe_int(defaults.get("min_rows_required"), max(base_window_size + 2, 30))

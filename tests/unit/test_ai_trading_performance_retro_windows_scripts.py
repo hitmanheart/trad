@@ -44,7 +44,14 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     assert "Write-JsonAtomic -Path $receiptPath -Value $receipt" not in text[
         validated_reuse:codex_resolution
     ]
-    assert "Use `$performance-retro" in text
+    assert "Use the supplied performance-retro method" in text
+    assert "$performanceRetroSkillText = Get-Content -Raw" in text
+    assert "$tradingSystemText = Get-Content -Raw" in text
+    assert 'throw "retro_rule_context_missing"' in text
+    assert "<frozen_performance_retro_skill>" in text
+    assert "<frozen_trading_system_rules>" in text
+    assert "do not rely on file reads to obtain them" in text
+    assert "only supplied trading-rule SSOT" in text
     assert 'ai_trading_user_environment.ps1' in text
     assert "Get-AiTradingUserEnvironmentValue" in text
     assert "$evidenceText" in text

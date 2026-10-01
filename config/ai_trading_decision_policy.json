@@ -10,7 +10,7 @@
   "provider_requires_openai_auth": false,
   "model": "gpt-6-astra",
   "reasoning_effort": "high",
-  "tested_cli_version": "codex-cli 0.154.0",
+  "tested_cli_version": "codex-cli 0.158.0",
   "timeout_seconds": 600,
   "max_attempts": 2,
   "premarket_timezone": "Asia/Shanghai",

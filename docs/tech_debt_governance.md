@@ -37,6 +37,48 @@
 
 ## 当前状态摘要
 
+### A 轨订单金额字段语义收口（2026-09-30）
+
+- 事实：A validated/fallback 编译器会从 F 源计划复制 `trading_plan`，随后只替换 `orders`；因此旧 `total_value` 可能仍是 F 源金额，而不是 A 最终订单金额。账户净值另由 A 账户快照的 `current_portfolio_value` 提供，不能混用。
+- 修复：A validated 与 fallback 生成时统一按最终订单 `value` 合计重算 `trading_plan.total_value`；不改写既有封存产物，也不改变 selection、账户推进或执行边界。
+- 消费者：现有 A 只读页面和 briefing 的“订单总额”读取保持原字段，不新增第二字段；账户总资产继续读取账户快照。
+- 验证：Docker/app A shadow/fallback 定向测试、Ruff、compileall 和 `git diff --check` 必须通过；历史封存金额仅作为历史审计，不回填。
+
+### 统一下载核心大文件基线同步（2026-09-30）
+
+- `zservices/data/core/unified_download_core.py` 当前实际为 3,159 行；大文件护栏原登记上限 3,115 行已落后于当前稳定代码，导致治理测试误报。
+- 增长来自已落地的数据契约修复：THS 日数据完整性、两融三市覆盖、`cyq_perf` 完整性、原子 CSV 写入、季度数据修复、指数无效行过滤和技术指标空响应重试；不是新增第二套下载入口或无消费者业务。
+- 本次只同步真实基线并登记来源，不提高 1,500 行通用阈值，不改变下载路径、metadata、scheduler、交易链、latest/history 或正式数据口径。后续若继续增长，必须先做消费者和职责拆分评估。
+
+### RL 训练历史写入 helper 大文件基线同步（2026-09-30）
+
+- `zservices/training/rl_training_runtime_data.py` 当前实际为 1,756 行；登记上限 1,541 行来自历史类型边界治理前的基线，已被近期并发安全修复和 selector replay identity 收口超出。
+- 增长仅来自共享 history JSON 的进程锁和原子读改写，修复并行 trader 完成时互相覆盖训练历史的真实数据风险；没有改变训练窗口、selection、reward、模型产物、registry 或正式交易语义。
+- 本次只同步该文件的真实基线并登记原因，不提高通用大文件阈值，不借机拆分训练主链。后续新增功能仍必须先做职责和消费者评估。
+
+### RL 训练 runtime 大文件基线同步（2026-10-01）
+
+- `zservices/training/rl_training_runtime.py` 当前实际为 2,650 行；登记上限 2,629 行的增量来自 selector replay identity 的构建、manifest 透传和 formal candidate 对齐，不是新增训练主链。
+- 本次只同步文件台账基线和原因，不提高通用阈值、不拆分 runtime、不改变训练窗口、reward、模型产物、registry 或正式交易语义。
+
+### RL 评估流 helper 大文件基线同步（2026-10-01）
+
+- `zservices/training/rl_training_runtime_eval_flow_helpers.py` 当前实际为 4,705 行；原 4,353 行登记未包含本轮训练后 OOS recheck 与 selector replay identity 适配器的 352 行增量。
+- 新增内容仍属于同一 RL 评估流职责，复用既有 policy-RAW sidecar builder，负责 selector/账户/PIT/paired policy RAW 和 post-training OOS 证据校验；没有新增第二套评估或晋级主链。当前不拆分，避免把同一契约拆成跨文件的第二个维护入口。
+- 本次只同步真实基线，不提高通用大文件阈值、不删除兼容入口、不改变 reward、模型产物、registry、latest/history、账户或正式交易语义。后续若继续增加跨职责逻辑，须另行做拆分评估。
+
+### RL selector / candidate generation replay identity 收口（2026-10-01）
+
+- 训练 manifest 现在冻结 `selector_replay_identity`：selector 版本与配置、selector manifest 内容摘要、四席 LGBM 模型内容摘要，以及候选生成版本、配置和摘要；OOS sidecar 优先复用同一 run 身份，旧 run 缺关键身份时保持 fail-closed。
+- 该身份只覆盖 selector/LGBM 主路径。未单独封存 style-fit shadow 模型内容身份时，读板只能称主 selector replay，不能宣称完整 style-fit 历史重放；未启动 RL 长训、历史 replay 或 registry 更新。
+- Docker/app：Ruff、mypy、compileall、selector/replay 与 RL runtime 定向 pytest 通过；正式 scheduler 和空闲 `scheduler_iofast` 已重建并受控重启，四个目标模块 hash 与工作区一致，scheduler 心跳 `status=running`、`reload_required=false`。
+
+### RL 晋级门禁 helper 大文件基线同步（2026-09-30）
+
+- `zservices/training/rl_training_runtime_promotion.py` 当前实际为 2,574 行；原 2,481 行基线未包含近期训练后 OOS、promotion identity 和 fail-closed 晋级边界修复。
+- 文件仍是唯一模型晋级门禁入口，新增内容属于同一职责；没有新增第二个 registry、晋级器或模型切换链。
+- 本次只同步真实基线，不改变门禁阈值、registry/latest、模型产物、账户或正式交易语义。后续继续增长必须先做门禁职责拆分和消费者评估。
+
 ### qwen 只读架构评估复核（2026-09-21）
 
 - 评估来源为临时 `qwen_r1_r4_report.txt`；原名 `fix-qwen-1.txt` 当前未在工作区找到，不能把文件名当作已归档事实。
@@ -14876,3 +14918,50 @@
 - 未知：历史 runner receipt 对工具活动只有摘要，不能还原每次查询的返回、失败或未采用原因；不得据此修改 skill、validator 或 policy。
 - 处理：保持 v27 不变，等待 2026-09-28 首个真实盘前 receipt；重点核验 `tool_activity_status`、调用完成/失败计数、`external_evidence` 采用数与最终暴露变化。若 v27 连续出现同类空仓且工具证据完整，再提出单一职责、可反证的最小修订。
 - 影响：本项只读审计，不改变 A/F 计划、账户、订单、selector/RL、数据下载或前瞻评价口径。
+
+## 2026-09-30 discovery 候选非有限因子收口
+
+- 事实：2026-09-30 股票池 5046 行中有 17 行 `avg_amount_60d`、`float_mv_billion`、`return_20d`、`volatility_20d` 四因子至少一项为缺失或非有限值；其中 `001246.SZ` 曾进入 trend rank 27，导致 AI request 正确报 `candidate_history_rank_21_28_invalid`。
+- 根因：本地价格窗口不足时，stock pool 保留未知值是既有事实语义；旧候选排序允许缺失因子以零分量参与排序，快照序列化后形成 JSON `NaN`，与 discovery rank 21--28 的完整因子契约不一致。
+- 修复：候选生成入口统一把 `NaN/Infinity` 视为缺失；当四个 discovery 因子列齐备时，先剔除不完整行再排序和生成候选。未用 0 冒充真实数据，未放宽 request validator；缺少整列的旧轻量调用仍交由下游契约报告缺口。策略数值解析同步拒绝非有限值。
+- 验证：Docker/app 候选生成、四席策略、AI request、股票池和 scheduler 定向测试通过；2026-09-30 只读重建从 5046 行收敛为 5029 行，四席各保留 50 个候选，输出因子无非有限值；Ruff、mypy、`git diff --check` 通过。
+- 影响边界：不改写 2026-09-30 历史候选快照、A 账户、订单、正式 scheduler、selector/RL 或 registry；以后正式候选生成会自然跳过没有完整 20 日窗口的股票，并由已有诊断记录剔除数量。
+
+## 2026-10-01 RL post-training OOS 历史 selector 身份预检
+
+- 事实：只读扫描已完成训练 manifest 后，唯一能同时覆盖 `stable/trend/opportunistic/explorer` 且具备 `formal_candidate_snapshot_binding` 的共同训练日期为 `2026-08-04`。四席可选 run 的 selector version 都是 `lgbm_ranker__2026-08-03__weekly_lgbm__weekly_lgbm_training_goal_selector_refresh_resume_20260804_1041_lgbm_weekly_training__lgbm_train_20260804_104054`；当前 selector version 已是 `lgbm_ranker__2026-08-07__weekly_lgbm__weekly_lgbm_training_goal_opportunistic_min_child100_20260809_1617_lgbm_weekly_training__lgbm_train_20260809_161736`。
+- 根因：现有 `replay_stock_selection_history_for_days()` 的 formal-current identity 会解析当前 selector。历史 run 的 binding 虽保留旧 version 和部分 26 日 snapshot，但没有提供可由当前 OOS 入口验证并重放整段新评价窗的旧 selector config/model identity；因此不能把当前 selector 生成的候选冒充训练时 selector。
+- 结论：当前四席历史 run 不能直接构成严格 post-training OOS；这是可重复的 PIT/身份阻断，不是行情日期缺口。不得通过改写 manifest、放宽 selector version、拼接不同 snapshot root 或使用 overlap 结果绕过。
+- 影响边界：本次仅只读扫描和记录；未创建 OOS sidecar，未写正式 registry/latest/history、账户、计划、selector 或模型产物。后续若要继续，必须先提供可验证的历史 selector config/model 快照，或为未来训练完善同一 run 内的 selector identity 保存；两者都应继续复用现有 replay 主链。
+
+## 2026-10-01 scheduler 训练 helper 镜像漂移收口
+
+- 事实：工作区的 `tools/optuna_research_runtime_helpers.py` 与 `tools/rl_training_schedule_audit_helpers.py` 已包含当前 80+45+25 课程口径，但正式 scheduler 的不可变 `/opt/trad_release` 仍是旧副本；A 轨 shadow 相关模块此前已一致，因此本次是训练调度审计口径漂移，不是 A 账户或订单污染。
+- 处理：按既有 Docker 发布方式重建 `trad-scheduler`，受控重建 `scheduler` 与 `scheduler_iofast`；不改写 runtime 数据、正式账户、模型产物、registry、latest/history 或调度任务定义。
+- 验证：两个容器的工作区与 `/opt/trad_release` 目标文件 SHA-256 一致；scheduler 心跳 `status=running`、`reload_required=false`；镜像内相关定向测试 `13 passed`，smoke/formal `--dry-run` 成功；RL readiness 仍按现行契约为 `not_ready`，未启动训练。
+- 结论：本次只闭合镜像与工作区的代码身份，不改变 RL readiness 或晋级规则；以后修改 `tools/` 中会被 scheduler 触发的训练入口时，必须同时核验不可变镜像，不能只看 `/app` bind mount。
+
+## 2026-10-01 阶段一收口后的运行事实复核
+
+- A 轨前瞻评价入口（Docker/app、`--outcome-end-date 2026-10-01`）返回 `status=collecting`：当前有 3 个有效 outcome 日（2026-09-28 至 2026-09-30），`fallback_day_count=0`、`future_leakage_zero=true`、`technical_coverage_ratio=1.0`；当前 policy 为 v29，样本仍不足以宣称 AI 已改善盈利或回撤。
+- 最新 outcome 已观察到外部研究工具活动（3 次调用、6 个事件、无失败），但外部事实是否带来长期 alpha 仍未知；A-F 仅作早期描述，A-R/F-R 仍按 `f_raw_diagnostic_only` 不可用处理。
+- RL readiness（Docker/scheduler_iofast）仍为 `not_ready`：最近完整记录只有 `stable` 单席，且训练签名 v10.3 与当前 registry v11 不一致；未启动训练、Optuna、registry 写入或模型替换。
+- Windows 正式任务实际名称为 `trad-ai-trading-decision-shadow`，主体为 `SYSTEM`、最高运行级别，状态 `Ready`；已确认包含 `06:30/06:50/07:10/07:30/07:50/08:10/08:30/08:50/09:00/09:05` 十个触发点，最近一次（2026-09-30 09:05）返回码为 0。简化名称不存在不构成故障，后续应以实际注册名称核验。
+- 数据健康事实：截至 2026-09-30 的必需数据 `missing_required_total=0`；`margin` 最新有效快照为 2026-09-29，2026-09-30 按供应商发布窗口记录为 `deferred_current_day`，不是下载成功或数据完整的替代事实。该状态不阻断当前 AI/F 主链。
+- 本节仅记录 Docker、Windows 任务和既有运行产物的只读核验，不改写 A 账户、计划、订单、registry、latest/history/manifest 或调度配置。
+
+## 2026-10-01 A 计划金额字段与 UI 读板收口
+
+- 事实：2026-09-29 A validated 计划的 `diagnostics.executable_orders.buy_value_total=30078`，但历史嵌套 `trading_plan.total_value=80671`，后者是 F 源计划金额残留；该文件已进入不可变历史，不回写历史产物。
+- 根因：生成器此前只在新代码路径修正金额，旧产物的 UI 读取仍直接信任嵌套 `total_value`，导致 A 计划金额可能显示为 F 金额。
+- 修复：A 编译来源 `ai_trading_decision_target_converter_v1` 与 `f_raw_unified_a_account_projection_v1` 的 UI 读板现在以订单行 `value` 合计为准；订单行不完整时保留声明值，其他正式 F 来源维持原有语义。未来 A 生成器继续写入订单合计。
+- 验证：Docker/app 交易计划页全量测试与 A shadow 定向测试通过，新增历史字段回归覆盖；Ruff 通过。未改写历史 A 计划、账户事件、执行选择、registry、latest/history 或调度。
+- 回滚：仅撤销 UI 解析 helper 和对应测试即可；不涉及数据迁移或正式账户状态。
+
+## 2026-10-01 selector replay identity 收口
+
+- 事实：selector 回放上下文此前未把候选生成配置的版本、内容和摘要完整写入嵌套 `selector_replay_identity`；RL 训练运行时在历史回放时可能重新解析当前 registry，削弱点时可重放性。
+- 修复：复用已有回放上下文，将 selector 版本、selector 配置摘要、四席模型内容身份、selector manifest 内容身份，以及候选生成配置版本/内容/摘要冻结到同一 `selector_replay_identity_v1`；缺少身份文件时显式标记 `blocked`，不以当前 registry 补齐历史事实。
+- 验证：Docker/app 中 selector replay 与 RL identity 定向测试全部通过；目标模块 Ruff、mypy、compileall 与 `git diff --check` 通过。正式 `scheduler` 镜像已重建并受控重启，空闲 `scheduler_iofast` 也已同步重建；工作区、两容器的 `/opt/trad_release`、`/app` 目标文件 SHA-256 一致，心跳 `status=running`、`reload_required=false`。
+- 影响边界：未改变 selector registry、latest/history、RL readiness、训练/Optuna、A/F 计划、账户、订单或调度定义；只增强研究回放的事实留痕和 fail-closed 身份校验。
+- 回滚：撤销该 helper 字段与对应测试即可；不需要数据迁移，也不改写既有历史回放产物。

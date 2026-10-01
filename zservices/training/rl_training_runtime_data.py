@@ -621,7 +621,209 @@ def _load_candidate_snapshot_facts(
         "candidate_stock_selector_version_id": candidate_stock_selector_version_id,
         "candidate_snapshot_history_suffix": history_suffix,
         "candidate_snapshot_is_partial": bool(is_partial),
+        "selector_replay_identity": _safe_dict(payload.get("selector_replay_identity")),
     }
+
+
+def _build_selector_replay_identity(
+    *,
+    runtime_dir: Path,
+    candidate_snapshot_facts: Mapping[str, object],
+    required_traders: list[str],
+) -> JsonDict:
+    """Freeze the selector inputs needed to replay a formal training run.
+
+    The selector registry is the only source of the effective config.  A run
+    may use it only when its version matches the candidate snapshot; otherwise
+    the run remains explicitly non-replayable instead of silently using a newer
+    selector.  This is metadata-only and never changes the production registry.
+    """
+    existing = _safe_dict(candidate_snapshot_facts.get("selector_replay_identity"))
+    if str(existing.get("status") or "").strip().lower() == "ready":
+        existing_models = _safe_dict(existing.get("model_content_identities_by_trader"))
+        existing_manifest = _safe_dict(existing.get("selector_manifest_content_identity"))
+        existing_config = _safe_dict(existing.get("selector_config"))
+        existing_candidate_config = _safe_dict(existing.get("candidate_generation_config"))
+        required_model_ids_ready = all(
+            _safe_str(_safe_dict(existing_models.get(str(trader).lower())).get("sha256"))
+            for trader in required_traders
+        )
+        identity_is_complete = bool(
+            _safe_str(existing.get("selector_version_id"))
+            and _safe_str(existing.get("selector_config_digest"))
+            and existing_config
+            and existing_candidate_config
+            and _safe_str(existing.get("candidate_generation_config_digest"))
+            and required_model_ids_ready
+            and _safe_str(existing_manifest.get("sha256"))
+        )
+        if identity_is_complete:
+            return existing
+    snapshot_version = _safe_str(
+        candidate_snapshot_facts.get("candidate_stock_selector_version_id")
+    )
+    if not snapshot_version:
+        return {
+            "schema_version": "selector_replay_identity_v1",
+            "status": "blocked",
+            "reason": "candidate_snapshot_selector_version_missing",
+            "facts_only": True,
+        }
+    try:
+        from zservices.trading.candidate_generation_config.index_service import (
+            load_effective_candidate_generation_config,
+        )
+        from zservices.trading.stock_selection_snapshot_replay_service import (
+            calculate_stock_selection_replay_fingerprint,
+        )
+        from zservices.trading.stock_selector_config_registry import (
+            get_stock_selector_config_registry,
+        )
+
+        current = get_stock_selector_config_registry(bootstrap=False).get_current("global") or {}
+        current_version = _safe_str(current.get("version_id")) if isinstance(current, dict) else ""
+        current_config = _safe_dict(current.get("config")) if isinstance(current, dict) else {}
+        if current_version != snapshot_version or not current_config:
+            return {
+                "schema_version": "selector_replay_identity_v1",
+                "status": "blocked",
+                "reason": "selector_registry_version_does_not_match_candidate_snapshot",
+                "candidate_selector_version_id": snapshot_version,
+                "current_selector_version_id": current_version,
+                "facts_only": True,
+            }
+
+        candidate_snapshot_version = _safe_str(
+            candidate_snapshot_facts.get("candidate_generation_version_id")
+        )
+        if not candidate_snapshot_version:
+            return {
+                "schema_version": "selector_replay_identity_v1",
+                "status": "blocked",
+                "reason": "candidate_generation_version_missing",
+                "facts_only": True,
+            }
+        candidate_config, candidate_version = load_effective_candidate_generation_config(
+            {},
+            env_tag="global",
+        )
+        candidate_config = dict(candidate_config) if isinstance(candidate_config, dict) else {}
+        candidate_version = _safe_str(candidate_version)
+        if candidate_snapshot_version and not candidate_version:
+            return {
+                "schema_version": "selector_replay_identity_v1",
+                "status": "blocked",
+                "reason": "candidate_generation_version_unresolved",
+                "candidate_generation_version_id": candidate_snapshot_version,
+                "facts_only": True,
+            }
+        if candidate_version and candidate_snapshot_version and candidate_version != candidate_snapshot_version:
+            return {
+                "schema_version": "selector_replay_identity_v1",
+                "status": "blocked",
+                "reason": "candidate_generation_version_does_not_match_snapshot",
+                "candidate_generation_version_id": candidate_snapshot_version,
+                "current_candidate_generation_version_id": candidate_version,
+                "facts_only": True,
+            }
+        if candidate_version:
+            candidate_config["config_version_id"] = candidate_version
+
+        model_paths_raw = _safe_dict(current_config.get("lgbm_ranker_model_paths"))
+        model_paths: JsonDict = {}
+        model_identities: JsonDict = {}
+        missing: list[str] = []
+        candidate_path = Path(_safe_str(candidate_snapshot_facts.get("candidate_snapshot_path")))
+        candidate_payload = _read_json_dict(candidate_path) or {}
+        candidate_selections = _safe_dict(candidate_payload.get("stock_selection_by_trader"))
+        for trader in required_traders:
+            trader_key = _safe_str(trader).lower()
+            raw_path = _safe_str(model_paths_raw.get(trader_key) or model_paths_raw.get(trader))
+            if not raw_path:
+                missing.append(f"{trader_key}:path_missing")
+                continue
+            selection_row = _safe_dict(candidate_selections.get(trader_key))
+            diagnostics = _safe_dict(selection_row.get("diagnostics"))
+            observed_path = _safe_str(diagnostics.get("model_path")).replace("\\", "/")
+            expected_path_text = raw_path.replace("\\", "/")
+            if observed_path and observed_path != expected_path_text:
+                return {
+                    "schema_version": "selector_replay_identity_v1",
+                    "status": "blocked",
+                    "reason": "selector_snapshot_model_path_mismatch",
+                    "selector_version_id": snapshot_version,
+                    "trader_type": trader_key,
+                    "expected_model_path": expected_path_text,
+                    "observed_model_path": observed_path,
+                    "facts_only": True,
+                }
+            if not observed_path and candidate_selections:
+                missing.append(f"{trader_key}:snapshot_model_path_missing")
+            path = Path(raw_path)
+            if not path.is_file() and raw_path.startswith("/app/"):
+                path = runtime_dir.parent / raw_path.removeprefix("/app/")
+            if not path.is_file():
+                missing.append(f"{trader_key}:file_missing")
+                continue
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            model_paths[trader_key] = str(path.as_posix())
+            model_identities[trader_key] = {
+                "status": "ok",
+                "path": str(path.as_posix()),
+                "size_bytes": int(path.stat().st_size),
+                "sha256": digest,
+            }
+        metadata = _safe_dict(current.get("metadata")) if isinstance(current, dict) else {}
+        manifest_raw = _safe_str(metadata.get("manifest_path"))
+        manifest_path = Path(manifest_raw) if manifest_raw else None
+        if manifest_path is not None and not manifest_path.is_file() and manifest_raw.startswith("/app/"):
+            manifest_path = runtime_dir.parent / manifest_raw.removeprefix("/app/")
+        if manifest_path is None or not manifest_path.is_file():
+            missing.append("selector_manifest:file_missing")
+        manifest_identity = (
+            {
+                "status": "ok",
+                "path": str(manifest_path.as_posix()),
+                "size_bytes": int(manifest_path.stat().st_size),
+                "sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            }
+            if manifest_path is not None and manifest_path.is_file()
+            else {"status": "missing"}
+        )
+        if missing:
+            return {
+                "schema_version": "selector_replay_identity_v1",
+                "status": "blocked",
+                "reason": "selector_replay_identity_files_missing",
+                "selector_version_id": snapshot_version,
+                "missing": missing,
+                "facts_only": True,
+            }
+        return {
+            "schema_version": "selector_replay_identity_v1",
+            "status": "ready",
+            "source": "candidate_snapshot_current_registry_version_match",
+            "selector_version_id": snapshot_version,
+            "selector_config": dict(current_config),
+            "selector_config_digest": calculate_stock_selection_replay_fingerprint(dict(current_config)),
+            "model_path_by_trader": model_paths,
+            "model_content_identities_by_trader": model_identities,
+            "selector_manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+            "selector_manifest_content_identity": manifest_identity,
+            "candidate_generation_version_id": candidate_version or candidate_snapshot_version,
+            "candidate_generation_config": dict(candidate_config),
+            "candidate_generation_config_digest": calculate_stock_selection_replay_fingerprint(dict(candidate_config)),
+            "facts_only": True,
+        }
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+        return {
+            "schema_version": "selector_replay_identity_v1",
+            "status": "blocked",
+            "reason": "selector_replay_identity_resolution_error",
+            "error": f"{type(exc).__name__}:{exc}",
+            "selector_version_id": snapshot_version,
+            "facts_only": True,
+        }
 
 
 def _load_daily_selector_rankings(
@@ -922,6 +1124,9 @@ def _inherit_candidate_snapshot_facts_from_selection_artifact(
 
     if "candidate_snapshot_is_partial" in artifact:
         facts["candidate_snapshot_is_partial"] = bool(artifact.get("candidate_snapshot_is_partial"))
+    inherited_selector_identity = artifact.get("selector_replay_identity")
+    if isinstance(inherited_selector_identity, dict):
+        facts["selector_replay_identity"] = dict(inherited_selector_identity)
     return facts
 
 

@@ -38,6 +38,7 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _resolve_formal_reference_trading_days,
     _validate_formal_reference_paired_input_digests,
     _validate_policy_raw_candidate_manifest_ready,
+    build_policy_raw_oos_recheck_request,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
@@ -285,6 +286,7 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
             "compare_summary": {
                 "status": "degraded",
                 "effective_25d_evidence_status": "ok",
+                "promotion_metric_scope": "post_training_oos",
                 "evaluation_target_source": "policy_raw_seat_local",
                 "execution_semantics_ok": True,
                 "profitability_after_fee": 0.04,
@@ -299,6 +301,7 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
                 "summary": {
                     "status": "degraded",
                     "effective_25d_evidence_status": "ok",
+                    "promotion_metric_scope": "post_training_oos",
                     "evaluation_target_source": "policy_raw_seat_local",
                     "execution_semantics_ok": True,
                     "profitability_after_fee": 0.01,
@@ -323,6 +326,7 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
         == POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
     )
     assert out["deltas"]["profitability_after_fee"] == pytest.approx(0.03)
+    assert out["evidence_source"] == "research_paired_policy_raw_post_training_oos"
     assert "incumbent_formal_reference_eval" not in out
     result_path = tmp_path / "policy_raw_compare_result.json"
     persisted = json.loads(result_path.read_text(encoding="utf-8"))
@@ -672,6 +676,27 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
     )
     assert overlap_second["promoted"] is False
     assert overlap_second["reason"] == "policy_raw_compare_requires_post_training_oos"
+
+    fallback_compare = {
+        **compare,
+        "evidence_source": "research_paired_fair25d_fallback",
+    }
+    fallback_decision = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate-seed-2",
+        policy_raw_compare=fallback_compare,
+        relative_cross_seed_context={
+            "confirmation_required": True,
+            "promotion_final": True,
+            "current": current_identity,
+            "prior": {
+                "provenance": "batch_policy_raw_repeat_result_v2",
+                "identity": prior_identity,
+                "policy_raw_compare": dict(fallback_compare),
+            },
+        },
+    )
+    assert fallback_decision["promoted"] is False
+    assert fallback_decision["reason"] == "policy_raw_compare_fallback_evidence_not_promotable"
 
     mismatched = dict(compare)
     mismatched["account_seed_content_digest"] = "other-account"
@@ -1701,6 +1726,132 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         )
     )
     assert incumbent_override["incumbents"]["trend"]["artifact_id"] == "trend_frozen_for_batch"
+
+
+def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_research_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "run_id": "demo_run",
+                "trader_type": "trend",
+                "as_of_date": "2026-08-12",
+                "stages": {"artifact": {"artifact_id": "trend_candidate"}},
+                "metadata": {
+                    "trader_type": "trend",
+                    "as_of_date": "2026-08-12",
+                    "model_compatibility_signature": {"observation_schema_version": "v11"},
+                    "formal_candidate_snapshot_binding": {
+                        "status": "required",
+                        "candidate_snapshot_path": "runtime_data/research/candidate.json",
+                        "expected_stock_selector_version_id": "selector_v1",
+                        "source_snapshot_root": "runtime_data/research/selector_history",
+                    },
+                    "selector_replay_identity": {
+                        "status": "ready",
+                        "selector_version_id": "selector_v1",
+                        "selector_config": {"version_id": "selector_v1"},
+                        "selector_config_digest": "selector-config-digest",
+                        "candidate_generation_version_id": "candidate_v1",
+                        "candidate_generation_config": {"config_version_id": "candidate_v1"},
+                        "candidate_generation_config_digest": "candidate-config-digest",
+                        "model_content_identities_by_trader": {
+                            "stable": {"sha256": "stable"},
+                            "trend": {"sha256": "trend"},
+                            "opportunistic": {"sha256": "opportunistic"},
+                            "explorer": {"sha256": "explorer"},
+                        },
+                        "selector_manifest_content_identity": {"sha256": "manifest"},
+                    },
+                    "compare_summary": {},
+                    "promotion_decision": {},
+                    "compare_config_effective": {"min_improvement_threshold": 0.004},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_trading_days",
+        lambda *, as_of_date, horizon_days: _fair25_days(str(as_of_date)),
+    )
+
+    def _fake_builder(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        sidecar = Path(str(kwargs["sidecar_dir_override"]))
+        sidecar.mkdir(parents=True, exist_ok=True)
+        request_path = sidecar / "policy_raw_compare_request.json"
+        request_path.write_text(
+            json.dumps(
+                {
+                    "run_id": kwargs["run_id"],
+                    "artifact_id": kwargs["artifact_id"],
+                    "artifact_as_of_date": "2026-08-12",
+                    "evaluation_window_start": "2026-08-13",
+                    "evaluation_window_end": kwargs["as_of_date"],
+                    "account_snapshot_root": str(sidecar / "research_accounts" / "cash_200000_test"),
+                    "trader_rl_serving_registry_override_path": str(sidecar / "trader_registry.json"),
+                    "incumbent_trader_rl_serving_registry_override_path": str(sidecar / "incumbent_registry.json"),
+                    "current_incumbents_snapshot_override_path": str(sidecar / "challenger_snapshot.json"),
+                    "incumbent_current_incumbents_snapshot_override_path": str(sidecar / "incumbent_snapshot.json"),
+                    "generated_plan_root_base": str(sidecar / "generated_plans" / "challenger"),
+                    "incumbent_generated_plan_root_base": str(sidecar / "generated_plans" / "incumbent"),
+                    "trajectory_output_dir": str(sidecar / "trajectories" / "challenger"),
+                    "notes": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return {"status": "planned", "request_path": str(request_path)}
+
+    monkeypatch.setattr(eval_flow_helpers, "_build_policy_raw_compare_sidecar_contract", _fake_builder)
+    result = build_policy_raw_oos_recheck_request(
+        run_dir=run_dir,
+        evaluation_end_date="2026-09-16",
+        fair25d_trading_days=_fair25_days("2026-09-16"),
+    )
+
+    assert result["status"] == "planned"
+    assert result["promotion_metric_scope"] == "post_training_oos"
+    assert captured["as_of_date"] == "2026-09-16"
+    assert captured["force_isolated_research_account"] is True
+    request = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert request["training_as_of_date"] == "2026-08-12"
+    assert request["evaluation_end_date"] == "2026-09-16"
+    assert request["promotion_metric_scope"] == "post_training_oos"
+    assert "strict_post_training_oos_only" in request["notes"]
+
+
+def test_policy_raw_oos_recheck_adapter_rejects_overlap_before_writing(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "run_id": "demo_run",
+                "trader_type": "trend",
+                "as_of_date": "2026-08-12",
+                "stages": {"artifact": {"artifact_id": "trend_candidate"}},
+                "metadata": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = build_policy_raw_oos_recheck_request(
+        run_dir=run_dir,
+        evaluation_end_date="2026-08-12",
+        fair25d_trading_days=_fair25_days("2026-08-12"),
+    )
+    assert result["status"] == "blocked"
+    assert result["reason"] == "policy_raw_oos_window_not_after_training_cutoff"
+    assert not (run_dir / "policy_raw_compare").exists()
 
 
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
@@ -3146,6 +3297,42 @@ def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winne
     assert gate["allowed"] is False
     assert gate["reason"] == "formal_challenger_requires_post_training_oos"
     assert gate["temporal_oos_status"] == "research_current_overlap"
+
+
+def test_registry_write_gate_rejects_known_fallback_policy_raw_source() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "model_gate_passed",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "seed1-run",
+        },
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "status": "ready",
+                "winner": "challenger",
+                "promotion_metric_scope": "post_training_oos",
+                "evidence_source": "research_paired_fair25d_fallback",
+                "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "rolling_research_account_evidence": _continuous_account_evidence(),
+            },
+            "formal_reference_eval": {
+                "temporal_oos_qualification": {
+                    "status": "ok",
+                    "challenger_training_as_of_date": "2026-06-05",
+                    "compare_window_start": "2026-06-08",
+                    "compare_window_end": "2026-07-10",
+                    "can_be_used_for_replace_decision": True,
+                }
+            },
+        },
+        runtime_metadata={"training_release_lane": "formal_challenger"},
+    )
+
+    assert gate["allowed"] is False
+    assert gate["reason"] == "formal_challenger_fallback_policy_raw_evidence_not_allowed"
 
 
 def test_registry_write_gate_rejects_legacy_45k_policy_raw_evidence() -> None:

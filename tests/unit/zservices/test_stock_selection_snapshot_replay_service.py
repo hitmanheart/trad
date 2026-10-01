@@ -519,6 +519,7 @@ def test_replay_selector_lineage_uses_loaded_registry_metadata() -> None:
     assert lineage["feature_set_version_by_trader"] == {"stable": "features_stable"}
     assert lineage["price_adjustment_semantics_by_trader"] == {"stable": "raw_ohlcv_v1"}
     assert lineage["stock_selector_manifest_path"].endswith("manifest.json")
+    assert lineage["selector_replay_identity"]["status"] == "blocked"
 
 
 def test_replay_selector_lineage_accepts_prefixed_runtime_config() -> None:
@@ -548,6 +549,65 @@ def test_replay_selector_lineage_accepts_prefixed_runtime_config() -> None:
     assert lineage["price_input_identity_by_trader"] == {
         "stable": {"identity_scope": "daily_snapshot_sha256_v1"}
     }
+
+
+def test_replay_selector_lineage_freezes_candidate_generation_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+    from zservices.training import rl_training_runtime_data
+
+    manifest_path = tmp_path / "selector_manifest.json"
+    manifest_path.write_text("{}\n", encoding="utf-8")
+    model_paths = {}
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        model_path = tmp_path / f"{trader}.pkl"
+        model_path.write_bytes(trader.encode("ascii"))
+        model_paths[trader] = str(model_path)
+
+    lineage = m._selector_lineage_from_context(
+        SimpleNamespace(
+            selector_version_id="selector-v1",
+            selector_config={
+                "lgbm_ranker_model_paths": model_paths,
+                "manifest_path": str(manifest_path),
+            },
+            candidate_generation_config_override={
+                "config_version_id": "candidate-v1",
+                "max_candidates": 28,
+            },
+        )
+    )
+
+    identity = lineage["selector_replay_identity"]
+    assert identity["status"] == "ready"
+    assert identity["candidate_generation_version_id"] == "candidate-v1"
+    assert identity["candidate_generation_config"] == {
+        "config_version_id": "candidate-v1",
+        "max_candidates": 28,
+    }
+    assert identity["candidate_generation_config_digest"] == (
+        m.calculate_stock_selection_replay_fingerprint(
+            {"config_version_id": "candidate-v1", "max_candidates": 28}
+        )
+    )
+
+    def reject_current_registry(*args: object, **kwargs: object) -> None:
+        raise AssertionError("complete frozen identity must not read current registry")
+
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        reject_current_registry,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.candidate_generation_config.index_service.load_effective_candidate_generation_config",
+        reject_current_registry,
+    )
+    assert rl_training_runtime_data._build_selector_replay_identity(
+        runtime_dir=tmp_path / "runtime_data",
+        candidate_snapshot_facts={"selector_replay_identity": identity},
+        required_traders=list(model_paths),
+    ) == identity
 
 
 def test_stock_selection_snapshot_replay_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:

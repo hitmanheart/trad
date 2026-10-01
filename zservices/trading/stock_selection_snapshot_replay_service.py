@@ -1161,6 +1161,67 @@ def _selector_lineage_from_context(runner_ctx: _SelectionRunnerContext) -> JsonD
     price_identity_by_trader = _dict_or_empty(_first_value("price_input_identity_by_trader"))
     feature_scope_by_trader = _dict_or_empty(_first_value("feature_scope_by_trader"))
     manifest_path_by_trader = _dict_or_empty(_first_value("manifest_path_by_trader"))
+    selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "").strip()
+    candidate_generation_config = _dict_or_empty(
+        getattr(runner_ctx, "candidate_generation_config_override", None)
+    )
+    candidate_generation_version_id = str(
+        candidate_generation_config.get("config_version_id") or ""
+    ).strip()
+    model_paths = {
+        str(key).strip().lower(): str(value).strip().replace("\\", "/")
+        for key, value in _dict_or_empty(config.get("lgbm_ranker_model_paths")).items()
+        if str(key).strip() and str(value).strip()
+    }
+    model_identities: JsonDict = {}
+    selector_identity_missing: list[str] = []
+    required_traders = {"stable", "trend", "opportunistic", "explorer"}
+    selector_identity_missing.extend(
+        f"{trader}:model_path_missing"
+        for trader in sorted(required_traders - set(model_paths))
+    )
+    for trader, raw_path in model_paths.items():
+        try:
+            model_identities[trader] = {
+                "status": "ok",
+                **_file_content_identity(Path(raw_path)),
+            }
+        except (OSError, ValueError):
+            selector_identity_missing.append(f"{trader}:model_missing")
+    manifest_path = str(_first_value("manifest_path") or "").strip().replace("\\", "/")
+    manifest_identity: JsonDict = {}
+    if manifest_path:
+        try:
+            manifest_identity = {
+                "status": "ok",
+                **_file_content_identity(Path(manifest_path)),
+            }
+        except (OSError, ValueError):
+            selector_identity_missing.append("selector_manifest:missing")
+    else:
+        selector_identity_missing.append("selector_manifest:path_missing")
+    if not candidate_generation_config:
+        selector_identity_missing.append("candidate_generation_config:missing")
+    if not candidate_generation_version_id:
+        selector_identity_missing.append("candidate_generation_config:version_missing")
+    selector_replay_identity: JsonDict = {
+        "schema_version": "selector_replay_identity_v1",
+        "status": "ready" if selector_version_id and not selector_identity_missing else "blocked",
+        "selector_version_id": selector_version_id,
+        "selector_config": dict(config),
+        "selector_config_digest": calculate_stock_selection_replay_fingerprint(dict(config)),
+        "model_path_by_trader": dict(model_paths),
+        "model_content_identities_by_trader": dict(model_identities),
+        "selector_manifest_path": manifest_path,
+        "selector_manifest_content_identity": dict(manifest_identity),
+        "candidate_generation_version_id": candidate_generation_version_id,
+        "candidate_generation_config": dict(candidate_generation_config),
+        "candidate_generation_config_digest": calculate_stock_selection_replay_fingerprint(
+            dict(candidate_generation_config)
+        ),
+        "missing": list(selector_identity_missing),
+        "facts_only": True,
+    }
     return {
         "feature_set_version": str(_first_value("feature_set_version") or ""),
         "feature_set_version_by_trader": dict(feature_set_by_trader),
@@ -1172,6 +1233,7 @@ def _selector_lineage_from_context(runner_ctx: _SelectionRunnerContext) -> JsonD
         # be mistaken for the identity of all four traders.
         "stock_selector_manifest_path_by_trader": dict(manifest_path_by_trader),
         "stock_selector_manifest_path": str(_first_value("manifest_path") or ""),
+        "selector_replay_identity": selector_replay_identity,
     }
 
 

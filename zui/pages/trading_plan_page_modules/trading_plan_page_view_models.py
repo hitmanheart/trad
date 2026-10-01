@@ -278,7 +278,11 @@ def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
         formal_ratio = float(formal_position_value / formal_total_value)
 
     formal_orders = _dict_rows_or_empty(trading_plan.get("orders"))
-    formal_total_order_value = _to_float(trading_plan.get("total_value")) or 0.0
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        resolve_plan_total_order_value,
+    )
+
+    formal_total_order_value = resolve_plan_total_order_value(trading_plan) or 0.0
     raw_total_order_value = float(sum(_to_float(item.get("implied_value")) or 0.0 for item in raw_rows))
 
     per_trader_rows = [

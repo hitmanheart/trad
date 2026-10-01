@@ -96,6 +96,37 @@ def test_generate_candidates_by_trader_exposes_role_contract_diagnostics() -> No
     assert "return_20d(repair_zone_preference)" in _require_texts(explorer["divergence_seed_fields"])
 
 
+def test_candidate_generation_excludes_nonfinite_discovery_factors() -> None:
+    import math
+
+    import pandas as pd
+
+    from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+    from zservices.trading.candidate_generation_service import generate_candidates_by_trader
+
+    request = CandidateGenerationRequest(
+        as_of_date="2026-09-30",
+        universe_symbols=["000001.SZ", "000002.SZ"],
+        trader_types=["trend"],
+        max_candidates_by_trader={"trend": 2},
+    )
+    stock_pool = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ", "000002.SZ"],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "float_mv_billion": [20.0, 20.0],
+            "return_20d": [math.nan, 0.10],
+            "volatility_20d": [0.20, 0.20],
+        }
+    )
+
+    result = generate_candidates_by_trader(request, stock_pool=stock_pool, config={})
+
+    assert result.candidate_symbols_by_trader["trend"] == ["000002.SZ"]
+    quality = _require_object(result.diagnostics["discovery_feature_quality"])
+    assert quality["rows_dropped"] == 1
+
+
 def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
     reg.ensure_bootstrap_defaults(env_tag="global")

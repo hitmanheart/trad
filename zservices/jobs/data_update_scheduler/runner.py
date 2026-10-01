@@ -448,6 +448,28 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
                         "trace_id": trace_id,
                     },
                 )
+            elif (
+                status == "skipped"
+                and isinstance(task.metadata, dict)
+                and bool(task.metadata.get("skip_downstream"))
+                and str(task.metadata.get("scheduler_skip_reason") or "").strip()
+            ):
+                task_type = getattr(task.task_type, "value", str(task.task_type))
+                skip_reason = str(task.metadata.get("scheduler_skip_reason") or "").strip()
+                write_alert_fact(
+                    level="warning",
+                    source="data_update_scheduler.task",
+                    title="后台任务跳过并阻断下游",
+                    message=f"task_type={task_type}; task_id={task.task_id}; reason={skip_reason}",
+                    dedupe_key=f"scheduler_task_skipped_downstream:{task.task_id}",
+                    evidence={
+                        "task_id": task.task_id,
+                        "task_type": task_type,
+                        "skip_reason": skip_reason,
+                        "skip_downstream": True,
+                        "trace_id": trace_id,
+                    },
+                )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             logger.debug("emit_alert_task_failed", exc_info=True)
     except SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS as e:  # pragma: no cover - 保留原兜底

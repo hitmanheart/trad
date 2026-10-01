@@ -216,12 +216,15 @@ def test_execute_task_preserves_intentional_skipped_status_and_no_downstream(
         DataUpdateTaskType.LGBM_WEEKLY_TRAINING: _skip_handler,
     }
 
+    alerts: list[dict[str, object]] = []
+    monkeypatch.setattr(runner, "write_alert_fact", lambda **kwargs: alerts.append(dict(kwargs)))
     execute_task(_runner_host(scheduler), task)
 
     assert task.status == TaskStatus.SKIPPED
     assert scheduler.completed_tasks[task.task_id] is task
     assert scheduler.persisted == 1
     assert list(scheduler.task_queues[TaskPriority.LOW]) == []
+    assert alerts and alerts[0]["dedupe_key"] == f"scheduler_task_skipped_downstream:{task.task_id}"
 
 
 def _skip_handler(task: DataUpdateTask, _context: object) -> None:

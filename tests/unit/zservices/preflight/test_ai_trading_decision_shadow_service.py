@@ -70,6 +70,37 @@ def _ensure_policy() -> dict[str, object]:
     }
 
 
+def test_ensure_current_outbox_skips_non_trading_day_without_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    research = project / "ai_trading" / "test" / "research"
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(
+        svc,
+        "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("non-trading day must not prepare an outbox"),
+    )
+
+    result = svc.ensure_current_ai_trading_decision_outbox(
+        execution_date="2026-10-01",
+        project_root=project,
+        research_root=research,
+        calendar_service=_EnsureCalendar(["2026-09-30", "2026-10-08"]),
+        now=datetime(2026, 10, 1, 0, 40, tzinfo=timezone.utc),
+    )
+
+    assert result == {
+        "status": "idle",
+        "reason": "execution_date_not_trading_day",
+        "execution_date": "2026-10-01",
+        "research_only": True,
+        "write_performed": False,
+    }
+    assert not (research / "outbox").exists()
+
+
 @pytest.mark.parametrize(
     ("selection", "expected"),
     [
@@ -980,9 +1011,11 @@ def test_export_formal_f_raw_missing_source_fails_closed(tmp_path: Path) -> None
         )
 
 
+@pytest.mark.parametrize("order_values", [[], [1234.5, 678.9]])
 def test_f_raw_fallback_compiles_once_against_unified_a_account(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    order_values: list[float],
 ) -> None:
     from zservices.trading import ai_trading_decision_fallback_compiler as compiler
 
@@ -1016,7 +1049,10 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
         source / "trading_plan_final.json",
         {
             "plan_metadata": {},
-            "trading_plan": {"orders": [{"symbol": "600000.SH", "side": "sell"}]},
+            "trading_plan": {
+                "orders": [{"symbol": "600000.SH", "side": "sell"}],
+                "total_value": 98765.0,
+            },
             "diagnostics": {},
         },
     )
@@ -1026,11 +1062,13 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
         calls.append(dict(kwargs))
         return [
             {
-                "symbol": "000001.SZ",
-                "side": "buy",
+                "symbol": "000001.SZ" if index == 0 else "600000.SH",
+                "side": "buy" if index == 0 else "sell",
+                "value": value,
                 "owner_trader": "A",
                 "seat_id": "A",
             }
+            for index, value in enumerate(order_values)
         ], {"status": "success"}
 
     monkeypatch.setattr(compiler, "build_executable_orders_from_signals", _build_orders)
@@ -1073,12 +1111,14 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
     assert final["plan_metadata"]["fallback_compiler_identity"]["compiler_version"] == (
         "f_raw_unified_a_account_projection_v2"
     )
-    assert final["trading_plan"]["orders"][0]["seat_id"] == "A"
+    assert len(final["trading_plan"]["orders"]) == len(order_values)
+    assert all(order["seat_id"] == "A" for order in final["trading_plan"]["orders"])
+    assert final["trading_plan"]["total_value"] == pytest.approx(sum(order_values))
+    assert final["trading_plan"]["status"] == ("success" if order_values else "no_orders")
     for trader in TRADERS:
         payload = json.loads((target / f"trading_plan_{trader}.json").read_text(encoding="utf-8"))
         assert payload["trading_plan"]["orders"] == []
         assert payload["trading_plan"]["status"] == "source_signals_only"
-
     final["trading_plan"]["source"] = "legacy_four_seat_projection"
     _write_json(target / "trading_plan_final.json", final)
     rebuilt = svc._project_raw_plan_to_ai_fallback(
@@ -1147,6 +1187,17 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
     )
     assert changed_config["status"] == "published"
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("value", [None, 0.0, float("nan"), float("inf")])
+def test_a_order_value_contract_rejects_non_positive_or_non_finite(value: object) -> None:
+    from zservices.trading import ai_trading_decision_fallback_compiler as compiler
+
+    with pytest.raises(ValueError, match="a_order_value_invalid:0"):
+        compiler._sum_positive_order_values(  # noqa: SLF001 - boundary contract unit test
+            [{"value": value}],
+            error_code="a_order_value_invalid",
+        )
 
 
 def test_formal_market_env_evidence_is_bound_to_the_historical_plan(tmp_path: Path) -> None:
@@ -1883,17 +1934,20 @@ def test_execution_selection_accepts_prior_request_bound_fallback_on_prepare_ret
         (False, "max_by_symbol_legacy_v1"),
     ],
 )
+@pytest.mark.parametrize("order_values", [[], [1234.5, 678.9]])
 def test_finalize_materializes_ai_targets_with_public_order_builder(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     current_request: bool,
     expected_portfolio_source: str,
+    order_values: list[float],
 ) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     fallback_root = research / "plans" / "A" / "fallback" / "2026-01-05"
     for path in svc._plan_files(fallback_root):
         stale_payload = json.loads(path.read_text(encoding="utf-8"))
+        stale_payload["trading_plan"]["total_value"] = 98765.0
         stale_payload["diagnostics"] = {
             "fallback_mode": "trader_models",
             "a_fallback_order_adapter": {"order_count": 99},
@@ -1936,17 +1990,18 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
         signals = kwargs["signals"]
         assert isinstance(signals, dict)
         captured_signals.extend(dict(item) for item in signals.values())
-        first = next(iter(signals.values()))
-        assert isinstance(first, dict)
+        signal_rows = list(signals.values())
         return (
             [
                 {
-                    "symbol": first["symbol"],
-                    "action": "buy",
+                    "symbol": signal_rows[index]["symbol"],
+                    "action": "buy" if index == 0 else "sell",
                     "quantity": 100,
-                    "owner_trader": first["owner_trader"],
-                    "seat_id": first["seat_id"],
+                    "value": value,
+                    "owner_trader": signal_rows[index]["owner_trader"],
+                    "seat_id": signal_rows[index]["seat_id"],
                 }
+                for index, value in enumerate(order_values)
             ],
             {"status": "success"},
         )
@@ -1984,17 +2039,19 @@ def test_finalize_materializes_ai_targets_with_public_order_builder(
     assert "a_fallback_order_adapter" not in stable["diagnostics"]
     assert "trade_gate" not in stable
     assert stable["trader_evidence"]["plan_summary"]["order_count"] == 0
-    assert len(final["trading_plan"]["orders"]) == 1
+    assert len(final["trading_plan"]["orders"]) == len(order_values)
+    assert final["trading_plan"]["total_value"] == pytest.approx(sum(order_values))
+    assert final["trading_plan"]["status"] == ("success" if order_values else "no_orders")
     assert final["trading_plan"]["source"] == "ai_trading_decision_target_converter_v1"
     assert final["execution_allowed"] is True
     assert final["alpha_eligible"] is True
     assert final["diagnostics"]["ai_target_order_adapter"]["execution_scope"] == "unified_a_account"
-    assert final["diagnostics"]["ai_target_order_adapter"]["order_count"] == 1
-    assert final["diagnostics"]["executable_orders"]["order_count"] == 1
+    assert final["diagnostics"]["ai_target_order_adapter"]["order_count"] == len(order_values)
+    assert final["diagnostics"]["executable_orders"]["order_count"] == len(order_values)
     assert "fallback_mode" not in final["diagnostics"]
     assert "a_fallback_order_adapter" not in final["diagnostics"]
-    assert final["trader_evidence"]["plan_summary"]["order_count"] == 1
-    assert final["trade_gate"]["evidence"]["plan_summary"]["order_count"] == 1
+    assert final["trader_evidence"]["plan_summary"]["order_count"] == len(order_values)
+    assert final["trade_gate"]["evidence"]["plan_summary"]["order_count"] == len(order_values)
     assert final["plan_metadata"]["portfolio_target_source"] == (
         expected_portfolio_source
     )

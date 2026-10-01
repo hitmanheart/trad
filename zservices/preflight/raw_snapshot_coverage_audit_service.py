@@ -503,6 +503,26 @@ def _audit_one(
             }
         )
 
+    if spec.key == "cyq_perf_snapshot" and latest_expected_open_day:
+        cyq_path = root_dir / spec.rel_dir / f"{latest_expected_open_day}_cyq_perf.csv"
+        if cyq_path.exists():
+            expected_count = _resolve_cyq_reference_count(root_dir=root_dir)
+            completeness = assess_cyq_perf_file(
+                path=cyq_path,
+                expected_symbols=cyq_expected_symbols,
+                expected_count=expected_count,
+                trade_date=latest_expected_open_day,
+            )
+            result.update(
+                {
+                    "latest_record_count": int(completeness["observed_count"]),
+                    "latest_exchange_coverage": list(completeness["observed_exchanges"]),
+                    "latest_expected_exchanges": list(completeness["expected_exchanges"]),
+                    "latest_missing_exchanges": list(completeness["missing_exchanges"]),
+                    "latest_coverage_status": str(completeness["status"]),
+                }
+            )
+
     if spec.key == "margin_detail_snapshot" and latest:
         path = root_dir / spec.rel_dir / f"{latest}_margin.csv"
         observed_latest: set[str] = set()

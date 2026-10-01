@@ -2350,6 +2350,11 @@ def _evaluate_registry_write_gate(
     policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
     policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
     policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
+    policy_raw_evidence_source = str(
+        policy_raw_compare.get("evidence_source")
+        or policy_raw_compare.get("source")
+        or ""
+    ).strip().lower()
     policy_raw_account_contract = str(
         policy_raw_compare.get("account_seed_contract_version") or ""
     ).strip()
@@ -2400,6 +2405,20 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "policy_raw_compare_status": str(policy_raw_status),
             "policy_raw_compare_winner": str(policy_raw_winner or "missing"),
+        }
+    if formal_challenger and policy_raw_evidence_source in {
+        "research_paired_fair25d_fallback",
+        "research_only_paired_policy_raw_fair25d",
+    }:
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_fallback_policy_raw_evidence_not_allowed",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "policy_raw_evidence_source": str(policy_raw_evidence_source),
         }
     if (
         formal_challenger

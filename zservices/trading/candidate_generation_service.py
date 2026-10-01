@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import asdict
+from math import isfinite
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -16,6 +17,13 @@ if TYPE_CHECKING:
     )
 
 JsonDict = dict[str, object]
+
+_DISCOVERY_FACTOR_FIELDS: tuple[str, ...] = (
+    "avg_amount_60d",
+    "float_mv_billion",
+    "return_20d",
+    "volatility_20d",
+)
 
 RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
     ImportError,
@@ -42,7 +50,8 @@ def _safe_float(value: object) -> float | None:
     if not isinstance(value, (str, bytes, bytearray, int, float)):
         return None
     try:
-        return float(value)
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
     except (TypeError, ValueError, OverflowError):
         return None
 
@@ -104,6 +113,27 @@ def generate_candidates_by_trader(
         work = work.sort_values(by=["_cg_score", "symbol"], ascending=[False, True])
     else:
         work = work.sort_values(by=["symbol"], ascending=[True])
+
+    # Discovery ranks are consumed by the AI request contract, which requires
+    # all four local factors to be finite.  Do not let a missing price window
+    # enter the rank and later serialize as non-standard JSON NaN/Infinity.
+    # When an input fixture lacks these optional columns entirely, leave it to
+    # the downstream contract to report the missing data; this preserves the
+    # lightweight candidate-generation API used by older callers and tests.
+    discovery_quality: JsonDict = {"status": "not_applicable"}
+    if all(field in work.columns for field in _DISCOVERY_FACTOR_FIELDS):
+        before_discovery_rows = int(len(work))
+        finite_mask = work.loc[:, list(_DISCOVERY_FACTOR_FIELDS)].apply(
+            lambda column: column.map(lambda value: _safe_float(value) is not None)
+        ).all(axis=1)
+        work = work.loc[finite_mask].copy()
+        discovery_quality = {
+            "status": "filtered",
+            "required_fields": list(_DISCOVERY_FACTOR_FIELDS),
+            "rows_before": before_discovery_rows,
+            "rows_after": int(len(work)),
+            "rows_dropped": int(before_discovery_rows - len(work)),
+        }
 
     base_ranked = work
 
@@ -223,6 +253,7 @@ def generate_candidates_by_trader(
                 "stock_pool_rows_before": int(before_rows),
                 "stock_pool_rows_after": int(after_rows),
             },
+            "discovery_feature_quality": discovery_quality,
             "per_trader": per_trader_diagnostics,
         },
     )

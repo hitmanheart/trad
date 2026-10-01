@@ -31,6 +31,13 @@
 - F25D 比较至少保留费后收益、最大回撤、风险调整收益、换手/费用、身份完整性和 PIT 状态；不能只按单一收益率替换 incumbent。
 - 推荐节奏：每周只读检查最新 F25D；约每 20--25 个交易日，或连续两次 F25D 明显落后且已有明确修复假设时，才考虑为四席同步形成 challenger。单次窗口落后不自动触发长训。
 
+### 0.2）训练后 OOS 的最小研究入口
+
+- 已完成的 challenger run 若要补做严格训练后 OOS，只能复用现有 `policy_raw_compare` sidecar builder / replay engine；适配入口为 `build_policy_raw_oos_recheck_request(...)`，不得另建第二套回放或账户链。
+- 入口必须显式传入评价结束日，并从 run manifest 固定训练截止日；评价窗固定为截止日之后的最近连续 25 个交易日，评价窗起点不晚于训练截止日时直接阻断。
+- 入口写入唯一的 `training_runs/<run_id>/policy_raw_compare/oos_recheck_<date>_<identity>/`，并在 request 中同时留痕 `training_as_of_date`、`evaluation_end_date`、`promotion_metric_scope=post_training_oos`。研究账户强制使用该 sidecar 下新建的 20 万隔离账户，禁止复用全局 current fair25d 账户、正式 accounting、registry、latest 或 manifest。
+- 该入口只负责生成可复核的研究 request；执行仍需人工明确启动，结果仍须满足 selector/PIT、账户连续性、费用和执行语义契约。单席或单次结果不能代表四席双 seed 晋级，也不能单凭绝对收益宣称盈利提升。
+
 ## 1）定位与边界
 
 - 本文只负责：

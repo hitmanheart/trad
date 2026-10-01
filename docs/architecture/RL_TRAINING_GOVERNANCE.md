@@ -156,6 +156,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 - 当命令同时提供显式候选快照、预期 selector 版本和逐日冻结快照根时，正式训练 preflight 中发现的 `reports/trader_plans` 历史输入落后只能作为只读审计提示；不得为了消除提示而重写 scheduler-owned 正式历史计划，也不得因此阻止该冻结输入的 challenger。缺少任一身份字段时不适用此例外，仍按原有正式计划一致性规则处理。
 - 正式 current-selector challenger 必须把显式候选快照、预期 selector 版本和逐日冻结快照根作为不可拆分的输入三元组；正式训练 preflight 必须在特征加载和训练前复用同一 formal-reference resolver，只读验证最近 25 个评价交易日及 1 个前置交易日的文件、日期、selector 身份与逐席模型路径。任一字段缺失、覆盖不完整、身份漂移或校验异常均须 fail-closed；不得在训练后才发现，也不得从其他候选目录静默猜测或重建评价 root。smoke 不执行该 RAW sidecar 门禁。
 - 显式候选快照包含逐 trader selector 模型路径时，formal-reference 无论直接复用还是在 run 隔离目录重建逐日快照，都必须把同一份逐 trader 路径映射带入 paired 身份门禁；不得因重建分支漏传映射而退化为聚合 selector 版本比较，避免单席 selector 更新误伤其他席位的公平证据。
+- 训练 manifest 的 `selector_replay_identity` 必须同时冻结 selector 版本与完整配置、selector manifest 内容摘要、四席 LGBM 模型内容摘要，以及候选生成版本、完整配置和配置摘要；OOS sidecar 必须优先复用该 run 身份，缺任一关键内容时继续 fail-closed，不得用当前 registry、当前候选生成配置或新模型路径补齐旧 run。该身份覆盖 selector/LGBM 主路径；若未另外封存 style-fit shadow 模型内容身份，只能称为主 selector replay，不能宣称完整 style-fit 历史重放。
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`；若使用显式 current-selector 快照，其内嵌 selector 版本还必须等于命令声明的预期版本。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
 - 本约束只把 canonical 默认候选池收紧到 formal schedule；research / smoke 没有显式绑定时仍保持既有 latest fallback 语义。解析出 `candidate_symbols_snapshot_v1` 时，stage1 broad pool 必须在该席完整候选序列内按原顺序加载，跳过缺失、空或短于训练最低行数的标的，并向后补至 `max_broad_symbols` 上限；不得因单个短历史标的整池失败，也不得回到全市场 `universe` 随机补位。stage2 fine pool 继续按候选池和既有 fine policy 加载。只有没有 candidate snapshot 的 research / smoke 才允许 sampled fallback。research / smoke 一旦显式声明 current-selector 绑定，也必须校验同日和 selector 版本，但只用于输入真实性验证；显式 `formal_selector_snapshot_selected_symbols_v1` 和复用 selection artifact 都以已冻结的固定标的身份为准，继续保持逐标的数据完整性 fail-closed，禁止用候选后排替换，并在 formal compare 前要求其 `as_of_date` 同日。
@@ -584,7 +585,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
     - 人话：避免凌晨、非交易日或数据尚未产出时，把训练日期打到一个没有候选池和公平 compare 证据的自然日，导致后续同窗判断漂移。
     - fair_confirm / formal_challenger 仍推荐显式固定 `as_of_date`，并同时核对候选池日期与 compare `window_end`。
   - 历史冠军 run 自带的历史成绩，只能用于解释“它当时为何晋级”或“历史成功结构是什么”。
-  - 当前是否允许替换 incumbent，必须看当前近期同窗、同语义的 paired policy RAW 公平结果；不得把历史冠军旧窗口成绩当永久基线。
+  - 当前是否允许替换 incumbent，必须看训练截止日之后、同语义的 paired policy RAW `post_training_oos` 和双 seed 共识；当前近期同窗 fair25d 只作适应性诊断，不得把历史冠军旧窗口成绩或 overlap 结果当正式替换证据。
   - 当前冠军近期能力读板只允许通过 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")` 读取指纹化 current-incumbents policy RAW replay；已退役的 global `trading_plan_offline_eval_last/history` 不得恢复。RL challenger 的正式替换裁决只认本轮冻结 incumbent 与 challenger 自身生成的训练后 paired policy RAW `post_training_oos` 和双 seed 共识；当前冠军单边 RAW 读板及同窗 fair25d 只用于基线和诊断，不得冒充 challenger 成对晋级证据。
 - challenger 未进入生产计划时，直接用 run 内 policy RAW sidecar 成对重放 incumbent/challenger；两侧固定最近连续 25 个交易日、同一 selector 快照、同一隔离 20 万账户 seed、费用和滑点，只允许模型 artifact 与隔离输出目录不同。更新到晚于训练日的新 fair25d 窗口时，评估截止日与模型 artifact 的训练截止日必须分别留痕，artifact 身份继续读取原 run manifest，不得用新评估日期伪装模型训练日期。current-incumbents formal fair25d 不能替代该成对证据。
   - policy RAW 双 seed repeat 可以各自在 run 专属目录保存隔离账户副本，目录路径不同不代表账户输入不同。共识检查必须比较规范化 `account_seed_content_digest`；统一 snapshot 内的现金、持仓、四席分配或任一真实账户内容变化都必须改变摘要并阻断。selector 同理比较 `selector_snapshot_content_digest`。旧产物缺少内容摘要时才允许按完全相同路径兼容判断，不得把输出目录差异误报为账户事实漂移。
@@ -594,7 +595,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
   - Team Gate 资金始终执行 `production_equal_seat_budget_v1`，不采用 RL/fair25d 证据优先级，也不存在“证据不足才等权”的 fallback。`research_current_incumbents_policy_raw_fair25d` 只衡量四席模型能力，`formal_current` downstream fair25d 只衡量下游兑现；两者都不改变未来资金或机会分配。
   - `research_current_incumbents_policy_raw_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；selector 变化时必须用当前 selector 对窗口内每个交易日生成隔离候选快照，不得覆盖正式历史快照。`formal_current` downstream fair25d 另按自身 target source 和 fingerprint 校验。
   - 若当前要回答“现任 incumbent 在最近连续交易日 25d 的模型策略到底多强”，唯一入口是 `resolve_current_research_fair25d_evidence(..., evaluation_target_source="policy_raw_seat_local")`。它必须从指纹化 `research_current_incumbents_policy_raw_fair25d_*` 根解析 replay 与 `offline_eval_reports/*.json`，并核验 `plan_root`、current selector/RL fingerprint、equal-seat 20 万连续账户、完整目标仓位轨迹和 25d 契约。`evaluation_target_source="formal_current"` 只回答生产权重与下游兑现，禁止作为模型能力展示。
-    - 若该次 current-incumbents formal fair25d 的覆盖或有效证据不足，只能读成数据不足告警；它本身无论完整与否都不承担 challenger 替换裁决，模型替换只认 run 内 paired policy RAW compare。
+    - 若该次 current-incumbents formal fair25d 的覆盖或有效证据不足，只能读成数据不足告警；它本身无论完整与否都不承担 challenger 替换裁决，模型替换只认 run 内训练后 paired policy RAW `post_training_oos` 和双 seed 共识。
     - UI 只能通过 canonical resolver 展示能力证据；不得读取已退役 arbitration weights latest/history，也不得仅凭文件名、更新时间挑选报告。resolver 校验不通过时只能告警数据不足。
   - 上述 current-incumbent formal `25d` 只用于 UI 和下游效果读板，不得包装成资金权重、challenger 晋级证据或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from tools.optuna_research_runtime_helpers import pick_top_count_entry
+from tools.optuna_research_runtime_helpers import build_curriculum_alignment, pick_top_count_entry
 
 
 def test_pick_top_count_entry_returns_empty_summary_for_empty_input() -> None:
@@ -19,3 +19,18 @@ def test_pick_top_count_entry_is_deterministic_and_ignores_negative_total() -> N
         "count": 2,
         "share": 0.5,
     }
+
+
+def test_build_curriculum_alignment_fallback_matches_current_course() -> None:
+    result = build_curriculum_alignment(
+        trader_type="stable",
+        schedule_defaults={},
+        requested_window_days=80,
+        requested_window_size=20,
+        schedule_mode="formal",
+    )
+
+    assert result["base_schedule_source"] == "formal_default_fallback"
+    assert result["base_window_days"] == 80
+    assert result["base_recent_adaptation_window_days"] == 45
+    assert result["base_current_market_window_days"] == 30

@@ -40,7 +40,7 @@
 
 ## Active rule ledger
 
-截至 2026-09-28，最近可用的周/月 validated 复盘仍为 `insufficient_evidence`，没有达到上述准入要求的 `candidate`、`trial` 或 `active` 规则。每日决策继续依据冻结事实、skill 方法和现有确定性约束；不得用“常识”补写固定持有期、硬阈值或风格偏好。
+截至 2026-09-30，当前 A/F 前瞻读板仍只有 3 个有效 outcome 日，状态为 `collecting`；没有达到上述准入要求的 `candidate`、`trial` 或 `active` 规则。每日决策继续依据冻结事实、skill 方法和现有确定性约束；不得用“常识”补写固定持有期、硬阈值或风格偏好。
 
 ## Candidate ledger
 
