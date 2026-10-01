@@ -1854,6 +1854,47 @@ def test_policy_raw_oos_recheck_adapter_rejects_overlap_before_writing(tmp_path:
     assert not (run_dir / "policy_raw_compare").exists()
 
 
+def test_policy_raw_oos_recheck_adapter_rejects_missing_selector_identity_before_writing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        eval_flow_helpers,
+        "_resolve_formal_reference_trading_days",
+        lambda *, as_of_date, horizon_days: _fair25_days(str(as_of_date)),
+    )
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "run_id": "demo_run",
+                "trader_type": "trend",
+                "as_of_date": "2026-08-12",
+                "stages": {"artifact": {"artifact_id": "trend_candidate"}},
+                "metadata": {
+                    "formal_candidate_snapshot_binding": {
+                        "status": "required",
+                        "candidate_snapshot_path": "runtime_data/research/candidate.json",
+                        "expected_stock_selector_version_id": "selector_v1",
+                        "source_snapshot_root": "runtime_data/research/selector_history",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = build_policy_raw_oos_recheck_request(
+        run_dir=run_dir,
+        evaluation_end_date="2026-09-16",
+        fair25d_trading_days=_fair25_days("2026-09-16"),
+    )
+    assert result["status"] == "blocked"
+    assert result["reason"] == "policy_raw_oos_selector_replay_identity_missing"
+    assert not (run_dir / "policy_raw_compare").exists()
+
+
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
