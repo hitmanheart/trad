@@ -50,6 +50,11 @@ def test_retro_host_calls_skill_then_docker_validator() -> None:
     assert 'throw "retro_rule_context_missing"' in text
     assert "<frozen_performance_retro_skill>" in text
     assert "<frozen_trading_system_rules>" in text
+    assert 'Join-Path $periodRoot "method_bundle.json"' in text
+    assert 'method_bundle_sha256 = [string]$methodBundle.bundle_sha256' in text
+    assert '$methodBundle.documents.$name' in text
+    assert 'retro_method_document_invalid:' in text
+    assert 'Copy-Item -LiteralPath (Join-Path $resolvedProjectRoot "ai_trading' not in text
     assert "do not rely on file reads to obtain them" in text
     assert "only supplied trading-rule SSOT" in text
     assert 'ai_trading_user_environment.ps1' in text

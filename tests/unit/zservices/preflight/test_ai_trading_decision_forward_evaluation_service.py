@@ -21,12 +21,12 @@ from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
 
 
-def _write_json(path: Path, payload: dict[str, object]) -> None:
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
 
-def _append_jsonl(path: Path, payload: dict[str, object]) -> None:
+def _append_jsonl(path: Path, payload: object) -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
@@ -325,27 +325,28 @@ def _seed_outcome(
     execution_plan_path = selected_root / "trading_plan_final.json"
     if not execution_plan_path.is_file():
         execution_plan_path = selected_root / "trading_plan_stable.json"
-    _append_jsonl(
-        research / "accounts" / "A" / "account_events.jsonl",
-        {
-            "event_id": f"fixture-fill-{index}",
-            "event_time": f"{outcome_day}T09:30:00+08:00",
-            "type": "fill",
-            "payload": {
-                "symbol": "000001.SZ",
-                "side": "buy",
-                "quantity": 100.0,
-                "price": 10.0,
-                "fees_total": 0.12,
-                "seat_id": "A",
-                "owner_trader": "A",
-                "source_plan_date": plan_day,
-                "source_execution_date": outcome_day,
-                "source_plan_path": execution_plan_path.as_posix(),
-                "source_plan_sha256": _file_digest(execution_plan_path),
+    if ai_call_valid:
+        _append_jsonl(
+            research / "accounts" / "A" / "account_events.jsonl",
+            {
+                "event_id": f"fixture-fill-{index}",
+                "event_time": f"{outcome_day}T09:30:00+08:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": "000001.SZ",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": 10.0,
+                    "fees_total": 0.12,
+                    "seat_id": "A",
+                    "owner_trader": "A",
+                    "source_plan_date": plan_day,
+                    "source_execution_date": outcome_day,
+                    "source_plan_path": execution_plan_path.as_posix(),
+                    "source_plan_sha256": _file_digest(execution_plan_path),
+                },
             },
-        },
-    )
+        )
 
 
 def _seed_days(
@@ -356,7 +357,7 @@ def _seed_days(
     lane_values: dict[str, list[dict[str, float]]],
     policy_versions: list[str] | None = None,
     models: list[str] | None = None,
-    bundle_markers: list[str] | None = None,
+    bundle_markers: list[str | None] | None = None,
     ai_valid: list[bool] | None = None,
     modified_traders: set[str] | None = None,
     current_contract: bool = False,
@@ -744,6 +745,8 @@ def test_nonempty_sealed_plan_without_matching_fill_is_excluded_from_outcomes(
         "expected_order_count": 4,
         "matched_fill_count": 0,
         "observed_plan_file_modes": [],
+        "fallback_fill_count": 0,
+        "fallback_fill_event_ids": [],
         "plan_date": days[0],
         "execution_date": days[1],
     }
@@ -1136,6 +1139,50 @@ def test_fallback_receipt_request_id_selects_exact_outbox_among_same_day_attempt
     assert set(audit) == {selected_request_id, duplicate_request_id}
     assert audit[selected_request_id]["selected_for_execution"] is True
     assert audit[duplicate_request_id]["selected_for_execution"] is False
+
+
+def test_fallback_fill_is_excluded_from_account_outcome(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
+    days = _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values=values,
+        ai_valid=[False],
+    )
+    fallback_plan = research / "plans" / "A" / "fallback" / days[0] / "trading_plan_stable.json"
+    _append_jsonl(
+        research / "accounts" / "A" / "account_events.jsonl",
+        {
+            "event_id": "historical-fallback-fill",
+            "event_time": f"{days[1]}T09:30:00+08:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "000001.SZ",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "seat_id": "A",
+                "owner_trader": "A",
+                "source_plan_date": days[0],
+                "source_execution_date": days[1],
+                "source_plan_path": fallback_plan.as_posix(),
+                "source_plan_sha256": _file_digest(fallback_plan),
+            },
+        },
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["outcome_valid_day_count"] == 0
+    assert result["selection_evidence"] == []
+    assert result["evaluation_gaps"] == ["fallback_fill_observed"]
+    excluded = result["excluded_selection_evidence"][0]
+    assert excluded["execution_evidence"]["status"] == "fallback_fill_observed"
+    assert excluded["execution_evidence"]["fallback_fill_count"] == 1
+    assert excluded["execution_evidence"]["valid"] is False
 
 
 def test_uncommitted_revision_selection_is_rejected(tmp_path: Path) -> None:

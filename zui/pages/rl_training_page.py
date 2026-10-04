@@ -88,14 +88,14 @@ class RlTrainingPage(ZBasePage):
         incumbent_rows = _list_or_empty(view.get("incumbent_rows"))
         st.markdown("### 当前正式冠军身份与同窗 fair25d 能力")
         if incumbent_rows:
-            st.dataframe(pd.DataFrame(incumbent_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(incumbent_rows), width="stretch", hide_index=True)
         else:
             st.warning("当前还没有可展示的 RL 正式冠军注册表。")
 
         st.markdown("### 最近训练记录（按 Trader）")
         latest_training_rows = _list_or_empty(view.get("latest_training_rows"))
         if latest_training_rows:
-            st.dataframe(pd.DataFrame(latest_training_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(latest_training_rows), width="stretch", hide_index=True)
         else:
             st.info("当前没有训练历史可读。")
 
@@ -131,7 +131,7 @@ class RlTrainingPage(ZBasePage):
         active_training_rows = _list_or_empty(view.get("active_training_rows"))
         if active_training_rows:
             st.markdown("#### 当前运行中训练")
-            st.dataframe(pd.DataFrame(active_training_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(active_training_rows), width="stretch", hide_index=True)
         else:
             st.info("当前没有活跃中的 RL 训练任务。")
 
@@ -140,11 +140,23 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **同窗 fair25d 文件**：`{_path_text(view.get('offline_eval_path'))}`")
         offline_eval_rows = _list_or_empty(view.get("offline_eval_rows"))
         if offline_eval_rows:
-            st.dataframe(pd.DataFrame(offline_eval_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(offline_eval_rows), width="stretch", hide_index=True)
         else:
             st.info("当前没有可展示的 offline_eval Trader 摘要。")
         promotion_summary = _dict_or_empty(view.get("promotion_summary"))
         st.write(f"- **晋升证据文件**：`{_path_text(promotion_summary.get('path'))}`")
+        promotion_window_end = str(promotion_summary.get("window_end") or "").strip()
+        current_fair25d_window_end = str(promotion_summary.get("current_fair25d_window_end") or "").strip()
+        if promotion_window_end and current_fair25d_window_end and promotion_window_end != current_fair25d_window_end:
+            st.warning(
+                "当前晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
+                f"证据窗口终点={promotion_window_end}；当前 F25D 终点={current_fair25d_window_end}。"
+                "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
+            )
+        elif promotion_window_end and current_fair25d_window_end:
+            st.caption(f"晋升证据窗口终点：`{promotion_window_end}`（与当前 F25D 终点一致）")
+        elif promotion_window_end:
+            st.caption(f"晋升证据窗口终点：`{promotion_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
         st.write(f"- **当前晋升建议**：`{_text_or_dash(promotion_summary.get('decision'))}`")
         st.write(f"- **当前建议状态**：`{_status_text(promotion_summary.get('status'))}`")
         st.write(f"- **建议原因**：`{_text_or_dash(promotion_summary.get('reason'))}`")
@@ -167,10 +179,10 @@ class RlTrainingPage(ZBasePage):
         trader_hint_rows = _list_or_empty(rl_attr.get("trader_hint_rows"))
         if root_cause_rows:
             st.markdown("#### 根因优先级")
-            st.dataframe(pd.DataFrame(root_cause_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(root_cause_rows), width="stretch", hide_index=True)
         if trader_hint_rows:
             st.markdown("#### 按 Trader 提示")
-            st.dataframe(pd.DataFrame(trader_hint_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(trader_hint_rows), width="stretch", hide_index=True)
 
 def render_rl_training_page() -> None:
     page = RlTrainingPage()

@@ -10,7 +10,7 @@ import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import get_type_hints
+from typing import cast, get_type_hints
 
 import pytest
 
@@ -1376,6 +1376,7 @@ def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
     )
     isolated_root = tmp_path / "isolated"
     rebuild_calls: list[dict[str, object]] = []
+    frozen_selector = {"status": "ready", "selector_version_id": "selector-v1", "model_path_by_trader": {"explorer": "/app/models/explorer.pkl"}}
     monkeypatch.setattr(
         eval_flow_helpers,
         "_validate_formal_reference_selector_snapshot_root",
@@ -1414,10 +1415,12 @@ def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
         trading_days=["2026-07-31"],
         isolated_snapshot_root=isolated_root,
         trader_type="explorer",
+        selector_replay_identity=frozen_selector,
     )
 
     assert len(rebuild_calls) == 1
     assert rebuild_calls[0]["snapshot_root"] == isolated_root
+    assert rebuild_calls[0]["selector_replay_identity"] == frozen_selector
     assert result["snapshot_root"] == str(isolated_root / "fingerprint")
 
 
@@ -1437,7 +1440,9 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         "trader_types": ["stable", "trend", "opportunistic", "explorer"],
         "request": "fixture",
     }
-    fingerprint = replay_service.calculate_stock_selection_replay_fingerprint(identity)
+    fingerprint = replay_service.calculate_stock_selection_replay_fingerprint(
+        cast(dict[str, object], identity)
+    )
     captured: dict[str, object] = {}
 
     class _PathManager:
@@ -1728,11 +1733,17 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     assert incumbent_override["incumbents"]["trend"]["artifact_id"] == "trend_frozen_for_batch"
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("tamper", ["", "generated_plan_root_base", "incumbent_trajectory_output_dir", "selection_identity", "refresh_derived", "runtime_channel", "frozen_incumbent"])
 def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_research_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, tamper: str,
 ) -> None:
     run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True)
+    frozen_path = run_dir / "frozen_incumbents.json"
+    frozen_registry = {"incumbents": {seat: {"artifact_id": f"{seat}_old"}
+                                    for seat in ("stable", "trend", "opportunistic", "explorer")}}
+    frozen_path.write_text(json.dumps(frozen_registry), encoding="utf-8")
     (run_dir / "manifest.json").write_text(
         json.dumps(
             {
@@ -1742,6 +1753,7 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
                 "as_of_date": "2026-08-12",
                 "stages": {"artifact": {"artifact_id": "trend_candidate"}},
                 "metadata": {
+                    "frozen_incumbent_registry_path": str(frozen_path),
                     "trader_type": "trend",
                     "as_of_date": "2026-08-12",
                     "model_compatibility_signature": {"observation_schema_version": "v11"},
@@ -1791,9 +1803,10 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
             json.dumps(
                 {
                     "run_id": kwargs["run_id"],
+                    "trader_type": kwargs["trader_type"],
                     "artifact_id": kwargs["artifact_id"],
                     "artifact_as_of_date": "2026-08-12",
-                    "evaluation_window_start": "2026-08-13",
+                    "evaluation_window_start": _fair25_days("2026-09-16")[0],
                     "evaluation_window_end": kwargs["as_of_date"],
                     "account_snapshot_root": str(sidecar / "research_accounts" / "cash_200000_test"),
                     "trader_rl_serving_registry_override_path": str(sidecar / "trader_registry.json"),
@@ -1803,20 +1816,41 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
                     "generated_plan_root_base": str(sidecar / "generated_plans" / "challenger"),
                     "incumbent_generated_plan_root_base": str(sidecar / "generated_plans" / "incumbent"),
                     "trajectory_output_dir": str(sidecar / "trajectories" / "challenger"),
+                    "incumbent_trajectory_output_dir": str(sidecar / "trajectories" / "incumbent"),
+                    "evaluation_trading_days": kwargs["fair25d_trading_days"],
+                    "replay_trading_days": _fair_replay_days("2026-09-16"),
+                    "selection_identity": kwargs["selection_identity"],
+                    "evaluation_target_source": "policy_raw_seat_local",
+                    "evaluation_seat_allocation_mode": "equal_seat",
+                    "alignment_mode": "formal-current",
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "horizons": [25],
+                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                    "refresh_derived": False, "dry_run": False, "prepare_only": False, "write_reports": True,
+                    "runtime_channel": "research_recheck_test", "incumbent_runtime_channel": "research_recheck_test_incumbent",
                     "notes": [],
                 }
             ),
             encoding="utf-8",
         )
+        (sidecar / "incumbent_registry.json").write_text(json.dumps(frozen_registry), encoding="utf-8")
         return {"status": "planned", "request_path": str(request_path)}
 
     monkeypatch.setattr(eval_flow_helpers, "_build_policy_raw_compare_sidecar_contract", _fake_builder)
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_replay_trading_days",
+                        lambda **kwargs: _fair_replay_days("2026-09-16"))
     result = build_policy_raw_oos_recheck_request(
         run_dir=run_dir,
         evaluation_end_date="2026-09-16",
         fair25d_trading_days=_fair25_days("2026-09-16"),
+        dry_run=dry_run,
     )
 
+    if dry_run:
+        assert result["status"] == "preflight_ready"
+        assert not captured
+        assert not (run_dir / "policy_raw_compare").exists()
+        return
     assert result["status"] == "planned"
     assert result["promotion_metric_scope"] == "post_training_oos"
     assert captured["as_of_date"] == "2026-09-16"
@@ -1826,6 +1860,16 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
     assert request["evaluation_end_date"] == "2026-09-16"
     assert request["promotion_metric_scope"] == "post_training_oos"
     assert "strict_post_training_oos_only" in request["notes"]
+    request_path = Path(str(result["request_path"]))
+    if tamper == "frozen_incumbent":
+        (request_path.parent / "incumbent_registry.json").write_text("{}", encoding="utf-8")
+    elif tamper:
+        request[tamper] = True if tamper == "refresh_derived" else {} if tamper == "selection_identity" else str(tmp_path / "formal")
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+    before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+    again = build_policy_raw_oos_recheck_request(run_dir=run_dir, evaluation_end_date="2026-09-16", dry_run=True)
+    assert again["status"] == ("blocked" if tamper else "existing")
+    assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
 
 
 def test_policy_raw_oos_recheck_adapter_rejects_overlap_before_writing(tmp_path: Path) -> None:

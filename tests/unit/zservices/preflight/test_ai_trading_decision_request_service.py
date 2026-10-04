@@ -1107,6 +1107,64 @@ def test_stock_discovery_projects_only_rank_21_28_and_excludes_selector_and_hold
     assert len(str(identity["content_digest"])) == 64
 
 
+@pytest.mark.parametrize("missing_factor", [None, "NaN", "Infinity"])
+def test_stock_discovery_missing_factor_excludes_only_the_affected_candidate(
+    tmp_path: Path,
+    missing_factor: object,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    before = _build_request(tmp_path, fixture)
+    path = tmp_path / "runtime_data/candidate_history/2026-08-26_candidate_symbols_by_trader.json"
+    candidate = json.loads(path.read_text(encoding="utf-8"))
+    affected = candidate["candidate_scores_by_trader"]["trend"][26]
+    affected["factors"]["volatility_20d"] = missing_factor
+    excluded_symbol = affected["symbol"]
+    _write_json(path, candidate)
+    _set_fixture_mtime_before_decision_cutoff(path)
+
+    after = _build_request(tmp_path, fixture)
+
+    assert after["status"] == "ready"
+    assert before["ai_input_fingerprint"] != after["ai_input_fingerprint"]
+    old_traders = _dict(_dict(before["model_input"])["traders"])
+    traders = _dict(_dict(after["model_input"])["traders"])
+    for trader in TRADERS:
+        old_rows = _list(_dict(old_traders[trader])["discovery_candidates"])
+        new_rows = _list(_dict(traders[trader])["discovery_candidates"])
+        expected_rows = (
+            [row for row in old_rows if _dict(row)["symbol"] != excluded_symbol]
+            if trader == "trend" else old_rows
+        )
+        assert new_rows == expected_rows
+    assert excluded_symbol not in _list(_dict(traders["trend"])["eligible_symbols"])
+    identity = _dict(_dict(after["upstream_identity_refs"])["stock_discovery_candidates"])
+    assert identity["status"] == "partial"
+    assert identity["validation_reason"] == (
+        f"candidate_history_factors_incomplete:trend:{excluded_symbol}"
+    )
+    assert "stock_discovery_candidate_factors_incomplete" in _list(
+        _dict(after["model_input"])["evidence_gaps"]
+    )
+    assert validate_ai_model_input_allowlist(_dict(after["model_input"])) == []
+
+
+def test_stock_discovery_missing_rank_still_rejects_the_source(tmp_path: Path) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    path = tmp_path / "runtime_data/candidate_history/2026-08-26_candidate_symbols_by_trader.json"
+    candidate = json.loads(path.read_text(encoding="utf-8"))
+    candidate["candidate_scores_by_trader"]["trend"].pop(26)
+    _write_json(path, candidate)
+    _set_fixture_mtime_before_decision_cutoff(path)
+
+    result = _build_request(tmp_path, fixture)
+
+    traders = _dict(_dict(result["model_input"])["traders"])
+    assert all(_dict(traders[trader])["discovery_candidates"] == [] for trader in TRADERS)
+    identity = _dict(_dict(result["upstream_identity_refs"])["stock_discovery_candidates"])
+    assert identity["status"] == "missing_or_invalid"
+    assert identity["validation_reason"] == "candidate_history_rank_21_28_incomplete:trend"
+
+
 def test_stock_discovery_content_changes_fingerprint_and_bad_date_falls_back(
     tmp_path: Path,
 ) -> None:

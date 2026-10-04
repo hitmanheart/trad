@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zservices.training.training_activity_runtime import list_active_training_tasks
@@ -499,24 +500,31 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     active_training_tasks = list_active_training_tasks()
     offline_eval_payload: JsonDict | None = None
     offline_eval_path = ""
+    fair25d_window_end = ""
     try:
         from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         fair25d_source = resolve_current_research_fair25d_evidence(
-            as_of_date=datetime.now(timezone.utc).date().isoformat(),
+            as_of_date=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
             trader_types=["stable", "trend", "opportunistic", "explorer"],
             evaluation_target_source="policy_raw_seat_local",
             horizon=25,
             primary_reason="rl_training_workspace_current_champion_readout",
         )
         offline_eval_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
+        fair25d_window_end = str(fair25d_source.get("window_end") or "").strip()
         if str(fair25d_source.get("status") or "") == "ok" and offline_eval_path:
-            offline_eval_payload = _read_json_dict(Path(offline_eval_path))
+            loaded_offline_eval = _read_json_dict(Path(offline_eval_path))
+            if loaded_offline_eval is not None:
+                offline_eval_payload = loaded_offline_eval
+                fair25d_window_end = fair25d_window_end or str(
+                    loaded_offline_eval.get("window_end") or ""
+                ).strip()
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
         offline_eval_payload = None
-    promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json")
+    promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json") or {}
     rl_attribution_payload = _read_json_dict(runtime_root_path / "rl_attribution_last.json")
     batch_results = _as_dict(latest_batch_payload.get("results_by_trader_type"))
     completed_traders = sorted(
@@ -541,6 +549,11 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         if result.get("registry_write_applied") is True
     )
     promotion_recommendation = _as_dict(promotion_payload.get("recommendation")) if isinstance(promotion_payload, dict) else {}
+    promotion_window_end = str(
+        promotion_payload.get("window_end")
+        or _as_dict(promotion_payload.get("inputs")).get("offline_eval_window_end")
+        or ""
+    ).strip()
     batch_report_path = runtime_root_path / "tmp" / "rl_training_batch_last.json"
     effective_batch_report_path = Path(str(latest_batch_payload.get("_report_path") or "")).resolve() if str(latest_batch_payload.get("_report_path") or "").strip() else batch_report_path
     manual_training_status, manual_training_status_reason = _derive_manual_training_status(
@@ -590,6 +603,8 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
             "decision": str(promotion_recommendation.get("decision") or "-"),
             "reason": str(promotion_recommendation.get("reason") or "-"),
             "blockers": [str(item) for item in _as_list(promotion_recommendation.get("blockers")) if str(item).strip()],
+            "window_end": promotion_window_end,
+            "current_fair25d_window_end": fair25d_window_end,
         },
         "rl_attribution": {
             "path": str((runtime_root_path / "rl_attribution_last.json").as_posix()),

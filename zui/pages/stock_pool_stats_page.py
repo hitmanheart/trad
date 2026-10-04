@@ -349,7 +349,7 @@ class StockPoolStatsPage(BasePage):
                 }
                 for key, value in removed.items()
             ]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         else:
             st.info("最近一次生成没有记录过滤剔除数量，可能尚未生成或旧产物未带该字段。")
 
@@ -363,7 +363,7 @@ class StockPoolStatsPage(BasePage):
                 }
                 for key, reason in skipped.items()
             ]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         else:
             st.success("最近一次生成未记录跳过的过滤步骤。")
 
@@ -377,7 +377,7 @@ class StockPoolStatsPage(BasePage):
                 }
                 for key, value in coverage.items()
             ]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         elif coverage is not None:
             st.markdown(f"**本地特征覆盖率**：`{coverage}`")
 
@@ -391,7 +391,7 @@ class StockPoolStatsPage(BasePage):
             if value:
                 snapshot_rows.append({"项目": label, "日期": str(value), "原始字段": key})
         if snapshot_rows:
-            st.dataframe(pd.DataFrame(snapshot_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(snapshot_rows), width="stretch", hide_index=True)
 
         with st.expander("开发字段（原始 JSON，仅用于追溯）", expanded=False):
             st.json(
@@ -415,7 +415,7 @@ class StockPoolStatsPage(BasePage):
                 }
                 for index, source in enumerate(sources, start=1)
             ]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         else:
             st.info("未读取到基础标的信息数据源优先级配置。")
 
@@ -452,11 +452,11 @@ class StockPoolStatsPage(BasePage):
         st.metric("合并去重后的候选总数（按 Trader 合并）", str(len(merged)))
         st.dataframe(
             pd.DataFrame(rows).rename(columns={"trader_type": "Trader", "candidate_count": "候选数量"}),
-            use_container_width=True,
+            width="stretch",
         )
 
         st.subheader("候选股票预览（合并去重）")
-        st.dataframe(pd.DataFrame({"股票代码（symbol）": merged[:200]}), use_container_width=True)
+        st.dataframe(pd.DataFrame({"股票代码（symbol）": merged[:200]}), width="stretch")
 
     def render_content(self) -> None:
         st.markdown("---")
@@ -535,14 +535,14 @@ class StockPoolStatsPage(BasePage):
                 for key, value in shown.items()
             ]
             st.markdown("**当前 Universe 配置（stock_pool，只读）**")
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
         st.markdown("### 股票池预览")
         if df is None or df.empty:
             st.warning("股票池缓存为空：尚未生成（请等待调度器生成后再查看）。")
         else:
             preferred_cols = [c for c in ["ts_code", "symbol", "name", "exchange", "market", "list_status", "delist_date", "is_hs"] if c in df.columns]
-            st.dataframe((df[preferred_cols] if preferred_cols else df).head(200), use_container_width=True)
+            st.dataframe((df[preferred_cols] if preferred_cols else df).head(200), width="stretch")
 
         st.markdown("---")
         st.subheader("当日实际参与选股（落盘事实）")

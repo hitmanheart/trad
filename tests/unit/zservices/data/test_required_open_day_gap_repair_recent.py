@@ -46,7 +46,7 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
     # Stub the audit generator: first call reports missing, second call reports fixed.
     calls = {"n": 0}
 
-    def _audit_stub(*, end_day: str, lookback_years: float, write: bool):  # noqa: ARG001
+    def _audit_stub(*, end_day: str, lookback_years: float, write: bool, **kwargs: object):  # noqa: ARG001
         calls["n"] += 1
         if calls["n"] == 1:
             return {
@@ -134,7 +134,7 @@ def test_repair_required_open_day_snapshot_gaps_offline_mode_skips(
     monkeypatch.setattr("zservices.data.data_download_web_service.is_offline_mode", lambda: True)
     monkeypatch.setattr("zservices.data.data_download_web_service.write_alert_fact", lambda **_: None)
 
-    def _audit_stub(*, end_day: str, lookback_years: float, write: bool):  # noqa: ARG001
+    def _audit_stub(*, end_day: str, lookback_years: float, write: bool, **kwargs: object):  # noqa: ARG001
         return {
             "status": "success",
             "generated_at": "2026-02-16T00:00:00Z",
@@ -178,7 +178,7 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
 
     calls = {"n": 0}
 
-    def _audit_stub(*, end_day: str, lookback_years: float, write: bool):  # noqa: ARG001
+    def _audit_stub(*, end_day: str, lookback_years: float, write: bool, **kwargs: object):  # noqa: ARG001
         calls["n"] += 1
         if calls["n"] == 1:
             return {

@@ -209,9 +209,29 @@ Remove-Item -LiteralPath $workspace, $ephemeralCodexHome -Recurse -Force -ErrorA
 [System.IO.Directory]::CreateDirectory((Join-Path $workspace ".agents\skills\performance-retro")) | Out-Null
 [System.IO.Directory]::CreateDirectory((Join-Path $workspace ".agents\system")) | Out-Null
 [System.IO.Directory]::CreateDirectory((Join-Path $workspace "config\schemas")) | Out-Null
-Copy-Item -LiteralPath (Join-Path $resolvedProjectRoot "ai_trading\skills\performance-retro\SKILL.md") -Destination (Join-Path $workspace ".agents\skills\performance-retro\SKILL.md")
-Copy-Item -LiteralPath (Join-Path $resolvedProjectRoot "ai_trading\system\trading_system.md") -Destination (Join-Path $workspace ".agents\system\trading_system.md")
-Copy-Item -LiteralPath (Join-Path $resolvedProjectRoot "config\schemas\ai_trading_performance_retro_v1.schema.json") -Destination (Join-Path $workspace "config\schemas\ai_trading_performance_retro_v1.schema.json")
+$methodBundle = Get-Content -Raw -LiteralPath (Join-Path $periodRoot "method_bundle.json") -Encoding UTF8 | ConvertFrom-Json
+if ([string]$methodBundle.bundle_sha256 -ne [string]$prepared.method_bundle_sha256 -or
+    [string]$methodBundle.evidence_sha256 -ne [string]$prepared.evidence_sha256) {
+    throw "retro_method_identity_mismatch"
+}
+# Docker freezes these exact texts once per period. Retries never reload the
+# mutable source method or rules, and the final workspace can still be removed.
+$methodDestinations = @{
+    skill = ".agents\skills\performance-retro\SKILL.md"
+    trading_system = ".agents\system\trading_system.md"
+    output_schema = "config\schemas\ai_trading_performance_retro_v1.schema.json"
+}
+foreach ($name in $methodDestinations.Keys) {
+    $document = $methodBundle.documents.$name
+    $content = [string]$document.content
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($content))).ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($content) -or $digest -ne [string]$document.sha256) {
+        throw "retro_method_document_invalid:$name"
+    }
+    [System.IO.File]::WriteAllText(
+        (Join-Path $workspace $methodDestinations[$name]), $content, [System.Text.UTF8Encoding]::new($false)
+    )
+}
 Copy-Item -LiteralPath (Join-Path $periodRoot "evidence.json") -Destination (Join-Path $workspace "evidence.json")
 
 $sourceConfig = Get-Content -Raw -LiteralPath (Join-Path $resolvedCodexHome "config.toml") -Encoding UTF8
@@ -337,6 +357,7 @@ try {
         period_kind = $PeriodKind
         period_key = $periodKey
         evidence_sha256 = $evidenceSha
+        method_bundle_sha256 = [string]$methodBundle.bundle_sha256
         model = [string]$policy.model
         reasoning_effort = [string]$policy.reasoning_effort
         cli_version = $cliVersion
@@ -353,6 +374,7 @@ try {
         period_kind = $PeriodKind
         period_key = $periodKey
         evidence_sha256 = $evidenceSha
+        method_bundle_sha256 = [string]$methodBundle.bundle_sha256
         failure_reason = ([string]$_.Exception.Message).Split(':')[0]
         started_at = $startedAt
         finished_at = [DateTimeOffset]::UtcNow.ToString("o")

@@ -321,7 +321,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 elif metric.get("type") == "chart":
                     st.subheader(str(metric["label"]))
                     if "chart_data" in metric:
-                        st.plotly_chart(metric["chart_data"], use_container_width=True)
+                        st.plotly_chart(metric["chart_data"], width="stretch")
 
     # UnifiedBaseManager抽象方法实现
     def _initialize_impl(self) -> None:

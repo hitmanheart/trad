@@ -73,6 +73,13 @@ def _finite_float_list(value: object) -> list[float]:
     return result
 
 
+def _is_fallback_plan_path(value: object) -> bool:
+    """识别 A 账户成交是否引用了不可执行的 fallback 计划目录。"""
+
+    normalized = str(value or "").strip().replace("\\", "/").lower()
+    return "/plans/a/fallback/" in f"/{normalized.lstrip('/')}"
+
+
 def _read_json(path: Path) -> JsonDict | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -370,7 +377,14 @@ def _a_execution_evidence(
     legacy_order_count = sum(
         len(_execution_order_signature(path)) for path in legacy_paths if path.is_file()
     )
-    expected_order_count = final_order_count if final_path.is_file() else legacy_order_count
+    selected_is_fallback = _is_fallback_plan_path(selected_root.as_posix())
+    # Fallback orders are audit-only by contract.  Their presence in the
+    # sealed plan must not create a false expectation of executable fills.
+    expected_order_count = (
+        0
+        if selected_is_fallback
+        else (final_order_count if final_path.is_file() else legacy_order_count)
+    )
     plan_hash_modes: dict[str, str] = {}
     if final_path.is_file():
         plan_hash_modes[_file_digest(final_path)] = "final"
@@ -380,6 +394,7 @@ def _a_execution_evidence(
 
     matched_fill_count = 0
     observed_modes: set[str] = set()
+    fallback_fill_event_ids: list[str] = []
     event_path = account_root / "account_events.jsonl"
     if event_path.is_file():
         for line in event_path.read_text(encoding="utf-8").splitlines():
@@ -393,6 +408,12 @@ def _a_execution_evidence(
                 continue
             payload = _dict_or_empty(event.get("payload"))
             if (
+                str(payload.get("source_execution_date") or "") == outcome_day
+                and _is_fallback_plan_path(payload.get("source_plan_path"))
+            ):
+                event_id = str(event.get("event_id") or "").strip()
+                fallback_fill_event_ids.append(event_id or "<missing-event-id>")
+            if (
                 str(payload.get("source_plan_date") or "") != plan_day
                 or str(payload.get("source_execution_date") or "") != outcome_day
             ):
@@ -403,7 +424,10 @@ def _a_execution_evidence(
             matched_fill_count += 1
             observed_modes.add(mode)
 
-    if expected_order_count == 0:
+    if fallback_fill_event_ids:
+        status = "fallback_fill_observed"
+        valid = False
+    elif expected_order_count == 0:
         status = "not_required_no_orders"
         valid = True
     elif matched_fill_count > 0:
@@ -418,6 +442,8 @@ def _a_execution_evidence(
         "expected_order_count": expected_order_count,
         "matched_fill_count": matched_fill_count,
         "observed_plan_file_modes": sorted(observed_modes),
+        "fallback_fill_count": len(fallback_fill_event_ids),
+        "fallback_fill_event_ids": fallback_fill_event_ids,
         "plan_date": plan_day,
         "execution_date": outcome_day,
     }

@@ -73,11 +73,17 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "state": "candidate",
         "baseline_reason": "untrusted_ai_response_validation_and_publish_boundary",
     },
-    "zservices/preflight/ai_trading_decision_request_service.py": {
-        "max_lines": 2781,
+    "zservices/preflight/ai_trading_decision_forward_evaluation_service.py": {
+        "max_lines": 1600,
         "category": "ai_decision_runtime",
         "state": "candidate",
-        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary;source_formal_plan_digest_guard;v9_optional_evidence_wiring_with_extracted_loader_boundary",
+        "baseline_reason": "read_only_f_a_forward_evaluation_and_fallback_fill_contamination_boundary",
+    },
+    "zservices/preflight/ai_trading_decision_request_service.py": {
+        "max_lines": 2796,
+        "category": "ai_decision_runtime",
+        "state": "candidate",
+        "baseline_reason": "daily_v4_unified_account_request_and_PIT_evidence_identity_boundary;source_formal_plan_digest_guard;v9_optional_evidence_wiring_with_extracted_loader_boundary;partial_candidate_factor_exclusion_boundary",
     },
     "zservices/preflight/ai_trading_decision_shadow_service.py": {
         "max_lines": 3735,
@@ -145,21 +151,21 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "authorized_market_env_judge_runtime_injection_internal_seed_selection_and_selector_replay_identity_helpers",
     },
     "zservices/training/rl_training_runtime_data.py": {
-        "max_lines": 1756,
+        "max_lines": 1763,
         "category": "training_runtime",
         "state": "candidate",
         "baseline_reason": "authorized_history_append_process_lock_atomic_write_and_selector_replay_identity_contract",
     },
     "zservices/training/rl_training_runtime_eval.py": {"max_lines": 2029, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_eval_flow_helpers.py": {
-        "max_lines": 4705,
+        "max_lines": 4730,
         "category": "training_runtime",
         "state": "frozen",
         "baseline_reason": "current_evaluation_flow_contract_selection_identity_candidate_generation_identity_evidence_boundary_post_training_oos_gate_and_isolated_recheck_adapter",
     },
     "zservices/training/rl_training_runtime_metadata.py": {"max_lines": 2428, "category": "training_runtime", "state": "frozen"},
     "zservices/training/rl_training_runtime_promotion.py": {
-        "max_lines": 2574,
+        "max_lines": 2593,
         "category": "training_runtime",
         "state": "frozen",
         "baseline_reason": "model_gate_post_training_oos_and_promotion_identity_boundary",

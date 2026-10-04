@@ -119,7 +119,7 @@ class EvolutionVisualization:
                 height=400,
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染进化时间线失败: %s", e)
@@ -164,7 +164,7 @@ class EvolutionVisualization:
                 height=400,
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
             # 显示参数统计
             self._render_parameter_statistics(param_history)
@@ -221,11 +221,11 @@ class EvolutionVisualization:
                     height=500,
                 )
 
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
             # 2D热力图
             elif "generation" in df.columns and "fitness" in df.columns:
                 fig = px.line(df, x="generation", y="fitness", title="适应度进化曲线")
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染适应度景观失败: %s", e)
@@ -270,7 +270,7 @@ class EvolutionVisualization:
                         height=300,
                     )
 
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width="stretch")
 
             with col2:
                 # 种群分布
@@ -293,7 +293,7 @@ class EvolutionVisualization:
                         height=300,
                     )
 
-                    st.plotly_chart(fig, use_container_width=True)
+                    st.plotly_chart(fig, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染种群多样性失败: %s", e)
@@ -379,7 +379,7 @@ class EvolutionVisualization:
                     height=400,
                 )
 
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染收敛性分析失败: %s", e)
@@ -436,7 +436,7 @@ class EvolutionVisualization:
                 height=500,
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
             # 详细对比表格
             self._render_strategy_table(strategies)
@@ -467,7 +467,7 @@ class EvolutionVisualization:
 
             if stats_data:
                 df = pd.DataFrame(stats_data)
-                st.dataframe(df, use_container_width=True)
+                st.dataframe(df, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染参数统计失败: %s", e)
@@ -493,7 +493,7 @@ class EvolutionVisualization:
 
             if table_data:
                 df = pd.DataFrame(table_data)
-                st.dataframe(df, use_container_width=True)
+                st.dataframe(df, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染策略表格失败: %s", e)

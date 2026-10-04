@@ -286,7 +286,7 @@ class MetricTypeDisplay:
 
         if df_data:
             df = pd.DataFrame(df_data)
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df, width="stretch")
         else:
             st.info("ææ å¯æ¾ç¤ºçææ æ°æ®")
 
@@ -341,7 +341,7 @@ class MetricTypeDisplay:
                 color_continuous_scale="viridis",
             )
             fig.update_layout(showlegend=False)
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
         except (KeyError, TypeError, ValueError) as e:
             st.error(f"æ¸²æåç±»å¾åå¾è¡¨å¤±è´¥: {e}")
@@ -392,7 +392,7 @@ class MetricTypeDisplay:
                 showlegend=True,
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
         except (KeyError, TypeError, ValueError) as e:
             st.error(f"æ¸²æé·è¾¾å¾å¤±è´¥: {e}")
@@ -462,7 +462,7 @@ class MetricTypeDisplay:
                 title="ð ç­ç¥å¯¹æ¯ - æ±ç¶å¾",
                 barmode="group",
             )
-            st.plotly_chart(fig_bar, use_container_width=True)
+            st.plotly_chart(fig_bar, width="stretch")
 
         with col2:
             # çº¿å¾å¯¹æ¯
@@ -474,4 +474,4 @@ class MetricTypeDisplay:
                 title="ð ç­ç¥å¯¹æ¯ - è¶å¿å¾",
                 markers=True,
             )
-            st.plotly_chart(fig_line, use_container_width=True)
+            st.plotly_chart(fig_line, width="stretch")

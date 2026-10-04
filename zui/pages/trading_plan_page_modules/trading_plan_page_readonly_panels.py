@@ -139,6 +139,28 @@ def _humanize_ai_research_blocker(value: object) -> str:
     return code or "未提供具体原因"
 
 
+def _render_execution_boundary_warning(
+    *,
+    st: _StreamlitLike,
+    research_view: JsonDict,
+) -> None:
+    """把历史执行边界缺失明确标成只读，不改变执行或记账语义。"""
+    if research_view.get("execution_allowed") is True:
+        return
+    boundary_status = str(
+        research_view.get("execution_boundary_status") or "unknown"
+    ).strip().lower()
+    message = (
+        "历史记录缺少 execution_allowed：本区仅作只读审计，禁止执行或记账。"
+        if boundary_status == "missing"
+        else "该历史 AI 计划未获执行权限：本区仅作只读审计，禁止执行或记账。"
+    )
+    st.markdown(
+        f"<p style='color:#b00020;font-weight:700'>{message}</p>",
+        unsafe_allow_html=True,
+    )
+
+
 def _humanize_research_position_intent(value: object) -> str:
     return {
         "open": "新开",
@@ -247,7 +269,7 @@ def _render_ai_holdings(
             }
             for row in rows
         ],
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
         height=_table_height(len(rows)),
     )
@@ -290,7 +312,12 @@ def _render_ai_plan_orders(
         execution_date_label = execution_date
     status = str(research_view.get("status") or "").strip().lower()
     is_fallback = status == "fallback"
-    heading = "A轨今日计划订单"
+    execution_allowed = research_view.get("execution_allowed") is True
+    heading = (
+        "A轨计划订单（预计执行日）"
+        if status != "ready" or execution_allowed
+        else "A轨历史AI计划（仅供只读）"
+    )
     st.markdown(f"#### {heading} {execution_date_label}")
     if status == "ready" and order_rows:
         display_rows: JsonRows = [
@@ -309,7 +336,7 @@ def _render_ai_plan_orders(
         ]
         st.dataframe(
             style_order_rows(display_rows) if style_order_rows is not None else display_rows,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             height=_table_height(len(display_rows)),
         )
@@ -319,6 +346,8 @@ def _render_ai_plan_orders(
             if is_fallback
             else "A 轨今天计划订单为空：不买、不卖、不调仓。"
         )
+    if status == "ready":
+        _render_execution_boundary_warning(st=st, research_view=research_view)
 
 
 def render_ai_trading_decision_comparison_panel(
@@ -373,6 +402,8 @@ def render_ai_trading_decision_comparison_panel(
             st.caption("机器原因：" + "、".join(blocker_codes))
         st.caption("当前正式计划不受影响；A 轨账户若已有同日快照仍按事实展示。")
     else:
+        if research_view.get("execution_allowed") is not True:
+            _render_execution_boundary_warning(st=st, research_view=research_view)
         technical = _dict_or_empty(research_view.get("technical_difference"))
         account_portfolio_rows = _dict_rows_or_empty(
             technical.get("account_portfolio_rows")
@@ -510,7 +541,7 @@ def render_ai_trading_decision_comparison_panel(
                     }
                     for row in account_portfolio_rows
                 ],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
         elif str(technical.get("account_portfolio_status") or "") == "invalid":
@@ -576,7 +607,7 @@ def render_ai_trading_decision_comparison_panel(
                     }
                     for row in technical_rows
                 ],
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
         else:
@@ -654,7 +685,7 @@ def render_ai_account_snapshot_panel(
                 }
                 for row in rows
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:
@@ -824,10 +855,10 @@ def render_distribution_plan_adjustment_summary(
     reduced_rows = _dict_rows_or_empty(readout.get("reduced_rows"))
     if blocked_rows:
         st.markdown("#### 被阻断的新买票")
-        st.dataframe(blocked_rows, use_container_width=True)
+        st.dataframe(blocked_rows, width="stretch")
     if reduced_rows:
         st.markdown("#### 被下调的持仓票")
-        st.dataframe(reduced_rows, use_container_width=True)
+        st.dataframe(reduced_rows, width="stretch")
     removed_order_symbols = _list_or_empty(readout.get("removed_order_symbols"))
     if removed_order_symbols:
         st.caption("被移除的买入订单：" + ", ".join(str(item) for item in removed_order_symbols))
@@ -1170,7 +1201,7 @@ def render_latest_stock_selection_summary(
             st.markdown("**4 个 Trader 最近一次入选前 20（只读）**")
             st.dataframe(
                 pd.DataFrame(top20_rows).rename(columns={"trader_type": "Trader", "score": "分数"}),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
             if not name_map:
@@ -1216,7 +1247,7 @@ def render_trader_top3_candidates_summary(
         with cols[idx]:
             st.markdown(f"**{trader_type}**")
             if top_rows:
-                st.dataframe(pd.DataFrame(top_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(top_rows), width="stretch", hide_index=True)
             else:
                 st.caption("当天无候选")
 

@@ -543,7 +543,7 @@ def _render_initial_download_submit_controls(
     if st.button(
         f"📥 开始下载近{years:.2f}年数据",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         key="initial_download",
         disabled=bool(submit_state.get("disabled")),
         help=button_help,
@@ -648,7 +648,7 @@ def render_simplified_download_tab() -> None:
             if st.button(
                 "手动触发当日更新",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 disabled=button_disabled,
                 help=button_help,
                 key="manual_daily_update",

@@ -113,6 +113,40 @@ def _project_validated_plan_read_model(plan: JsonDict) -> JsonDict:
     written and no selection/account semantics are changed.
     """
     projected = _strip_legacy_validated_diagnostics(plan)
+    plan_inputs = _dict_or_empty(projected.get("plan_inputs"))
+    default_inputs = _dict_or_empty(plan_inputs.get("default"))
+    portfolio_context = _dict_or_empty(default_inputs.get("portfolio_context"))
+    account_snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
+    if account_snapshot and not _is_unified_a_account_snapshot(account_snapshot):
+        safe_snapshot = _legacy_account_snapshot_read_model(account_snapshot)
+        portfolio_context["seat_state_snapshot"] = safe_snapshot
+        default_inputs["portfolio_context"] = portfolio_context
+        plan_inputs["default"] = default_inputs
+        projected["plan_inputs"] = plan_inputs
+
+        trader_evidence = _dict_or_empty(projected.get("trader_evidence"))
+        summary = _dict_or_empty(trader_evidence.get("seat_state_snapshot_summary"))
+        summary.update(
+            {
+                "account_evidence_status": "legacy_inconsistent",
+                "seat_count": 0,
+                "seats_preview": [],
+                "source_versions": {
+                    "account_snapshot_version": None,
+                    "budget_version": None,
+                    "exposure_version": None,
+                },
+                "warning": (
+                    "历史封存计划沿用了 F_RAW 席位快照；该证据不代表 A 统一账户事实，"
+                    "仅供历史审计。"
+                ),
+            }
+        )
+        trader_evidence["seat_state_snapshot_summary"] = summary
+        trader_evidence["seat_state_snapshot_summary_by_trader"] = {}
+        projected["trader_evidence"] = trader_evidence
+        projected["account_evidence_status"] = "legacy_inconsistent"
+
     diagnostics = _dict_or_empty(projected.get("diagnostics"))
 
     trading_plan = _dict_or_empty(projected.get("trading_plan"))
@@ -155,6 +189,33 @@ def _project_validated_plan_read_model(plan: JsonDict) -> JsonDict:
 
     projected["diagnostics"] = diagnostics
     return projected
+
+
+def _is_unified_a_account_snapshot(snapshot: Mapping[str, object]) -> bool:
+    artifacts = _dict_or_empty(snapshot.get("artifacts"))
+    seats = snapshot.get("seats")
+    return (
+        str(snapshot.get("account_scope") or "") == "unified_a_account"
+        and isinstance(seats, Mapping)
+        and set(str(key) for key in seats) == {"A"}
+        and artifacts.get("team_account_exposure_last_path") is None
+        and artifacts.get("team_seat_budget_last_path") is None
+    )
+
+
+def _legacy_account_snapshot_read_model(snapshot: Mapping[str, object]) -> JsonDict:
+    return {
+        "facts_only": True,
+        "read_only": True,
+        "as_of_date": str(snapshot.get("as_of_date") or ""),
+        "account_scope": "legacy_inconsistent",
+        "seats": {},
+        "artifacts": {
+            "account_snapshot_last_path": None,
+            "team_account_exposure_last_path": None,
+            "team_seat_budget_last_path": None,
+        },
+    }
 
 
 def _strip_legacy_validated_diagnostics(value: object) -> JsonDict:
@@ -291,17 +352,9 @@ def _load_selected_plan(
     if selected_plan is None:
         return None, selection, ["ai_selected_plan_missing_or_invalid"]
     if selection_source == "validated":
-        # The sealed execution selection is the boundary authority for the
-        # validated plan's execution semantics.  Some older immutable
-        # validated artifacts were copied from the RAW continuity template and
-        # retained fallback-only boundary flags.  Normalize those flags only in
-        # this in-memory UI read model; never rewrite the sealed artifact or its
-        # content digest.
+        # Historical diagnostics can be projected, but execution permission
+        # requires both the sealed selection and the final plan, as in accounting.
         selected_plan = _project_validated_plan_read_model(selected_plan)
-        # The immutable selection is the execution boundary.  Missing
-        # execution_allowed is historical/incomplete evidence, not permission
-        # to execute a validated plan.
-        selected_plan["execution_allowed"] = selection.get("execution_allowed") is True
         selected_plan["alpha_eligible"] = (
             validated_alpha_eligible
             if validated_alpha_eligible is not None
@@ -759,6 +812,10 @@ def _resolve_candidate(
     )
     if selected_plan is None:
         return None, selected_plan_errors
+    execution_allowed = (
+        selection.get("execution_allowed") is True
+        and selected_plan.get("execution_allowed") is True
+    )
     evidence = _dict_or_empty(manifest.get("research_evidence"))
     runner = _dict_or_empty(manifest.get("runner_identity"))
     model_input = _dict_or_empty(compact.get("model_input"))
@@ -829,6 +886,19 @@ def _resolve_candidate(
         "validated_at": manifest.get("validated_at"),
         "execution_date": execution_date,
         "selection_source": selection.get("selection_source"),
+        # ``status=ready`` means the historical AI material is internally
+        # readable.  It does not by itself grant execution permission.  Keep
+        # that boundary explicit for read-only consumers so legacy sealed
+        # selections cannot be mistaken for executable plans.
+        "execution_allowed": execution_allowed,
+        "execution_boundary_status": (
+            "allowed"
+            if execution_allowed
+            else "missing"
+            if "execution_allowed" not in selection
+            or "execution_allowed" not in selected_plan
+            else "denied"
+        ),
         "decision_timing": decision_timing,
         "alpha_eligible": alpha_eligible is not False,
         "incident_recovery": _dict_or_empty(manifest.get("incident_recovery")),

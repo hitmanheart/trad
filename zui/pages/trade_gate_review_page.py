@@ -121,7 +121,7 @@ class TradeGateReviewPage(ZBasePage):
         )
         st.caption(f"来源文件(SSOT)：`{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
 
-        if st.button("返回人工审核中心", use_container_width=True):
+        if st.button("返回人工审核中心", width="stretch"):
             st.session_state.current_page = "manual_review"
             st.rerun()
 
@@ -168,13 +168,13 @@ class TradeGateReviewPage(ZBasePage):
 
             c1, c2, c3 = st.columns(3)
             with c1:
-                if st.button("打开 per-Trader 计划", use_container_width=True):
+                if st.button("打开 per-Trader 计划", width="stretch"):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = canonical_path.name
                     st.session_state.current_page = "trading_plan"
                     st.rerun()
             with c2:
-                if st.button("打开正式 baseline", use_container_width=True, disabled=not baseline_path.exists()):
+                if st.button("打开正式 baseline", width="stretch", disabled=not baseline_path.exists()):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = baseline_path.name
                     st.session_state.current_page = "trading_plan"
@@ -182,7 +182,7 @@ class TradeGateReviewPage(ZBasePage):
             with c3:
                 if st.button(
                     "打开正式入口",
-                    use_container_width=True,
+                    width="stretch",
                     disabled=formal_team_plan_path is None,
                 ):
                     st.session_state["workflow_plan_selected_date"] = latest_date
@@ -225,7 +225,7 @@ class TradeGateReviewPage(ZBasePage):
 
         st.subheader("人工确认（ack）")
         note = st.text_input("备注(可选)", value="")
-        if st.button("标记为已审核", type="primary", use_container_width=True):
+        if st.button("标记为已审核", type="primary", width="stretch"):
             ok = acknowledge(item_id=item_id, note=note)
             if ok:
                 st.success("已记录审核确认。")

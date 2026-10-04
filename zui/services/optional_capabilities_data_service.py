@@ -681,12 +681,17 @@ def build_optional_capabilities_view_model(
     *,
     repo_root: Path | None = None,
     runtime_root: Path | None = None,
+    include_capability_status: bool = True,
 ) -> JsonDict:
     resolved_repo_root = Path(repo_root) if repo_root is not None else _repo_root()
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else _runtime_root(resolved_repo_root)
 
-    capability_status = _dict_or_empty(
-        build_capability_status(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
+    capability_status = (
+        _dict_or_empty(
+            build_capability_status(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
+        )
+        if include_capability_status
+        else {}
     )
     pandera_summary = _dict_or_empty(
         summarize_pandera_alerts(path=resolved_runtime_root / "tmp" / "pandera_readonly_alerts.jsonl")

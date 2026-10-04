@@ -8,6 +8,7 @@ import json
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -65,6 +66,57 @@ def test_parser_does_not_override_schedule_observation_schema_with_compat_profil
     args = _build_parser().parse_args([])
 
     assert args.observation_profile == ""
+
+
+@pytest.mark.parametrize("argv", [["--oos-run-dir", "missing"], ["--oos-evaluation-end-date", "2026-09-30"], ["--execute-oos-recheck"],
+                                 ["--oos-run-dir", "missing", "--oos-evaluation-end-date", "2026-09-30", "--execute-oos-recheck", "--dry-run"]])
+def test_oos_cli_invalid_arguments_never_start_training(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.setattr(mod.sys, "argv", ["rl-cli", *argv])
+    monkeypatch.setattr(mod, "_load_schedule_and_selected_traders", lambda *_: pytest.fail("OOS must not initialize training"))
+    monkeypatch.setattr(mod, "build_policy_raw_oos_recheck_request", lambda **_: pytest.fail("invalid arguments must not prepare"))
+    assert mod.main() == 2
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_oos_cli_dispatches_without_training_or_formal_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execute: bool) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "candidate"
+    request_path = run_dir / "policy_raw_compare" / "oos_recheck_test" / "policy_raw_compare_request.json"
+    calls: list[bool] = []
+    released: list[bool] = []
+
+    def _prepare(**kwargs: object) -> dict[str, object]:
+        calls.append(bool(kwargs["dry_run"]))
+        return {"status": "preflight_ready" if kwargs["dry_run"] else "planned", "request_path": str(request_path),
+                "trader_type": "trend", "artifact_id": "candidate"}
+
+    def _execute(**kwargs: object) -> dict[str, object]:
+        assert kwargs == {"runtime_dir": tmp_path / "runtime_data", "request_path": request_path, "trader_type": "trend", "artifact_id": "candidate"}
+        return {"status": "ready", "promotion_metric_scope": "post_training_oos"}
+
+    monkeypatch.setattr(mod.sys, "argv", ["rl-cli", "--oos-run-dir", str(run_dir), "--oos-evaluation-end-date", "2026-09-30", *(["--execute-oos-recheck"] if execute else [])])
+    monkeypatch.setattr(mod, "_load_schedule_and_selected_traders", lambda *_: pytest.fail("OOS must not initialize training"))
+    monkeypatch.setattr(mod, "build_policy_raw_oos_recheck_request", _prepare)
+    monkeypatch.setattr(mod, "try_acquire_process_lock", lambda **_: SimpleNamespace(release=lambda: released.append(True)) if execute else pytest.fail("preflight must not create lock"))
+    monkeypatch.setattr(mod, "_execute_policy_raw_compare_sidecar", _execute if execute else lambda **_: pytest.fail("preflight must not execute"))
+    assert mod.main() == 0
+    assert calls == ([True, False] if execute else [True])
+    assert released == ([True] if execute else [])
+    assert not run_dir.exists()
+
+
+def test_oos_cli_missing_real_run_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    run_dir = tmp_path / "not-a-run"
+    monkeypatch.setattr(mod.sys, "argv", ["rl-cli", "--oos-run-dir", str(run_dir), "--oos-evaluation-end-date", "2026-09-30"])
+    monkeypatch.setattr(mod, "_load_schedule_and_selected_traders", lambda *_: pytest.fail("OOS must not initialize training"))
+    assert mod.main() == 2
+    assert json.loads(capsys.readouterr().out)["reason"] == "policy_raw_oos_requires_completed_run"
+    assert not run_dir.exists()
 
 
 def test_build_trader_plan_context_uses_schedule_v11_without_alias_conflict() -> None:
@@ -207,7 +259,7 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
         ),
         encoding="utf-8",
     )
-    args = SimpleNamespace(
+    args = Namespace(
         mode="formal",
         frozen_optuna_summary_path="summary.json",
         as_of_date="",
@@ -215,22 +267,23 @@ def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: P
         formal_candidate_selector_version_id="",
         formal_reference_selector_snapshot_root="",
     )
-    sched = {"explorer": {"max_position_size": 0.8}, "__schedule_meta__": {}}
+    sched: dict[str, object] = {"explorer": {"max_position_size": 0.8}, "__schedule_meta__": {}}
 
     block = _build_frozen_optuna_handoff_block(args=args, sched=sched, traders=["explorer"])
 
     assert block is None
     assert args.as_of_date == "2026-07-17"
     assert args.formal_candidate_selector_version_id == "selector_current_v1"
-    assert sched["explorer"]["max_position_size"] == 0.5
-    handoff = sched["explorer"]["frozen_optuna_handoff"]
+    explorer = cast(dict[str, object], sched["explorer"])
+    assert explorer["max_position_size"] == 0.5
+    handoff = cast(dict[str, object], explorer["frozen_optuna_handoff"])
     assert handoff["candidate_symbol_count"] == 2
     assert handoff["same_pool_required"] is True
     assert handoff["configuration_lock"] is True
     assert args.formal_reference_selector_snapshot_root == "/app/inputs/selector_history"
-    assert sched["explorer"]["stage1_timesteps"] == 120000
-    assert sched["explorer"]["algo_overrides"] == {"ent_coef": 0.017}
-    assert "reward_shaping_config" not in sched["explorer"]
+    assert explorer["stage1_timesteps"] == 120000
+    assert explorer["algo_overrides"] == {"ent_coef": 0.017}
+    assert "reward_shaping_config" not in explorer
 
     context_args = _build_args(
         mode="formal",
@@ -325,7 +378,7 @@ def test_frozen_optuna_handoff_binds_full_selector_snapshot_selected_symbols(tmp
         ),
         encoding="utf-8",
     )
-    args = SimpleNamespace(
+    args = Namespace(
         mode="formal",
         frozen_optuna_summary_path="summary.json",
         as_of_date="",
@@ -333,13 +386,15 @@ def test_frozen_optuna_handoff_binds_full_selector_snapshot_selected_symbols(tmp
         formal_candidate_selector_version_id="",
         formal_reference_selector_snapshot_root="",
     )
-    sched = {"opportunistic": {"max_position_size": 0.8}, "__schedule_meta__": {}}
+    sched: dict[str, object] = {"opportunistic": {"max_position_size": 0.8}, "__schedule_meta__": {}}
 
     block = _build_frozen_optuna_handoff_block(args=args, sched=sched, traders=["opportunistic"])
 
     assert block is None
     assert args.as_of_date == "2026-07-24"
-    assert sched["opportunistic"]["frozen_optuna_handoff"]["candidate_snapshot_kind"] == (
+    opportunistic = cast(dict[str, object], sched["opportunistic"])
+    handoff = cast(dict[str, object], opportunistic["frozen_optuna_handoff"])
+    assert handoff["candidate_snapshot_kind"] == (
         "formal_selector_snapshot_selected_symbols_v1"
     )
 

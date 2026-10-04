@@ -221,7 +221,7 @@ class DataStatisticsComponent(BaseUIComponent):
             if "details" in coverage_info:
                 st.subheader("详细覆盖信息")
                 details_df = pd.DataFrame(_list_or_empty(coverage_info.get("details")))
-                st.dataframe(details_df, use_container_width=True)
+                st.dataframe(details_df, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染数据覆盖统计失败: {e}")
@@ -258,7 +258,7 @@ class DataStatisticsComponent(BaseUIComponent):
 
                 with col1:
                     st.subheader("类型分布表")
-                    st.dataframe(df, use_container_width=True)
+                    st.dataframe(df, width="stretch")
 
                 with col2:
                     st.subheader("类型分布图")
@@ -295,7 +295,7 @@ class DataStatisticsComponent(BaseUIComponent):
                     ]
                 )
 
-                st.dataframe(df, use_container_width=True)
+                st.dataframe(df, width="stretch")
 
                 # 显示图表
                 st.bar_chart(df.set_index("基金类型")["数量"])
@@ -346,7 +346,7 @@ class DataStatisticsComponent(BaseUIComponent):
                     ]
                 )
 
-                st.dataframe(completeness_df, use_container_width=True)
+                st.dataframe(completeness_df, width="stretch")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染时间范围分析失败: {e}")

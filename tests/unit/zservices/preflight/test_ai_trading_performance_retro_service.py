@@ -7,12 +7,25 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from zservices.preflight import ai_trading_performance_retro_service as service
+
+
+def _write_method_sources(project: Path) -> None:
+    schema_source = Path(__file__).resolve().parents[4] / service.DEFAULT_REVIEW_SCHEMA_PATH
+    for name, relative in service._METHOD_PATHS.items():
+        target = project / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            schema_source.read_text(encoding="utf-8") if name == "output_schema" else f"Frozen {name}\n",
+            encoding="utf-8",
+        )
 
 
 def _write_calendar(path: Path) -> None:
@@ -100,10 +113,21 @@ def test_comparison_line_keeps_legacy_turnover_field() -> None:
     )
 
 
+def _rebind_fixture_method(root: Path, evidence_sha256: str) -> None:
+    path = root / "method_bundle.json"
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    bundle["evidence_sha256"] = evidence_sha256
+    bundle["bundle_sha256"] = service._digest(
+        {key: value for key, value in bundle.items() if key != "bundle_sha256"}
+    )
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+
+
 def test_prepare_is_idempotent_and_rejects_same_period_evidence_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
+    _write_method_sources(project)
     calendar = project / "trad_data/unified/trading_calendar.csv"
     _write_calendar(calendar)
     research = project / "ai_trading/test/retro"
@@ -165,6 +189,7 @@ def test_validate_updates_deterministic_report_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
+    _write_method_sources(project)
     calendar = project / "trad_data/unified/trading_calendar.csv"
     _write_calendar(calendar)
     research = project / "ai_trading/test/retro"
@@ -231,6 +256,7 @@ def test_prepare_skips_drift_for_period_before_current_a_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
+    _write_method_sources(project)
     calendar = project / "trad_data/unified/trading_calendar.csv"
     _write_calendar(calendar)
     research = project / "ai_trading/test/retro"
@@ -292,6 +318,7 @@ def test_prepare_preserves_forward_unavailable_reason_in_evidence_and_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project = tmp_path / "project"
+    _write_method_sources(project)
     calendar = project / "trad_data/unified/trading_calendar.csv"
     _write_calendar(calendar)
     research = project / "ai_trading/test/retro"
@@ -335,6 +362,7 @@ def test_validate_publishes_only_matching_schema_and_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
+    _write_method_sources(project)
     calendar = project / "trad_data/unified/trading_calendar.csv"
     _write_calendar(calendar)
     research = project / "ai_trading/test/retro"
@@ -429,3 +457,265 @@ def test_review_schema_accepts_stock_discovery_improvement_target() -> None:
     }
 
     assert list(Draft202012Validator(schema).iter_errors(review)) == []
+
+
+@pytest.fixture
+def sealed_retro(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, Path, Path, dict[str, object]]:
+    project = tmp_path / "project"
+    _write_method_sources(project)
+    calendar = project / "trad_data/unified/trading_calendar.csv"
+    _write_calendar(calendar)
+    monkeypatch.setattr(
+        service, "build_ai_trading_decision_forward_evaluation", lambda **_: _evaluation()
+    )
+    prepared = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=project,
+        research_root="ai_trading/test/retro",
+        calendar_path=calendar,
+    )
+    root = Path(str(prepared["period_root"]))
+    review: dict[str, object] = {
+        "schema_version": "ai_trading_performance_retro_v1",
+        "evidence_sha256": prepared["evidence_sha256"],
+        "period_kind": "weekly",
+        "period_key": "2026-W35",
+        "status": "ready",
+        "summary": "只读成熟证据复核，规则仍须另行人工审核。",
+        "findings": [{
+            "scope": "账户事实",
+            "conclusion": "仅描述已冻结的费后收益差。",
+            "evidence_refs": ["/forward_evaluation/comparisons/A-F/team/total_return_after_fee"],
+            "caveats": [],
+        }],
+        "proposals": [],
+    }
+    schema = Path(__file__).resolve().parents[4] / "config/schemas/ai_trading_performance_retro_v1.schema.json"
+    return project, root, schema, review
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected"),
+    [
+        ("tampered_evidence", "evidence_digest_mismatch"),
+        ("immature_ready", "evidence_not_mature"),
+        ("missing_reference", "evidence_ref_missing"),
+        ("missing_array_item", "evidence_ref_missing"),
+        ("insufficient_with_proposal", "insufficient_evidence_has_proposals"),
+    ],
+)
+def test_validate_rejects_invalid_evidence_before_any_publication(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]], fault: str, expected: str
+) -> None:
+    project, root, schema, review = sealed_retro
+    evidence_path = root / "evidence.json"
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    if fault == "tampered_evidence":
+        evidence["forward_evaluation"]["outcome_day_count"] = 999
+    elif fault == "immature_ready":
+        evidence["forward_evaluation"]["status"] = "collecting"
+        evidence["evidence_sha256"] = service._digest(
+            {key: value for key, value in evidence.items() if key != "evidence_sha256"}
+        )
+        review["evidence_sha256"] = evidence["evidence_sha256"]
+        _rebind_fixture_method(root, evidence["evidence_sha256"])
+    elif fault in {"missing_reference", "missing_array_item"}:
+        reference = (
+            "/forward_evaluation/absent"
+            if fault == "missing_reference"
+            else "/forward_evaluation/selection_evidence/0"
+        )
+        review["findings"] = [{
+            "scope": "无来源的结论", "conclusion": "不可发布。",
+            "evidence_refs": [reference], "caveats": [],
+        }]
+    else:
+        review["status"] = "insufficient_evidence"
+        review["proposals"] = [{
+            "proposal_id": "unsupported-rule-v1",
+            "target": "trading-system-rule",
+            "proposal_status": "candidate",
+            "traders": ["stable"], "market_regimes": ["neutral"],
+            "observed_trigger": "未获证据支持。", "allowed_action": "仅观察。",
+            "prohibited_action": "不得使用。",
+            "evidence_refs": ["/forward_evaluation/status"],
+            "trade_off": "未知。", "counterexamples": ["证据不足。"],
+            "invalidation": "证据不足。", "rollback": "保持原规则。",
+            "smallest_change": "不修改。", "acceptance_test": "等待成熟证据。",
+        }]
+    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    before = {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+
+    with pytest.raises(ValueError, match=expected):
+        service.validate_ai_trading_performance_retro(
+            period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+        )
+
+    assert {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()} == before
+
+
+def test_validate_rejects_formal_output_root_before_reading_or_writing(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="research_root_invalid"):
+        service.validate_ai_trading_performance_retro(
+            project_root=tmp_path,
+            period_root=tmp_path / "runtime_data/accounting",
+            raw_review_path=tmp_path / "missing.raw.json",
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_validate_accepts_real_references_and_mature_read_only_review(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]],
+) -> None:
+    project, root, schema, review = sealed_retro
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    result = service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+    )
+    assert result["status"] == "ready"
+    assert json.loads((root / "review.validated.json").read_text(encoding="utf-8")) == review
+    assert json.loads((root / "manifest.json").read_text(encoding="utf-8"))["automatic_rule_publication"] is False
+
+
+def test_validate_preserves_collecting_capability_report_without_claiming_maturity(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]],
+) -> None:
+    project, root, schema, review = sealed_retro
+    evidence_path = root / "evidence.json"
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    evidence["forward_evaluation"]["status"] = "collecting"
+    evidence["forward_evaluation"]["outcome_day_count"] = 3
+    evidence["evidence_sha256"] = service._digest(
+        {key: value for key, value in evidence.items() if key != "evidence_sha256"}
+    )
+    evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
+    review["evidence_sha256"] = evidence["evidence_sha256"]
+    _rebind_fixture_method(root, evidence["evidence_sha256"])
+    review["status"] = "insufficient_evidence"
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+
+    result = service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+    )
+
+    assert result["status"] == "ready"
+    assert "review_status: insufficient_evidence" in (root / "report.md").read_text(encoding="utf-8")
+    assert evidence_path.read_text(encoding="utf-8") == json.dumps(evidence)
+    assert json.loads((root / "manifest.json").read_text(encoding="utf-8"))["automatic_rule_publication"] is False
+
+
+def test_retry_and_validation_use_frozen_method_after_all_sources_change(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, _, review = sealed_retro
+    method_path = root / "method_bundle.json"
+    before = method_path.read_bytes()
+    for relative in service._METHOD_PATHS.values():
+        (project / relative).write_text("changed source, including invalid current schema", encoding="utf-8")
+    monkeypatch.setattr(service, "build_ai_trading_decision_forward_evaluation", lambda **_: _evaluation())
+
+    prepared = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly", reference_date="2026-08-29", project_root=project,
+        research_root="ai_trading/test/retro",
+    )
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    result = service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project,
+    )
+
+    assert method_path.read_bytes() == before
+    assert prepared["method_bundle_sha256"] == json.loads(before)["bundle_sha256"]
+    assert result["status"] == "ready"
+
+
+def test_tampered_method_cannot_publish_review(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]],
+) -> None:
+    project, root, schema, review = sealed_retro
+    path = root / "method_bundle.json"
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    bundle["documents"]["trading_system"]["content"] = "altered rules"
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="method_identity_mismatch"):
+        service.validate_ai_trading_performance_retro(
+            period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+        )
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_completed_legacy_review_does_not_acquire_todays_method_identity(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, schema, review = sealed_retro
+    (root / "method_bundle.json").unlink()
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+    )
+    for relative in service._METHOD_PATHS.values():
+        (project / relative).unlink()
+    monkeypatch.setattr(service, "build_ai_trading_decision_forward_evaluation", lambda **_: _evaluation())
+
+    prepared = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly", reference_date="2026-08-29", project_root=project,
+        research_root="ai_trading/test/retro",
+    )
+
+    assert prepared["validated_review_present"] is True
+    assert "method_bundle_sha256" not in prepared
+    assert not (root / "method_bundle.json").exists()
+
+
+def test_cli_prepare_validate_with_real_evaluator_and_isolated_missing_outcomes(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    _write_method_sources(project)
+    _write_calendar(project / "trad_data/unified/trading_calendar.csv")
+    epoch = project / "ai_trading/test/retro/accounts/A/account_epoch.json"
+    epoch.parent.mkdir(parents=True, exist_ok=True)
+    epoch.write_text(json.dumps({
+        "lane_id": "A", "research_only": True,
+        "seed_as_of_date": "2026-08-28", "seed_state_digest": "isolated-test-seed",
+    }), encoding="utf-8")
+    script = Path(__file__).resolve().parents[4] / "tools/run_ai_trading_performance_retro.py"
+    prepared_process = subprocess.run(
+        [sys.executable, "-P", str(script), "prepare", "--period-kind", "weekly",
+         "--reference-date", "2026-08-29", "--project-root", str(project),
+         "--research-root", "ai_trading/test/retro"],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    prepared = json.loads(prepared_process.stdout.splitlines()[-1])
+    root = Path(prepared["period_root"])
+    evidence = json.loads((root / "evidence.json").read_text(encoding="utf-8"))
+    assert evidence["forward_evaluation"]["status"] == "unavailable"
+    assert evidence["forward_evaluation"]["reasons"] == ["a_epoch_seed_snapshot_missing"]
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps({
+        "schema_version": "ai_trading_performance_retro_v1",
+        "evidence_sha256": prepared["evidence_sha256"],
+        "period_kind": "weekly", "period_key": "2026-W35",
+        "status": "insufficient_evidence", "summary": "缺少结果，不形成交易规则。",
+        "findings": [{"scope": "数据覆盖", "conclusion": "结果快照缺失。",
+                      "evidence_refs": ["/forward_evaluation/reasons/0"], "caveats": []}],
+        "proposals": [],
+    }), encoding="utf-8")
+    validated_process = subprocess.run(
+        [sys.executable, "-P", str(script), "validate", "--project-root", str(project),
+         "--period-root", str(root), "--raw-review-path", str(raw)],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    assert json.loads(validated_process.stdout.splitlines()[-1])["status"] == "ready"
+    assert (root / "method_bundle.json").is_file()
+    assert "review_status: insufficient_evidence" in (root / "report.md").read_text(encoding="utf-8")
+    assert not (project / "runtime_data/accounting").exists()

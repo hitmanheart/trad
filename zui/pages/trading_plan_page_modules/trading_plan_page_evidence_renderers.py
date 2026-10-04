@@ -1210,6 +1210,7 @@ def _build_seat_state_snapshot_readout(trader_evidence: Mapping[str, object] | N
         "summary": dict(summary),
         "summary_line": "；".join(summary_line_bits),
         "rows": rows,
+        "warning": str(summary.get("warning") or "").strip(),
     }
 
 

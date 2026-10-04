@@ -36,7 +36,8 @@
 - 已完成的 challenger run 若要补做严格训练后 OOS，只能复用现有 `policy_raw_compare` sidecar builder / replay engine；适配入口为 `build_policy_raw_oos_recheck_request(...)`，不得另建第二套回放或账户链。
 - 入口必须显式传入评价结束日，并从 run manifest 固定训练截止日；评价窗固定为截止日之后的最近连续 25 个交易日，评价窗起点不晚于训练截止日时直接阻断。
 - 入口写入唯一的 `training_runs/<run_id>/policy_raw_compare/oos_recheck_<date>_<identity>/`，并在 request 中同时留痕 `training_as_of_date`、`evaluation_end_date`、`promotion_metric_scope=post_training_oos`。研究账户强制使用该 sidecar 下新建的 20 万隔离账户，禁止复用全局 current fair25d 账户、正式 accounting、registry、latest 或 manifest。
-- 该入口只负责生成可复核的研究 request；执行仍需人工明确启动，结果仍须满足 selector/PIT、账户连续性、费用和执行语义契约。单席或单次结果不能代表四席双 seed 晋级，也不能单凭绝对收益宣称盈利提升。
+- 严格 OOS 还必须复用 run manifest 中完整且可验证的 `metadata.selector_replay_identity`，其 `status` 必须为 `ready`；缺失、过期或与评价日身份不一致时，适配器必须在写入任何 OOS sidecar 之前 fail-closed，返回明确阻断原因。禁止按评价日重建 current selector 或用当前 registry 补齐历史 selector 身份。
+- CLI 沿用 `tools/run_rl_training_from_schedule.py --oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>`，默认只读预检；明确追加 `--execute-oos-recheck` 才生成并消费研究 request。预检不重建 selector、不创建账户，不能替代实际评价；执行和旧请求重用纪律以 `RL_TRAINING_GOVERNANCE.md` 为准。单席或单次结果不能代表四席双 seed 晋级，也不能单凭绝对收益宣称盈利提升。
 
 ## 1）定位与边界
 

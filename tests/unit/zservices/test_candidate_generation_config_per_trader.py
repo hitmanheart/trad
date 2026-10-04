@@ -127,6 +127,36 @@ def test_candidate_generation_excludes_nonfinite_discovery_factors() -> None:
     assert quality["rows_dropped"] == 1
 
 
+def test_candidate_generation_accepts_numpy_numeric_discovery_factors() -> None:
+    import numpy as np
+    import pandas as pd
+
+    from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+    from zservices.trading.candidate_generation_service import generate_candidates_by_trader
+
+    request = CandidateGenerationRequest(
+        as_of_date="2026-09-30",
+        universe_symbols=["000001.SZ"],
+        trader_types=["trend"],
+        max_candidates_by_trader={"trend": 1},
+    )
+    stock_pool = pd.DataFrame(
+        {
+            "symbol": np.array(["000001.SZ"]),
+            "avg_amount_60d": np.array([1000], dtype=np.int64),
+            "float_mv_billion": np.array([20.0], dtype=np.float32),
+            "return_20d": np.array([0.10], dtype=np.float32),
+            "volatility_20d": np.array([0.20], dtype=np.float32),
+        }
+    )
+
+    result = generate_candidates_by_trader(request, stock_pool=stock_pool, config={})
+
+    assert result.candidate_symbols_by_trader["trend"] == ["000001.SZ"]
+    quality = _require_object(result.diagnostics["discovery_feature_quality"])
+    assert quality["rows_dropped"] == 0
+
+
 def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
     reg.ensure_bootstrap_defaults(env_tag="global")

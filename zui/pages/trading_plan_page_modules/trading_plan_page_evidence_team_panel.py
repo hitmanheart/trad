@@ -333,6 +333,10 @@ def render_team_and_diagnostics_panel(
             st.table(held_rows)
 
     seat_state_readout = build_seat_state_snapshot_readout(trader_evidence)
+    if isinstance(seat_state_readout, dict):
+        warning = str(seat_state_readout.get("warning") or "").strip()
+        if warning:
+            st.warning(warning)
     if isinstance(seat_state_readout, dict) and _as_list(seat_state_readout.get("rows")):
         st.markdown("**团队批准后席位状态摘要（只读，不等于各 Trader 已真正消费）**")
         st.table(

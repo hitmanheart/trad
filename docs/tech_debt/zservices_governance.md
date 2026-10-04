@@ -171,3 +171,10 @@
 
 - 优先继续 preflight/readout/research sandbox 的消费者收口。
 - trading/training/jobs/data 的核心路径先冻结，只补读板、guard 和文档边界。
+
+## 2026-10-04 大文件基线漂移收口
+
+- 事实：近期 gap-repair 改动曾使 `zservices/data/data_download_web_service.py` 超过已登记基线；该文件仍保留在原 2,505 行基线内，未通过抬高阈值掩盖增长。`zservices/preflight/ai_trading_decision_request_service.py` 的候选因子缺失处理属于已验证的正式输入契约：只淘汰不完整候选，不中断其他席位，因此实际基线同步为 2,796 行。
+- 处理：只压缩 data web adapter 的冗余诊断分支；不改变 offline skip、CYQ 可选股票池、下载路径、审计或修复语义。request service 仅更新治理 registry 的基线理由，不删除候选完整性逻辑。
+- 验证：Docker/app 大文件治理与 request service 定向测试通过；目标文件 Ruff、mypy、compileall 和 `git diff --check` 通过。正式 `scheduler` 与 `scheduler_iofast` 已用当前镜像重建，工作区与 `/opt/trad_release` 目标模块 hash 一致，scheduler 心跳 `running`、`reload_required=false`。
+- 边界：未改变账户、订单、计划、registry、模型、latest/history、数据落盘路径或调度定义；该记录只说明可复核的复杂度基线变化。

@@ -138,6 +138,44 @@ def _int_or_none(value: object) -> int | None:
         return None
 
 
+def _render_promotion_evidence_window_alignment(
+    *,
+    st: _StreamlitLike,
+    promotion_evidence: JsonDict,
+    current_fair25d_window_end: str | None,
+) -> None:
+    """在只读页面统一标注晋升证据与当前 F25D 的窗口关系。"""
+
+    evidence_window_end = str(
+        promotion_evidence.get("window_end")
+        or _dict_or_empty(promotion_evidence.get("inputs")).get("offline_eval_window_end")
+        or ""
+    ).strip()
+    evidence_generated_at = str(
+        promotion_evidence.get("generated_at")
+        or promotion_evidence.get("generated_at_utc")
+        or ""
+    ).strip()
+    current_window_end = str(current_fair25d_window_end or "").strip()
+    if evidence_window_end and current_window_end and evidence_window_end != current_window_end:
+        st.warning(
+            "当前展示的晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
+            f"证据窗口终点={evidence_window_end}；当前 F25D 终点={current_window_end}。"
+            "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
+        )
+    elif current_window_end and not evidence_window_end:
+        st.warning(
+            "当前晋升证据未提供可核对的窗口终点，不能当作当前 F25D 晋级结论；"
+            f"当前 F25D 终点={current_window_end}。"
+        )
+    elif evidence_window_end and current_window_end:
+        st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（与当前 F25D 终点一致）")
+    elif evidence_window_end:
+        st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
+    if evidence_generated_at:
+        st.caption(f"晋升证据生成时间：`{evidence_generated_at}`（仅作证据新鲜度参考）")
+
+
 def _yes_no_text(value: object) -> str:
     if isinstance(value, bool):
         return "是" if value else "否"
@@ -234,9 +272,9 @@ def render_system_status_intro_section(
     if orch_enabled and service_states:
         with st.expander("查看模块状态详情（ServiceOrchestrator）", expanded=False):
             rows = [{"module": str(k), "state": str(v)} for k, v in sorted(service_states.items())]
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
-    if st.button("打开后台服务页（推荐）", use_container_width=True):
+    if st.button("打开后台服务页（推荐）", width="stretch"):
         st.session_state.current_page = "background_service"
         st.rerun()
 
@@ -246,7 +284,7 @@ def render_system_status_intro_section(
         "原来的 `选股链路摘要` 和 `StockSelector 配置` 已迁到导航 `选股与模型 -> 选股总览`。"
         "想看正式选股版本、最近快照、当前生效配置（effective_config），请去新页。"
     )
-    if st.button("打开选股信息页（推荐）", use_container_width=True):
+    if st.button("打开选股信息页（推荐）", width="stretch"):
         st.session_state.current_page = "stock_selection_info"
         st.rerun()
 
@@ -282,15 +320,15 @@ def render_system_status_intro_section(
     st.subheader("🧰 系统工具入口")
     t1, t2, t3 = st.columns(3)
     with t1:
-        if st.button("打开系统工具页", use_container_width=True, key="system_overview_jump_tools_catalog"):
+        if st.button("打开系统工具页", width="stretch", key="system_overview_jump_tools_catalog"):
             st.session_state.current_page = "tools_catalog"
             st.rerun()
     with t2:
-        if st.button("打开后台服务页", use_container_width=True, key="system_overview_jump_background_service"):
+        if st.button("打开后台服务页", width="stretch", key="system_overview_jump_background_service"):
             st.session_state.current_page = "background_service"
             st.rerun()
     with t3:
-        if st.button("打开系统内省页", use_container_width=True, key="system_overview_jump_system_introspection"):
+        if st.button("打开系统内省页", width="stretch", key="system_overview_jump_system_introspection"):
             st.session_state.current_page = "system_introspection"
             st.rerun()
 
@@ -355,12 +393,18 @@ def render_promotion_and_paper_auto_section(
     paper_risk_promotion: JsonDict,
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
+    current_fair25d_window_end: str | None = None,
 ) -> None:
     st.subheader("🧩 晋升证据 / Paper 自动演进（只读事实）")
 
     if not promotion_evidence:
         st.info("暂无晋升证据：runtime_data/promotion_evidence_last.json")
     else:
+        _render_promotion_evidence_window_alignment(
+            st=st,
+            promotion_evidence=promotion_evidence,
+            current_fair25d_window_end=current_fair25d_window_end,
+        )
         rec = _dict_or_empty(promotion_evidence.get("recommendation"))
         c1, c2 = st.columns(2)
         with c1:
@@ -586,10 +630,10 @@ def render_paper_trading_summary_section(
     monthly_series = _list_or_empty(m_per.get("monthly_series"))
     if weekly_series:
         with st.expander("查看周度盈亏/收益序列"):
-            st.dataframe(pd.DataFrame(list(weekly_series)), use_container_width=True)
+            st.dataframe(pd.DataFrame(list(weekly_series)), width="stretch")
     if monthly_series:
         with st.expander("查看月度盈亏/收益序列"):
-            st.dataframe(pd.DataFrame(list(monthly_series)), use_container_width=True)
+            st.dataframe(pd.DataFrame(list(monthly_series)), width="stretch")
 
 
 def render_trade_gate_offline_compare_section(
@@ -654,6 +698,7 @@ def render_promotion_evidence_summary_section(
     status_text: Callable[[object], str],
     humanize_rejection_reason_category: Callable[[str], str],
     describe_execution_sanity_scope_caption: Callable[[], str],
+    current_fair25d_window_end: str | None = None,
 ) -> None:
     st.subheader("🧾 晋升/切换证据摘要（只读事实）")
     st.caption(
@@ -662,6 +707,12 @@ def render_promotion_evidence_summary_section(
     if not promotion_evidence:
         st.info(f"暂无晋升证据：{source_path_text}")
         return
+
+    _render_promotion_evidence_window_alignment(
+        st=st,
+        promotion_evidence=promotion_evidence,
+        current_fair25d_window_end=current_fair25d_window_end,
+    )
 
     rec2 = _dict_or_empty(promotion_evidence.get("recommendation"))
     summ2 = _dict_or_empty(promotion_evidence.get("summary"))
@@ -734,7 +785,7 @@ def render_promotion_evidence_summary_section(
         )
         st.caption(describe_execution_sanity_scope_caption())
 
-    if st.button("打开晋升证据审核页", use_container_width=True):
+    if st.button("打开晋升证据审核页", width="stretch"):
         st.session_state.current_page = "promotion_review"
         st.rerun()
     st.caption(f"来源文件(SSOT): `{source_path_text}`")
@@ -758,6 +809,7 @@ def render_evidence_progress_and_governance_section(
     if not local_data_coverage:
         st.info(f"暂无覆盖率预检：{local_data_coverage_path_text}")
     else:
+        coverage_inputs = _dict_or_empty(local_data_coverage.get("inputs"))
         sd = _dict_or_empty(local_data_coverage.get("stock_daily"))
         stats = _dict_or_empty(sd.get("stats"))
         ok_flag = bool(sd.get("ok")) if sd else False
@@ -773,6 +825,13 @@ def render_evidence_progress_and_governance_section(
             st.metric("通过数量", str(ok_cnt) if ok_cnt is not None else "N/A")
         with rr4:
             st.metric("缺失文件数", str(miss) if miss is not None else "N/A")
+        st.caption(
+            "覆盖窗口终点："
+            f"{coverage_inputs.get('end_date') or stats.get('end_date') or '-'}；"
+            "报告生成时间："
+            f"{local_data_coverage.get('generated_at') or stats.get('generated_at') or '-'}。"
+            "这是本地文件覆盖率预检，不代表当前下载任务已完成；当前数据健康以数据健康任务的最新回执为准。"
+        )
     st.caption(f"来源文件(SSOT): `{local_data_coverage_path_text}`")
 
     st.subheader("🗓️ 周评审一键治理产物（只读事实）")
@@ -954,7 +1013,7 @@ def render_background_service_status_section(
         ]
         cols = [c for c in preferred if c in df.columns]
         view = humanize_service_dataframe(df[cols]).rename(columns=service_overview_column_labels)
-        st.dataframe(view, use_container_width=True)
+        st.dataframe(view, width="stretch")
     else:
         st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
 
@@ -1297,7 +1356,7 @@ def render_trading_plan_offline_eval_section(
                 "universe_size": "候选池规模",
             }
         )
-        st.dataframe(df2, use_container_width=True, hide_index=True)
+        st.dataframe(df2, width="stretch", hide_index=True)
 
     with st.expander("查看全部 horizons（5/20/60）"):
         rows3: JsonRows = []
@@ -1326,7 +1385,7 @@ def render_trading_plan_offline_eval_section(
         if rows3:
             df3 = pd.DataFrame(rows3)
             df3 = df3.rename(columns={"trader_type": "Trader"})
-            st.dataframe(df3, use_container_width=True, hide_index=True)
+            st.dataframe(df3, width="stretch", hide_index=True)
 
 
 def render_periodic_workbench_section(
@@ -1405,7 +1464,7 @@ def render_periodic_workbench_section(
                     "result_path": "结果文件",
                 }
             ),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -1461,7 +1520,7 @@ def render_periodic_workbench_section(
         df_training = pd.DataFrame(training_rows)
         show_cols = [c for c in preferred if c in df_training.columns]
         view = humanize_periodic_workbench_dataframe(df_training[show_cols]).rename(columns=rename)
-        st.dataframe(view, use_container_width=True, hide_index=True)
+        st.dataframe(view, width="stretch", hide_index=True)
     else:
         st.info("暂无训练任务事实。")
 
@@ -1470,7 +1529,7 @@ def render_periodic_workbench_section(
         df_auto = pd.DataFrame(automation_rows)
         show_cols = [c for c in preferred if c in df_auto.columns]
         view = humanize_periodic_workbench_dataframe(df_auto[show_cols]).rename(columns=rename)
-        st.dataframe(view, use_container_width=True, hide_index=True)
+        st.dataframe(view, width="stretch", hide_index=True)
     else:
         st.info("暂无其他自动任务事实。")
     st.caption(

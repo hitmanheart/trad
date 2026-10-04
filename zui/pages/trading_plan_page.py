@@ -2191,7 +2191,7 @@ class TradingPlanPage(ZBasePage):
             generate_button = st.button(
                 "🔄 生成操作计划",
                 type="primary",
-                use_container_width=True,
+                width="stretch",
                 help="点击生成次日操作计划",
             )
 
@@ -2342,7 +2342,7 @@ class TradingPlanPage(ZBasePage):
             init_capital_valid = bool(init_capital_value is not None and math.isfinite(init_capital_value) and init_capital_value > 0.0)
             do_reset = st.button(
                 "🧹 自动归档后提交正式账户重置",
-                use_container_width=True,
+                width="stretch",
                 disabled=not (confirm_ok and password_ok and scheduler_ready and epoch_valid and init_capital_valid),
                 help="必须先输入固定确认词和正确口令；scheduler 会先归档旧账户，再执行重置。",
             )
@@ -2450,7 +2450,7 @@ class TradingPlanPage(ZBasePage):
                 event_day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
                 st.text_input("资金变动日期", value=event_day.isoformat(), disabled=True)
             with col_z:
-                do_cash = st.button("✅ 记录", use_container_width=True)
+                do_cash = st.button("✅ 记录", width="stretch")
 
             if do_cash:
                 try:
@@ -2915,8 +2915,10 @@ class TradingPlanPage(ZBasePage):
         order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = _sort_rows_by_trader_type(_as_dict_rows(holdings.get("rows")))
         holdings_count = _int_or_default(holdings.get("row_count"), len(holdings_rows))
-        plan_day = full_plan.get("display_date") or full_plan.get("date")
-        plan_date_label = _format_cn_date_label(plan_day)
+        snapshot_day = full_plan.get("date")
+        execution_day = full_plan.get("display_date") or snapshot_day
+        snapshot_date_label = _format_cn_date_label(snapshot_day)
+        execution_date_label = _format_cn_date_label(execution_day)
         st.markdown("### 🧩 当前持仓和今日交易计划")
 
         left, right = st.columns(2)
@@ -2937,7 +2939,7 @@ class TradingPlanPage(ZBasePage):
                         for row in holdings_rows
                         if isinstance(row, dict)
                     ],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             else:
@@ -2945,8 +2947,10 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"来源：`{holdings.get('source_path') or ''}`")
 
         with right:
-            st.markdown(f"#### 今日计划订单 {plan_date_label}")
-            st.caption("这张表是项目内正式模拟交易指令；将在下一交易日数据就绪后的正式主链节点自动撮合，执行结果写入账户账本。")
+            st.markdown(f"#### 今日计划订单（预计执行日） {execution_date_label}")
+            st.caption(
+                f"计划快照日：{snapshot_date_label}。这张表是项目内正式模拟交易指令；将在预计执行日数据就绪后的正式主链节点自动撮合，执行结果写入账户账本。"
+            )
             if order_rows:
                 display_rows = [
                     {
@@ -2963,7 +2967,7 @@ class TradingPlanPage(ZBasePage):
                 ]
                 st.dataframe(
                     _style_action_order_rows(display_rows),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
                 st.caption("置信度表示模型信号强度，不代表收益概率、胜率或确定性。")
@@ -3005,7 +3009,7 @@ class TradingPlanPage(ZBasePage):
                                 "仓位调整原因": reason_human,
                             }
                         )
-                    st.dataframe(detail_rows, use_container_width=True, hide_index=True)
+                    st.dataframe(detail_rows, width="stretch", hide_index=True)
                     for row in order_rows:
                         for prompt in _as_list(row.get("risk_prompts")):
                             if str(prompt).strip():
@@ -3029,7 +3033,7 @@ class TradingPlanPage(ZBasePage):
             st.caption(
                 "后台正式账本当前没有成交明细："
                 + _build_formal_execution_empty_message(
-                    plan_day=plan_day,
+                    plan_day=execution_day,
                     snapshot_day=snapshot_day,
                     order_count=len(order_rows),
                 )
@@ -3050,7 +3054,7 @@ class TradingPlanPage(ZBasePage):
                         }
                         for row in fill_rows
                     ],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
         st.caption(f"成交来源：`{fills.get('source_path') or ''}`；只读正式账本，不读取 paper。")
@@ -3112,14 +3116,14 @@ class TradingPlanPage(ZBasePage):
             )
             st.dataframe(
                 _style_fair25d_evidence_rows(_as_dict_rows(research_rows)),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
         else:
             plan_rows = _as_dict_rows(readout.get("plan_rows"))
             if plan_rows:
                 st.caption("本计划生成时采用的权重")
-                st.dataframe(plan_rows, use_container_width=True, hide_index=True)
+                st.dataframe(plan_rows, width="stretch", hide_index=True)
 
     def _render_funding_status_section(self, full_plan: JsonDict) -> None:
         title_col, note_col = st.columns(2)
@@ -3289,10 +3293,14 @@ class TradingPlanPage(ZBasePage):
         st.subheader("📊 交易计划详情")
 
         # 基本信息
-        plan_date_label = str(full_plan.get("display_date") or full_plan["date"])
+        snapshot_date_label = str(full_plan["date"])
+        execution_date_label = str(full_plan.get("display_date") or full_plan["date"])
         generated_at_label = str(full_plan.get("generated_at") or "生成时间缺失")
         source_as_of_date = str(full_plan.get("source_as_of_date") or "").strip()
-        summary_line = f"计划日：{plan_date_label}｜生成时间：{generated_at_label}"
+        summary_line = (
+            f"计划快照日：{snapshot_date_label}｜预计执行日：{execution_date_label}｜"
+            f"生成时间：{generated_at_label}"
+        )
         if source_as_of_date:
             summary_line += f"｜数据快照日：{source_as_of_date}"
         st.caption(summary_line)

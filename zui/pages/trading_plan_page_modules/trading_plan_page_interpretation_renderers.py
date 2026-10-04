@@ -128,7 +128,7 @@ def _render_market_env_interpretation(*, market_env: JsonDict) -> None:
             }
             st.caption("环境概率（Top5）：用于表达'模型倾向'，不是赚钱概率；业务上优先按方向轴 + 波动轴阅读。")
             df = pd.DataFrame([{"环境": env_map.get(k, k), "概率": f"{v:.1%}"} for (k, v) in items])
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(df, width="stretch", hide_index=True)
 
     evidence = {
         "trade_date_min": market_env.get("input_trade_date_min"),

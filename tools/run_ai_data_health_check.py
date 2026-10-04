@@ -455,8 +455,10 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
     if len(resolved_end_day) != 8 or not resolved_end_day.isdigit():
         raise ValueError("end_day_invalid")
 
-    lock: ProcessLock | None = try_acquire_process_lock(path=str(LOCK_PATH))
-    if lock is None:
+    lock: ProcessLock | None = None
+    if not dry_run:
+        lock = try_acquire_process_lock(path=str(LOCK_PATH))
+    if not dry_run and lock is None:
         return {
             "status": "deferred",
             "reason": "health_check_already_running",
@@ -467,19 +469,25 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
 
     started_at = datetime.now(timezone.utc).isoformat()
     try:
-        from bootstrap_app_services import register_di_lifecycle_services
-        from zinfra.di.bootstrap import get_container
-
-        register_di_lifecycle_services(get_container())
-        from zservices.data.data_download_web_service import get_web_service
         from zservices.preflight.raw_snapshot_coverage_audit_service import (
             generate_raw_snapshot_coverage_audit_report,
         )
 
-        service = get_web_service()
-        active_before = _active_download_status(service)
-        load_cyq_symbols = getattr(service, "_load_base_stock_pool_symbols", None)
-        cyq_expected_symbols = load_cyq_symbols() if callable(load_cyq_symbols) else None
+        # Service construction itself can purge old download status records;
+        # a preview must not bootstrap DI, take a write lock or initialize it.
+        service = None
+        cyq_expected_symbols = None
+        active_before: dict[str, object] = {"status": "not_checked_dry_run", "has_active_download": None}
+        if not dry_run:
+            from bootstrap_app_services import register_di_lifecycle_services
+            from zinfra.di.bootstrap import get_container
+            from zservices.data.data_download_web_service import get_web_service
+
+            register_di_lifecycle_services(get_container())
+            service = get_web_service()
+            active_before = _active_download_status(service)
+            load_cyq_symbols = getattr(service, "_load_base_stock_pool_symbols", None)
+            cyq_expected_symbols = load_cyq_symbols() if callable(load_cyq_symbols) else None
         audit_before = _json_dict(
             generate_raw_snapshot_coverage_audit_report(
                 end_day=resolved_end_day,
@@ -516,10 +524,14 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         # run after the evening workflow must not enqueue a repair for the
         # still-unpublished current session; the next session's request uses
         # the same existing effective-date rule and will fetch it.
-        deferred_margin_days = _deferred_margin_days(
-            resolved_end_day=resolved_end_day,
-            current_local_day=current_local_day,
-            service=service,
+        deferred_margin_days = (
+            _deferred_margin_days(
+                resolved_end_day=resolved_end_day,
+                current_local_day=current_local_day,
+                service=service,
+            )
+            if not dry_run
+            else set()
         )
         margin_days = _margin_coverage_issues(
             audit_before,
@@ -530,6 +542,7 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         if dry_run:
             result["optional_repairs"] = {
                 "status": "audited" if margin_days else "not_needed",
+                "reason": "dry_run_coverage_only_publication_window_not_checked",
                 "margin_issue_days": margin_days,
                 "deferred_current_day": sorted(deferred_margin_days),
                 "fina_indicator_period": fina_period,
@@ -573,7 +586,7 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         elif has_active is True:
             result["status"] = "deferred"
             result["repair"] = {"status": "deferred", "reason": "formal_download_active"}
-        else:
+        elif service is not None:
             repair = service.repair_recent_required_open_day_snapshot_gaps(
                 end_date=resolved_end_day,
                 lookback_years=0.2,
@@ -585,6 +598,8 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             result["repair"] = _json_dict(repair)
             if str(_json_dict(repair).get("status") or "") == "partial":
                 result["status"] = "partial"
+        else:
+            raise RuntimeError("data_health_download_service_unavailable")
 
         result["finished_at"] = datetime.now(timezone.utc).isoformat()
         if not dry_run:
@@ -604,8 +619,10 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             _write_json(RECEIPT_PATH, result)
         return result
     finally:
-        _shutdown_health_check_services()
-        lock.release()
+        if not dry_run:
+            _shutdown_health_check_services()
+        if lock is not None:
+            lock.release()
 
 
 def main() -> int:

@@ -1150,6 +1150,7 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             trader_type=trader_type,
             expected_selector_model_path=expected_selector_model_path,
             expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
+            selector_replay_identity=frozen_selector,
         )
         if str(rebuilt.get("status") or "") != "ok":
             return rebuilt
@@ -1271,7 +1272,7 @@ def _build_formal_reference_lane_identity_snapshots(
     selector_replay_identity: Mapping[str, object] | None = None,
 ) -> tuple[Path, Path]:
     """Persist immutable lane identities for a paired formal-current replay."""
-    from zservices.trading.production_aligned_replay_service import (
+    from zservices.trading.replay.index_service import (
         _build_stock_selector_snapshot,
         _file_content_identity,
     )
@@ -2004,27 +2005,21 @@ def build_policy_raw_oos_recheck_request(
     evaluation_end_date: str,
     fair25d_trading_days: Sequence[str] | None = None,
     sidecar_dir_override: Path | None = None,
+    dry_run: bool = False,
 ) -> JsonDict:
-    """Build one isolated post-training OOS request from a completed run.
-
-    This is an adapter over the existing policy-RAW sidecar builder. It only
-    writes beneath the training run, freezes the run manifest identity, and
-    always creates a fresh research account; it never publishes registry or
-    formal accounting state.
-    """
+    """Preflight without writes, or prepare an isolated OOS sidecar; never publish."""
     resolved_run_dir = Path(run_dir).resolve()
     manifest_path = resolved_run_dir / "manifest.json"
     manifest = _read_json_dict(manifest_path)
     metadata = _dict_value(manifest, "metadata")
+    context: JsonDict = {"run_dir": str(resolved_run_dir.as_posix()), "facts_only": True}
+
+    def _blocked(reason: str, **details: object) -> JsonDict:
+        return {**context, "status": "blocked", "reason": reason, **details}
+
     status = str(manifest.get("status") or "").strip().lower()
     if status != "completed":
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_requires_completed_run",
-            "run_dir": str(resolved_run_dir.as_posix()),
-            "manifest_status": status,
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_requires_completed_run", manifest_status=status)
     run_id = str(manifest.get("run_id") or resolved_run_dir.name).strip()
     trader_type = str(manifest.get("trader_type") or metadata.get("trader_type") or "").strip().lower()
     artifact_stage = _dict_value(_dict_value(manifest, "stages"), "artifact")
@@ -2039,68 +2034,34 @@ def build_policy_raw_oos_recheck_request(
         or metadata.get("artifact_as_of_date")
         or ""
     ).strip()
-    if not trader_type or not artifact_id:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_run_identity_incomplete",
-            "trader_type": trader_type,
-            "artifact_id": artifact_id,
-            "facts_only": True,
-        }
+    if trader_type not in {"stable", "trend", "opportunistic", "explorer"} or not artifact_id:
+        return _blocked("policy_raw_oos_run_identity_incomplete", trader_type=trader_type, artifact_id=artifact_id)
     evaluation_end = str(evaluation_end_date or "").strip()
+    context.update({"trader_type": trader_type, "artifact_id": artifact_id,
+                    "training_as_of_date": training_as_of_date, "evaluation_end_date": evaluation_end})
     try:
         training_day = date.fromisoformat(training_as_of_date)
         evaluation_day = date.fromisoformat(evaluation_end)
     except ValueError:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_date_invalid",
-            "training_as_of_date": training_as_of_date,
-            "evaluation_end_date": evaluation_end,
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_date_invalid")
     if evaluation_day <= training_day:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_window_not_after_training_cutoff",
-            "training_as_of_date": training_as_of_date,
-            "evaluation_end_date": evaluation_end,
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_window_not_after_training_cutoff")
     evaluation_days = [
         str(item).strip()
         for item in (fair25d_trading_days or _resolve_formal_reference_trading_days(as_of_date=evaluation_end, horizon_days=25))
         if str(item).strip()
     ]
     if len(evaluation_days) != 25 or evaluation_days[-1] != evaluation_end:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_evaluation_window_not_25_trading_days",
-            "evaluation_end_date": evaluation_end,
-            "evaluation_trading_day_count": int(len(evaluation_days)),
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_evaluation_window_not_25_trading_days", evaluation_trading_day_count=len(evaluation_days))
     canonical_evaluation_days = _resolve_formal_reference_trading_days(
         as_of_date=evaluation_end,
         horizon_days=25,
     )
     if canonical_evaluation_days != evaluation_days:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_evaluation_window_not_canonical_trading_days",
-            "evaluation_window_start": evaluation_days[0] if evaluation_days else "",
-            "evaluation_window_end": evaluation_end,
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_evaluation_window_not_canonical_trading_days")
+    context.update({"evaluation_window_start": evaluation_days[0], "evaluation_window_end": evaluation_end})
     if date.fromisoformat(evaluation_days[0]) <= training_day:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_evaluation_window_overlaps_training",
-            "training_as_of_date": training_as_of_date,
-            "evaluation_window_start": evaluation_days[0],
-            "evaluation_window_end": evaluation_end,
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_evaluation_window_overlaps_training")
     compare_root = resolved_run_dir / "policy_raw_compare"
     if sidecar_dir_override is None:
         suffix = hashlib.sha256(f"{run_id}:{artifact_id}:{evaluation_end}".encode()).hexdigest()[:10]
@@ -2108,14 +2069,12 @@ def build_policy_raw_oos_recheck_request(
     else:
         sidecar_dir = Path(sidecar_dir_override).resolve()
     try:
-        sidecar_dir.relative_to(compare_root.resolve())
+        compare_root.resolve().relative_to(resolved_run_dir)
+        if sidecar_dir.resolve() == compare_root.resolve():
+            raise ValueError("overlap_sidecar_root")
+        sidecar_dir.resolve().relative_to(compare_root.resolve())
     except ValueError:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_sidecar_must_be_under_run_policy_raw_compare",
-            "sidecar_dir": str(sidecar_dir.as_posix()),
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_sidecar_must_be_under_run_policy_raw_compare", sidecar_dir=str(sidecar_dir.as_posix()))
     binding = _dict_value(metadata, "formal_candidate_snapshot_binding")
     if (
         str(binding.get("status") or "").strip().lower() != "required"
@@ -2123,48 +2082,83 @@ def build_policy_raw_oos_recheck_request(
         or not str(binding.get("expected_stock_selector_version_id") or "").strip()
         or not str(binding.get("source_snapshot_root") or "").strip()
     ):
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_selector_binding_required",
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_selector_binding_required")
     selector_replay_identity = _dict_value(metadata, "selector_replay_identity")
     if str(selector_replay_identity.get("status") or "").strip().lower() != "ready":
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_selector_replay_identity_missing",
-            "selector_replay_identity_status": str(selector_replay_identity.get("status") or "missing"),
-            "selector_replay_identity_reason": str(selector_replay_identity.get("reason") or ""),
-            "facts_only": True,
-        }
+        return _blocked("policy_raw_oos_selector_replay_identity_missing",
+                        selector_replay_identity_status=str(selector_replay_identity.get("status") or "missing"),
+                        selector_replay_identity_reason=str(selector_replay_identity.get("reason") or ""))
+    model_identities = _dict_value(selector_replay_identity, "model_content_identities_by_trader")
+    if (str(selector_replay_identity.get("selector_version_id") or "") != str(binding["expected_stock_selector_version_id"])
+        or not _dict_value(selector_replay_identity, "selector_config")
+        or not _dict_value(selector_replay_identity, "candidate_generation_config")
+        or not _dict_value(selector_replay_identity, "selector_manifest_content_identity").get("sha256")
+        or any(not _dict_value(model_identities, seat).get("sha256")
+               for seat in ("stable", "trend", "opportunistic", "explorer"))):
+        return _blocked("policy_raw_oos_selector_replay_identity_incomplete")
+    frozen_registry_path = _resolve_existing_path(str(metadata.get("frozen_incumbent_registry_path") or ""))
+    frozen_registry = _read_json_dict(frozen_registry_path)
+    incumbents = _dict_value(frozen_registry, "incumbents")
+    if any(not str(_dict_value(incumbents, seat).get("artifact_id") or "").strip()
+           for seat in ("stable", "trend", "opportunistic", "explorer")):
+        return _blocked("policy_raw_oos_frozen_incumbent_registry_missing_or_incomplete")
     request_path = sidecar_dir / "policy_raw_compare_request.json"
+    context["request_path"] = str(request_path.as_posix())
+    output_path_keys = (
+        "trader_rl_serving_registry_override_path", "incumbent_trader_rl_serving_registry_override_path",
+        "current_incumbents_snapshot_override_path", "incumbent_current_incumbents_snapshot_override_path",
+        "generated_plan_root_base", "incumbent_generated_plan_root_base",
+        "trajectory_output_dir", "incumbent_trajectory_output_dir",
+    )
+
+    def _path_guard(payload: Mapping[str, object]) -> JsonDict | None:
+        account_root = str(payload.get("account_snapshot_root") or "")
+        try:
+            Path(account_root).resolve().relative_to((sidecar_dir / "research_accounts").resolve())
+            if not _is_isolated_research_200k_account_root(account_root):
+                raise ValueError("invalid_account_identity")
+        except (ValueError, OSError):
+            return _blocked("policy_raw_oos_research_account_identity_invalid", account_snapshot_root=account_root)
+        for key in output_path_keys:
+            target = str(payload.get(key) or "")
+            try:
+                if not target or Path(target).resolve() == sidecar_dir.resolve():
+                    raise ValueError("missing_or_shared_output_root")
+                Path(target).resolve().relative_to(sidecar_dir.resolve())
+            except (ValueError, OSError):
+                return _blocked("policy_raw_oos_output_path_outside_sidecar", path_key=key, path=target)
+        return None
+
     if request_path.exists():
         existing = _read_json_dict(request_path)
-        existing_account_root = str(existing.get("account_snapshot_root") or "")
-        existing_account_ok = _is_isolated_research_200k_account_root(existing_account_root)
-        try:
-            Path(existing_account_root).resolve().relative_to((sidecar_dir / "research_accounts").resolve())
-        except (ValueError, OSError):
-            existing_account_ok = False
-        identity_matches = (
-            str(existing.get("run_id") or "") == run_id
-            and str(existing.get("artifact_id") or "") == artifact_id
-            and str(existing.get("artifact_as_of_date") or "") == training_as_of_date
-            and str(existing.get("training_as_of_date") or "") == training_as_of_date
-            and str(existing.get("evaluation_window_start") or "") == evaluation_days[0]
-            and str(existing.get("evaluation_window_end") or "") == evaluation_end
-            and str(existing.get("promotion_metric_scope") or "") == "post_training_oos"
-            and existing_account_ok
-        )
-        return {
-            "status": "existing" if identity_matches else "blocked",
-            "reason": "policy_raw_oos_request_already_exists" if identity_matches else "policy_raw_oos_existing_request_identity_mismatch",
-            "request_path": str(request_path.as_posix()),
-            "training_as_of_date": training_as_of_date,
-            "evaluation_window_start": str(existing.get("evaluation_window_start") or ""),
-            "evaluation_window_end": str(existing.get("evaluation_window_end") or ""),
-            "facts_only": True,
+        expected: JsonDict = {
+            "run_id": run_id, "trader_type": trader_type, "artifact_id": artifact_id,
+            "artifact_as_of_date": training_as_of_date, "training_as_of_date": training_as_of_date,
+            "evaluation_end_date": evaluation_end, "evaluation_window_start": evaluation_days[0],
+            "evaluation_window_end": evaluation_end, "evaluation_trading_days": evaluation_days,
+            "replay_trading_days": _resolve_formal_reference_replay_trading_days(evaluation_trading_days=evaluation_days),
+            "promotion_metric_scope": "post_training_oos", "evaluation_target_source": "policy_raw_seat_local",
+            "evaluation_seat_allocation_mode": "equal_seat", "alignment_mode": "formal-current",
+            "replay_mode": "rebuild_all_with_current_incumbents", "horizons": [25],
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "selection_identity": _build_selection_identity(meta=metadata),
+            "research_experiment_flags": {}, "trading_policy_override_path": "",
         }
+        if any(existing.get(key, value if key in {"research_experiment_flags", "trading_policy_override_path"} else None) != value
+               for key, value in expected.items()) or any(
+            existing.get(key) is not value for key, value in
+            (("refresh_derived", False), ("dry_run", False), ("prepare_only", False), ("write_reports", True))
+        ) or any(not str(existing.get(key) or "").startswith("research_recheck_")
+                 for key in ("runtime_channel", "incumbent_runtime_channel")):
+            return _blocked("policy_raw_oos_existing_request_identity_mismatch")
+        path_block = _path_guard(existing)
+        if path_block:
+            return path_block
+        if _read_json_dict(Path(str(existing["incumbent_trader_rl_serving_registry_override_path"]))) != frozen_registry:
+            return _blocked("policy_raw_oos_existing_frozen_incumbent_mismatch")
+        return {**context, "status": "existing", "reason": "policy_raw_oos_request_already_exists"}
+    if dry_run:
+        return {**context, "status": "preflight_ready", "reason": "policy_raw_oos_preflight_only_not_executed"}
     compatibility_signature = _dict_value(metadata, "model_compatibility_signature") or _dict_value(metadata, "compatibility_signature")
     result = _build_policy_raw_compare_sidecar_contract(
         run_dir=resolved_run_dir,
@@ -2190,47 +2184,11 @@ def build_policy_raw_oos_recheck_request(
     )
     built_request_path = _resolve_existing_path(str(result.get("request_path") or ""))
     if not isinstance(built_request_path, Path):
-        return {
-            **dict(result),
-            "status": "blocked",
-            "reason": "policy_raw_oos_request_not_written",
-            "facts_only": True,
-        }
+        return _blocked(str(result.get("reason") or "policy_raw_oos_request_not_written"))
     request_payload = _read_json_dict(built_request_path)
-    account_root = str(request_payload.get("account_snapshot_root") or "")
-    try:
-        Path(account_root).resolve().relative_to((sidecar_dir / "research_accounts").resolve())
-        account_root_isolated = _is_isolated_research_200k_account_root(account_root)
-    except (ValueError, OSError):
-        account_root_isolated = False
-    if not account_root_isolated:
-        return {
-            "status": "blocked",
-            "reason": "policy_raw_oos_research_account_identity_invalid",
-            "request_path": str(built_request_path.as_posix()),
-            "account_snapshot_root": account_root,
-            "facts_only": True,
-        }
-    for path_key in (
-        "trader_rl_serving_registry_override_path",
-        "incumbent_trader_rl_serving_registry_override_path",
-        "current_incumbents_snapshot_override_path",
-        "incumbent_current_incumbents_snapshot_override_path",
-        "generated_plan_root_base",
-        "incumbent_generated_plan_root_base",
-        "trajectory_output_dir",
-    ):
-        candidate_path = str(request_payload.get(path_key) or "")
-        try:
-            Path(candidate_path).resolve().relative_to(sidecar_dir.resolve())
-        except (ValueError, OSError):
-            return {
-                "status": "blocked",
-                "reason": "policy_raw_oos_output_path_outside_sidecar",
-                "path_key": path_key,
-                "path": candidate_path,
-                "facts_only": True,
-            }
+    path_block = _path_guard(request_payload)
+    if path_block:
+        return path_block
     request_payload.update(
         {
             "training_as_of_date": training_as_of_date,
@@ -2254,6 +2212,7 @@ def build_policy_raw_oos_recheck_request(
     _write_json(built_request_path, request_payload)
     return {
         **dict(result),
+        **context,
         "status": "planned",
         "reason": "policy_raw_oos_request_created",
         "request_path": str(built_request_path.as_posix()),

@@ -3,7 +3,8 @@
 文件路径：tools/diagnostics/check_rl_optuna_batch_readiness.py
 文件名：check_rl_optuna_batch_readiness.py
 文件职责：
-- 只读检查 RL Optuna 较重 4-trader research-only 批次当前是否具备启动条件；
+- 只读检查 RL Optuna 较重 4-trader research-only 批次的历史兼容性证据与当前冲突资源；
+- 不替代具体训练 schedule 的输入、日期、PIT 或候选数据 preflight，也不授予启动许可；
 - 汇总训练相关容器冲突进程、最近一次 RL Optuna batch 对齐结果与阻塞项；
 - 可选把 readiness 摘要写入 runtime_data/tmp，供新人、新 AI 与 UI 直接读取。
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -85,9 +87,28 @@ def _scan_local_proc_conflicts() -> list[str]:
             continue
         if not cmdline:
             continue
-        if any(pattern in cmdline for pattern in _CONFLICT_PATTERNS):
+        if _is_conflicting_python_command(cmdline):
             matches.append(f"local_proc:{cmdline}")
     return matches
+
+
+def _is_conflicting_python_command(command_line: str) -> bool:
+    """只把真实 Python 训练进程视为冲突，忽略 shell 包装命令中的文本。
+
+    `/proc/*/cmdline` 同时包含可执行文件和参数。若只做关键词子串匹配，
+    `sh -lc 'python ...run_optuna...'`、诊断命令自身或日志包装器都可能被误报为
+    正在训练。这里要求 argv[0] 是 Python 解释器，并在其参数中查找项目脚本/模块。
+    """
+    try:
+        argv = shlex.split(str(command_line or ""))
+    except ValueError:
+        return False
+    if not argv:
+        return False
+    executable = Path(argv[0]).name.lower()
+    if executable not in {"python", "python3", "python3.11", "python3.12"}:
+        return False
+    return any(pattern in token for token in argv[1:] for pattern in _CONFLICT_PATTERNS)
 
 
 def _scan_scheduler_iofast_conflicts_from_runtime(repo_root: Path) -> dict[str, Any]:
@@ -148,7 +169,7 @@ def _scan_container_conflicts(repo_root: Path, container_name: str, shell_script
     matches = [
         f"{container_name}:{line}"
         for line in stdout_lines
-        if any(pattern in line for pattern in _CONFLICT_PATTERNS)
+        if _is_conflicting_python_command(line)
     ]
     status = "ok"
     error = ""
@@ -233,7 +254,13 @@ def build_rl_optuna_batch_readiness(
 ) -> dict[str, Any]:
     resolved_repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else (resolved_repo_root / "runtime_data")
-    view = build_optional_capabilities_view_model(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
+    # readiness 只消费 Optuna pointer 与对齐摘要；完整 capability audit 会递归扫描源码，
+    # 在 Docker 挂载盘上会把一次只读检查拖成长任务，且与 readiness 语义无关。
+    view = build_optional_capabilities_view_model(
+        repo_root=resolved_repo_root,
+        runtime_root=resolved_runtime_root,
+        include_capability_status=False,
+    )
     latest_batch = _dict_or_empty(view.get("optuna_batch_latest"))
     last_completed_batch = _dict_or_empty(view.get("optuna_batch_last_completed"))
     batch = (
@@ -255,6 +282,11 @@ def build_rl_optuna_batch_readiness(
         if isinstance(item, dict)
     ]
     process_scan = _scan_scheduler_iofast_conflicts(resolved_repo_root)
+    progress_payload = build_rl_optuna_batch_progress(
+        repo_root=resolved_repo_root,
+        runtime_root=resolved_runtime_root,
+        batch_id=str(batch.get("batch_id") or ""),
+    )
     blockers: list[str] = []
     warnings: list[str] = []
 
@@ -274,6 +306,23 @@ def build_rl_optuna_batch_readiness(
         blockers.append("rl_optuna_batch_alignment_rows_missing")
     else:
         blockers.extend(_build_alignment_blockers(alignment_rows))
+
+    progress_batch = _dict_or_empty(progress_payload.get("batch"))
+    progress_diagnostics = _dict_or_empty(progress_payload.get("diagnostics"))
+    if (
+        str(progress_payload.get("status") or "") == "artifact_missing"
+        and str(progress_batch.get("batch_id") or "") == str(batch.get("batch_id") or "")
+        and bool(progress_batch.get("summary_exists"))
+    ):
+        missing_studies = [
+            str(_dict_or_empty(item).get("study_id") or "unknown")
+            for item in list(progress_payload.get("studies") or [])
+            if str(_dict_or_empty(item).get("artifact_status") or "") == "missing"
+        ]
+        blockers.append(
+            "rl_optuna_batch_child_artifact_missing:"
+            + ",".join(missing_studies or ["unknown"])
+        )
 
     if str(process_scan.get("status") or "") == "busy":
         blockers.append("training_container_busy_with_conflicting_tasks")
@@ -334,6 +383,10 @@ def build_rl_optuna_batch_readiness(
                 "eval_episodes": int(diagnostics.get("eval_episodes") or 0),
                 "requested_max_parallel_traders": int(diagnostics.get("requested_max_parallel_traders") or 0),
                 "effective_max_parallel_traders": int(diagnostics.get("effective_max_parallel_traders") or 0),
+                "progress_status": str(progress_payload.get("status") or "missing"),
+                "progress_missing_artifact_count": int(
+                    progress_diagnostics.get("missing_artifact_study_count") or 0
+                ),
             },
             "incumbent_alignment_rows": alignment_rows,
         },
@@ -341,8 +394,9 @@ def build_rl_optuna_batch_readiness(
         "blockers": blockers,
         "warnings": warnings,
         "guidance": (
-            "ready 表示：最近一次成功完成的 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent 签名兼容对齐，"
-            "且 scheduler_iofast / app 当前没有冲突长跑。"
+            "ready 表示：用于本次只读检查的最近已完成批次是四席完整批次、与 incumbent 签名兼容对齐，"
+            "且 scheduler_iofast / app 当前没有冲突长跑；这只是历史兼容性和资源参考，"
+            "不替代具体训练 schedule 的输入、日期、PIT、候选数据检查，也不授予启动许可。"
         ),
     }
 
@@ -373,7 +427,9 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="检查 RL Optuna 较重 4-trader research-only batch 是否具备启动条件")
+    parser = argparse.ArgumentParser(
+        description="检查 RL Optuna 较重 4-trader research-only batch 的历史兼容性证据与当前冲突资源"
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--write-json", action="store_true", help="写入 runtime_data/tmp/rl_optuna_batch_readiness.json")
     parser.add_argument("--repo-root", default="", help="默认使用仓库根目录")

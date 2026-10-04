@@ -10,10 +10,15 @@
   - `Optuna (LGBM)`：已接入 `research-only` runner，默认关闭，只允许显式触发。
   - `QuantStats`：已接入只读 renderer，默认关闭，只允许显式触发。
 - 固定查看命令：
-  - `python tools/diagnostics/show_capability_status.py --json`
-  - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
-  - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
+  - 正式读取 runtime_data 时在 `Docker/app` 执行：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_capability_status.py --json"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/check_rl_optuna_batch_readiness.py --json"`（历史批次兼容性与当前冲突资源只读检查）
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_rl_optuna_batch_progress.py --json"`
+  - 直接在正式 `scheduler` 镜像内运行只会读取镜像内 `/opt/trad_release/runtime_data`，通常没有宿主运行态产物，不得把结果当作当前研究状态。
     - 读法补充：运行中若 `studies[].total_trials` 看起来偏小，先看 `diagnostics.n_trials_requested`；`studies[].total_trials/materialized_trials` 代表当前 sqlite 已物化 trial 数，不等于整批计划总轮数。
+    - 若 batch summary 声明了 child study 但其 `summary_path` / study 目录不存在，progress 会返回 `status=artifact_missing` 并保留缺失 child 行；这表示研究证据不完整，不得按“已完成但 0 trials”解读。
+    - readiness 会对同一 batch 做这项 child artifact 一致性复核；若 pointer 摘要声称完成而 child 产物缺失，会增加 `rl_optuna_batch_child_artifact_missing:*` blocker。
+    - 身份边界：progress 默认遵循显式 batch pointer；只有 pointer 缺失时才按目录发现批次。readiness 则读取显式 `optuna_batch_last*` pointer 作为历史兼容性证据。两者的 `batch_id` 不同时，表示读板范围不同，不得把其中一个默认为另一个的当前晋级证据。
   - `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
 - UI 入口：
   - 侧边栏 `系统工具 -> 外挂能力看板`
@@ -26,11 +31,11 @@
   - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json --write-json`
   - 产物路径：`runtime_data/tmp/rl_optuna_batch_progress.json`
     - 快照纪律：这份文件不是自动实时推送；它只代表最近一次显式 `--write-json` 的结果。读取前先刷新，并核对 `batch.batch_id` 与 `generated_at_utc`；若要看当前现场，以直接执行 `show_rl_optuna_batch_progress.py --json` 为准。
-- 2026-06-04 当前 RL Optuna readiness 补充结论：
+- 2026-06-04 历史 RL Optuna readiness 审计（仅供追溯，不是当前状态）：
   - 最近一次 4-trader 对齐 smoke：`optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
   - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
   - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`；原因是 `R轨 / drisk6` 已退役归档且实现入口已删除，不应继续从正式 `training_schedule` 漂进默认训练口径
-  - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；也就是在冲突长跑结束前，不要启动较重的 `4-trader` RL Optuna 研究 batch
+  - 当时记录的唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；该结论只适用于当日快照，不得作为当前 blocker、当前训练许可或当前 registry 结论。当前状态必须重新执行 readiness 命令并核对 `generated_at_utc`、`batch_id` 与 blockers。
 - 这份入口文档只负责"发现、边界、查看命令、产物路径"。
   - 它不是新的运行时平台；
   - 不是调度中心；
@@ -310,17 +315,18 @@
     - `incumbent_alignment.incumbent_candidate_source`
     - `incumbent_alignment.mismatch_keys`
     - 人话：可以直接看出"这次研究是不是在和正式冠军同口径比较；如果没有，是哪几个签名键没对上"
-  - 新增 readiness 预检命令会额外检查：
+  - readiness 只读检查会额外汇总：
     - `scheduler_iofast` 当前是否还有冲突长跑
     - 最近一次 4-trader RL Optuna batch 是否完整完成
     - 每个 trader 当前是不是 `aligned_to_registry`
-    - 人话：准备开较重的 `4-trader` Optuna 研究 batch 前，先跑这条命令，别靠手工猜容器是不是空着、口径是不是已经对齐
+    - 人话：它只能帮助判断历史批次口径和当前资源是否存在明显冲突，不能替代具体训练 schedule 的输入、日期、PIT、候选数据 preflight，也不等于获得启动许可
   - 新增 progress 只读命令会额外汇总：
     - 当前 batch 顶层 `summary.json` 是否已写出
     - 每个 trader 当前跑到第几个 `trial`
     - 当前 `stage / overall_percent / eta_sec`
     - 最近一个已完成 trial 的 `value`
     - 人话：长跑过程中先看它，不用再手工翻 `study.sqlite3` 和 `trial_runtime`
+    - 若需要比较 readiness 与 progress，必须同时记录两者的 `batch_id`、`generated_at_utc` 和 pointer/目录来源；它们不是同一个“最新”指针。
   - 若 batch 还没结束，但你想先看"当前最优已完成参数包"：
     - 可跑 `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
     - 它输出的是 provisional research-only overrides，只适合人工复核和中途读板，不应冒充正式 completed batch export

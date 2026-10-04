@@ -148,7 +148,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 hovermode="x unified",
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染适应度趋势图表失败: %s", e)
             st.error(f"渲染适应度趋势图表失败: {e}")
@@ -188,7 +188,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 height=self.chart_config["height"],
                 margin=self.chart_config["margin"],
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染进化热力图失败: %s", e)
             st.error(f"渲染进化热力图失败: {e}")
@@ -432,7 +432,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 )
             )
             fig.update_layout(title="平均适应度对比", yaxis_title="Avg Fitness")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染适应度对比柱状图失败: %s", e)
 
@@ -456,7 +456,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                     )
                 )
             fig.update_layout(title="性能雷达图", polar=dict(radialaxis=dict(visible=True)))
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染性能雷达图失败: %s", e)
 
@@ -626,7 +626,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                     )
                 )
             fig.update_layout(barmode="overlay", title="Fitness 分布对比")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染分布对比失败: %s", e)
 
@@ -657,7 +657,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             fig.update_layout(
                 title="进化轨迹（平均适应度）", xaxis_title="代数", yaxis_title="Fitness"
             )
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染进化轨迹失败: %s", e)
 

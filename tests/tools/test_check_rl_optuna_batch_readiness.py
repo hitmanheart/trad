@@ -314,6 +314,74 @@ def test_build_rl_optuna_batch_readiness_prefers_last_completed_batch_over_lates
     assert out["batch_used_for_readiness"]["batch_id"] == "optuna_batch_ready_completed"
 
 
+def test_build_rl_optuna_batch_readiness_blocks_missing_declared_child_artifact(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_missing_child"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    (batch_root / "summary.json").write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "batch_id": batch_id,
+                "study_tag": "missing_child",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "trader_runs": [
+                    {
+                        "trader_type": "stable",
+                        "study_id": "optuna_stable_missing_child",
+                        "summary_path": "/app/runtime_data/experiments/optuna/optuna_stable_missing_child/summary.json",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rows = [
+        {
+            "trader_type": trader,
+            "status": "aligned_to_registry",
+            "incumbent_candidate_source": "registry",
+            "mismatch_keys": [],
+        }
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    ]
+    monkeypatch.setattr(
+        m,
+        "build_optional_capabilities_view_model",
+        lambda **kwargs: {
+            "optuna_batch_latest": {
+                "status": "completed",
+                "batch_id": batch_id,
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+                "summary_path": str(batch_root / "summary.json"),
+                "manifest_path": str(batch_root / "manifest.json"),
+                "diagnostics": {"incumbent_alignment_rows": rows},
+            },
+            "optuna_batch_last_completed": {},
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_scan_scheduler_iofast_conflicts",
+        lambda repo_root: {"status": "ok", "returncode": 0, "conflicting_processes": [], "stderr": ""},
+    )
+
+    out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+
+    assert out["status"] == "not_ready"
+    assert "rl_optuna_batch_child_artifact_missing:optuna_stable_missing_child" in out["blockers"]
+    assert out["batch_used_for_readiness"]["diagnostics"]["progress_status"] == "artifact_missing"
+    assert out["batch_used_for_readiness"]["diagnostics"]["progress_missing_artifact_count"] == 1
+
+
 def test_scan_scheduler_iofast_conflicts_falls_back_to_runtime_when_docker_unavailable(
     tmp_path: Path,
     monkeypatch,
@@ -413,3 +481,18 @@ def test_scan_training_container_conflicts_includes_app_container(
     assert out["status"] == "busy"
     assert any("app:python tools/run_optuna_research_once.py" in item for item in out["conflicting_processes"])
     assert len(out["containers"]) == 2
+
+
+def test_conflict_process_scan_ignores_shell_wrapper_text_and_matches_python_argv() -> None:
+    assert not m._is_conflicting_python_command(
+        "sh -lc 'python tools/run_optuna_research_once.py --trader-type trend'"
+    )
+    assert not m._is_conflicting_python_command(
+        "python tools/diagnostics/check_rl_optuna_batch_readiness.py --json"
+    )
+    assert m._is_conflicting_python_command(
+        "python tools/run_optuna_research_once.py --trader-type trend"
+    )
+    assert m._is_conflicting_python_command(
+        "python -m tools.run_rl_training_from_schedule --mode formal"
+    )

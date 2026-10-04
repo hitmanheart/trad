@@ -13,6 +13,8 @@ from typing import Any, cast
 
 import pytest
 
+from zinfra.utils.run_receipts import RunReceiptPayload, Stage, best_effort_write_run_receipt
+import zservices.data.trad_data_snapshot_runtime as snapshot_runtime
 from zservices.data.trad_data_snapshot_runtime import (
     SNAPSHOT_GENERATION_MARKER_NAME,
     SnapshotInputFileRequirement,
@@ -23,6 +25,30 @@ from zservices.data.trad_data_snapshot_runtime import (
     hold_unified_snapshot_read_lease,
     refresh_unified_snapshot,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_run_receipts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep unit-test receipts out of the repository runtime evidence directory."""
+
+    def _write_test_receipt(
+        *,
+        tool: str,
+        kind: str,
+        stage: Stage,
+        receipt_id: str | None = None,
+        payload: RunReceiptPayload | None = None,
+    ) -> str | None:
+        return best_effort_write_run_receipt(
+            tool=tool,
+            kind=kind,
+            stage=stage,
+            receipt_id=receipt_id,
+            payload=payload,
+            root_dir=str(tmp_path / "run_receipts"),
+        )
+
+    monkeypatch.setattr(snapshot_runtime, "best_effort_write_run_receipt", _write_test_receipt)
 
 
 def _write_daily_file(path: Path, name: str) -> None:

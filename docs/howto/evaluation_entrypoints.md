@@ -11,7 +11,9 @@
 > 2026-07-27 退役声明：`runtime_data/trading_plan_offline_eval_last.json`、
 > `runtime_data/trading_plan_offline_eval_history/` 及其周末/回填/周度重放工具已经物理退役。
 > 它们不能恢复为当前冠军、资金、席位、RL 晋级或正式收益证据。本文后续旧路径文字仅为
-> 迁移前背景。当前 incumbents 的 policy RAW fair25d 只回答近期适应性，formal-current fair25d
+> 迁移前背景。current-incumbents policy RAW fair25d / formal-current downstream fair25d
+> 分别回答近期模型适应性与正式下游兑现，不能互相替代。
+> 当前 incumbents 的 policy RAW fair25d 只回答近期适应性，formal-current fair25d
 > 只回答下游兑现；正式 RL 晋级另须读取训练截止日之后、明确标记为 `post_training_oos` 的
 > paired policy RAW 证据并通过现行双 seed 门禁。
 
@@ -26,6 +28,7 @@
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
 - **current-incumbents fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；`formal_current` 只用于下游兑现归因。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
+- **formal-current downstream fair25d resolver**：仍使用上述 resolver，并显式传入 `evaluation_target_source="formal_current"`；它只读取正式组合/下游兑现证据，不得被当作 policy RAW 模型能力或晋级证据。
 - `tools/run_production_aligned_replay.py` 通过 `--evaluation-target-source` 显式区分同源证据：`policy_raw_seat_local` 只评估 RL 模型自身目标仓位，报告标记 `replay_mode=policy_raw_order_based_v1`；`formal_current` 评估下游正式链兑现效果，报告标记 `replay_mode=formal_current_order_based_v1`。`policy_raw_seat_local_after_budget` 只用于预算缩放单变量的动态 research-only 归因，复用 policy RAW 订单回放引擎但不属于模型冠军证据；在滚动重建模式下它不是纯预算层 static counterfactual，纯预算对照必须另用冻结 baseline 计划的 no-write/in-memory 同执行器比较。三者复用同一 T+1、费用、滑点订单执行引擎，但输入订单业务语义不同，不得混称；不传参数时保持 `formal_current`，模型能力研究必须显式传 `policy_raw_seat_local`。只有在非 `official` runtime channel 且使用 policy RAW 时，才可额外传 `--preserve-selector-candidate-order`，它仅测试 selector snapshot 顺序是否真正进入 RL active slots，不改变正式 selector、registry、latest/history 或订单仓位链。
 
 ## 0.1 评估产物目录（避免重建旧根目录）

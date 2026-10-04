@@ -379,7 +379,7 @@ class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
                     if st.button(
                         f"{page_info['icon']} {page_info['title']}",
                         key=f"nav_{page_key}",
-                        use_container_width=True,
+                        width="stretch",
                         type="primary" if page_key == current else "secondary",
                     ):
                         self.set_current_page(page_key)

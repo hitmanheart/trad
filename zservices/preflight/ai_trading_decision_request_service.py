@@ -1739,6 +1739,7 @@ def _load_stock_discovery_candidates(
     file_identity = _identity_for_file(path, project_root=project_root)
     payload = _read_json_dict(path)
     reason = ""
+    incomplete_factor_reasons: list[str] = []
     projected_by_trader: JsonDict = {
         str(trader): [] for trader in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
     }
@@ -1797,11 +1798,17 @@ def _load_stock_discovery_candidates(
                         or symbol in seen_symbols
                         or rank in ranked_rows
                         or score is None
-                        or any(value is None for value in projected_factors.values())
                     ):
                         reason = f"candidate_history_rank_21_28_invalid:{trader}"
                         break
                     seen_symbols.add(symbol)
+                    # A missing factor disqualifies this candidate, not the
+                    # other seats. Keep its rank for source-completeness checks.
+                    if any(value is None for value in projected_factors.values()):
+                        excluded_symbols.add(symbol)
+                        incomplete_factor_reasons.append(
+                            f"candidate_history_factors_incomplete:{trader}:{symbol}"
+                        )
                     ranked_rows[rank] = {
                         "symbol": symbol,
                         "rank": rank,
@@ -1823,12 +1830,16 @@ def _load_stock_discovery_candidates(
                     if str(ranked_rows[rank].get("symbol") or "") not in excluded_symbols
                 ]
 
-    status = "ready" if not reason else "missing_or_invalid"
+    status = (
+        "missing_or_invalid" if reason
+        else "partial" if incomplete_factor_reasons
+        else "ready"
+    )
     identity = {
         **file_identity,
         "status": status,
         "as_of_date": as_of_date,
-        "validation_reason": reason,
+        "validation_reason": reason or ";".join(incomplete_factor_reasons),
         "projected_count_by_trader": {
             str(trader): len(_list_or_empty(projected_by_trader.get(trader)))
             if not reason
@@ -1846,7 +1857,11 @@ def _load_stock_discovery_candidates(
             ["stock_discovery_candidates_missing_or_invalid"],
             path_label,
         )
-    return projected_by_trader, identity, [], path_label
+    gaps = (
+        ["stock_discovery_candidate_factors_incomplete"]
+        if incomplete_factor_reasons else []
+    )
+    return projected_by_trader, identity, gaps, path_label
 
 
 def _attach_stock_discovery_candidates(

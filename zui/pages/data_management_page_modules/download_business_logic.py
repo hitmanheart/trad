@@ -415,7 +415,7 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         if st.button(
             "✅ 确认开始下载",
             type="primary",
-            use_container_width=True,
+            width="stretch",
             key="confirm_multi_type_download",
         ):
             # 创建MongoDB任务（后台异步执行）

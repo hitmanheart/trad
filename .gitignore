@@ -289,6 +289,7 @@ nul
 trad_data/mock_data.csv
 
 # Test output files
+.pytest-qc/
 autogen_test_result.txt
 autogen_fix_test_result.txt
 strategy_gen_service_test.txt
@@ -436,7 +437,7 @@ trad_data/migration_backup/
 .pytest_tmp/
 # ---------------------------
 # Root markdown policy
-#   - Track only: README.md, readme2.md, Agents.md, DESIGN.md
+#   - Track only: README.md, readme2.md, AGENTS.md, CLAUDE.md, DESIGN.md
 #   - Track root-level fix plans: fix-*.md
 #   - Ignore all other root-level *.md
 # ---------------------------
@@ -445,6 +446,8 @@ trad_data/migration_backup/
 !/readme.md
 !/readme2.md
 !/Agents.md
+!/AGENTS.md
+!/CLAUDE.md
 !/DESIGN.md
 !/fix-*.md
 /fix-autogenrl.md

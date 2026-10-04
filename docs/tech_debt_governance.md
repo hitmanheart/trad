@@ -6,6 +6,34 @@
 - 2026-06-21 已将原 7,086 行流水完整归档到 `docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`；需要追溯单批治理细节、验证命令、回滚说明时先查归档。
 - 后续不得继续把每一批流水直接追加到本文件；新记录优先写入专题文件或归档文件，本文件只更新摘要和入口。
 
+### 当前阶段一收口状态（2026-10-04）
+
+- 修复数据健康 `--dry-run` 的构造副作用：只复用 `write=False` 覆盖审计，不装配下载服务、不取锁、不清理下载状态、不提交请求；并发和供应商发布时间标为未检查，不能把覆盖缺口当作正式补缺预演。真实 daily/weekly 回归同时检查文件内容不变。
+- 三个 F25D 页面仅在两个窗口终点均存在且相等时显示已对齐；缺少当前窗口时明确显示尚未确认。复用既有页面和测试，无新增业务模块。
+- Docker/app：补充回归 267 passed，dirty 生产 Python Ruff 通过，mypy 61 个源码文件通过，导入分层 8 项契约通过；定向 compileall、仓库治理与 `git diff --check` 通过。
+- 正式 `scheduler` 与空闲 `scheduler_iofast` 已同步新镜像；正式容器 1,129 个生产/工具 Python 文件与工作区内容一致，两容器 5 个本轮发布目标一致，启动导入契约通过，心跳 `running`、`reload_required=false`。旧镜像保留为 `trad-scheduler:stage1-base-20261004`，可在任务空闲时回退部署。
+- 只读业务事实：v29 截至 9 月 30 日有 3 个有效 AI outcome、0 个 fallback 日、评价缺口为空；仍为 `collecting`。合格正式 RL OOS 样本仍为 0，不能据此宣称盈利提升或启动无假设长训。本次发布未修改账户、订单、registry、模型或任务时间。
+
+### A 轨复盘证据与记忆口径（2026-10-04）
+
+- 已修复既有 retro validator 的发布边界：先限制输出根目录、重算证据摘要、核对证据成熟状态并复用日级编译器的 JSON 指针解析。无来源引用或证据不足却提出候选的响应不得进入 validated 报告；合法的证据不足能力报告仍可封存。
+- 只读核对历史 9 份 validated review：摘要全部正确、182 条引用均存在，全部为 `insufficient_evidence` 且没有提案；没有发现本缺口造成的历史候选或账户污染，不回写这些报告。
+- README 已按真实消费者修正：A 轨经验链是前瞻评价、周期报告、人工审核和日级规则冻结；通用 F `review_memory` 没有接入 A，自动跨周期模式归纳不能宣称已实现。
+- Docker/app：18 项 retro 服务/Windows runner 测试通过，Ruff、目标 mypy、compileall 及 8 项导入契约通过。本修复不修改日级 policy、skills、交易规则、账户、订单、registry 或调度；回滚只需撤销 validator、对应测试与文档修订。
+- 发布复核：两个 scheduler 容器已同步 validator 镜像，正式容器 1,129 个 Python 文件与工作区一致，镜像内根目录保护和启动导入契约通过，心跳 `running`、`reload_required=false`。回滚镜像保留为 `trad-scheduler:pdca-base-20261004`；说明文档继续从 `/app` 工作区读取，不为镜像同步扩大构建上下文。
+
+### 模型资产保留索引：补齐顶层训练历史引用（2026-10-04）
+
+- `tools/build_model_asset_retention_index.py` 现在同时读取
+  `runtime_data/market_env_training_history.json` 与
+  `runtime_data/sector_env_training_history.json`，并把其中的模型、run 和
+  `model_version_id` 作为历史引用闭包。
+- 原因：只扫描 per-run manifest 会把仍由顶层历史 SSOT 记录的 MarketEnv/sector
+  训练资产误标为 `unreferenced_cleanup_candidate`，存在误删风险。
+- 影响边界：只读清理分类与测试，不改变模型、registry、active pointer、训练、RL、账户或交易；现场 dry-run 无漂移后，已通过唯一清理入口物理删除 4 个无引用的旧 MarketEnv daily facts（约 3.85 MB），两个训练 run 未删除。
+- 删除后复核：`unreferenced_cleanup_candidate=0`；当前索引仅剩 `current_protected_reference`、`current_shadow_reference`、`historical_reference_rebuildable` 与 `recent_candidate`。
+- Docker/app：相关 Ruff、mypy、`tests/unit/test_build_model_asset_retention_index.py`（7 passed）通过。
+
 ## SSOT（事实来源）
 
 - 扫描器（可复现）：`tools/checks/track_debt_code.py`
@@ -37,6 +65,25 @@
 
 ## 当前状态摘要
 
+### 历史 walk-forward 摘要语义收口（2026-10-01）
+
+- 事实：`runtime_data/governance/walk_forward_governance_report_last.json` 当前生成于 2026-07-04，输入为旧 `trading_plan_offline_eval_history`，包含 5/20/60 horizon；它仍被 manifest/context hub 作为可选历史摘要读取。
+- 修订：manifest 与 context hub 明确标注该资产仅作历史跨窗口诊断，不替代当前 fair25d、paired policy RAW OOS 或正式 RL 晋级证据；不删除路径、不改变消费者、不恢复旧 replay。
+- 验证：Docker/app `tests/unit/test_evaluation_asset_manifest_service.py`、`tests/unit/test_context_hub_manifest_service.py`、`tests/unit/test_evidence_chain_freshness_service.py` 共 24 passed，Ruff passed。
+
+### 赚钱证据链诊断资产边界收口（2026-10-01）
+
+- 事实：`evaluation_asset_manifest` 已将 `profit_path_diagnostics` 定义为可选训练解释资产；此前 freshness 检查却将其按必需资产处理，旧快照缺少 `window_end` 时会误报为正式证据链阻断。
+- 修复：`evidence_chain_freshness_service` 仅把 `promotion_evidence`、最新计划和最新选股列为正式新鲜度阻断；`profit_path_diagnostics` 仍展示窗口/时间，但缺失或过期只读，不阻断正式评价链，也不自动触发刷新。
+- 边界：在 freshness 报告中，`review_case_pack` 仍只是可选复盘上下文；历史/过期诊断不能冒充当前盈利证据，正式晋级仍需独立的窗口对齐证据。
+- 验证：Docker/app 定向 pytest 9 passed，Ruff 和 compileall passed；未改正式 latest、registry、账户、订单或调度。
+
+### 晋升证据窗口语义收口（2026-10-01）
+
+- 事实：系统概览和晋升审核页读取 `runtime_data/promotion_evidence_last.json`；该快照可能晚于当前 fair25d，不能仅凭文件名视为当前晋级结论。
+- 修复：系统概览的两个只读入口、晋升审核页和 RL 训练总览均比较晋升证据窗口终点与当前 fair25d 终点；不一致时明确显示“历史窗口、不可作为当前 F25D 晋级结论”，一致时显示对齐提示。未刷新或重写 evidence，不改晋级规则、registry、账户、订单和调度。
+- 验证：Docker/app UI、RL 训练读模型和晋升审核定向测试通过，Ruff 和 compileall passed；当前事实为 promotion evidence `2026-08-14`、当前 fair25d `2026-09-29`，三个相关页面会触发历史窗口提示。
+
 ### A 轨订单金额字段语义收口（2026-09-30）
 
 - 事实：A validated/fallback 编译器会从 F 源计划复制 `trading_plan`，随后只替换 `orders`；因此旧 `total_value` 可能仍是 F 源金额，而不是 A 最终订单金额。账户净值另由 A 账户快照的 `current_portfolio_value` 提供，不能混用。
@@ -52,7 +99,7 @@
 
 ### RL 训练历史写入 helper 大文件基线同步（2026-09-30）
 
-- `zservices/training/rl_training_runtime_data.py` 当前实际为 1,756 行；登记上限 1,541 行来自历史类型边界治理前的基线，已被近期并发安全修复和 selector replay identity 收口超出。
+- `zservices/training/rl_training_runtime_data.py` 当前实际为 1,763 行；登记上限 1,541 行来自历史类型边界治理前的基线，已被近期并发安全修复和 selector replay identity 收口超出。
 - 增长仅来自共享 history JSON 的进程锁和原子读改写，修复并行 trader 完成时互相覆盖训练历史的真实数据风险；没有改变训练窗口、selection、reward、模型产物、registry 或正式交易语义。
 - 本次只同步该文件的真实基线并登记原因，不提高通用大文件阈值，不借机拆分训练主链。后续新增功能仍必须先做职责和消费者评估。
 
@@ -63,7 +110,7 @@
 
 ### RL 评估流 helper 大文件基线同步（2026-10-01）
 
-- `zservices/training/rl_training_runtime_eval_flow_helpers.py` 当前实际为 4,705 行；原 4,353 行登记未包含本轮训练后 OOS recheck 与 selector replay identity 适配器的 352 行增量。
+- `zservices/training/rl_training_runtime_eval_flow_helpers.py` 当前实际为 4,730 行；原 4,353 行登记未包含本轮训练后 OOS recheck 与 selector replay identity 适配器的增量。
 - 新增内容仍属于同一 RL 评估流职责，复用既有 policy-RAW sidecar builder，负责 selector/账户/PIT/paired policy RAW 和 post-training OOS 证据校验；没有新增第二套评估或晋级主链。当前不拆分，避免把同一契约拆成跨文件的第二个维护入口。
 - 本次只同步真实基线，不提高通用大文件阈值、不删除兼容入口、不改变 reward、模型产物、registry、latest/history、账户或正式交易语义。后续若继续增加跨职责逻辑，须另行做拆分评估。
 
@@ -75,7 +122,7 @@
 
 ### RL 晋级门禁 helper 大文件基线同步（2026-09-30）
 
-- `zservices/training/rl_training_runtime_promotion.py` 当前实际为 2,574 行；原 2,481 行基线未包含近期训练后 OOS、promotion identity 和 fail-closed 晋级边界修复。
+- `zservices/training/rl_training_runtime_promotion.py` 当前实际为 2,593 行；原 2,481 行基线未包含近期训练后 OOS、promotion identity 和 fail-closed 晋级边界修复。
 - 文件仍是唯一模型晋级门禁入口，新增内容属于同一职责；没有新增第二个 registry、晋级器或模型切换链。
 - 本次只同步真实基线，不改变门禁阈值、registry/latest、模型产物、账户或正式交易语义。后续继续增长必须先做门禁职责拆分和消费者评估。
 
@@ -14965,3 +15012,24 @@
 - 验证：Docker/app 中 selector replay 与 RL identity 定向测试全部通过；目标模块 Ruff、mypy、compileall 与 `git diff --check` 通过。正式 `scheduler` 镜像已重建并受控重启，空闲 `scheduler_iofast` 也已同步重建；工作区、两容器的 `/opt/trad_release`、`/app` 目标文件 SHA-256 一致，心跳 `status=running`、`reload_required=false`。
 - 影响边界：未改变 selector registry、latest/history、RL readiness、训练/Optuna、A/F 计划、账户、订单或调度定义；只增强研究回放的事实留痕和 fail-closed 身份校验。
 - 回滚：撤销该 helper 字段与对应测试即可；不需要数据迁移，也不改写既有历史回放产物。
+
+## 2026-10-02 当前 F25D 业务日期时区收口
+
+- 事实：晋升审核页、系统概览页和 RL 训练总览在读取当前 F25D 时分别使用容器本地日期、UTC 日期和未统一的 `date.today()`；项目交易业务时区为 `Asia/Shanghai`，UTC 00:00--08:00 期间可能把当前业务日解析为前一日。
+- 修复：三处当前 F25D 只读解析统一使用 `datetime.now(ZoneInfo("Asia/Shanghai")).date()`；不改变 F25D 窗口、selector、registry、模型、账户、计划或调度语义。
+- 验证：Docker/app 相关 UI/RL 定向测试通过；目标文件 Ruff、mypy、compileall 和 `git diff --check` 通过。
+- 影响边界：仅修正当前窗口的日期输入，历史产物不回写，正式 scheduler 不需要重建；当前 A/RL 执行权限和晋级门禁不变。
+
+## 2026-10-02 历史 A validated 执行边界只读展示收口
+
+- 事实：部分旧 `validated` execution selection 没有 `execution_allowed` 字段；A 账户执行链已 fail-closed，但 UI 顶层仍可能显示 `status=ready`，容易把历史材料误解为可执行计划。
+- 修复：只读解析结果增加 `execution_allowed` 与 `execution_boundary_status`；页面将缺失或拒绝执行权限的历史记录标为“历史 AI 计划（仅供只读）”，并明确禁止执行/记账。fallback、正式有效计划和账户 reducer 语义不变。
+- 验证：Docker/app A 决策数据服务、只读模型、交易计划页面和 RL/UI 相关定向测试通过；未改写历史 selection、计划、账户事件或快照。
+
+## 2026-10-02 scheduler dirty zservices 镜像漂移收口
+
+- 事实：正式 `scheduler` 使用不可变 `/opt/trad_release`，工作区仍有 5 个会被正式调度可达的 dirty `zservices` 模块；此前仅同步了部分模块，存在调度代码与工作区不一致的风险。
+- 处理：以现有已验证 `trad-scheduler:latest` 为基底，仅同步并重建以下 5 个当前工作区模块：`scheduler_training_mixin_trade_gate_offline_compare.py`、`context_hub_manifest_service.py`、`evaluation_asset_manifest_service.py`、`evidence_chain_freshness_service.py`、`candidate_generation_service.py`；未重新安装 `requirements.txt`，避免把依赖漂移混入正式镜像。
+- 验证：工作区、正式 `scheduler`、空闲 `scheduler_iofast` 的 5 个文件 SHA-256 一致；心跳 `status=running`、`reload_required=false`；定向 pytest、compileall、仓库治理和 `git diff --check` 通过；启动后可运行任务数为 0，未误跑非交易日任务。
+- 边界：未改变正式账户、计划、订单、registry、latest/history、模型产物或 Windows 任务定义。当前镜像内 Streamlit `1.62.0` 满足工作区 `requirements.txt` 的 `>=1.51.0,<2.0.0` 约束；完整依赖重建另行处理，不作为本轮必要动作。
+- 影响边界：当前新记录 `execution_allowed=true` 仍按正式 A 计划展示；旧记录仅改善展示真实性，不改变执行链 fail-closed 保护。

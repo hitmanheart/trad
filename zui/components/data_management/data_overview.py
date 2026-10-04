@@ -148,7 +148,7 @@ class DataOverviewComponent(BaseUIComponent):
                 "🔄 刷新目录快照",
                 key="refresh_catalog_snapshot",
                 help="会扫描数据目录生成快照（不生成演示数据）",
-                use_container_width=True,
+                width="stretch",
             ):
                 try:
                     _ = get_catalog_ui_model(include_detailed=True, force_refresh=True)

@@ -205,7 +205,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 ),
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
             # 显示统计信息
             self._show_fitness_statistics(trend_data, trader_types)
@@ -269,7 +269,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 title_text="收敛分析面板",
             )
 
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
             # 收敛诊断
             self._show_convergence_diagnosis(convergence_data)

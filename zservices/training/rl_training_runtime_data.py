@@ -673,7 +673,7 @@ def _build_selector_replay_identity(
         from zservices.trading.candidate_generation_config.index_service import (
             load_effective_candidate_generation_config,
         )
-        from zservices.trading.stock_selection_snapshot_replay_service import (
+        from zservices.trading.replay.index_service import (
             calculate_stock_selection_replay_fingerprint,
         )
         from zservices.trading.stock_selector_config_registry import (

@@ -155,7 +155,7 @@ class OptionalCapabilitiesPage(ZBasePage):
             display_df = pd.DataFrame(rows)
             if "状态" in display_df.columns:
                 display_df["状态"] = display_df["状态"].map(_humanize_status)
-            st.dataframe(display_df, use_container_width=True, hide_index=True)
+            st.dataframe(display_df, width="stretch", hide_index=True)
         else:
             st.info("当前没有可展示的能力状态。")
 

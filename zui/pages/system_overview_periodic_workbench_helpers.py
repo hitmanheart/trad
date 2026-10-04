@@ -340,6 +340,8 @@ def summarize_periodic_history_entry(
             return (
                 f"window={compare.get('window_mode') or '-'}"
                 f"/{compare.get('window_days') or '-'}d；"
+                f"status={compare.get('report_status') or '-'}；"
+                f"usable={'是' if compare.get('report_usable') is True else '否'}；"
                 f"recommendation={compare.get('recommendation') or '-'}；"
                 f"summary={compare.get('summary') or '-'}"
             )

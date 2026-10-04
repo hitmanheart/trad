@@ -134,23 +134,23 @@ def render_export_options(*, full_plan: JsonDict) -> None:
     col1, col2 = st.columns(2)
 
     with col1:
-        if st.button("📄 导出为文本", use_container_width=True):
+        if st.button("📄 导出为文本", width="stretch"):
             text_content = export_trading_plan_as_text(full_plan)
             st.download_button(
                 label="⬇️ 下载文本文件",
                 data=text_content,
                 file_name=f"trading_plan_{full_plan['date']}.txt",
                 mime="text/plain",
-                use_container_width=True,
+                width="stretch",
             )
 
     with col2:
-        if st.button("📊 导出为CSV", use_container_width=True):
+        if st.button("📊 导出为CSV", width="stretch"):
             csv_content = export_trading_plan_as_csv(full_plan)
             st.download_button(
                 label="⬇️ 下载CSV文件",
                 data=csv_content,
                 file_name=f"trading_plan_{full_plan['date']}.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
             )

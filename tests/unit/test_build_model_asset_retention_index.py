@@ -9,12 +9,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from tools.build_model_asset_retention_index import build_index
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -311,3 +311,40 @@ def test_build_index_reverse_checks_cleanup_candidates_against_training_manifest
 
     assert status_by_name[referenced.name] == "historical_reference_rebuildable"
     assert status_by_name[unreferenced.name] == "unreferenced_cleanup_candidate"
+
+
+def test_build_index_consumes_top_level_market_and_sector_training_histories(tmp_path: Path) -> None:
+    market_run = tmp_path / "runtime_data" / "market_env_training_runs" / "market_env_20260829_194000_082991_1"
+    market_model = tmp_path / "models" / "registry" / "models" / "kmeans_transformer_20260829_034000_demo.pkl"
+    sector_run = tmp_path / "runtime_data" / "sector_env_training_runs" / "sector_env_calibration_20260829_194036_160150_1"
+    for path in (market_run, sector_run):
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "manifest.json").write_text("{}", encoding="utf-8")
+    market_model.parent.mkdir(parents=True, exist_ok=True)
+    market_model.write_text("model", encoding="utf-8")
+
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_training_history.json",
+        [
+            {
+                "job_id": market_run.name,
+                "model_path": f"models/registry/models/{market_model.name}",
+                "run_dir": f"runtime_data/market_env_training_runs/{market_run.name}",
+            }
+        ],
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "sector_env_training_history.json",
+        [{"model_version_id": sector_run.name}],
+    )
+
+    payload = build_index(tmp_path)
+    status_by_path = {
+        str(row["path"]): row["status"]
+        for family in ("market_env_registry_models", "market_env_training_runs", "sector_env_training_runs")
+        for row in payload["families"][family]["assets"]
+    }
+
+    assert status_by_path["models/registry/models/" + market_model.name] == "historical_reference_rebuildable"
+    assert status_by_path["runtime_data/market_env_training_runs/" + market_run.name] == "historical_reference_rebuildable"
+    assert status_by_path["runtime_data/sector_env_training_runs/" + sector_run.name] == "historical_reference_rebuildable"

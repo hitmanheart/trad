@@ -47,6 +47,8 @@ def test_scheduler_trade_gate_offline_compare_uses_default_window_days(
     assert isinstance(metadata, dict)
     assert metadata["generated"] is True
     assert metadata["window_days"] == 45
+    assert metadata["report_status"] == "unknown"
+    assert metadata["report_usable"] is False
 
 
 def test_scheduler_trade_gate_offline_compare_keeps_invalid_window_days_failure() -> None:
@@ -62,3 +64,41 @@ def test_scheduler_trade_gate_offline_compare_keeps_invalid_window_days_failure(
     assert isinstance(metadata, dict)
     assert metadata["generated"] is False
     assert "invalid literal" in str(metadata["error"])
+
+
+def test_scheduler_trade_gate_offline_compare_exposes_report_error_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trade_gate_offline_compare_service as svc
+
+    monkeypatch.setattr(
+        svc,
+        "generate_trade_gate_offline_compare_report",
+        lambda **_: {
+            "review_status": "error",
+            "summary": "error: unified_backtest_failed: market_data_missing_trading_days",
+            "error": {
+                "stage": "run_backtest",
+                "message": "market_data_missing_trading_days",
+            },
+            "window_start": "2026-08-01",
+            "window_end": "2026-08-31",
+        },
+    )
+    task = DataUpdateTask(
+        task_id="tgoc-report-error",
+        task_type=DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
+        priority=TaskPriority.LOW,
+    )
+
+    assert _Host()._execute_trade_gate_offline_compare(task, trace_id="t1") is True
+    metadata = task.metadata["trade_gate_offline_compare"]
+    assert isinstance(metadata, dict)
+    assert metadata["generated"] is True
+    assert metadata["artifact_written"] is True
+    assert metadata["report_status"] == "error"
+    assert metadata["report_usable"] is False
+    assert metadata["error"] == {
+        "stage": "run_backtest",
+        "message": "market_data_missing_trading_days",
+    }

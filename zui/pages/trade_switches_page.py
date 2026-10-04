@@ -500,7 +500,7 @@ class TradeSwitchesPage(ZBasePage):
                 for r in rows
             ]
         )
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
 
         st.markdown("---")
         st.subheader("运行时事实（用来判断开关是否真在起作用）")
@@ -531,7 +531,7 @@ class TradeSwitchesPage(ZBasePage):
             weights=None,
             offline_eval_path=off_path,
         )
-        st.dataframe(pd.DataFrame(runtime_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(runtime_rows), width="stretch", hide_index=True)
         with st.expander("开发用原始运行时字段（保留事实追溯）", expanded=False):
             st.json(
                 {
@@ -579,11 +579,11 @@ class TradeSwitchesPage(ZBasePage):
             formal_plan_status=formal_plan_status,
         )
         summary_rows = [_dict_or_empty(row) for row in _list_or_empty(readable.get("summary_rows"))]
-        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(summary_rows), width="stretch", hide_index=True)
         order_rows = [_dict_or_empty(row) for row in _list_or_empty(readable.get("order_rows"))]
         if order_rows:
             st.markdown("**订单预览（最多 12 条）**")
-            st.dataframe(pd.DataFrame(order_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(order_rows), width="stretch", hide_index=True)
         else:
             st.info("本次正式团队计划没有可展示订单，可能是没有新信号、被门禁阻止，或计划字段未包含订单明细。")
         with st.expander("开发用原始字段（保留事实追溯）", expanded=False):

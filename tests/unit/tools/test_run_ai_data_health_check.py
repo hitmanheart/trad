@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -417,9 +418,13 @@ def test_fina_indicator_repair_uses_bounded_retry_identity(
         "_resolve_health_request_id",
         lambda base_request_id: (f"{base_request_id}-retry2", "available"),
     )
+    def _submit_stub(**kwargs: object) -> dict[str, str]:
+        submitted.append(kwargs)
+        return {"payload_hash": "hash"}
+
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
-        lambda **kwargs: submitted.append(kwargs) or {"payload_hash": "hash"},
+        _submit_stub,
     )
 
     result = health._submit_fina_indicator_repair(mode="weekly", period="20260630")
@@ -464,6 +469,43 @@ def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest
     assert result["status"] == "audited"
     assert audit_calls == [False]
     assert receipt_calls == []
+
+
+@pytest.mark.parametrize("mode", ["daily", "weekly"])
+def test_dry_run_real_audit_has_no_operational_side_effects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+) -> None:
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("dry-run must not initialize or mutate operational services")
+
+    monkeypatch.setattr("zservices.data.data_download_web_service.get_web_service", forbidden)
+    monkeypatch.setattr("bootstrap_app_services.register_di_lifecycle_services", forbidden)
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", forbidden)
+    monkeypatch.setattr(health, "try_acquire_process_lock", forbidden)
+    monkeypatch.setattr(health, "_shutdown_health_check_services", forbidden)
+    monkeypatch.setattr(health, "_write_json", forbidden)
+    monkeypatch.setattr(health, "_deferred_margin_days", forbidden)
+    monkeypatch.setattr(health, "_submit_margin_repairs", forbidden)
+    monkeypatch.setattr(health, "_submit_fina_indicator_repair", forbidden)
+    calendar = tmp_path / "trad_data/unified/trading_calendar.csv"
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text("cal_date,is_open\n20260828,1\n", encoding="utf-8")
+    receipt = tmp_path / health.RECEIPT_PATH
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text('{"status":"previous"}', encoding="utf-8")
+    before = {str(path.relative_to(tmp_path)): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    monkeypatch.chdir(tmp_path)
+
+    result = health.run(mode=mode, end_day="2026-08-28", max_repair_days=5, dry_run=True)
+
+    assert result["status"] == "audited"
+    assert result["active_download_before"] == {"status": "not_checked_dry_run", "has_active_download": None}
+    optional = result["optional_repairs"]
+    assert isinstance(optional, dict)
+    assert optional["reason"] == "dry_run_coverage_only_publication_window_not_checked"
+    assert optional["requests"] == []
+    after = {str(path.relative_to(tmp_path)): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    assert after == before
 
 
 def test_submit_fina_indicator_repair_uses_single_period_scheduler_mode(monkeypatch: pytest.MonkeyPatch) -> None:

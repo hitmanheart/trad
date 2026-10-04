@@ -308,6 +308,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
 
     def render_content(self) -> None:
         st.info("这页回答的是：到底是谁在赚钱、谁在吃利润。先看这里，能更快决定该改团队协作、仓位排程、执行约束还是席位容量。")
+        st.caption("本页只读展示诊断快照；历史或过期窗口不能替代当前正式晋级证据，也不会直接改变订单、仓位或资金。")
         selected_scene = st.selectbox(
             "场景",
             options=list(_SCENE_LABELS.keys()),
@@ -358,7 +359,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
             if role_rows:
                 st.dataframe(
                     _build_display_df(role_rows, rename_map=_ROLE_ROWS_COLUMN_LABELS),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             best_single = _as_json_dict(team_value_add.get("best_single_trader"))
@@ -395,7 +396,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                         "role_contract_version": _text_or_dash,
                     },
                 ),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
             overlap_rows = _as_json_rows(style.get("overlap_rows"))
@@ -407,7 +408,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                         rename_map=_OVERLAP_ROWS_COLUMN_LABELS,
                         value_humanizers={"same_dominant_mode": _yes_no_text},
                     ),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
 
@@ -432,7 +433,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                         ],
                         rename_map=_DILUTION_SUMMARY_COLUMN_LABELS,
                     ),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             st.dataframe(
@@ -451,7 +452,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                         "execution_fact_sample": _format_list_text,
                     },
                 ),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
@@ -478,7 +479,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                         "dropped_ranked_symbols_sample": _format_list_text,
                     },
                 ),
-                use_container_width=True,
+                width="stretch",
                 hide_index=True,
             )
 
@@ -503,7 +504,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 history_df["状态"] = history_df["状态"].map(_humanize_status)
             if "场景" in history_df.columns:
                 history_df["场景"] = history_df["场景"].map(_humanize_scene)
-            st.dataframe(history_df, use_container_width=True, hide_index=True)
+            st.dataframe(history_df, width="stretch", hide_index=True)
 
         with st.expander("查看原始快照（只读 JSON）", expanded=False):
             st.json(view.get("raw") or {})

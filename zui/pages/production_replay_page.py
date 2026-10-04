@@ -327,7 +327,7 @@ class ProductionReplayPage(ZBasePage):
                 "结果文件",
             ]
             cols = [c for c in preferred_cols if c in hist_df.columns]
-            st.dataframe(hist_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(hist_df[cols], width="stretch", hide_index=True)
 
             history_options = []
             for row in history_rows:
@@ -367,7 +367,7 @@ class ProductionReplayPage(ZBasePage):
                     st.markdown("**窗口级结果**")
                     st.dataframe(
                         _build_window_result_display_df(window_rows),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                     )
 
@@ -379,7 +379,7 @@ class ProductionReplayPage(ZBasePage):
                         "个交易日正式回放口径比较谁最终更赚钱；这里的收益是最终净结果，"
                         "按当前正式成本模型已包含费用/滑点影响。"
                     )
-                    st.dataframe(pd.DataFrame(compare_rows), use_container_width=True, hide_index=True)
+                    st.dataframe(pd.DataFrame(compare_rows), width="stretch", hide_index=True)
 
                 curve_rows = _json_rows(detail.get("curve_rows"))
                 if curve_rows:
@@ -400,7 +400,7 @@ class ProductionReplayPage(ZBasePage):
                         st.markdown(
                             f"**近{_safe_int(detail.get('compare_horizon_days'), default=20)}交易日累计收益折线**"
                         )
-                        st.line_chart(chart_df, use_container_width=True)
+                        st.line_chart(chart_df, width="stretch")
                     else:
                         st.info("当前未选择任何收益曲线。")
         else:

@@ -591,7 +591,16 @@ def validate_rolling_research_account_snapshot_provenance(
             return "account_fill_research_plan_missing"
         if actual_hash != str(payload.get("source_plan_sha256") or ""):
             return "account_fill_research_plan_hash_mismatch"
-    snapshot_service = _build_account_snapshot_service(account_root=account_root)
+    # A is one unified portfolio whose four-seat seed is aggregated into the
+    # synthetic A seat.  The validator must use the same seat semantics as the
+    # writer; the default formal-seat configuration would reject valid A seed
+    # snapshots with ``account_snapshot_seed_seat_invalid``.
+    is_unified_a = str(lane_id) == "A"
+    snapshot_service = _build_account_snapshot_service(
+        account_root=account_root,
+        seat_ids=("A",) if is_unified_a else None,
+        aggregate_to_seat_id="A" if is_unified_a else None,
+    )
     return snapshot_service.validate_snapshot_provenance(
         snapshot=snapshot,
         as_of_date=as_of_date,
@@ -1022,6 +1031,10 @@ def append_prior_plan_fills_and_build_next_account_config(
     execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
 ) -> tuple[JsonDict, JsonDict]:
     """Apply named-seat canonical orders at T+1 and derive the T+1 account snapshot."""
+    # This is a research-only writer.  Keep the isolation boundary at the
+    # public write entry itself so a future caller cannot accidentally route
+    # replay fills into the formal accounting tree before identity loading.
+    assert_isolated_research_account_root(account_root=account_root)
     research_identity = _load_research_account_identity(
         account_root=account_root,
         lane_id=lane_id,
@@ -1326,6 +1339,9 @@ def carry_forward_research_account_snapshot(
     holdings/cash remain unchanged while T+1 sellability is updated and no
     fill event can be fabricated from a RAW continuity plan.
     """
+    # Carry-forward persists a research snapshot and therefore must enforce
+    # the same fail-closed boundary as the fill-appending writer.
+    assert_isolated_research_account_root(account_root=account_root)
     research_identity = _load_research_account_identity(
         account_root=account_root,
         lane_id=lane_id,

@@ -107,9 +107,11 @@ from zservices.training.rl_training_runtime_data import (
     _restrict_symbols_to_formal_universe,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    _execute_policy_raw_compare_sidecar,
     _resolve_formal_reference_current_selector_snapshot_root,
     _resolve_formal_reference_replay_trading_days,
     _resolve_formal_reference_trading_days,
+    build_policy_raw_oos_recheck_request,
 )
 from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,
@@ -131,6 +133,11 @@ from zservices.training.training_activity_runtime import (
 
 JsonDict = dict[str, Any]
 NumericLike = str | int | float
+
+
+def _write_cli_line(value: object) -> None:
+    """Write one CLI line without using production ``print`` calls."""
+    sys.stdout.write(f"{value}\n")
 
 
 def _build_training_signal_interrupt_message(signum: int) -> str:
@@ -1667,7 +1674,7 @@ def _add_training_schedule_core_args(ap: argparse.ArgumentParser) -> None:
         "--as-of-date",
         type=str,
         default="",
-        help="YYYY-MM-DD; empty=auto (snapshot receipt -> latest stock_selection_history -> today)",
+        help="YYYY-MM-DD; empty=auto only when a valid local snapshot/history date can be resolved; otherwise fail-closed",
     )
     ap.add_argument(
         "--mode",
@@ -1915,6 +1922,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     for builder in _TRAINING_SCHEDULE_ARG_BUILDERS:
         builder(ap)
+    ap.add_argument("--oos-run-dir", default="", help="已完成 run 的 OOS 补评；不启动训练，默认只读预检")
+    ap.add_argument("--oos-evaluation-end-date", default="", help="OOS 评价结束日 YYYY-MM-DD，须与 --oos-run-dir 成对")
+    ap.add_argument("--execute-oos-recheck", action="store_true", help="显式准备并执行隔离 OOS；不晋级、不改正式账户")
     return ap
 
 
@@ -2325,7 +2335,7 @@ def _run_regression_mode(
         formal_id = uuid.uuid4().hex[:12]
         run_one_batch(mode="smoke", bid=smoke_id)
         run_one_batch(mode="formal", bid=formal_id)
-        print(
+        _write_cli_line(
             json.dumps(
                 {
                     "status": "success",
@@ -2410,7 +2420,7 @@ def _run_regression_mode(
         fmt_pct=lambda value: _fmt_pct(_safe_float(value)),
         fmt_ratio=lambda value: _fmt_ratio(_safe_float(value)),
     ):
-        print(line)
+        _write_cli_line(line)
 
     best_effort_write_run_receipt(
         tool="run_rl_training_from_schedule",
@@ -2429,7 +2439,7 @@ def _run_regression_mode(
             formal_id=formal_id,
         ),
     )
-    print(
+    _write_cli_line(
         json.dumps(
             _build_regression_success_payload(reg_id=reg_id, reg_out=reg_out),
             ensure_ascii=False,
@@ -2439,8 +2449,43 @@ def _run_regression_mode(
     return 0
 
 
+def _run_completed_run_oos_recheck(args: argparse.Namespace) -> int:
+    if not args.oos_run_dir or not args.oos_evaluation_end_date or (args.execute_oos_recheck and args.dry_run):
+        _print_json_payload({"status": "blocked", "reason": "oos_requires_run_and_end_date_without_execute_dry_run_conflict"})
+        return 2
+    run_dir = Path(str(args.oos_run_dir)).resolve()
+    preflight = build_policy_raw_oos_recheck_request(
+        run_dir=run_dir, evaluation_end_date=str(args.oos_evaluation_end_date), dry_run=True,
+    )
+    if str(preflight.get("status") or "") not in {"preflight_ready", "existing"} or not args.execute_oos_recheck:
+        _print_json_payload(preflight)
+        return 0 if str(preflight.get("status") or "") in {"preflight_ready", "existing"} else 2
+    request_path = Path(str(preflight["request_path"]))
+    lock = try_acquire_process_lock(path=str(request_path.parent / ".oos_recheck.lock"))
+    if lock is None:
+        _print_json_payload({"status": "blocked", "reason": "policy_raw_oos_recheck_already_running"})
+        return 2
+    try:
+        prepared = build_policy_raw_oos_recheck_request(
+            run_dir=run_dir, evaluation_end_date=str(args.oos_evaluation_end_date), dry_run=False,
+        )
+        if str(prepared.get("status") or "") not in {"planned", "existing"}:
+            _print_json_payload(prepared)
+            return 2
+        outcome = _execute_policy_raw_compare_sidecar(
+            runtime_dir=run_dir.parent.parent, request_path=Path(str(prepared["request_path"])),
+            trader_type=str(prepared["trader_type"]), artifact_id=str(prepared["artifact_id"]),
+        )
+        _print_json_payload(outcome)
+        return 0 if str(outcome.get("status") or "") == "ready" else 2
+    finally:
+        lock.release()
+
+
 def main() -> int:
     args = _build_parser().parse_args()
+    if args.oos_run_dir or args.oos_evaluation_end_date or args.execute_oos_recheck:
+        return _run_completed_run_oos_recheck(args)
 
     sched_path, sched, traders, diagnostic_schedule_block = _load_schedule_and_selected_traders(args)
     if isinstance(diagnostic_schedule_block, dict):
@@ -2517,7 +2562,7 @@ def main() -> int:
         )
         blocked_preflight_payload = batch_context.get("blocked_preflight_payload")
         if isinstance(blocked_preflight_payload, dict):
-            print(json.dumps(blocked_preflight_payload, ensure_ascii=False, indent=2))
+            _write_cli_line(json.dumps(blocked_preflight_payload, ensure_ascii=False, indent=2))
             return 2
 
         def _run_one_batch(*, mode: str, bid: str) -> dict[str, Any]:
@@ -2779,7 +2824,7 @@ def main() -> int:
 
         if str(args.mode) != "regression":
             results = _run_one_batch(mode=str(args.mode), bid=batch_id)
-            print(
+            _write_cli_line(
                 json.dumps(
                     _build_batch_success_payload(batch_id=batch_id, results=results),
                     ensure_ascii=False,
@@ -2795,7 +2840,7 @@ def main() -> int:
             run_one_batch=_run_one_batch,
         )
     except ResidualTrainingProcessesError as exc:
-        print(
+        _write_cli_line(
             json.dumps(
                 {
                     "status": "blocked",
@@ -2808,7 +2853,7 @@ def main() -> int:
         )
         return 2
     except KeyboardInterrupt as exc:
-        print(
+        _write_cli_line(
             json.dumps(
                 {
                     "status": "interrupted",

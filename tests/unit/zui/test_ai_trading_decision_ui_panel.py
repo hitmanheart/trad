@@ -29,6 +29,8 @@ def _research_view() -> dict[str, object]:
         "research_only": True,
         "as_of_date": "2026-08-26",
         "execution_date": "2026-08-27",
+        "execution_allowed": True,
+        "execution_boundary_status": "allowed",
         "policy_version": "policy-v1",
         "target_rows": [
             {
@@ -144,7 +146,7 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
     assert "### AI 业务线（A轨，隔离模拟）" in markdowns
     assert "#### A轨当前持仓-1只" in markdowns
-    assert "#### A轨今日计划订单 2026年8月27日" in markdowns
+    assert "#### A轨计划订单（预计执行日） 2026年8月27日" in markdowns
     assert mock_st.columns.call_count == 2
     assert mock_st.dataframe.call_count == 4
     holding_rows = mock_st.dataframe.call_args_list[0].args[0]
@@ -299,7 +301,7 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
         "---",
         "### AI 业务线（A轨，隔离模拟）",
         "#### A轨当前持仓-0只",
-        "#### A轨今日计划订单 -",
+        "#### A轨计划订单（预计执行日） -",
     ]
     assert mock_st.columns.call_args_list[0].args == (4,)
     assert mock_st.columns.call_args_list[1].args == (2,)
@@ -331,7 +333,7 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
     assert "后台仅保留生产 F RAW 在 A 账户上的确定性投影" in warning
     assert "该执行日没有 AI 参与" in warning
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert "#### A轨今日计划订单 2026年9月4日" in markdowns
+    assert "#### A轨计划订单（预计执行日） 2026年9月4日" in markdowns
     assert all("RAW连续性记录" not in item for item in markdowns)
     assert mock_st.dataframe.call_count == 1
     fallback_rows = mock_st.dataframe.call_args.args[0]
@@ -381,9 +383,33 @@ def test_authorized_rerun_is_presented_as_today_ai_plan() -> None:
     )
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert "#### A轨今日计划订单 2026年9月10日" in markdowns
+    assert "#### A轨计划订单（预计执行日） 2026年9月10日" in markdowns
     assert not mock_st.warning.called
     assert mock_st.expander.called
+
+
+def test_historical_validated_plan_without_execution_boundary_is_read_only() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view.update(
+        {
+            "execution_allowed": False,
+            "execution_boundary_status": "missing",
+        }
+    )
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    assert any("A轨历史AI计划（仅供只读）" in item for item in markdowns)
+    assert any("缺少 execution_allowed" in item for item in markdowns)
+    assert not any("A轨今日计划订单" in item for item in markdowns)
 
 
 def test_ready_ai_plan_remains_visible_when_technical_diagnostic_is_unavailable() -> None:

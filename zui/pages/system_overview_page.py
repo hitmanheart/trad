@@ -9,10 +9,11 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Callable, Mapping
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Protocol, cast
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -955,21 +956,24 @@ class SystemOverviewPage(ZBasePage):
         st.divider()
         tp_eval: JsonDict = {}
         fair25d_source_path = ""
+        fair25d_window_end = ""
         try:
             from zui.services.trading_plan_operations import (
                 resolve_current_fair25d_evidence,
             )
 
             fair25d_source = resolve_current_fair25d_evidence(
-                as_of_date=date.today().isoformat(),
+                as_of_date=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
                 evaluation_target_source="policy_raw_seat_local",
                 horizon=25,
                 primary_reason="system_overview_current_champion_readout",
             )
             fair25d_source_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
+            fair25d_window_end = str(fair25d_source.get("window_end") or "").strip()
             if str(fair25d_source.get("status") or "") == "ok" and fair25d_source_path:
                 tp_eval = _try_read_json_dict(Path(fair25d_source_path)) or {}
+                fair25d_window_end = fair25d_window_end or str(tp_eval.get("window_end") or "").strip()
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             tp_eval = {}
         render_trading_plan_offline_eval_section(
@@ -1014,6 +1018,7 @@ class SystemOverviewPage(ZBasePage):
             paper_risk_promotion=prp,
             text_or_dash=_text_or_dash,
             status_text=_status_text,
+            current_fair25d_window_end=fair25d_window_end or None,
         )
 
         st.divider()
@@ -1060,6 +1065,7 @@ class SystemOverviewPage(ZBasePage):
             status_text=_status_text,
             humanize_rejection_reason_category=humanize_rejection_reason_category,
             describe_execution_sanity_scope_caption=describe_execution_sanity_scope_caption,
+            current_fair25d_window_end=fair25d_window_end or None,
         )
 
         cov_path = Path("runtime_data") / "local_data_coverage_last.json"
@@ -1120,7 +1126,7 @@ class SystemOverviewPage(ZBasePage):
         schedule = get_data_update_schedule_config()
         if schedule:
             df = pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()])
-            st.dataframe(df.rename(columns=_SCHEDULE_CONFIG_COLUMN_LABELS), use_container_width=True, hide_index=True)
+            st.dataframe(df.rename(columns=_SCHEDULE_CONFIG_COLUMN_LABELS), width="stretch", hide_index=True)
         else:
             st.info("暂无 cron 配置（DataUpdateScheduler defaults 不可用或为空）。")
 
@@ -1131,7 +1137,7 @@ class SystemOverviewPage(ZBasePage):
             dfh = pd.DataFrame(history)
             show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
             view = _humanize_task_history_dataframe(dfh[show_cols]).rename(columns=_TASK_HISTORY_COLUMN_LABELS)
-            st.dataframe(view, use_container_width=True, hide_index=True)
+            st.dataframe(view, width="stretch", hide_index=True)
         else:
             st.info("暂无任务历史文件。")
 
@@ -1163,7 +1169,7 @@ class SystemOverviewPage(ZBasePage):
             return
         df = pd.DataFrame(services)
         view = _humanize_service_dataframe(df).rename(columns=_SERVICE_MANAGEMENT_COLUMN_LABELS)
-        st.dataframe(view, use_container_width=True, hide_index=True)
+        st.dataframe(view, width="stretch", hide_index=True)
 
     def _render_system_config(self) -> None:
         st.subheader("⚙️ 系统配置（只读）")

@@ -245,7 +245,7 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
                 "验证样本日": row.get("验证样本日"),
             }
         )
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
     if not auto_promotion:
         return
@@ -257,7 +257,7 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
         st.write(str(notice.get("summary") or "当前回执未提供摘要。"))
         st.caption(f"记录ID：`{item_id}`；{format_ack_status_caption(acked=acked, ack_at=str(ack_info.get('ack_at') or ''))}")
         note = st.text_input("备注(可选)-LGBM 自动更新", value="", key="ack_note_stock_selector_auto_promotion")
-        if st.button("记录为已知悉", type="primary", use_container_width=True, key="ack_btn_stock_selector_auto_promotion"):
+        if st.button("记录为已知悉", type="primary", width="stretch", key="ack_btn_stock_selector_auto_promotion"):
             if acknowledge(item_id=item_id, note=note):
                 st.success("已记录 LGBM 自动更新通知为已知悉。")
             else:
@@ -646,7 +646,7 @@ class StockSelectionInfoPage(ZBasePage):
                         "结构样本日期（source_trade_date）": row["source_trade_date"] or "N/A",
                     }
                 )
-            st.dataframe(pd.DataFrame(show_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(show_rows), width="stretch", hide_index=True)
             st.caption(
                 "研究边界：`结构研究仅研究态(structure_intent_research_only)=true`、"
                 "`允许正式使用(structure_intent_formal_use_allowed)=false`。"
@@ -674,7 +674,7 @@ class StockSelectionInfoPage(ZBasePage):
             if rows:
                 st.dataframe(
                     pd.DataFrame(rows).rename(columns={"trader_type": "Trader", "selected_count": "选股数量"}),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
         else:
@@ -698,7 +698,7 @@ class StockSelectionInfoPage(ZBasePage):
         selector_config_rows = _build_selector_config_rows(show)
         if selector_config_rows:
             st.caption("日常读法：先看中文配置表；需要排查字段漂移时再展开原始 JSON。")
-            st.dataframe(pd.DataFrame(selector_config_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(selector_config_rows), width="stretch", hide_index=True)
         else:
             st.info("当前没有可展示的 StockSelector effective_config 字段。")
         with st.expander("开发字段：effective_config 原始 JSON", expanded=False):

@@ -60,8 +60,24 @@ def _execute_trade_gate_offline_compare(
             window_days=window_days,
             write=True,
         )
+        report_status = str(report.get("review_status") or "unknown").strip().lower()
+        report_error = report.get("error")
+        # The service currently emits ``pending`` for a complete report that
+        # is ready for manual review.  Keep this whitelist fail-closed: an
+        # omitted or future status must not be advertised as usable evidence.
+        report_usable = report_status == "pending"
         task.metadata["trade_gate_offline_compare"] = {
+            # The scheduler evidence lane intentionally returns success to
+            # avoid retry storms.  Keep the report's own status visible so a
+            # written error artifact cannot be mistaken for usable evidence.
+            # ``generated`` means the report writer returned an artifact.  It
+            # must stay separate from ``report_usable``: an error report is
+            # still a generated, auditable artifact, but cannot support review.
             "generated": True,
+            "artifact_written": True,
+            "report_status": report_status,
+            "report_usable": report_usable,
+            "error": report_error,
             "window_mode": window_mode,
             "window_days": int(window_days),
             "output_path": str(OUT_LAST).replace("\\", "/"),
@@ -71,12 +87,16 @@ def _execute_trade_gate_offline_compare(
             "window_start": report.get("window_start"),
             "window_end": report.get("window_end"),
         }
-        logger.info(
-            "[%s] TradeGate 离线对照证据生成完成: window=%s %s->%s",
+        log_fn = logger.info if report_usable else logger.warning
+        log_fn(
+            "[%s] TradeGate 离线对照证据产物已写入: status=%s usable=%s window=%s %s->%s error=%s",
             trace_id,
+            report_status,
+            report_usable,
             window_mode,
             report.get("window_start"),
             report.get("window_end"),
+            report_error,
         )
         return True
 

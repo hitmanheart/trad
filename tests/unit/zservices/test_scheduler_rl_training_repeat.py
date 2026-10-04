@@ -56,6 +56,7 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "promotion_metric_scope": "post_training_oos",
                     "incumbent_artifact_id": "incumbent_stable",
                     "compare_window_start": "2026-07-15",
                     "compare_window_end": "2026-08-18",

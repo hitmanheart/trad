@@ -52,6 +52,9 @@ def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_fo
         },
         rl_attribution={
             "status": "ok",
+            "generated_at": "2026-09-27T16:16:58+00:00",
+            "as_of_date": "2026-09-18",
+            "window_end": "2026-09-18",
             "global_summary": {
                 "headline": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
                 "claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
@@ -81,6 +84,7 @@ def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_fo
     assert out["source_lane_priority_order"] == ["real", "paper", "backfill", "replay"]
     assert out["rl_attribution_headline"] == "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert out["rl_attribution_path"] == "runtime_data/rl_attribution_last.json"
+    assert out["rl_attribution_window_end"] == "2026-09-18"
     warnings = out["warnings"]
     assert _is_json_rows(warnings)
     assert warnings[0]["source_lane"] == "real"
@@ -133,6 +137,8 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
             "review_memory_path": "runtime_data/review/review_memory_last.json",
             "strategy_quality_path": "runtime_data/review/strategy_quality_last.json",
             "rl_attribution_path": "runtime_data/rl_attribution_last.json",
+            "rl_attribution_window_end": "2026-09-18",
+            "rl_attribution_generated_at": "2026-09-27T16:16:58+00:00",
         }
     )
 
@@ -156,7 +162,7 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
     ]
     assert (
         display["source_caption"]
-        == "来源：memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；rl=`runtime_data/rl_attribution_last.json`"
+        == "来源：memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；rl=`runtime_data/rl_attribution_last.json`；RL归因窗口终点=2026-09-18；生成时间=2026-09-27T16:16:58+00:00"
     )
 
 

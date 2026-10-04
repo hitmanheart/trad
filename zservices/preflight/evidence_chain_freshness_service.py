@@ -266,17 +266,10 @@ def _build_next_action(assets: list[EvidenceChainAssetNode], latest_plan_date: s
             "reason": "promotion_evidence_not_aligned_with_current_evidence",
             "command_hint": "旧生产历史回放已退役；先确认 current fair25d 是否有效，再决定是否需要显式生成只读晋级证据。",
         }
-    if stale_or_missing("profit_path_diagnostics"):
-        return {
-            "action": "refresh_profit_path_diagnostics",
-            "reason": "profit_path_not_aligned_with_current_evidence",
-            "command_hint": (
-                'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
-                "python tools/diagnostics/build_profit_path_diagnostics.py "
-                "--scene-type official_offline_eval_latest --input-root runtime_data "
-                '--output-root runtime_data --reports-root reports/trader_plans"'
-            ),
-        }
+    # profit_path_diagnostics is a read-only training explainer.  Its snapshot
+    # may be stale without invalidating the formal evaluation chain; the UI
+    # still exposes the timestamp/window so a human can decide whether to
+    # refresh it separately.
     if stale_or_missing("trading_plan_brief") or stale_or_missing("review_case_pack"):
         return {
             "action": "refresh_brief_or_review_case_pack",
@@ -400,7 +393,7 @@ def generate_evidence_chain_freshness_report(
 
     asset_specs = [
         ("promotion_evidence", input_root_path / "promotion_evidence_last.json", True),
-        ("profit_path_diagnostics", input_root_path / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, True),
+        ("profit_path_diagnostics", input_root_path / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, False),
         ("trading_plan_brief", input_root_path / "trading_plan_brief_last.json", False),
         ("review_case_pack", input_root_path / "review" / "review_case_pack_last.json", False),
         ("team_seat_budget", input_root_path / "team_seat_budget_last.json", False),

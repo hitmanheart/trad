@@ -139,7 +139,7 @@ def render_structure_intent_summary(
         st.warning("结构意图缺失字段：" + "、".join(str(x) for x in missing))
 
     rows = build_structure_score_rows(summary)
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
     if show_field_help:
         st.write(

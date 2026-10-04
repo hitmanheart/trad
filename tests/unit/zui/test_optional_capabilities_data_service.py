@@ -718,6 +718,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert optuna_lgbm_diagnostics["objective_mode"] == "val_ndcg10_primary_v1"
     assert optuna_lgbm_diagnostics["secondary_acceptance_mode"] == "bend_proxy_v1"
     assert optuna_lgbm_diagnostics["secondary_acceptance_status"] == "primary_anchor_positive"
+
     assert optuna_lgbm_diagnostics["secondary_acceptance_primary_mean"] == 0.031
     assert optuna_lgbm_diagnostics["train_group_count"] == 6
     assert optuna_lgbm_diagnostics["val_group_count"] == 13
@@ -749,6 +750,29 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert capability_rows[0]["能力"] == "pandera_dataframe_validation"
     assert capability_rows[1]["默认启用"] == "否"
     assert capability_rows[2]["能力"] == "optuna_lgbm_research_hpo"
+
+
+def test_build_optional_capabilities_view_model_can_skip_full_capability_audit(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+
+    def fail_if_called(**kwargs):
+        raise AssertionError("full capability audit should be skipped")
+
+    monkeypatch.setattr(_service, "build_capability_status", fail_if_called)
+
+    out = build_optional_capabilities_view_model(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        include_capability_status=False,
+    )
+
+    assert out["status"] == "ok"
+    assert out["capability_status"] == {}
+    assert out["capability_rows"] == []
 
 
 def test_build_rl_optuna_incumbent_alignment_marks_disabled_by_metadata_with_matching_signature_as_research_isolated(

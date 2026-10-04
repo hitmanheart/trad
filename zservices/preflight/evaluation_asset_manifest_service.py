@@ -75,7 +75,7 @@ _ASSET_SPECS: tuple[EvaluationAssetSpec, ...] = (
         "snapshot_path": Path("governance") / "walk_forward_governance_report_last.json",
         "required": False,
         "category": "formal_evaluation_optional",
-        "summary": "walk-forward 治理摘要；看跨窗口稳定性是否足够。",
+        "summary": "历史 walk-forward 治理摘要；仅作可选跨窗口诊断，不替代当前 fair25d 或正式晋级证据。",
     },
     {
         "key": "rl_training_homogeneity",

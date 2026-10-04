@@ -327,6 +327,50 @@ def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"
 
 
+def test_batch_progress_surfaces_missing_declared_child_artifact(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_missing_child_20260708"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "completed",
+            "study_tag": "missing_child",
+            "trader_runs": [
+                {
+                    "trader_type": "stable",
+                    "study_id": "optuna_stable_missing_child_20260708",
+                    "summary_path": "/app/runtime_data/experiments/optuna/optuna_stable_missing_child_20260708/summary.json",
+                }
+            ],
+        },
+    )
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    assert out["status"] == "artifact_missing"
+    assert out["diagnostics"]["study_count"] == 1
+    assert out["diagnostics"]["missing_artifact_study_count"] == 1
+    assert out["studies"][0]["artifact_status"] == "missing"
+    assert out["studies"][0]["trader_type"] == "stable"
+
+
+def test_read_json_if_exists_treats_directory_as_missing(tmp_path: Path) -> None:
+    directory = tmp_path / "not-a-file"
+    directory.mkdir()
+
+    assert m._read_json_if_exists(directory) == {}
+
+
 def test_build_rl_optuna_batch_progress_infers_preferred_best_without_summary_best_trial(
     tmp_path: Path,
     json_file_writer: JsonFileWriter,
@@ -576,7 +620,7 @@ def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_cor
     assert trend["runtime_health"] == "stale_running_progress_corrupted"
 
 
-def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_pointer(
+def test_resolve_latest_batch_id_keeps_explicit_pointer_over_unpointed_running_batch(
     tmp_path: Path,
     json_file_writer: JsonFileWriter,
 ) -> None:
@@ -593,7 +637,120 @@ def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_
     new_batch = batch_root / "optuna_batch_rl4trader_formal_delta_hb_nt8_20260606_224724"
     new_batch.mkdir(parents=True, exist_ok=True)
     (new_batch / "child_logs").mkdir(parents=True, exist_ok=True)
+    json_file_writer(new_batch / "summary.json", {"status": "running"})
+
+    resolved = m._resolve_latest_batch_id(runtime_root)
+
+    assert resolved == old_batch.name
+
+
+def test_resolve_latest_batch_id_uses_newest_batch_when_pointer_missing(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    batch_root = runtime_root / "experiments" / "optuna_batch"
+    batch_root.mkdir(parents=True, exist_ok=True)
+    old_batch = batch_root / "optuna_batch_old"
+    new_batch = batch_root / "optuna_batch_new"
+    old_batch.mkdir()
+    new_batch.mkdir()
+    old_mtime = new_batch.stat().st_mtime
+    os.utime(old_batch, (old_mtime - 60, old_mtime - 60))
 
     resolved = m._resolve_latest_batch_id(runtime_root)
 
     assert resolved == new_batch.name
+
+
+def test_resolve_latest_batch_id_ignores_untracked_running_batch_when_pointer_missing(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+    monkeypatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    batch_root = runtime_root / "experiments" / "optuna_batch"
+    batch_root.mkdir(parents=True, exist_ok=True)
+
+    completed_batch = batch_root / "optuna_batch_completed"
+    completed_batch.mkdir()
+    json_file_writer(completed_batch / "summary.json", {"status": "completed"})
+
+    stale_running_batch = batch_root / "optuna_batch_stale_running"
+    stale_running_batch.mkdir()
+    json_file_writer(stale_running_batch / "summary.json", {"status": "running"})
+    os.utime(stale_running_batch, (completed_batch.stat().st_mtime + 60,) * 2)
+
+    monkeypatch.setattr(m, "_list_active_rl_training_tasks", lambda: [])
+
+    assert m._resolve_latest_batch_id(runtime_root) == completed_batch.name
+
+
+def test_resolve_latest_batch_id_accepts_running_batch_with_matching_active_task(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+    monkeypatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    batch_root = runtime_root / "experiments" / "optuna_batch"
+    batch_root.mkdir(parents=True, exist_ok=True)
+
+    completed_batch = batch_root / "optuna_batch_completed"
+    completed_batch.mkdir()
+    json_file_writer(completed_batch / "summary.json", {"status": "completed"})
+
+    running_batch = batch_root / "optuna_batch_live_running"
+    running_batch.mkdir()
+    json_file_writer(running_batch / "summary.json", {"status": "running"})
+    os.utime(running_batch, (completed_batch.stat().st_mtime + 60,) * 2)
+
+    monkeypatch.setattr(
+        m,
+        "_list_active_rl_training_tasks",
+        lambda: [{"job_key": "rl_formal_training", "task_id": running_batch.name, "status": "running"}],
+    )
+
+    assert m._resolve_latest_batch_id(runtime_root) == running_batch.name
+
+
+def test_build_rl_optuna_batch_progress_reads_child_roots_from_batch_summary(
+    tmp_path: Path,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_new_layout_demo_20260721_010000"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    child_root = runtime_root / "research" / "optuna" / "s_demo123"
+    _seed_study_db(child_root / "study.sqlite3", completed=[(0, 0.12)], running=[])
+    json_file_writer(
+        batch_root / "summary.json",
+        {
+            "status": "completed",
+            "study_tag": "new_layout_demo",
+            "trader_types": ["explorer"],
+            "n_trials_requested": 1,
+            "trader_runs": [
+                {
+                    "trader_type": "explorer",
+                    "study_id": "optuna_explorer_new_layout_demo",
+                    "summary_path": "/app/runtime_data/research/optuna/s_demo123/summary.json",
+                }
+            ],
+        },
+    )
+    json_file_writer(
+        child_root / "summary.json",
+        {"status": "completed", "trader_type": "explorer"},
+    )
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    assert out["status"] == "completed"
+    assert out["diagnostics"]["study_count"] == 1
+    assert out["studies"][0]["trader_type"] == "explorer"
+    assert out["studies"][0]["materialized_trials"] == 1

@@ -107,7 +107,7 @@
   - F25D 冻结：手动训练开始时解析最新完整共同数据日 `E`，固定最近连续 25 个交易日并写入 run manifest。训练期间新数据不改写本轮输入、不触发重训；“超过 3 个交易日”只表示下一次人工运行必须刷新窗口，不是自动任务。
   - 当前不启用每日或每周自动 RL 训练。建议每周只读检查 F25D，约每 20--25 个交易日且存在明确假设时，四个 trader 使用同一 `E` 同步形成 challenger。
   - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
-  - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前 formal / research 共用基线已经按 `20d` observation + `30d` recent/current 收口，若再缩课程，`recent/current` 仍必须大于 `window_size`
+  - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前对外课程固定按 `80+45+25` 解释。`20d` 是 observation warmup，`45d` 是近期适应课程；`current_market_window_days=30` 仅保留给旧运行时的 current-eval/最小样本兼容，不得被解释为新的训练或晋级窗口。
   - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是唯一手工正式训练入口，不维护第二条正式训练主链。
 
 - 冻结 Optuna formal challenger

@@ -243,7 +243,7 @@ class SystemIntrospectionPage(ZBasePage):
                 display_df["status"] = display_df["status"].map(_humanize_status)
             if "auto_start" in display_df.columns:
                 display_df["auto_start"] = display_df["auto_start"].map(_yes_no_text)
-            st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), use_container_width=True)
+            st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), width="stretch")
         else:
             st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
 
@@ -260,7 +260,7 @@ class SystemIntrospectionPage(ZBasePage):
                 pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()]).rename(
                     columns=_SCHEDULE_COLUMN_LABELS
                 ),
-                use_container_width=True,
+                width="stretch",
             )
             st.caption(
                 "补充说明：这里展示的是 DEFAULT_SCHEDULE_CONFIG 的配置事实。"
@@ -278,7 +278,7 @@ class SystemIntrospectionPage(ZBasePage):
             display_df = dfh[show_cols].copy()
             if "status" in display_df.columns:
                 display_df["status"] = display_df["status"].map(_humanize_status)
-            st.dataframe(display_df.rename(columns=_HISTORY_COLUMN_LABELS), use_container_width=True)
+            st.dataframe(display_df.rename(columns=_HISTORY_COLUMN_LABELS), width="stretch")
         else:
             st.info("暂无任务历史文件。")
 
@@ -343,7 +343,7 @@ class SystemIntrospectionPage(ZBasePage):
                     "note": "正式运行常用目录" if exists else "当前环境未发现该目录",
                 }
             )
-        st.dataframe(pd.DataFrame(dir_rows).rename(columns=_DIR_CHECK_COLUMN_LABELS), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(dir_rows).rename(columns=_DIR_CHECK_COLUMN_LABELS), width="stretch", hide_index=True)
 
     def _render_ai_roles_tab(self) -> None:
         st.subheader("🤖 AI 角色 / 模块（registry，仅供调研；非 SSOT）")
@@ -417,7 +417,7 @@ class SystemIntrospectionPage(ZBasePage):
 
         if not active_df.empty:
             st.markdown("#### 当前角色")
-            st.dataframe(active_df[cols].rename(columns=_ROLE_COLUMN_LABELS), use_container_width=True)
+            st.dataframe(active_df[cols].rename(columns=_ROLE_COLUMN_LABELS), width="stretch")
         else:
             st.info("未发现当前角色条目。")
 
@@ -426,7 +426,7 @@ class SystemIntrospectionPage(ZBasePage):
             st.caption(
                 "这些条目只用于历史可发现性 / 兼容检索，不代表当前正式现役模块。"
             )
-            st.dataframe(deprecated_df[cols].rename(columns=_ROLE_COLUMN_LABELS), use_container_width=True)
+            st.dataframe(deprecated_df[cols].rename(columns=_ROLE_COLUMN_LABELS), width="stretch")
 
         try:
             summary = ai_role_registry.get_registry_summary()

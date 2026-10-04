@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict
 from math import isfinite
+from numbers import Real
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -47,7 +48,7 @@ class _RankUniverseForTraderFn(Protocol):
 
 
 def _safe_float(value: object) -> float | None:
-    if not isinstance(value, (str, bytes, bytearray, int, float)):
+    if not isinstance(value, (str, bytes, bytearray, Real)):
         return None
     try:
         parsed = float(value)
@@ -139,7 +140,11 @@ def generate_candidates_by_trader(
 
     rank_universe_for_trader: _RankUniverseForTraderFn | None
     try:
-        from zservices.trading.trader_universe_policy import rank_universe_for_trader
+        from zservices.trading.trader_universe_policy import (
+            rank_universe_for_trader as _rank_universe_for_trader,
+        )
+
+        rank_universe_for_trader = _rank_universe_for_trader
     except (ImportError, ModuleNotFoundError):  # pragma: no cover
         rank_universe_for_trader = None
 

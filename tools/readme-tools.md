@@ -166,13 +166,14 @@
 
 - **训练/训练验收**
   - `tools/build_model_asset_retention_index.py`
-    - 用途：只读建立模型与研究资产保留分类，是物理清理的唯一分类 SSOT。
+    - 用途：只读建立模型与研究资产保留分类，是物理清理的唯一分类 SSOT；同时读取 per-run manifest 与 MarketEnv/sector 顶层训练历史，避免历史引用被误判为可清理。
   - `tools/cleanup_model_assets.py`
     - 用途：只消费上述索引；默认 dry-run，`--apply` 前现场重建索引，任何候选状态漂移即整批拒绝。
     - 边界：不修改 registry、latest/history/manifest，不自行按年龄或文档引用判断保留。
     - 完成标准：apply 后重新生成索引；旧引用删除后若出现级联候选，继续复用同一 dry-run/apply 流程，直至 `unreferenced_cleanup_candidate=0`。
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
+    - 已完成 run 的 OOS 补评也复用本入口：`--oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>` 默认只读预检，追加 `--execute-oos-recheck` 才写 run 内隔离 sidecar 并执行；不触发训练或晋级。详见 `RL_TRAINING_GOVERNANCE.md`。
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：按 trader-aware 规则跟随 `share/contracts/model_version_contracts.py` 的正式版本解析；不得在此入口硬编码一个统一 observation 版本。
     - 人话：不同席位可以有不同正式输入版本，训练、serving、registry 必须使用同一个按席位版本。

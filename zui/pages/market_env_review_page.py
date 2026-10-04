@@ -81,7 +81,7 @@ class MarketEnvReviewPage(ZBasePage):
             "人话：这里用来看清楚发生了什么，以及是否已经人工知悉；不在这里执行正式生产切换。"
         )
 
-        if st.button("返回人工审核中心", use_container_width=True):
+        if st.button("返回人工审核中心", width="stretch"):
             st.session_state.current_page = "manual_review"
             st.rerun()
 
@@ -106,7 +106,7 @@ class MarketEnvReviewPage(ZBasePage):
 
         st.subheader("人工确认（ack，已知悉）")
         note = st.text_input("备注（可选）", value="", key="market_env_ack_note")
-        if st.button("标记为已知悉", type="primary", use_container_width=True):
+        if st.button("标记为已知悉", type="primary", width="stretch"):
             ok = acknowledge(item_id=item_id, note=note)
             if ok:
                 st.success("已记录确认。")

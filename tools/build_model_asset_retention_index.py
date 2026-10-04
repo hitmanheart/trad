@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -118,6 +119,14 @@ REFERENCE_JSON_ROOTS = (
     "runtime_data/market_env_training_runs",
     "runtime_data/sector_env_training_runs",
     "models/registry",
+)
+
+# These histories are JSON SSOT files outside the per-run directories.  They
+# still retain model/run identities and therefore must participate in the same
+# read-only reference closure before an asset can be marked deletable.
+REFERENCE_JSON_FILES = (
+    "runtime_data/market_env_training_history.json",
+    "runtime_data/sector_env_training_history.json",
 )
 
 CURRENT_POINTERS = (
@@ -416,23 +425,58 @@ def _expand_current_reference_closure(
 
 def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
     references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    paths: set[Path] = set()
     for rel_root in REFERENCE_JSON_ROOTS:
         root = project_root / rel_root
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.json")):
-            payload = _read_json(path)
-            if payload is None:
-                continue
-            source_path = _safe_rel(path, project_root)
-            for raw in _walk_reference_strings(payload):
-                _add_reference(
-                    references,
-                    raw_path=raw,
-                    source_path=source_path,
-                    source_type="manifest_or_history",
-                    project_root=project_root,
-                )
+        paths.update(root.rglob("*.json"))
+    paths.update(
+        project_root / rel_path
+        for rel_path in REFERENCE_JSON_FILES
+        if (project_root / rel_path).is_file()
+    )
+    for path in sorted(paths, key=lambda item: item.as_posix()):
+        payload = _read_json(path)
+        if payload is None:
+            continue
+        source_path = _safe_rel(path, project_root)
+        for raw in _walk_reference_strings(payload):
+            _add_reference(
+                references,
+                raw_path=raw,
+                source_path=source_path,
+                source_type="manifest_or_history",
+                project_root=project_root,
+            )
+        if source_path in {
+            "runtime_data/market_env_training_history.json",
+            "runtime_data/sector_env_training_history.json",
+        }:
+            rows = payload if isinstance(payload, list) else []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if source_path == "runtime_data/market_env_training_history.json":
+                    for key in ("model_path", "run_dir", "manifest_path"):
+                        raw_path = row.get(key)
+                        if isinstance(raw_path, str):
+                            _add_reference(
+                                references,
+                                raw_path=raw_path,
+                                source_path=source_path,
+                                source_type="manifest_or_history",
+                                project_root=project_root,
+                            )
+                model_version_id = str(row.get("model_version_id") or "").strip()
+                if source_path == "runtime_data/sector_env_training_history.json" and model_version_id:
+                    _add_reference(
+                        references,
+                        raw_path=f"runtime_data/sector_env_training_runs/{model_version_id}",
+                        source_path=source_path,
+                        source_type="manifest_or_history",
+                        project_root=project_root,
+                    )
     return references
 
 
@@ -663,7 +707,7 @@ def main() -> int:
         out = Path(str(args.output))
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text + "\n", encoding="utf-8")
-    print(text)
+    sys.stdout.write(text + "\n")
     return 0
 
 

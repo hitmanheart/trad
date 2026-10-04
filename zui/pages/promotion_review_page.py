@@ -11,8 +11,9 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
@@ -144,6 +145,23 @@ def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
         if len(out) >= int(limit):
             break
     return out
+
+
+def _resolve_current_fair25d_window_end() -> str:
+    """读取当前 fair25d 终点，仅用于把历史晋升证据标成历史。"""
+    try:
+        from zui.services.trading_plan_operations import resolve_current_fair25d_evidence
+
+        source = resolve_current_fair25d_evidence(
+            as_of_date=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="policy_raw_seat_local",
+            horizon=25,
+            primary_reason="promotion_review_current_fair25d_readout",
+        )
+        return str(source.get("window_end") or "").strip()
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        return ""
 
 
 def _format_backtest_validity_line(validity: JsonDict) -> str:
@@ -676,7 +694,7 @@ def _load_team_seat_feedback_review(
             )
 
             source = resolve_current_fair25d_evidence(
-                as_of_date=datetime.now(timezone.utc).date().isoformat(),
+                as_of_date=datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
                 trader_types=["stable", "trend", "opportunistic", "explorer"],
                 evaluation_target_source="policy_raw_seat_local",
                 horizon=25,
@@ -782,7 +800,7 @@ def _render_execution_sanity_summary(payload: JsonDict) -> None:
             )
         if rows:
             st.caption("分 Trader 摘要（只读）")
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         else:
             st.info("本次晋升证据未提供分 Trader 执行/成本明细，因此不展示空表。")
 
@@ -830,7 +848,7 @@ class PromotionReviewPage(ZBasePage):
         )
 
         st.subheader("页面操作")
-        if st.button("返回人工审核中心", use_container_width=True):
+        if st.button("返回人工审核中心", width="stretch"):
             st.session_state.current_page = "manual_review"
             st.rerun()
 
@@ -842,6 +860,22 @@ class PromotionReviewPage(ZBasePage):
 
         # Contract: keep item_id generation aligned with zservices consumers.
         item_id = promotion_evidence_item_id(payload)
+        evidence_window_end = str(
+            payload.get("window_end")
+            or _dict_field(payload, "inputs").get("offline_eval_window_end")
+            or ""
+        ).strip()
+        current_window_end = _resolve_current_fair25d_window_end()
+        if evidence_window_end and current_window_end and evidence_window_end != current_window_end:
+            st.warning(
+                "当前晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
+                f"证据窗口终点={evidence_window_end}；当前 F25D 终点={current_window_end}。"
+                "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
+            )
+        elif evidence_window_end and current_window_end:
+            st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（与当前 F25D 终点一致）")
+        elif evidence_window_end:
+            st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
         st.subheader("摘要（只读）")
         cols = st.columns(3)
         rec = _dict_field(payload, "recommendation")
@@ -897,7 +931,7 @@ class PromotionReviewPage(ZBasePage):
                         for r in rows
                         if isinstance(r, dict)
                     ]),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             action_rows = _list_field(team_review, "seat_state_action_rows")
@@ -914,7 +948,7 @@ class PromotionReviewPage(ZBasePage):
                         for r in action_rows
                         if isinstance(r, dict)
                     ]),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             seat_state_rows = _list_field(team_review, "seat_state_snapshot_rows")
@@ -933,7 +967,7 @@ class PromotionReviewPage(ZBasePage):
                         for r in seat_state_rows
                         if isinstance(r, dict)
                     ]),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             seat_state_action_rows = _list_field(team_review, "seat_state_action_rows")
@@ -1186,7 +1220,7 @@ class PromotionReviewPage(ZBasePage):
             st.write(f"主线晋升证据记录ID：`{item_id}`")
             st.write(format_ack_status_caption(acked=acked, ack_at=ack_at))
             note = st.text_input("备注(可选)-主线", value="", key="ack_note_promotion_main")
-            if st.button("记录主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
+            if st.button("记录主线为已审核", type="primary", width="stretch", key="ack_btn_promotion_main"):
                 ok = acknowledge(item_id=item_id, note=note)
                 if ok:
                     st.success("已记录主线审核确认。")
@@ -1216,7 +1250,7 @@ class PromotionReviewPage(ZBasePage):
                 if st.button(
                     "记录 Paper 自动进化为已审核",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                     key="ack_btn_paper_auto_evolution",
                 ):
                     ok = acknowledge(item_id=pae_item_id, note=note_pae)

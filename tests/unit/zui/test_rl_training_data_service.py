@@ -210,6 +210,40 @@ def test_build_rl_training_workspace_view_model_ignores_retired_cloud_review(
     assert "active_training_rows" in view
 
 
+def test_build_rl_training_workspace_view_model_exposes_promotion_window_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    write_json_test_file(
+        runtime_root / "trader_rl_incumbent_registry.json",
+        {"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}},
+    )
+    write_json_test_file(runtime_root / "training_history.json", [])
+    report_path = runtime_root / "fair25d.json"
+    write_json_test_file(report_path, {"window_end": "2026-09-29", "results": {}})
+    write_json_test_file(
+        runtime_root / "promotion_evidence_last.json",
+        {
+            "window_end": "2026-08-14",
+            "recommendation": {"decision": "hold", "status": "warn"},
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        lambda **_kwargs: {"status": "ok", "window_end": "2026-09-29", "offline_eval_report_path": str(report_path)},
+    )
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+    promotion_summary = _require_mapping(view["promotion_summary"])
+
+    assert promotion_summary["window_end"] == "2026-08-14"
+    assert promotion_summary["current_fair25d_window_end"] == "2026-09-29"
+
+
 def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

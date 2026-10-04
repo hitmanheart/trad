@@ -27,6 +27,7 @@ from zservices.trading.production_aligned_replay_account_timeline import (
     _validate_research_fill_provenance,
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
+    carry_forward_research_account_snapshot,
     prepare_rolling_research_account,
 )
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving import (
@@ -357,6 +358,17 @@ def test_snapshot_seed_survives_next_day_and_sell_without_copying_fills(
 ) -> None:
     root, reducer = _snapshot_seed_fixture(tmp_path, monkeypatch)
     assert (root / "account_events.jsonl").read_text(encoding="utf-8") == ""
+    seed_snapshot = json.loads(
+        (root / "account_snapshot_history" / "2026-01-05_account_snapshot.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=root,
+        snapshot=seed_snapshot,
+        as_of_date="2026-01-05",
+        lane_id="A",
+    ) is None
     day_one = reducer._try_build_snapshot(as_of_date="2026-01-05")
     day_two = reducer._try_build_snapshot(as_of_date="2026-01-06")
     for snapshot in (day_one, day_two):
@@ -1064,6 +1076,13 @@ def test_research_account_public_entries_reject_formal_accounting_tree(
             prior_snapshot_date="2026-01-05",
             execution_date="2026-01-06",
             trader_types=["stable"],
+            lane_id="F",
+        )
+    with pytest.raises(ValueError, match="rolling_research_account_formal_root_forbidden"):
+        carry_forward_research_account_snapshot(
+            account_root=account_root,
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
             lane_id="F",
         )
 

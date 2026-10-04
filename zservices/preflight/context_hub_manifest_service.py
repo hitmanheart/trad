@@ -222,7 +222,7 @@ _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
         "history_dir": Path("governance") / "walk_forward_governance_report_history",
         "required": False,
         "priority": 20,
-        "summary": "跨窗口治理摘要快照。",
+        "summary": "历史跨窗口治理摘要快照；仅作可选诊断，不替代当前 fair25d 或正式晋级证据。",
         "tags": ["governance", "walk_forward", "optional"],
         "upstream_ssot": ["walk_forward_governance_report"],
     },

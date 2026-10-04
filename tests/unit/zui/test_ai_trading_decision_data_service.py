@@ -11,6 +11,8 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from zui.services import ai_trading_decision_data_service as data_service
 from zui.services.ai_trading_decision_data_service import (
     resolve_ai_trading_decision_research_view_for_date,
@@ -92,6 +94,7 @@ def _write_selected_plan(
     plan: dict[str, object] = {
         "research_only": True,
         "track_id": "A",
+        "execution_allowed": selection_source == "validated",
         "shadow_plan": shadow,
         "plan_metadata": {
             "as_of_date": AS_OF_DATE,
@@ -338,6 +341,8 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert result["research_only"] is True
     assert len(_rows(result["target_rows"])) == 4
     assert result["execution_date"] == "2026-08-27"
+    assert result["execution_allowed"] is True
+    assert result["execution_boundary_status"] == "allowed"
     assert _dict(result["selected_plan"])["track_id"] == "A"
     assert _dict(result["technical_difference"])["status"] == "ready"
     assert _dict(result["research_activity"]) == {
@@ -502,6 +507,52 @@ def test_validated_read_model_drops_legacy_fallback_diagnostics_without_rewritin
     assert final_path.read_text(encoding="utf-8") != original_text
 
 
+def test_validated_read_model_hides_legacy_f_raw_account_snapshot_without_rewriting_history() -> None:
+    legacy = {
+        "plan_inputs": {
+            "default": {
+                "portfolio_context": {
+                    "seat_state_snapshot": {
+                        "as_of_date": "2026-09-29",
+                        "artifacts": {
+                            "account_snapshot_last_path": "runtime_data/accounting/account_snapshot_last.json",
+                            "team_account_exposure_last_path": "runtime_data/team_account_exposure_last.json",
+                            "team_seat_budget_last_path": "runtime_data/team_seat_budget_last.json",
+                        },
+                        "seats": {
+                            "stable": {"cash": 100.0},
+                            "trend": {"cash": 100.0},
+                        },
+                    }
+                }
+            }
+        },
+        "trader_evidence": {
+            "seat_state_snapshot_summary": {
+                "seat_count": 4,
+                "seats_preview": ["stable", "trend"],
+                "source_versions": {"budget_version": "team_seat_budget_v1"},
+            },
+            "seat_state_snapshot_summary_by_trader": {"stable": {"cash": 100.0}},
+        },
+    }
+
+    projected = data_service._project_validated_plan_read_model(legacy)
+    snapshot = _dict(
+        _dict(_dict(projected["plan_inputs"])["default"])["portfolio_context"]
+    )["seat_state_snapshot"]
+    assert _dict(snapshot)["account_scope"] == "legacy_inconsistent"
+    assert _dict(snapshot)["seats"] == {}
+    assert _dict(_dict(projected["trader_evidence"])["seat_state_snapshot_summary"])[
+        "account_evidence_status"
+    ] == "legacy_inconsistent"
+    assert _dict(projected["trader_evidence"])["seat_state_snapshot_summary_by_trader"] == {}
+    assert "F_RAW" in str(
+        _dict(_dict(projected["trader_evidence"])["seat_state_snapshot_summary"])["warning"]
+    )
+    assert legacy["plan_inputs"]["default"]["portfolio_context"]["seat_state_snapshot"]["seats"]
+
+
 def test_current_policy_upgrade_does_not_hide_sealed_historical_plan(
     tmp_path: Path,
 ) -> None:
@@ -516,8 +567,10 @@ def test_current_policy_upgrade_does_not_hide_sealed_historical_plan(
     assert result["policy_version"] == "policy-v1"
 
 
-def test_validated_read_model_aligns_legacy_boundary_flags_without_rewriting_artifact(
+@pytest.mark.parametrize("plan_permission", [False, None, "true", 1])
+def test_validated_read_model_denies_legacy_plan_permission_without_rewriting_artifact(
     tmp_path: Path,
+    plan_permission: object,
 ) -> None:
     _seed_valid_bundle(tmp_path)
     plan_path = (
@@ -533,7 +586,10 @@ def test_validated_read_model_aligns_legacy_boundary_flags_without_rewriting_art
         / "trading_plan_final.json"
     )
     original = _dict(json.loads(plan_path.read_text(encoding="utf-8")))
-    original["execution_allowed"] = False
+    if plan_permission is None:
+        original.pop("execution_allowed", None)
+    else:
+        original["execution_allowed"] = plan_permission
     original["alpha_eligible"] = False
     _write_json(plan_path, original)
     sealed_text = plan_path.read_text(encoding="utf-8")
@@ -558,13 +614,19 @@ def test_validated_read_model_aligns_legacy_boundary_flags_without_rewriting_art
 
     assert result["status"] == "ready"
     selected = _dict(result["selected_plan"])
-    assert selected["execution_allowed"] is True
+    assert result["execution_allowed"] is False
+    assert result["execution_boundary_status"] == (
+        "missing" if plan_permission is None else "denied"
+    )
+    assert selected.get("execution_allowed") == plan_permission
     assert selected["alpha_eligible"] is True
     assert plan_path.read_text(encoding="utf-8") == sealed_text
 
 
-def test_validated_read_model_fails_closed_when_execution_boundary_is_missing(
+@pytest.mark.parametrize("selection_permission", [None, False, "true", 1])
+def test_validated_read_model_fails_closed_when_selection_permission_is_invalid(
     tmp_path: Path,
+    selection_permission: object,
 ) -> None:
     _, research_root = _seed_valid_bundle(tmp_path)
     selection_path = (
@@ -574,14 +636,21 @@ def test_validated_read_model_fails_closed_when_execution_boundary_is_missing(
         / "2026-08-27.json"
     )
     selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
-    selection.pop("execution_allowed", None)
+    if selection_permission is None:
+        selection.pop("execution_allowed", None)
+    else:
+        selection["execution_allowed"] = selection_permission
     _write_json(selection_path, selection)
 
     result = _resolve(tmp_path)
 
     assert result["status"] == "ready"
+    assert result["execution_allowed"] is False
+    assert result["execution_boundary_status"] == (
+        "missing" if selection_permission is None else "denied"
+    )
     selected = _dict(result["selected_plan"])
-    assert selected["execution_allowed"] is False
+    assert selected["execution_allowed"] is True
 
 
 def test_historical_plan_rejects_tampered_frozen_policy(tmp_path: Path) -> None:

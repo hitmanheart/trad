@@ -406,7 +406,7 @@ class DataStatusDisplay:
                         },
                     )
 
-                st.dataframe(gap_data, use_container_width=True)
+                st.dataframe(gap_data, width="stretch")
             else:
                 st.info("没有详细的缺失信息可显示")
 

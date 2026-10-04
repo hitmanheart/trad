@@ -78,7 +78,7 @@ class ManualReviewPage(ZBasePage):
                     if it.detail_hint:
                         st.caption(f"来源文件：{it.detail_hint}")
                 with cols[1]:
-                    if st.button("查看详情", key=f"mr_open_{it.item_id}", use_container_width=True):
+                    if st.button("查看详情", key=f"mr_open_{it.item_id}", width="stretch"):
                         st.session_state["manual_review_selected_item_id"] = it.item_id
                         st.session_state["manual_review_selected_page_key"] = it.page_key
                         st.session_state.current_page = it.page_key

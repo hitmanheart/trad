@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,10 +46,12 @@ def test_prepare_returns_busy_when_shadow_prepare_lock_is_held(tmp_path: Path, m
     )
     assert result["status"] == "busy"
     assert result["reason"] == "shadow_prepare_process_lock_busy"
-    assert result["lock_path"].endswith("ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock")
+    lock_path = result["lock_path"]
+    assert isinstance(lock_path, str)
+    assert lock_path.endswith("ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock")
 
 
-def _write_json(path: Path, payload: dict[str, object]) -> None:
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -68,6 +71,43 @@ def _ensure_policy() -> dict[str, object]:
         "premarket_window_start": "06:30",
         "premarket_deadline": "09:10",
     }
+
+
+def test_unified_a_plan_input_snapshot_does_not_reuse_formal_seat_paths(tmp_path: Path) -> None:
+    account_root = tmp_path / "research" / "accounts" / "A"
+    research_root = tmp_path / "research"
+    snapshot = svc._build_unified_a_plan_input_seat_state_snapshot(
+        account_config={
+            "as_of_date": "2026-09-30",
+            "cash": 100000.0,
+            "total_value": 120000.0,
+            "positions": {
+                "600000.SH": {
+                    "shares": 1000.0,
+                    "cost_price": 20.0,
+                    "sellable_shares": 800.0,
+                    "locked_shares_today": 200.0,
+                }
+            },
+        },
+        account_root=account_root,
+        research_root=research_root,
+        as_of_date="2026-09-30",
+    )
+
+    assert snapshot["account_scope"] == "unified_a_account"
+    artifacts = snapshot["artifacts"]
+    assert isinstance(artifacts, Mapping)
+    assert artifacts["account_snapshot_last_path"] == (
+        "accounts/A/account_snapshot_history/2026-09-30_account_snapshot.json"
+    )
+    assert artifacts["team_account_exposure_last_path"] is None
+    assert artifacts["team_seat_budget_last_path"] is None
+    seats = snapshot["seats"]
+    assert isinstance(seats, Mapping)
+    assert list(seats) == ["A"]
+    assert isinstance(seats["A"], Mapping)
+    assert seats["A"]["committed_capital"] == 20000.0
 
 
 def test_ensure_current_outbox_skips_non_trading_day_without_writes(
@@ -1088,6 +1128,8 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
             "epoch_id": "a-unified-v1",
             "seed_state_digest": "a" * 64,
         },
+        account_root=tmp_path / "accounts" / "A",
+        research_root=tmp_path,
         base_generation_config=TradingPlanGenerationConfig(
             max_position_size=0.3,
             target_gross_exposure=0.8,
@@ -1105,6 +1147,14 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
     assert signals["000001.SZ"]["source_traders"] == ["stable"]
     assert signals["600000.SH"]["target_position_account"] == 0.0
     final = json.loads((target / "trading_plan_final.json").read_text(encoding="utf-8"))
+    assert svc._plan_payload_uses_unified_a_snapshot(
+        final,
+        as_of_date="2026-01-05",
+    )
+    assert svc._plan_root_uses_unified_a_snapshot(
+        target,
+        as_of_date="2026-01-05",
+    )
     assert final["trading_plan"]["source"] == "f_raw_unified_a_account_projection_v1"
     assert final["execution_allowed"] is False
     assert final["alpha_eligible"] is False
@@ -1117,6 +1167,10 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
     assert final["trading_plan"]["status"] == ("success" if order_values else "no_orders")
     for trader in TRADERS:
         payload = json.loads((target / f"trading_plan_{trader}.json").read_text(encoding="utf-8"))
+        assert svc._plan_payload_uses_unified_a_snapshot(
+            payload,
+            as_of_date="2026-01-05",
+        )
         assert payload["trading_plan"]["orders"] == []
         assert payload["trading_plan"]["status"] == "source_signals_only"
     final["trading_plan"]["source"] = "legacy_four_seat_projection"
@@ -1136,6 +1190,8 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
             "epoch_id": "a-unified-v1",
             "seed_state_digest": "a" * 64,
         },
+        account_root=tmp_path / "accounts" / "A",
+        research_root=tmp_path,
         base_generation_config=TradingPlanGenerationConfig(),
         max_position_account=0.4,
         gross_exposure_account=0.8,
@@ -1159,6 +1215,8 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
             "epoch_id": "a-unified-v1",
             "seed_state_digest": "a" * 64,
         },
+        account_root=tmp_path / "accounts" / "A",
+        research_root=tmp_path,
         base_generation_config=TradingPlanGenerationConfig(),
         max_position_account=0.4,
         gross_exposure_account=0.8,
@@ -1181,6 +1239,8 @@ def test_f_raw_fallback_compiles_once_against_unified_a_account(
             "epoch_id": "a-unified-v1",
             "seed_state_digest": "a" * 64,
         },
+        account_root=tmp_path / "accounts" / "A",
+        research_root=tmp_path,
         base_generation_config=TradingPlanGenerationConfig(max_orders_per_trader=4),
         max_position_account=0.4,
         gross_exposure_account=0.8,
@@ -2109,9 +2169,26 @@ def test_finalize_resumes_after_plan_publish_before_receipt(
     )
     real_seal = svc._seal_selection_for_finalize
 
-    def _interrupt_before_selection(**kwargs: object) -> dict[str, object]:
+    def _interrupt_before_selection(
+        *,
+        project_root: Path,
+        research_root: Path,
+        plan_date: str,
+        execution_date: str,
+        request_id: str,
+        use_validated: bool,
+        reuse_existing: bool = False,
+    ) -> dict[str, object]:
         if seal_before_interrupt:
-            real_seal(**kwargs)
+            real_seal(
+                project_root=project_root,
+                research_root=research_root,
+                plan_date=plan_date,
+                execution_date=execution_date,
+                request_id=request_id,
+                use_validated=use_validated,
+                reuse_existing=reuse_existing,
+            )
         raise RuntimeError("simulated_interruption_after_publish")
 
     monkeypatch.setattr(svc, "_seal_selection_for_finalize", _interrupt_before_selection)
@@ -3067,3 +3144,247 @@ def test_fallback_selection_carries_a_account_without_consuming_orders(
     assert account_config["cash"] == 100000.0
     assert result["status"] == "carried_forward_no_ai_plan"
     assert called["prior_snapshot_date"] == "2026-01-05"
+
+
+def test_validated_selection_without_execution_flag_carries_a_account_without_consuming_orders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    account_root = research / "accounts" / "A"
+    _write_json(
+        account_root / "account_epoch.json",
+        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
+    )
+    _write_json(
+        research / "execution_selections" / "A" / "2026-01-06.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "selection_source": "validated",
+            "selected_plan_path": "plans/A/validated/2026-01-05/request",
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {
+            "cash": 100000.0,
+            "total_value": 100000.0,
+            "research_account_identity": {
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "research_a_test",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "_ensure_selection_for_account_advance",
+        lambda **_kwargs: {"selection_source": "validated"},
+    )
+    called: dict[str, object] = {}
+
+    def _carry_forward(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        called.update(kwargs)
+        return {"cash": 100000.0}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "carry_forward_research_account_snapshot", _carry_forward)
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail(
+            "validated selection without execution_allowed must never be consumed as orders"
+        ),
+    )
+
+    account_config, result = svc._ensure_lane_account_for_day(
+        project_root=project,
+        research_root=research,
+        seed_account_root=project / "formal-account",
+        lane_id="A",
+        as_of_date="2026-01-06",
+        previous_as_of_date="2026-01-05",
+        execution_market_snapshot=None,
+    )
+
+    assert account_config["cash"] == 100000.0
+    assert result["status"] == "carried_forward_non_executable_selection"
+    assert result["selection_source"] == "validated"
+    assert result["execution_allowed"] is None
+    assert called["prior_snapshot_date"] == "2026-01-05"
+
+
+@pytest.mark.parametrize(
+    ("final_execution_allowed", "remove_final"),
+    [(False, False), (None, False), (None, True)],
+)
+def test_validated_selection_requires_final_plan_execution_flag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    final_execution_allowed: bool | None,
+    remove_final: bool,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    account_root = research / "accounts" / "A"
+    _write_json(
+        account_root / "account_epoch.json",
+        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
+    )
+    selected_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(
+        selected_root,
+        as_of_date="2026-01-05",
+        plan_kind="a_validated",
+        request_id=REQUEST_ID,
+    )
+    final_path = selected_root / "trading_plan_final.json"
+    final_payload = json.loads(final_path.read_text(encoding="utf-8"))
+    if final_execution_allowed is None:
+        final_payload.pop("execution_allowed", None)
+    else:
+        final_payload["execution_allowed"] = final_execution_allowed
+    _write_json(final_path, final_payload)
+    if remove_final:
+        final_path.unlink()
+    _write_json(
+        research / "execution_selections" / "A" / "2026-01-06.json",
+        {
+            "status": "sealed",
+            "research_only": True,
+            "track_id": "A",
+            "plan_date": "2026-01-05",
+            "execution_date": "2026-01-06",
+            "selection_source": "validated",
+            "execution_allowed": True,
+            "request_id": REQUEST_ID,
+            "selected_plan_path": "plans/A/validated/2026-01-05/" + REQUEST_ID,
+            "selected_plan_content_digest": svc._plan_root_digest(selected_root),
+        },
+    )
+    _write_validated_exchange_history(research)
+    called: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {
+            "cash": 100000.0,
+            "total_value": 100000.0,
+            "research_account_identity": {
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "research_a_test",
+            },
+        },
+    )
+
+    def _carry_forward(**kwargs: object) -> tuple[dict[str, object], dict[str, object]]:
+        called.update(kwargs)
+        return {"cash": 100000.0}, {"appended_fill_count": 0}
+
+    monkeypatch.setattr(svc, "carry_forward_research_account_snapshot", _carry_forward)
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail(
+            "non-executable final plan must never be consumed as orders"
+        ),
+    )
+
+    account_config, result = svc._ensure_lane_account_for_day(
+        project_root=project,
+        research_root=research,
+        seed_account_root=project / "formal-account",
+        lane_id="A",
+        as_of_date="2026-01-06",
+        previous_as_of_date="2026-01-05",
+        execution_market_snapshot=None,
+    )
+
+    assert account_config["cash"] == 100000.0
+    assert result["status"] == "carried_forward_non_executable_selection"
+    assert result["selection_source"] == "validated"
+    assert result["execution_allowed"] is True
+    assert result["plan_execution_allowed"] is False
+    assert called["prior_snapshot_date"] == "2026-01-05"
+
+
+@pytest.mark.parametrize(
+    ("invalid_field", "expected_error"),
+    [
+        ("selected_plan_content_digest", "a_execution_selection_plan_content_changed"),
+        ("account_epoch_id", "a_execution_selection_account_epoch_mismatch"),
+    ],
+)
+def test_non_executable_final_plan_rejects_invalid_selection_before_account_carry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_field: str,
+    expected_error: str,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    account_root = research / "accounts" / "A"
+    _write_json(
+        account_root / "account_epoch.json",
+        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
+    )
+    selected_root = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
+    _write_plan_root(
+        selected_root,
+        as_of_date="2026-01-05",
+        plan_kind="a_validated",
+        request_id=REQUEST_ID,
+    )
+    receipt = {
+        "status": "sealed",
+        "research_only": True,
+        "track_id": "A",
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+        "selection_source": "validated",
+        "execution_allowed": True,
+        "request_id": REQUEST_ID,
+        "account_epoch_id": "research_a_test",
+        "selected_plan_path": "plans/A/validated/2026-01-05/" + REQUEST_ID,
+        "selected_plan_content_digest": svc._plan_root_digest(selected_root),
+    }
+    receipt[invalid_field] = "wrong"
+    _write_json(research / "execution_selections" / "A" / "2026-01-06.json", receipt)
+    _write_validated_exchange_history(research)
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {
+            "cash": 100000.0,
+            "research_account_identity": {
+                "research_only": True,
+                "lane_id": "A",
+                "epoch_id": "research_a_test",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "carry_forward_research_account_snapshot",
+        lambda **_kwargs: pytest.fail("invalid selection must not create account snapshot"),
+    )
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail("invalid selection must not execute orders"),
+    )
+
+    with pytest.raises(ValueError, match=expected_error):
+        svc._ensure_lane_account_for_day(
+            project_root=project,
+            research_root=research,
+            seed_account_root=project / "formal-account",
+            lane_id="A",
+            as_of_date="2026-01-06",
+            previous_as_of_date="2026-01-05",
+            execution_market_snapshot=None,
+        )

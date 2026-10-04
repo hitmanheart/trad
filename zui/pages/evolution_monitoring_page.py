@@ -348,7 +348,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 st.info("当前还没有足够历史，暂时无法生成 Trader KPI。")
                 return
             display_report = kpi_report.rename(columns=_TRIBE_KPI_COLUMN_LABELS)
-            st.dataframe(display_report, use_container_width=True, hide_index=True)
+            st.dataframe(display_report, width="stretch", hide_index=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("Trader KPI 渲染失败：%s", e)
             st.error(f"Trader KPI 渲染失败：{e}")

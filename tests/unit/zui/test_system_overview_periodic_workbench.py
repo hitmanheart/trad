@@ -319,6 +319,63 @@ def test_promotion_and_paper_auto_section_surfaces_blockers_and_risk_limit() -> 
     assert "最大仓位上限（max_position_size）： 0.08" in fake_st.writes
 
 
+def test_promotion_and_paper_auto_section_marks_window_mismatch_as_historical() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_and_paper_auto_section(
+        st=fake_st,
+        promotion_evidence={
+            "window_end": "2026-08-14",
+            "recommendation": {"decision": "hold", "status": "warn"},
+        },
+        paper_auto_evolution={"status": "ok"},
+        paper_risk_promotion={"status": "ok"},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        current_fair25d_window_end="2026-09-29",
+    )
+
+    assert any("属于历史窗口" in item for item in fake_st.warnings)
+    assert any("2026-08-14" in item and "2026-09-29" in item for item in fake_st.warnings)
+
+
+def test_promotion_and_paper_auto_section_marks_missing_window_as_not_current() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_and_paper_auto_section(
+        st=fake_st,
+        promotion_evidence={
+            "generated_at": "2026-08-15T18:40:26Z",
+            "recommendation": {"decision": "hold", "status": "warn"},
+        },
+        paper_auto_evolution={"status": "ok"},
+        paper_risk_promotion={"status": "ok"},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        current_fair25d_window_end="2026-09-29",
+    )
+
+    assert any("未提供可核对的窗口终点" in item for item in fake_st.warnings)
+    assert any("2026-08-15T18:40:26Z" in item for item in fake_st.captions)
+
+
+def test_promotion_and_paper_auto_section_does_not_claim_alignment_without_current_window() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_and_paper_auto_section(
+        st=fake_st,
+        promotion_evidence={"window_end": "2026-09-29", "recommendation": {"decision": "hold"}},
+        paper_auto_evolution={},
+        paper_risk_promotion={},
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        current_fair25d_window_end=None,
+    )
+
+    assert any("尚未确认对齐" in item for item in fake_st.captions)
+    assert not any("与当前 F25D 终点一致" in item for item in fake_st.captions)
+
+
 def test_paper_trading_summary_section_empty_report_shows_empty_state() -> None:
     fake_st = _RecordingStreamlit()
 
@@ -529,6 +586,52 @@ def test_promotion_evidence_summary_section_renders_gate_execution_and_ack() -> 
     assert "来源文件(SSOT): `runtime_data/promotion_evidence_last.json`" in fake_st.captions
 
 
+def test_promotion_evidence_summary_marks_window_mismatch_as_historical() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_evidence_summary_section(
+        st=fake_st,
+        promotion_evidence={
+            "window_end": "2026-08-14",
+            "recommendation": {"decision": "hold", "status": "warn"},
+        },
+        source_path_text="runtime_data/promotion_evidence_last.json",
+        acked=False,
+        item_id="promotion_evidence:historical",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        humanize_rejection_reason_category=lambda value: value,
+        describe_execution_sanity_scope_caption=lambda: "执行口径说明",
+        current_fair25d_window_end="2026-09-29",
+    )
+
+    assert any("属于历史窗口" in item for item in fake_st.warnings)
+    assert any("2026-08-14" in item and "2026-09-29" in item for item in fake_st.warnings)
+
+
+def test_promotion_evidence_summary_marks_missing_window_as_not_current() -> None:
+    fake_st = _RecordingStreamlit()
+
+    render_promotion_evidence_summary_section(
+        st=fake_st,
+        promotion_evidence={
+            "generated_at": "2026-08-15T18:40:26Z",
+            "recommendation": {"decision": "hold", "status": "warn"},
+        },
+        source_path_text="runtime_data/promotion_evidence_last.json",
+        acked=False,
+        item_id="promotion_evidence:missing-window",
+        text_or_dash=lambda value: str(value or "-"),
+        status_text=lambda value: str(value or "-"),
+        humanize_rejection_reason_category=lambda value: value,
+        describe_execution_sanity_scope_caption=lambda: "执行口径说明",
+        current_fair25d_window_end="2026-09-29",
+    )
+
+    assert any("未提供可核对的窗口终点" in item for item in fake_st.warnings)
+    assert any("2026-08-15T18:40:26Z" in item for item in fake_st.captions)
+
+
 def test_evidence_progress_and_governance_section_empty_reports_show_empty_states() -> None:
     fake_st = _RecordingStreamlit()
 
@@ -556,7 +659,11 @@ def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
 
     render_evidence_progress_and_governance_section(
         st=fake_st,
-        local_data_coverage={"stock_daily": {"ok": True, "stats": {"checked": 10, "ok": 9, "missing_files": 1}}},
+        local_data_coverage={
+            "generated_at": "2026-06-26T00:00:00",
+            "inputs": {"end_date": "2026-06-25"},
+            "stock_daily": {"ok": True, "stats": {"checked": 10, "ok": 9, "missing_files": 1}},
+        },
         local_data_coverage_path_text="runtime_data/local_data_coverage_last.json",
         weekly_governance_review={
             "status": "ok",
@@ -590,6 +697,8 @@ def test_evidence_progress_and_governance_section_renders_key_facts() -> None:
 
     assert ("是否通过", "是") in fake_st.metrics
     assert ("缺失文件数", "1") in fake_st.metrics
+    assert any("覆盖窗口终点：2026-06-25" in item for item in fake_st.captions)
+    assert any("不代表当前下载任务已完成" in item for item in fake_st.captions)
     assert ("回执状态", "ok") in fake_st.metrics
     assert ("个股上涨占比", "0.61") in fake_st.metrics
     assert ("S3环境影子", "watch") in fake_st.metrics

@@ -76,7 +76,7 @@ class RlResearchPage(ZBasePage):
             "当前主页面只强调一件事：T轨已正式使用；S/R/D轨已退役或冻结为历史追溯标记。"
         )
         if overview_rows:
-            st.dataframe(pd.DataFrame(overview_rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(overview_rows), width="stretch", hide_index=True)
         else:
             st.info("当前没有可展示的四轨总结表。")
 
@@ -202,14 +202,14 @@ class RlResearchPage(ZBasePage):
             st.markdown("#### 显式白名单来源")
             whitelist_rows = _list_value(view, "whitelist_rows")
             if whitelist_rows:
-                st.dataframe(pd.DataFrame(whitelist_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(whitelist_rows), width="stretch", hide_index=True)
             else:
                 st.info("当前没有可展示的白名单研究源。")
 
             st.markdown("#### 当前不纳入研究页主指标区的 formal-only 来源")
             formal_only_rows = _list_value(view, "formal_only_rows")
             if formal_only_rows:
-                st.dataframe(pd.DataFrame(formal_only_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(formal_only_rows), width="stretch", hide_index=True)
 
             st.markdown("#### S3 稳定环境影子摘要")
             stable_shadow = _dict_value(view, "stable_env_shadow")

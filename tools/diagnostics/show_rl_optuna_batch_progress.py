@@ -5,6 +5,7 @@
 文件职责：
 - 只读汇总运行中或已完成的 RL Optuna batch 进度；
 - 把 batch 顶层、per-study sqlite 与 trial progress JSON 收口成统一读法；
+- 缺少显式 pointer 时仅接受有活动任务的 running batch，否则优先已完成 batch；
 - 可选把最新进度摘要写入 runtime_data/tmp，供新人、新 AI 与 UI/交接读取。
 """
 
@@ -88,16 +89,95 @@ def _resolve_latest_batch_id(runtime_root: Path) -> str:
         payload = _read_json_if_exists(last_path)
         batch_id = str(payload.get("batch_id") or "").strip()
         if batch_id:
-            if isinstance(latest_dir, Path) and latest_dir.name != batch_id:
-                try:
-                    if latest_dir.stat().st_mtime > last_path.stat().st_mtime:
-                        return latest_dir.name
-                except OSError:
-                    return latest_dir.name
             return batch_id
-    if latest_dir is None:
+    if not dirs:
         return ""
-    return latest_dir.name
+
+    # 当显式 pointer 缺失或损坏时，不能仅按 mtime 把旧 running 残留当作当前任务。
+    # 活动任务事实是唯一允许选择 running batch 的证据；否则优先最新 completed。
+    active_tasks = _list_active_rl_training_tasks()
+    active_task_text = [
+        json.dumps(item, ensure_ascii=False, sort_keys=True)
+        for item in active_tasks
+        if isinstance(item, dict)
+    ]
+
+    def _is_live_running_batch(path: Path) -> bool:
+        summary = _read_json_if_exists(path / "summary.json")
+        if str(summary.get("status") or "").strip().lower() != "running":
+            return False
+        return any(path.name in item for item in active_task_text)
+
+    live_running_dirs = [path for path in dirs if _is_live_running_batch(path)]
+    if live_running_dirs:
+        return max(live_running_dirs, key=lambda path: path.stat().st_mtime).name
+
+    completed_dirs = [
+        path
+        for path in dirs
+        if str(_read_json_if_exists(path / "summary.json").get("status") or "").strip().lower()
+        in {"completed", "success"}
+    ]
+    if completed_dirs:
+        return max(completed_dirs, key=lambda path: path.stat().st_mtime).name
+    return latest_dir.name if latest_dir is not None else ""
+
+
+def _resolve_runtime_artifact_path(*, repo_root: Path, path_text: str) -> Path:
+    raw = str(path_text or "").strip()
+    if not raw:
+        return Path("")
+    path = Path(raw)
+    if not path.is_absolute():
+        return repo_root / path
+    normalized = path.as_posix()
+    if normalized == "/app":
+        return repo_root
+    if normalized.startswith("/app/"):
+        return repo_root / normalized[len("/app/") :]
+    return path
+
+
+def _resolve_batch_study_specs(
+    *,
+    repo_root: Path,
+    runtime_root: Path,
+    summary_payload: dict[str, Any],
+    resolved_study_tag: str,
+) -> list[dict[str, Any]]:
+    """按 batch summary 的 child 身份解析 study 根，避免扫描退役旧根。"""
+    trader_runs = [item for item in list(summary_payload.get("trader_runs") or []) if isinstance(item, dict)]
+    specs: list[dict[str, Any]] = []
+    seen_roots: set[str] = set()
+    for row in trader_runs:
+        raw_summary_path = str(row.get("summary_path") or "").strip()
+        if not raw_summary_path:
+            continue
+        summary_path = _resolve_runtime_artifact_path(
+            repo_root=repo_root,
+            path_text=raw_summary_path,
+        )
+        study_root = summary_path.parent
+        if str(study_root) in seen_roots:
+            continue
+        seen_roots.add(str(study_root))
+        specs.append(
+            {
+                "root": study_root,
+                "study_id": str(row.get("study_id") or study_root.name),
+                "trader_type": str(row.get("trader_type") or ""),
+            }
+        )
+    if specs or trader_runs:
+        return specs
+
+    # 仅为没有 trader_runs 的旧测试/旧 summary 保留历史读取方式；新 summary
+    # 一旦声明 child 身份但路径不存在，必须显示缺失，不得从全局旧根猜测。
+    legacy_root = runtime_root / "experiments" / "optuna"
+    pattern = f"optuna_*_{resolved_study_tag}_*" if resolved_study_tag else ""
+    for root in sorted(legacy_root.glob(pattern)) if pattern else []:
+        specs.append({"root": root, "study_id": root.name, "trader_type": ""})
+    return specs
 
 
 def _parse_trial_number_from_path(path: Path) -> int | None:
@@ -109,7 +189,7 @@ def _parse_trial_number_from_path(path: Path) -> int | None:
 
 
 def _read_json_if_exists(path: Path) -> dict[str, Any]:
-    if not path.exists():
+    if not path.is_file():
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -591,11 +671,16 @@ def build_rl_optuna_batch_progress(
     active_training_tasks = _list_active_rl_training_tasks()
 
     studies: list[dict[str, Any]] = []
-    optuna_root = resolved_runtime_root / "experiments" / "optuna"
-    pattern = f"optuna_*_{resolved_study_tag}_*" if resolved_study_tag else ""
-    study_roots = sorted(optuna_root.glob(pattern)) if pattern else []
-    for root in study_roots:
-        study_id = root.name
+    study_specs = _resolve_batch_study_specs(
+        repo_root=resolved_repo_root,
+        runtime_root=resolved_runtime_root,
+        summary_payload=summary_payload,
+        resolved_study_tag=resolved_study_tag,
+    )
+    for spec in study_specs:
+        root = Path(str(spec.get("root") or ""))
+        study_id = str(spec.get("study_id") or root.name)
+        trader_type = str(spec.get("trader_type") or "").strip()
         progress_node = _read_progress_node(root)
         manifest_node = _read_manifest_node(root, progress_node.get("trial_number"))
         db_node = _read_study_db(root, param_space=param_space)
@@ -610,8 +695,9 @@ def build_rl_optuna_batch_progress(
         )
         item = {
             "study_id": study_id,
-            "trader_type": _derive_trader_type(study_id, resolved_study_tag),
+            "trader_type": trader_type or _derive_trader_type(study_id, resolved_study_tag),
             "experiment_root": _normalize_path(root),
+            "artifact_status": "present" if root.is_dir() else "missing",
             **db_node,
             **progress_node,
             **manifest_node,
@@ -627,6 +713,7 @@ def build_rl_optuna_batch_progress(
     completed = [item for item in studies if int(item.get("running_trials") or 0) == 0 and int(item.get("completed_trials") or 0) > 0]
     stale_running = [item for item in running if str(item.get("runtime_health") or "").startswith("stale_running_")]
     active = [item for item in running if item not in stale_running]
+    missing_artifacts = [item for item in studies if str(item.get("artifact_status") or "") == "missing"]
     eta_values: list[int] = []
     for item in studies:
         if item.get("eta_sec") is None or str(item.get("status") or "") != "running":
@@ -664,7 +751,9 @@ def build_rl_optuna_batch_progress(
         )
     )
     batch_status = str(summary_payload.get("status") or "").strip()
-    if batch_status == "running" and running and len(stale_running) == len(running):
+    if missing_artifacts:
+        status = "artifact_missing"
+    elif batch_status == "running" and running and len(stale_running) == len(running):
         status = "stale_running_without_active_training_task"
     elif batch_status:
         status = batch_status
@@ -710,6 +799,7 @@ def build_rl_optuna_batch_progress(
             "active_study_count": len(active),
             "completed_study_count": len(completed),
             "stale_running_study_count": len(stale_running),
+            "missing_artifact_study_count": len(missing_artifacts),
             "active_training_task_count": len(active_training_tasks),
             "n_trials_requested": int(batch_requested_trials_raw) if batch_requested_trials_raw is not None else None,
             "trial_count_semantics": "studies[].total_trials/materialized_trials 表示当前 sqlite 已物化 trial 数；运行中 batch 的计划总轮数优先看 diagnostics.n_trials_requested",

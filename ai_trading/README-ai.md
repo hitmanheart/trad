@@ -36,19 +36,17 @@
 
 ### 3.4 长期交易记忆的唯一链路
 
-AI 业务不另建第二套“记忆库”。长期积累统一沿用项目已有认知链：
+AI 业务不另建第二套“记忆库”。当前已接通的经验链为：
 
-`facts -> review_case_pack -> review_memory / strategy_quality -> trading_system.md`
+`F/A 点时事实 -> forward_evaluation -> 周/月 performance-retro 封存报告 -> 人工审核 -> trading_system.md -> 日级冻结 bundle`
 
-- `facts`：当日点时市场、计划、执行、账户和结果事实，只能由确定性业务链生成。
-- `review_case_pack`：把事实整理成可复核案例，是记忆层唯一上游。
-- `review_memory`：累计重复模式、失败类型和适用条件，属于经验记忆。
-- `strategy_quality`：记录当前最需要修复的问题和证据强度，不直接改交易规则。
-- `trading_system.md`：唯一保存经人工审核、已验证的交易规则；候选经验不得直接生效。
+- 当日市场、计划、执行、账户和结果由既有业务链产生；前瞻评价按连续 policy 身份段积累可比较结果。
+- `runtime/retro/{weekly,monthly}/<period_key>/` 保留冻结证据、模型复盘和审核报告，作为可追溯的经验材料；规则台账仍只保存在 `system/trading_system.md`，候选经验不得直接生效。
+- 新的待复盘周期同时封存 `method_bundle.json`，保存当次 skill、规则和 schema 正文及摘要；host、validator 与重试均使用该包。已完成的旧报告不补造方法版本，缺少方法包时不能用当前源码还原历史方法。
+- 当前无人值守复盘读取截至周期末的当前连续 policy 段，不自动合并过去周期报告或不同 policy 的结论。跨周期经验需在人工审核时核对身份、反例和适用范围，不能宣称自动长期模式归纳已经接通。
+- 项目已有 `review_case_pack`、`review_memory`、`strategy_quality` 属于通用认知链，目前以正式 F 计划为输入；A 轨 retro 没有消费这些快照。不得把旧 F 案例当作 A 经验，也不为实现目录箭头再建一套记忆服务。
 
-上述链路是职责契约，不等于每个 `runtime_data/review/*_last.json` 都是当前最新结果。当前无人值守的生产复盘入口是周/月 `performance-retro`；认知快照只有在 `generated_at`、`status` 和对应 manifest 新鲜度通过时才能作为当前记忆使用，否则只能作为历史参考。
-
-每日决策只读取冻结输入和当前已审核的 `trial/active` 规则；不直接读取未冻结的 `review_case_pack`、`review_memory` 或其他 runtime 记忆文件。历史案例、重复模式和失败类型由周/月 `performance-retro` 复盘使用，只有经审核并写入 `trading_system.md` 的规则才进入后续每日决策。任何模型（云端或本地）都只能生成候选和解释，不能直接修改规则、账户、订单或正式模型。模型更换不会改变记忆格式、生命周期和回滚方式。
+每日决策只读取冻结输入和当前已审核的 `trial/active` 规则；不直接读取未冻结的 runtime 记忆文件。只有经审核并写入 `trading_system.md` 的规则才进入后续每日决策。任何模型（云端或本地）都只能生成候选和解释，不能直接修改规则、账户、订单或正式模型。模型更换不会改变规则生命周期和回滚方式。
 
 ### 3.2 本地模型助手
 
@@ -60,6 +58,7 @@ AI 业务不另建第二套“记忆库”。长期积累统一沿用项目已�
 
 1. 每席只读取同日 canonical selector 的 rank `21..28`，不读取未来数据，不联网扩股池。
 2. 先做硬否决：候选身份或字段不完整、流动性不足、波动/下行风险与席位不匹配、价格阶段过度拥挤、与现有持仓暴露高度重复时不提名。
+   日期、四席身份、rank 21..28 完整性或股票来源不合法时，整份候选投影不可用；仅单票因子缺失或非有限值时，过滤该票并标记部分缺口，不连带清空其他合格候选，也不补零或扩大 rank 边界。
 3. 再做同席比较：综合 selector rank/score、60 日成交额、流通市值、20 日收益与波动、席位风格、账户状态及已有股性/价格结构证据；rank 或单一分数不能直接决定买入。
 4. 不设固定提名数量。只有增量证据足以覆盖后续研究成本和统一账户机会成本的候选才提名，允许 0 只或多个。提名只进入联网补证和组合裁决，最终正仓还必须通过外部事实、账户、组合和 compiler 约束。
 5. 不设“第五席 AI 股票”。无法匹配四席风格的股票只有关注价值，没有明确账户、风险预算和评价口径，暂不进入可执行 A 轨。
@@ -120,6 +119,8 @@ F/A/R 比较采用“脚本产事实、AI 做解释”的分工：现有前瞻�
 ```
 
 prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 并按既有任务重试，避免 A 账户与计划半日写入。禁止为 MCP、网页搜索、新模型或新 skill 复制第二套 AI 业务链；若未来引入其他外部能力，也必须接入这一条 runner 和既有 external_evidence 契约。
+
+执行边界补充：selection receipt 的 `execution_allowed=true` 不是对计划内容的替代授权；A 账户推进前还必须核对被选 `trading_plan_final.json` 自身显式为 `execution_allowed=true`。任一边界字段缺失或为 false，只做前一日账户无订单结转，不消费该计划订单。UI 同样核对两个边界；历史计划仍可只读查看，但不得用 selection 覆盖计划的执行许可或将其显示为可执行。
 
 编译器把同一股票同时来自持仓与 RAW/selector 的重复来源合并为一条目标行；只有目标权重冲突、证据不合法或暴露超限才拒绝席位。这样保持“一个股票一个决定”的业务语义，同时避免供应商的机械重复序列化把整条 A 组合误判为不可用。
 
@@ -204,6 +205,7 @@ allowlist v10 修正板块归属预览：`ths_index.type` 只取 `I` 行业与 `
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
 - 前瞻评价：`tools/show_ai_trading_decision_forward_evaluation.py`；默认检查当前连续共同窗口，排查单段历史时可附加 `--outcome-end-date YYYY-MM-DD` 做只读截止定位。该参数只缩小观察范围，不放宽 validator、PIT、账户血缘或成熟度要求。统一 A 快照若保留旧四席空键，只按 team 账户计算，不把空键当作 named-seat 指标；只有四席在整个窗口均有正 NAV 才输出逐席指标。封存 A 计划有订单却没有同计划 hash、计划日和执行日的对应 fill 时，该日及其后的连续账户窗口会列入 excluded evidence，不进入 A-F 账户收益或有效 outcome 计数；A-R/F-R 仍只按可用的目标和订单事实做动作归因，不把缺失成交推算成收益。
+  - fallback 日只能以无成交结转作为有效账户 outcome，不能因 RAW 审计计划含订单而要求或接受成交。若该日有任何 A fill，或 validated 日混入来源路径为 fallback 的 fill，现有执行证据返回 `fallback_fill_observed`，该日及同一评价段其后的账户结果列为 excluded evidence；不静默过滤成交来伪造收益，不改写账本、历史快照或已封存计划。后续完整身份的新段仍从自身真实预滚动账户状态开始，不宣称已消除旧成交的历史资金影响。
 - 关注股维护：`tools/run_ai_stock_watch_maintenance.py`（已并入日级 prepare，不单独注册任务）
 - 周/月复盘：`tools/run_ai_trading_performance_retro.py`。如果完整周期早于当前 A 账户纪元，prepare 会保留该周期的历史封存证据并返回 `period_before_current_a_epoch` 的只读跳过，不重写证据、不调用云端复盘；只有当前 A 纪元内的证据漂移才继续 fail-closed。
 - 周/月 Windows 任务注册：`tools/windows/register_ai_trading_performance_retro_tasks.ps1`。注册器必须像日级任务一样解析稳定 `codex.cmd`、核对 policy 冻结的 CLI 版本并在输出中记录命令和版本；禁止把 Codex Desktop 的版本化安装目录固化为长期任务 action。月度任务使用每周六触发器只是为了兼容 Windows `ScheduledTasks` 模块，实际由 `previous_complete_month` 幂等护栏保证每个完整月份只处理一次。
@@ -211,7 +213,7 @@ allowlist v10 修正板块归属预览：`ths_index.type` 只取 `I` 行业与 `
 - 数据健康主机 runner：`tools/windows/run_ai_data_health_host.ps1`。与日级 AI runner 一样，注册任务显式传根目录，直接运行时可省略 `-ProjectRoot` 并按脚本位置解析；业务执行仍统一进入 Docker/app，不允许以宿主机结果替代正式验收。
 - 数据健康 Docker 入口：`tools/run_ai_data_health_check.py`（仅复用统一 coverage audit / downloader；按存储语义检查日快照、全局快照和季报期快照，并通过 scheduler inbox 做已有规则支持的有界补缺；margin 缺文件或交易所不完整时使用 `force_download` 重拉并复验，若下一交易日 `08:45` 发布窗口尚未到达则同一 request 通过 `not_before` 延后消费，不先做注定为空的调用；当前日缺口只记录为 deferred；季报 `partial` 先报告，必须走 period-aware scheduler 补齐；不参与交易或训练）
 
-健康任务对同一日期/季度使用确定性 request_id。`accepted` 只表示 scheduler 已接收，不是下载完成；成功或不可重试终态幂等跳过，真实失败最多使用 `retry2/retry3` 两个新 identity，达到上限后停止。这样每日与周度任务可安全重复运行，既不会永久压住可修缺口，也不会为同一缺口无限堆积任务。
+健康任务对同一日期/季度使用确定性 request_id。`accepted` 只表示 scheduler 已接收，不是下载完成；成功或不可重试终态幂等跳过，真实失败最多使用 `retry2/retry3` 两个新 identity，达到上限后停止。这样每日与周度任务可安全重复运行，既不会永久压住可修缺口，也不会为同一缺口无限堆积任务。`--dry-run` 仅做本地覆盖事实审计，不装配下载服务、不取锁、不清理状态记录或写入任何业务产物；并发状态、供应商发布时间与可选 CYQ 股票池范围不检查，其缺口列表不是正式补缺清单预演。
 
 数据健康的“所有类型”口径按存储语义覆盖，而不是把每种数据都伪装成按交易日文件：`date_based` 检查交易日和必要字段；`global_versioned` 检查截至 `as_of` 可用的最新版本；`symbol_based` 仅按现有基础股票池/候选池抽样或定向检查；`period_based` 复用报告期和 PIT 新鲜度；`NEWS/POLICY` 标记为 `external_runtime_only`，由 AI 运行时通过当前明确配置的 Tushare MCP 和一次有界原生网页搜索获取，不进入本地下载补缺；`INDEX_MINUTE_30M` 标记为 `retired_not_auto_repair`。自动补缺只允许已有统一 handler、日期语义明确且可有界执行的类型，健康审计本身不得直接发起长时间全量下载。
 

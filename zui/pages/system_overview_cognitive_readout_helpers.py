@@ -116,6 +116,21 @@ def build_cognitive_readout_summary(
             if isinstance(rl_attribution, Mapping)
             else ""
         ),
+        "rl_attribution_as_of_date": (
+            str(rl_attribution.get("as_of_date") or "")
+            if isinstance(rl_attribution, Mapping)
+            else ""
+        ),
+        "rl_attribution_window_end": (
+            str(rl_attribution.get("window_end") or "")
+            if isinstance(rl_attribution, Mapping)
+            else ""
+        ),
+        "rl_attribution_generated_at": (
+            str(rl_attribution.get("generated_at") or "")
+            if isinstance(rl_attribution, Mapping)
+            else ""
+        ),
     }
 
 
@@ -287,6 +302,13 @@ def build_cognitive_readout_display_blocks(
         path_bits.append(
             f"rl=`{str(cognitive.get('rl_attribution_path') or '')}`"
         )
+        rl_window_end = str(cognitive.get("rl_attribution_window_end") or "").strip()
+        rl_generated_at = str(cognitive.get("rl_attribution_generated_at") or "").strip()
+        if rl_window_end or rl_generated_at:
+            path_bits.append(
+                "RL归因窗口终点="
+                f"{rl_window_end or '-'}；生成时间={rl_generated_at or '-'}"
+            )
     if path_bits:
         blocks["source_caption"] = "来源：" + "；".join(path_bits)
 

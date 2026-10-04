@@ -2010,6 +2010,13 @@ class DataDownloadWebService:
             diag["error"] = f"invalid end_date/end_day: {end_date!r}"
             return diag
 
+        if is_offline_mode():
+            diag.update(status="skipped", skip_reason="offline_mode")
+            return diag
+
+        # Optional CYQ universe; other repairs remain independent of it.
+        expected_symbols = self._load_base_stock_pool_symbols()
+
         # Required dataset-key -> DataType mapping (SSOT: raw_snapshot_coverage_audit_service keys).
         key_to_dt: dict[str, DataType] = {
             "stock_daily_snapshot": DataType.STOCK,
@@ -2067,7 +2074,7 @@ class DataDownloadWebService:
                     end_day=end_day,
                     lookback_years=float(lookback_years or 0.2),
                     write=True,
-                    cyq_expected_symbols=self._load_base_stock_pool_symbols(),
+                    cyq_expected_symbols=expected_symbols,
                 )
             )
         except DOWNLOAD_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort
@@ -2128,10 +2135,6 @@ class DataDownloadWebService:
             {"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2
         ]
 
-        if is_offline_mode():
-            diag["status"] = "skipped"
-            return diag
-
         # Step-2: attempt repairs via the core downloader.
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
         from zservices.data.gap_analysis_service import get_gap_analysis_service
@@ -2147,7 +2150,7 @@ class DataDownloadWebService:
                         dt,
                         trade_date=str(d),
                         force=bool(force),
-                        expected_symbols=self._load_base_stock_pool_symbols(),
+                        expected_symbols=expected_symbols,
                     )
                 else:
                     res = core.download_date_snapshot(
@@ -2197,7 +2200,7 @@ class DataDownloadWebService:
                     end_day=end_day,
                     lookback_years=float(lookback_years or 0.2),
                     write=True,
-                    cyq_expected_symbols=self._load_base_stock_pool_symbols(),
+                    cyq_expected_symbols=expected_symbols,
                 )
             )
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort

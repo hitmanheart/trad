@@ -264,7 +264,7 @@ class StockSelectionQualityPage(ZBasePage):
                     }
                 )
             if recent_rows:
-                st.dataframe(pd.DataFrame(recent_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(recent_rows), width="stretch", hide_index=True)
             else:
                 st.info("当前尚无足够同版本、已成熟的 selector TopK 信号；这不是零收益。")
             short_readout = _as_json_dict(metadata.get("short_mature_readout"))
@@ -287,7 +287,7 @@ class StockSelectionQualityPage(ZBasePage):
                 )
             if short_rows:
                 st.caption("短窗预警（样本更少、波动更大）")
-                st.dataframe(pd.DataFrame(short_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(short_rows), width="stretch", hide_index=True)
         if canonical_horizons:
             st.write(f"- **正式持有窗口**：`{', '.join(str(x) for x in canonical_horizons)}`")
         if available_horizons:
@@ -368,7 +368,7 @@ class StockSelectionQualityPage(ZBasePage):
                         "pool_status",
                     ]
                     cols = [c for c in preferred_cols if c in final_score_df.columns]
-                    st.dataframe(_display_df(final_score_df[cols]), use_container_width=True, hide_index=True)
+                    st.dataframe(_display_df(final_score_df[cols]), width="stretch", hide_index=True)
             if selector_acceptance_rows:
                 acceptance_df = pd.DataFrame(selector_acceptance_rows)
                 if not acceptance_df.empty:
@@ -396,7 +396,7 @@ class StockSelectionQualityPage(ZBasePage):
                         "pool_health_layer_status",
                     ]
                     cols = [c for c in preferred_cols if c in acceptance_df.columns]
-                    st.dataframe(_display_df(acceptance_df[cols]), use_container_width=True, hide_index=True)
+                    st.dataframe(_display_df(acceptance_df[cols]), width="stretch", hide_index=True)
 
         if selector_scope_summary or selector_scope_rows:
             st.markdown("### Selector 范围 / 配对实验")
@@ -427,7 +427,7 @@ class StockSelectionQualityPage(ZBasePage):
                     "risk_guardrail",
                 ]
                 cols = [c for c in preferred_cols if c in scope_df.columns]
-                st.dataframe(_display_df(scope_df[cols]), use_container_width=True, hide_index=True)
+                st.dataframe(_display_df(scope_df[cols]), width="stretch", hide_index=True)
         if selector_cache_summary:
             st.markdown("### 共享构建缓存")
             st.write(f"- **缓存根目录**：`{str(selector_cache_summary.get('cache_root') or '')}`")
@@ -451,7 +451,7 @@ class StockSelectionQualityPage(ZBasePage):
                     )
                 preferred_cols = ["cache_key", "size_gb", "size_bytes"]
                 cols = [c for c in preferred_cols if c in cache_df.columns]
-                st.dataframe(_display_df(cache_df[cols]), use_container_width=True, hide_index=True)
+                st.dataframe(_display_df(cache_df[cols]), width="stretch", hide_index=True)
 
         if structure_intent_summary:
             st.markdown("### 结构意图（Structure Intent，研究态）")
@@ -463,7 +463,7 @@ class StockSelectionQualityPage(ZBasePage):
 
         if traders:
             st.markdown("### 各 Trader 摘要")
-            st.dataframe(_display_df(pd.DataFrame(traders)), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(pd.DataFrame(traders)), width="stretch", hide_index=True)
 
         if horizons:
             st.markdown("### Horizon 摘要")
@@ -492,7 +492,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "topk_max_loss",
             ]
             cols = [c for c in preferred_cols if c in horizon_df.columns]
-            st.dataframe(_display_df(horizon_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(horizon_df[cols]), width="stretch", hide_index=True)
 
         if feature_groups:
             st.markdown("### 特征组 IC")
@@ -507,7 +507,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "positive_rate",
             ]
             cols = [c for c in preferred_cols if c in group_df.columns]
-            st.dataframe(_display_df(group_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(group_df[cols]), width="stretch", hide_index=True)
         else:
             reason = str(metadata.get("feature_group_ic_unavailable_reason") or "").strip()
             if reason:
@@ -542,7 +542,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_week_end",
             ]
             cols = [c for c in preferred_cols if c in window_df.columns]
-            st.dataframe(_display_df(window_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(window_df[cols]), width="stretch", hide_index=True)
         if weekly_rollup_rows:
             st.markdown("#### 周度明细")
             weekly_df = pd.DataFrame(weekly_rollup_rows)
@@ -561,7 +561,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in weekly_df.columns]
-            st.dataframe(_display_df(weekly_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(weekly_df[cols]), width="stretch", hide_index=True)
 
         st.markdown("### 市场环境切片")
         st.write(f"- **切片状态**：`{str(view.get('regime_slice_status') or 'missing')}`")
@@ -581,7 +581,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "slice_values",
             ]
             cols = [c for c in preferred_cols if c in kind_df.columns]
-            st.dataframe(_display_df(kind_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(kind_df[cols]), width="stretch", hide_index=True)
         if regime_slice_rows:
             st.markdown("#### 切片明细")
             regime_df = pd.DataFrame(regime_slice_rows)
@@ -601,7 +601,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in regime_df.columns]
-            st.dataframe(_display_df(regime_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(regime_df[cols]), width="stretch", hide_index=True)
 
         st.markdown("### 因子治理只读")
         st.write(f"- **治理状态**：`{str(view.get('factor_governance_status') or 'missing')}`")
@@ -647,7 +647,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in group_df.columns]
-            st.dataframe(_display_df(group_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(group_df[cols]), width="stretch", hide_index=True)
         if factor_governance_details:
             st.markdown("#### 特征组治理明细")
             detail_df = pd.DataFrame(factor_governance_details)
@@ -665,7 +665,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in detail_df.columns]
-            st.dataframe(_display_df(detail_df[cols]), use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(detail_df[cols]), width="stretch", hide_index=True)
 
         with st.expander("查看原始快照（只读 JSON）", expanded=False):
             st.json(view.get("raw") or {})

@@ -101,7 +101,7 @@ class AlertCenterPageV2(BasePage):
             )
         with col2:
             # 避免使用 surrogate 形式的 emoji（在部分环境会触发 UnicodeEncodeError）。
-            if st.button("刷新", use_container_width=True):
+            if st.button("刷新", width="stretch"):
                 st.rerun()
 
         try:
@@ -181,7 +181,7 @@ class AlertCenterPageV2(BasePage):
                     }
                 )
             if rows:
-                st.dataframe(rows, use_container_width=True)
+                st.dataframe(rows, width="stretch")
         else:
             st.info("\u5f53\u524d\u7a97\u53e3\u5185 SSOT \u4e2d\u6ca1\u6709\u544a\u8b66\u6587\u4ef6\u3002")
 

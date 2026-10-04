@@ -167,6 +167,26 @@ def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -
     assert _require_object(summary["next_refresh_action"])["action"] == "no_action"
 
 
+def test_optional_profit_path_diagnostics_does_not_block_formal_chain(tmp_path: Path) -> None:
+    _write_plan(tmp_path, "2026-04-23")
+    _write_required_evidence(tmp_path, "2026-04-23")
+    (tmp_path / "runtime_data" / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).unlink()
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    profit = _asset_by_key(report, "profit_path_diagnostics")
+    assert profit["required"] is False
+    assert profit["status"] == "missing_optional"
+    assert report["status"] == "ok"
+    summary = _require_object(report["summary"])
+    assert _require_object(summary["next_refresh_action"])["action"] == "no_action"
+
+
 def test_latest_plan_date_accepts_final_only_current_formal_plan(tmp_path: Path) -> None:
     _write_final_only_plan(tmp_path, "2026-04-23")
     _write_required_evidence(tmp_path, "2026-04-23")

@@ -578,6 +578,18 @@ def _plan_root_digest(plan_root: Path) -> str:
     return _content_digest({path.name: _file_digest(path) for path in files})
 
 
+def _plan_root_allows_execution(plan_root: Path) -> bool:
+    """Return whether the selected final A plan explicitly permits execution.
+
+    Selection receipts and plan artifacts are separate immutable boundaries.
+    The receipt may be valid while the selected final payload is old or
+    malformed, so the account executor must require the final payload's own
+    affirmative execution flag as well.
+    """
+    final_payload = _read_json_dict(plan_root / "trading_plan_final.json")
+    return final_payload is not None and final_payload.get("execution_allowed") is True
+
+
 def _plan_order_symbols(plan_root: Path) -> list[str]:
     symbols: set[str] = set()
     for path in _plan_files(plan_root):
@@ -918,6 +930,8 @@ def _project_raw_plan_to_ai_fallback(
     decision_cutoff: str,
     account_config: Mapping[str, object],
     account_identity: Mapping[str, object],
+    account_root: Path,
+    research_root: Path,
     base_generation_config: TradingPlanGenerationConfig | None,
     max_position_account: float,
     gross_exposure_account: float,
@@ -959,6 +973,10 @@ def _project_raw_plan_to_ai_fallback(
                 or str(final_metadata.get("source_plan_content_digest") or "") != source_plan_content_digest
                 or _dict_or_empty(final_metadata.get("fallback_compiler_identity"))
                 != fallback_compiler_identity
+                or not _plan_root_uses_unified_a_snapshot(
+                    target_root,
+                    as_of_date=as_of_date,
+                )
             ):
                 raise ValueError("a_fallback_projection_identity_invalid")
         except ValueError:
@@ -993,7 +1011,17 @@ def _project_raw_plan_to_ai_fallback(
             max_position_account=max_position_account,
             gross_exposure_account=gross_exposure_account,
         )
+        unified_a_snapshot = _build_unified_a_plan_input_seat_state_snapshot(
+            account_config=account_config,
+            account_root=account_root,
+            research_root=research_root,
+            as_of_date=as_of_date,
+        )
         for filename, payload in compiled.items():
+            _replace_plan_input_with_a_account_snapshot(
+                payload,
+                account_snapshot=unified_a_snapshot,
+            )
             _write_json_atomic(staging_root / filename, payload)
         for path in _plan_files(staging_root):
             payload = _read_json_dict(path)
@@ -1451,22 +1479,49 @@ def _ensure_lane_account_for_day(
         selection = _read_json_dict(selection_path)
         if selection is None:
             raise ValueError("a_execution_selection_missing_or_invalid")
-        # A sealed fallback is an audit-only RAW continuity artifact.  It must
-        # never be consumed as an A-account order plan; carry the prior state
-        # forward through the canonical snapshot reducer instead.
-        if selection.get("execution_allowed") is False or _selection_source(selection) == "fallback":
+        # Only an explicitly validated and executable selection may advance the
+        # A account.  Fallbacks and historical/incomplete validated receipts
+        # are audit-only continuity artifacts; carrying the prior snapshot is
+        # safer than interpreting a missing execution flag as permission.
+        if not _selection_allows_execution(selection):
             account_config, execution = carry_forward_research_account_snapshot(
                 account_root=research_root / "accounts" / lane_id,
                 prior_snapshot_date=previous_as_of_date,
                 execution_date=as_of_date,
                 lane_id=lane_id,
             )
-            return account_config, {"status": "carried_forward_no_ai_plan", "prepared": prepared, "execution": execution}
+            status = (
+                "carried_forward_no_ai_plan"
+                if _selection_source(selection) == "fallback"
+                else "carried_forward_non_executable_selection"
+            )
+            return account_config, {
+                "status": status,
+                "prepared": prepared,
+                "execution": execution,
+                "selection_source": _selection_source(selection),
+                "execution_allowed": selection.get("execution_allowed"),
+            }
         prior_plan_root = _load_sealed_selection_plan_root(
             research_root=research_root,
             plan_date=previous_as_of_date,
             execution_date=as_of_date,
         )
+        if not _plan_root_allows_execution(prior_plan_root):
+            account_config, execution = carry_forward_research_account_snapshot(
+                account_root=research_root / "accounts" / lane_id,
+                prior_snapshot_date=previous_as_of_date,
+                execution_date=as_of_date,
+                lane_id=lane_id,
+            )
+            return account_config, {
+                "status": "carried_forward_non_executable_selection",
+                "prepared": prepared,
+                "execution": execution,
+                "selection_source": _selection_source(selection),
+                "execution_allowed": selection.get("execution_allowed"),
+                "plan_execution_allowed": False,
+            }
     account_config, execution = append_prior_plan_fills_and_build_next_account_config(
         account_root=account_root,
         prior_plan_day_root=prior_plan_root,
@@ -1688,6 +1743,8 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         decision_cutoff=cutoff,
         account_config=account_configs[AI_TRACK_ID],
         account_identity=account_identities[AI_TRACK_ID],
+        account_root=research / "accounts" / AI_TRACK_ID,
+        research_root=research,
         base_generation_config=base_generation_config,
         max_position_account=max_position_account,
         gross_exposure_account=gross_exposure_account,
@@ -2073,6 +2130,156 @@ def _account_order_builder_snapshot(*, account_config: Mapping[str, object]) -> 
     }
 
 
+def _build_unified_a_plan_input_seat_state_snapshot(
+    *,
+    account_config: Mapping[str, object],
+    account_root: Path,
+    research_root: Path,
+    as_of_date: str,
+) -> JsonDict:
+    """Build the A-account-only evidence snapshot used by sealed A plans.
+
+    The source F_RAW payload may carry a four-seat budget snapshot for its own
+    attribution.  That snapshot must not survive into an A artifact, where the
+    only account is the unified A account.  Keep the existing plan-input shape
+    so validators and read-only consumers remain compatible, but use one
+    synthetic ``A`` row and exact-date A paths.
+    """
+    positions = _dict_or_empty(account_config.get("positions"))
+    committed_capital = 0.0
+    symbol_count = 0
+    sellable_symbol_count = 0
+    locked_symbol_count = 0
+    for raw_position in positions.values():
+        position = _dict_or_empty(raw_position)
+        shares = _finite_float(position.get("shares")) or 0.0
+        if shares <= 0.0:
+            continue
+        symbol_count += 1
+        sellable = _finite_float(position.get("sellable_shares")) or 0.0
+        locked = _finite_float(position.get("locked_shares_today")) or 0.0
+        sellable_symbol_count += int(sellable > 0.0)
+        locked_symbol_count += int(locked > 0.0)
+        committed_capital += max(0.0, shares * (_finite_float(position.get("cost_price")) or 0.0))
+
+    cash = max(0.0, _finite_float(account_config.get("cash")) or 0.0)
+    total_value = max(1.0, _finite_float(account_config.get("total_value")) or (cash + committed_capital))
+    account_snapshot_path = _research_relative_path(
+        research_root=research_root,
+        path=_account_snapshot_path(account_root, as_of_date),
+    )
+    return {
+        "facts_only": True,
+        "read_only": True,
+        "as_of_date": str(as_of_date),
+        "account_scope": "unified_a_account",
+        "source_versions": {
+            "account_snapshot_version": None,
+            "exposure_version": None,
+            "budget_version": None,
+        },
+        "artifacts": {
+            "account_snapshot_last_path": account_snapshot_path,
+            "team_account_exposure_last_path": None,
+            "team_seat_budget_last_path": None,
+        },
+        "seats": {
+            "A": {
+                "owner_trader": "A",
+                "status": "active",
+                "cash": float(cash),
+                "deployable_cash": float(cash),
+                "reserved_cash": 0.0,
+                "committed_capital": float(committed_capital),
+                "approved_buying_power": float(cash),
+                "constraints_applied": [],
+                "override_reason": "",
+                "performance_evidence_status": "not_applicable",
+                "evidence_source_summary": {
+                    "account_snapshot_status": "ok",
+                    "account_exposure_status": "not_applicable",
+                    "performance_evidence_status": "not_applicable",
+                    "risk_hard_limits_status": "not_applicable",
+                    "deployable_cash_source": "a_unified_account_snapshot",
+                },
+                "positions_summary": {
+                    "symbol_count": int(symbol_count),
+                    "sellable_symbol_count": int(sellable_symbol_count),
+                    "locked_symbol_count": int(locked_symbol_count),
+                },
+                "feature_snapshot": {
+                    "status": "active",
+                    "total_capital_estimate": float(total_value),
+                    "deployable_cash_ratio": float(min(1.0, max(0.0, cash / total_value))),
+                    "reserved_cash_ratio": 0.0,
+                    "committed_capital_ratio": float(min(1.0, max(0.0, committed_capital / total_value))),
+                    "approved_buying_power_ratio": float(min(1.0, max(0.0, cash / total_value))),
+                    "symbol_count": int(symbol_count),
+                    "sellable_symbol_count": int(sellable_symbol_count),
+                    "locked_symbol_count": int(locked_symbol_count),
+                },
+            }
+        },
+    }
+
+
+def _replace_plan_input_with_a_account_snapshot(
+    payload: JsonDict,
+    *,
+    account_snapshot: Mapping[str, object],
+) -> None:
+    plan_inputs = _dict_or_empty(payload.get("plan_inputs"))
+    default_payload = _dict_or_empty(plan_inputs.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    portfolio_context["seat_state_snapshot"] = dict(account_snapshot)
+    default_payload["portfolio_context"] = portfolio_context
+    plan_inputs["default"] = default_payload
+    payload["plan_inputs"] = plan_inputs
+
+
+def _plan_payload_uses_unified_a_snapshot(
+    payload: Mapping[str, object],
+    *,
+    as_of_date: str,
+) -> bool:
+    plan_inputs = _dict_or_empty(payload.get("plan_inputs"))
+    default_payload = _dict_or_empty(plan_inputs.get("default"))
+    portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
+    snapshot = _dict_or_empty(portfolio_context.get("seat_state_snapshot"))
+    artifacts = _dict_or_empty(snapshot.get("artifacts"))
+    seats = snapshot.get("seats")
+    account_path = str(artifacts.get("account_snapshot_last_path") or "")
+    return (
+        str(snapshot.get("as_of_date") or "") == str(as_of_date)
+        and str(snapshot.get("account_scope") or "") == "unified_a_account"
+        and isinstance(seats, Mapping)
+        and set(str(key) for key in seats) == {"A"}
+        and account_path.endswith(
+            f"accounts/A/account_snapshot_history/{as_of_date}_account_snapshot.json"
+        )
+        and artifacts.get("team_account_exposure_last_path") is None
+        and artifacts.get("team_seat_budget_last_path") is None
+    )
+
+
+def _plan_root_uses_unified_a_snapshot(
+    plan_root: Path,
+    *,
+    as_of_date: str,
+) -> bool:
+    files = _plan_files(plan_root)
+    if not files:
+        return False
+    for path in files:
+        payload = _read_json_dict(path)
+        if payload is None or not _plan_payload_uses_unified_a_snapshot(
+            payload,
+            as_of_date=as_of_date,
+        ):
+            return False
+    return True
+
+
 def _frozen_plan_prices(*, compact_request: Mapping[str, object]) -> dict[str, float]:
     model_input = _dict_or_empty(compact_request.get("model_input"))
     evidence = _dict_or_empty(model_input.get("evidence"))
@@ -2093,6 +2300,8 @@ def _build_validated_plan_payloads(
     target_plan: Mapping[str, object],
     fallback_root: Path,
     account_config: Mapping[str, object],
+    account_root: Path,
+    research_root: Path,
     generation_config: TradingPlanGenerationConfig,
     policy_version: str,
     plan_kind: str = "a_validated",
@@ -2160,6 +2369,17 @@ def _build_validated_plan_payloads(
         if payload is None:
             raise ValueError(f"fallback_plan_invalid_json:{path.name}")
         payloads[path.name] = payload
+    unified_a_snapshot = _build_unified_a_plan_input_seat_state_snapshot(
+        account_config=account_config,
+        account_root=account_root,
+        research_root=research_root,
+        as_of_date=as_of_date,
+    )
+    for payload in payloads.values():
+        _replace_plan_input_with_a_account_snapshot(
+            payload,
+            account_snapshot=unified_a_snapshot,
+        )
     for trader in _TRADERS:
         filename = f"trading_plan_{trader}.json"
         payload = payloads.get(filename)
@@ -3142,6 +3362,8 @@ def finalize_ai_trading_decision_shadow_plan(
         target_plan=target_plan,
         fallback_root=fallback_root,
         account_config=account_config,
+        account_root=account_root,
+        research_root=research,
         generation_config=generation_config,
         policy_version=str(policy.get("policy_version") or ""),
         plan_kind="a_validated",

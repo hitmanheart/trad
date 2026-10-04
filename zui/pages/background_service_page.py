@@ -130,7 +130,7 @@ class BackgroundServicePage(BasePage):
             display_df["status"] = display_df["status"].map(_humanize_status)
         if "auto_start" in display_df.columns:
             display_df["auto_start"] = display_df["auto_start"].map(_yes_no_text)
-        st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), use_container_width=True)
+        st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), width="stretch")
 
         if st.button("🔄 刷新状态", help="重新读取最新后台服务状态。"):
             st.rerun()

@@ -18,6 +18,7 @@ from jsonschema import Draft202012Validator
 from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
     build_ai_trading_decision_forward_evaluation,
 )
+from zservices.trading.ai_trading_decision_plan_compiler import _json_pointer_exists
 
 JsonDict = dict[str, object]
 
@@ -27,6 +28,11 @@ DEFAULT_RESEARCH_ROOT = Path("ai_trading/runtime")
 DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
 DEFAULT_CALENDAR_PATH = Path("trad_data/unified/trading_calendar.csv")
 DEFAULT_REVIEW_SCHEMA_PATH = Path("config/schemas/ai_trading_performance_retro_v1.schema.json")
+_METHOD_PATHS = {
+    "skill": "ai_trading/skills/performance-retro/SKILL.md",
+    "trading_system": "ai_trading/system/trading_system.md",
+    "output_schema": DEFAULT_REVIEW_SCHEMA_PATH.as_posix(),
+}
 
 
 def _canonical_json(value: object) -> str:
@@ -53,6 +59,56 @@ def _write_text_atomic(path: Path, text: str) -> None:
 
 def _write_json_atomic(path: Path, value: Mapping[str, object]) -> None:
     _write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+
+
+def _read_method_bundle(path: Path, *, evidence_sha256: str) -> JsonDict:
+    bundle = _read_json(path)
+    base = {key: value for key, value in bundle.items() if key != "bundle_sha256"}
+    if (
+        bundle.get("schema_version") != "ai_trading_performance_retro_method_v1"
+        or bundle.get("evidence_sha256") != evidence_sha256
+        or bundle.get("bundle_sha256") != _digest(base)
+    ):
+        raise ValueError("ai_performance_retro_method_identity_mismatch")
+    documents = bundle.get("documents")
+    if not isinstance(documents, Mapping) or set(documents) != set(_METHOD_PATHS):
+        raise ValueError("ai_performance_retro_method_documents_invalid")
+    for name, source_path in _METHOD_PATHS.items():
+        document = documents.get(name)
+        if not isinstance(document, Mapping):
+            raise ValueError("ai_performance_retro_method_document_invalid")
+        content = document.get("content")
+        if (
+            document.get("source_path") != source_path
+            or not isinstance(content, str)
+            or not content.strip()
+            or document.get("sha256") != hashlib.sha256(content.encode("utf-8")).hexdigest()
+        ):
+            raise ValueError("ai_performance_retro_method_document_invalid")
+    return bundle
+
+
+def _freeze_method_bundle(project: Path, path: Path, *, evidence_sha256: str) -> JsonDict:
+    if path.is_file():
+        return _read_method_bundle(path, evidence_sha256=evidence_sha256)
+    documents: JsonDict = {}
+    for name, source_path in _METHOD_PATHS.items():
+        content = (project / source_path).read_text(encoding="utf-8")
+        if not content.strip() or len(content.encode("utf-8")) > 131072:
+            raise ValueError("ai_performance_retro_method_source_invalid")
+        documents[name] = {
+            "source_path": source_path,
+            "content": content,
+            "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        }
+    base: JsonDict = {
+        "schema_version": "ai_trading_performance_retro_method_v1",
+        "evidence_sha256": evidence_sha256,
+        "documents": documents,
+    }
+    bundle: JsonDict = {**base, "bundle_sha256": _digest(base)}
+    _write_json_atomic(path, bundle)
+    return bundle
 
 
 def _project_path(project_root: Path, value: str | Path) -> Path:
@@ -325,6 +381,16 @@ def prepare_ai_trading_performance_retro(
         _write_json_atomic(evidence_path, evidence)
     validated_path = period_root / "review.validated.json"
     ready = validated_path.is_file()
+    method_fields: JsonDict = {}
+    if not ready:
+        method_path = period_root / "method_bundle.json"
+        method_bundle = _freeze_method_bundle(
+            project, method_path, evidence_sha256=str(evidence["evidence_sha256"])
+        )
+        method_fields = {
+            "method_bundle_path": method_path.as_posix(),
+            "method_bundle_sha256": method_bundle["bundle_sha256"],
+        }
     manifest: JsonDict = {
         "schema_version": "ai_trading_performance_retro_manifest_v1",
         "period": period,
@@ -346,6 +412,7 @@ def prepare_ai_trading_performance_retro(
         "evidence_path": evidence_path.as_posix(),
         "evidence_sha256": evidence["evidence_sha256"],
         "validated_review_present": ready,
+        **method_fields,
     }
 
 
@@ -410,9 +477,31 @@ def validate_ai_trading_performance_retro(
 ) -> JsonDict:
     project = Path(project_root).resolve()
     root = _project_path(project, period_root)
+    _ensure_research_root(project, root)
     evidence = _read_json(root / "evidence.json")
+    evidence_base = {key: value for key, value in evidence.items() if key != "evidence_sha256"}
+    if evidence.get("evidence_sha256") != _digest(evidence_base):
+        raise ValueError("ai_performance_retro_evidence_digest_mismatch")
     review = _read_json(_project_path(project, raw_review_path))
-    schema = _read_json(_project_path(project, review_schema_path))
+    method_path = root / "method_bundle.json"
+    if method_path.is_file():
+        method_bundle = _read_method_bundle(
+            method_path, evidence_sha256=str(evidence["evidence_sha256"])
+        )
+        documents = method_bundle["documents"]
+        if not isinstance(documents, Mapping):
+            raise ValueError("ai_performance_retro_method_documents_invalid")
+        schema_document = documents["output_schema"]
+        if not isinstance(schema_document, Mapping):
+            raise ValueError("ai_performance_retro_method_document_invalid")
+        schema_content = schema_document["content"]
+        if not isinstance(schema_content, str):
+            raise ValueError("ai_performance_retro_method_document_invalid")
+        schema = json.loads(schema_content)
+    else:
+        # Immutable historical reports predate method snapshots; never invent
+        # their method identity from today's source files.
+        schema = _read_json(_project_path(project, review_schema_path))
     errors = sorted(Draft202012Validator(schema).iter_errors(review), key=lambda item: list(item.path))
     if errors:
         raise ValueError(f"ai_performance_retro_review_schema_invalid:{errors[0].message}")
@@ -425,6 +514,26 @@ def validate_ai_trading_performance_retro(
         or review.get("period_key") != period.get("key")
     ):
         raise ValueError("ai_performance_retro_review_identity_mismatch")
+    evaluation = evidence.get("forward_evaluation")
+    if not isinstance(evaluation, Mapping):
+        raise ValueError("ai_performance_retro_forward_evaluation_invalid")
+    if evaluation.get("status") != "ready" and review.get("status") != "insufficient_evidence":
+        raise ValueError("ai_performance_retro_evidence_not_mature")
+    if review.get("status") == "insufficient_evidence" and review.get("proposals"):
+        raise ValueError("ai_performance_retro_insufficient_evidence_has_proposals")
+    for section in ("findings", "proposals"):
+        items = review.get(section)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            references = item.get("evidence_refs")
+            if not isinstance(references, list):
+                continue
+            for reference in references:
+                if not isinstance(reference, str) or not _json_pointer_exists(evidence, reference):
+                    raise ValueError(f"ai_performance_retro_evidence_ref_missing:{reference}")
     validated_path = root / "review.validated.json"
     if validated_path.is_file():
         if _canonical_json(_read_json(validated_path)) != _canonical_json(review):
