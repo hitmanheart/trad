@@ -1543,6 +1543,7 @@ def _build_optional_evidence_input(
     *,
     project_root: Path,
     as_of_date: str,
+    execution_date: str | None,
     decision_cutoff: datetime | None,
     trader_inputs: Mapping[str, object],
 ) -> tuple[JsonDict, JsonDict, list[str], JsonDict]:
@@ -1595,9 +1596,21 @@ def _build_optional_evidence_input(
             decision_cutoff.isoformat() if decision_cutoff is not None else None
         ),
     )
+    # Event scans are a premarket execution concern.  On weekends and long
+    # holidays the latest local market facts may still be anchored to the
+    # prior trading day, while the next execution day can be many calendar
+    # days later.  Use that next execution day only for the due trigger; event
+    # facts themselves remain PIT-filtered by ``as_of_date`` and the frozen
+    # decision cutoff below.
+    scan_reference_day = as_of_date
+    execution_day = str(execution_date or "").strip()
+    try:
+        scan_reference_day = date.fromisoformat(execution_day).isoformat()
+    except ValueError:
+        pass
     scan_due = scan_is_due(
         ledger_path=event_path,
-        today=date.fromisoformat(as_of_date),
+        today=date.fromisoformat(scan_reference_day),
     )
     symbols = {
         symbol: {
@@ -2691,6 +2704,7 @@ def build_ai_trading_decision_request(
     evidence_input, evidence_refs, evidence_gaps, evidence_source_paths = _build_optional_evidence_input(
         project_root=root,
         as_of_date=as_of_date,
+        execution_date=str(decision_clock.get("execution_date") or "").strip(),
         decision_cutoff=cutoff,
         trader_inputs=trader_inputs,
     )

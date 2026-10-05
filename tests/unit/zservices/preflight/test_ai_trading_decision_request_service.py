@@ -1490,6 +1490,38 @@ def test_late_optional_sector_evidence_becomes_gap_without_blocking_request(
     assert sector_ref["cutoff_valid"] is False
 
 
+def test_event_scan_due_uses_next_execution_day_across_holiday_gap(
+    tmp_path: Path,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    receipt_path = (
+        tmp_path
+        / "ai_trading"
+        / "runtime"
+        / "event-risk"
+        / "scan_receipts"
+        / "2026-08-20.json"
+    )
+    _write_json(
+        receipt_path,
+        {
+            "schema_version": "ai_event_risk_scan_receipt_v1",
+            "status": "attempted",
+            "as_of_date": "2026-08-20",
+        },
+    )
+
+    # The local facts are for 2026-08-26, but the fixture calendar's next
+    # execution day is 2026-08-28.  A scan last attempted on 2026-08-20 is
+    # six days old at as-of time and eight days old at execution time.
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    evidence = _dict(_dict(result["model_input"])["evidence"])
+    event_risk = _dict(evidence["event_risk"])
+    assert event_risk["scan_due"] is True
+
+
 def test_invalid_optional_stock_behavior_becomes_gap_without_blocking_request(
     tmp_path: Path,
 ) -> None:

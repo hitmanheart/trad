@@ -304,6 +304,9 @@ def build_training_setup_context(
         keep_days=_int_or_default(curriculum_plan.get("recent_adaptation_window_days"), int(window)),
         min_rows_required=int(min_rows_required),
     )
+    # Keep the legacy current-eval slice for compatibility with existing manifests and
+    # post-training diagnostics only; it must never be interpreted as a third training
+    # stage or as promotion evidence (policy-RAW paired evidence owns promotion).
     holdout_map_effective, holdout_curriculum_stats = clip_symbol_map_to_recent_window_fn(
         holdout_map if holdout_map else {},
         keep_days=_int_or_default(curriculum_plan.get("current_market_window_days"), int(window)),

@@ -64,7 +64,17 @@ def scan_is_due(*, ledger_path: str | Path, today: date, interval_days: int = 7)
             payload = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(payload, Mapping) or payload.get("status") != "attempted":
                 continue
-            dates.append(date.fromisoformat(path.stem))
+            receipt_date = date.fromisoformat(path.stem)
+            # The filename is the request's PIT/as-of date.  A validator can
+            # finish the scan later (for example after a holiday), so use the
+            # observed date for the cadence when it is valid; retain the
+            # filename as a safe compatibility fallback.
+            observed_text = str(payload.get("observed_at") or "")[:10]
+            try:
+                observed_date = date.fromisoformat(observed_text)
+            except ValueError:
+                observed_date = receipt_date
+            dates.append(max(receipt_date, observed_date))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             continue
     return not dates or (today - max(dates)).days >= interval_days

@@ -7,6 +7,7 @@ import pytest
 from zservices.preflight.ai_event_risk_ledger import (
     load_relevant_events,
     record_scan_receipt,
+    scan_is_due,
     upsert_events,
 )
 
@@ -108,6 +109,21 @@ def test_not_observed_receipt_cannot_downgrade_attempted_same_day(tmp_path):
     assert repeated == attempted
     assert repeated["request_id"] == "request-attempted"
     assert repeated["status"] == "attempted"
+
+
+def test_scan_due_uses_observed_date_when_receipt_as_of_is_older(tmp_path):
+    ledger_path = tmp_path / "event-risk" / "events.jsonl"
+    record_scan_receipt(
+        ledger_path=ledger_path,
+        request_id="request-holiday",
+        as_of_date="2026-09-30",
+        observed_at="2026-10-08T01:00:00+00:00",
+        status="attempted",
+        tool_activity_status="observed",
+    )
+
+    assert scan_is_due(ledger_path=ledger_path, today=datetime(2026, 10, 9, tzinfo=timezone.utc).date()) is False
+    assert scan_is_due(ledger_path=ledger_path, today=datetime(2026, 10, 15, tzinfo=timezone.utc).date()) is True
 
 
 @pytest.mark.parametrize(
