@@ -120,7 +120,7 @@ def _humanize_ai_research_blocker(value: object) -> str:
     labels = {
         "ai_exact_date_history_missing": "未找到与本计划日严格对应的 A 轨历史记录",
         "ai_fallback_prepared_selection_unsealed": (
-            "A 轨连续性计划已补建，但未在执行截止前封存；仅作迟到诊断，不能作为当日执行计划"
+            "A 轨连续性计划已生成，但 selection 尚未封存，不能作为可执行订单"
         ),
         "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
@@ -386,7 +386,8 @@ def render_ai_trading_decision_comparison_panel(
         execution_date = str(research_view.get("execution_date") or "-")
         st.info(
             f"A 轨计划日={plan_date}、执行日={execution_date} 的连续性计划已生成；"
-            "当前尚未到执行日盘前窗口，AI 仍未运行，selection 尚未封存，暂不展示为可执行订单。"
+            "selection 尚未封存，暂不展示为可执行订单；"
+            "该状态不能证明 AI 未运行，需核查后台 AI 运行、校验与封存结果。"
         )
     elif research_view.get("enabled") is not True or status not in {
         "ready",

@@ -1079,31 +1079,72 @@ def _build_formal_candidate_snapshot_alignment(
     raw_binding = meta.get("formal_candidate_snapshot_binding")
     binding_required = bool(isinstance(raw_binding, Mapping) and str(raw_binding.get("status") or "").strip().lower() == "required")
     expected_selector_version = str(meta.get("expected_candidate_stock_selector_version_id") or "").strip()
-    has_explicit_candidate_binding = bool(binding_required or expected_selector_version)
-    if mode != "formal" and not has_explicit_candidate_binding:
-        return {"status": "skipped", "reason": "non_formal_mode_without_explicit_binding"}
     expected_date = str(as_of_date or "").strip()
     candidate_path_raw = meta.get("candidate_snapshot_path")
-    candidate_path = candidate_path_raw if isinstance(candidate_path_raw, str | Path) else None
-    facts = _load_candidate_snapshot_facts(
-        runtime_dir=runtime_dir,
-        explicit_path=candidate_path,
+    candidate_path = (
+        candidate_path_raw
+        if isinstance(candidate_path_raw, str | Path)
+        else runtime_dir / "candidate_symbols_by_trader.json"
     )
     selection_artifact_path = _resolve_selection_artifact_path(
         selection_artifact_hint=str(meta.get("selection_artifact_path") or "").strip(),
         selection_reuse_run_id=str(meta.get("selection_reuse_run_id") or "").strip(),
         runtime_dir=runtime_dir,
     )
+    selection_artifact_payload = (
+        read_json_dict(selection_artifact_path)
+        if selection_artifact_path is not None
+        else None
+    )
+    artifact_has_snapshot_facts = bool(
+        isinstance(selection_artifact_payload, Mapping)
+        and any(
+            str(key) in selection_artifact_payload
+            for key in ("candidate_snapshot_as_of_date", "candidate_snapshot_path")
+        )
+    )
+    has_explicit_candidate_binding = bool(
+        binding_required or expected_selector_version or artifact_has_snapshot_facts
+    )
+    facts = _load_candidate_snapshot_facts(
+        runtime_dir=runtime_dir,
+        explicit_path=candidate_path,
+    )
     facts = _inherit_candidate_snapshot_facts_from_selection_artifact(
         candidate_snapshot_facts=facts,
         selection_reuse_effective_path=selection_artifact_path,
     )
+    actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
+    # Research/smoke may omit an explicit selector binding, but an explicit
+    # training date still creates a PIT contract.  The mutable latest file
+    # cannot silently stand in for an exact-date snapshot.
+    if mode != "formal" and not has_explicit_candidate_binding:
+        source_is_available = bool(artifact_has_snapshot_facts or Path(candidate_path).is_file())
+        if expected_date and source_is_available:
+            if not actual_date:
+                return {
+                    "status": "blocked",
+                    "reason": "candidate_snapshot_as_of_date_missing",
+                    "expected_as_of_date": expected_date,
+                    "candidate_snapshot_as_of_date": "",
+                    "candidate_snapshot_path": str(facts.get("candidate_snapshot_path") or ""),
+                    "selection_source": "candidate_snapshot",
+                }
+            if actual_date != expected_date:
+                return {
+                    "status": "blocked",
+                    "reason": "candidate_snapshot_as_of_date_mismatch",
+                    "expected_as_of_date": expected_date,
+                    "candidate_snapshot_as_of_date": actual_date,
+                    "candidate_snapshot_path": str(facts.get("candidate_snapshot_path") or ""),
+                    "selection_source": "candidate_snapshot",
+                }
+        return {"status": "skipped", "reason": "non_formal_mode_without_explicit_binding"}
     selector_replay_identity = _build_selector_replay_identity(
         runtime_dir=runtime_dir,
         candidate_snapshot_facts=facts,
         required_traders=["stable", "trend", "opportunistic", "explorer"],
     )
-    actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
     actual_selector_version = str(facts.get("candidate_stock_selector_version_id") or "").strip()
     if binding_required and not expected_selector_version:
         status = "blocked"
@@ -1251,7 +1292,7 @@ def run_scheduled_trader_rl_training_job(
     if str(candidate_snapshot_alignment.get("status") or "") == "blocked":
         return {
             "success": False,
-            "error": f"formal_candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
+            "error": f"candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
             "trader_type": str(tt),
             "trigger_source": str(trigger),
             "as_of_date": str(as_of_date),

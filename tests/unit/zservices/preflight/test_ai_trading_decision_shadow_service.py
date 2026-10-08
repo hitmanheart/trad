@@ -2315,13 +2315,32 @@ def test_finalize_terminal_rejection_seals_named_fallback(
     assert selection["policy_version"] == "policy-v1"
 
 
-def test_finalize_rejection_before_deadline_leaves_selection_open_for_retry(
+@pytest.mark.parametrize(
+    ("observed_at", "authorized_rerun", "expected_sealed"),
+    [
+        ("2026-01-06T01:09:59+00:00", False, False),
+        ("2026-01-06T01:10:00+00:00", False, True),
+        ("2026-01-06T01:15:00+00:00", False, True),
+        ("2026-01-05T01:15:00+00:00", False, False),
+        ("2026-01-07T01:15:00+00:00", False, False),
+        ("2026-01-06T01:15:00+00:00", True, False),
+    ],
+)
+def test_finalize_early_rejection_closes_only_current_normal_execution_window(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    observed_at: str,
+    authorized_rerun: bool,
+    expected_sealed: bool,
 ) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     _write_validated_exchange_history(research)
+    if authorized_rerun:
+        outbox_path = research / "outbox" / f"{REQUEST_ID}.json"
+        outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+        outbox["incident_recovery"] = {"mode": "authorized_rerun"}
+        _write_json(outbox_path, outbox)
     _write_json(
         research / "inbox" / REQUEST_ID / "runner_receipt.json",
         {
@@ -2331,6 +2350,8 @@ def test_finalize_rejection_before_deadline_leaves_selection_open_for_retry(
             "finished_at": "2026-01-06T00:40:00+00:00",
         },
     )
+    runner_path = research / "inbox" / REQUEST_ID / "runner_receipt.json"
+    original_runner = runner_path.read_bytes()
     _patch_enabled_policy(monkeypatch)
     monkeypatch.setattr(
         svc,
@@ -2355,11 +2376,33 @@ def test_finalize_rejection_before_deadline_leaves_selection_open_for_retry(
         request_id=REQUEST_ID,
         project_root=project,
         research_root=research,
+        now=datetime.fromisoformat(observed_at),
     )
 
     assert result["status"] == "validation_rejected"
-    assert result["execution_selection"] == {}
-    assert not (research / "execution_selections" / "A" / "2026-01-06.json").exists()
+    assert result["account_write_performed"] is False
+    assert runner_path.read_bytes() == original_runner
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    finalize_path = research / "inbox" / REQUEST_ID / "shadow_finalize_receipt.json"
+    assert selection_path.exists() is expected_sealed
+    assert finalize_path.exists() is expected_sealed
+    if not expected_sealed:
+        assert result["execution_selection"] == {}
+        assert result["write_status"] == "retryable_before_deadline"
+        return
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["selection_source"] == "fallback"
+    assert selection["execution_allowed"] is False
+    assert selection["alpha_eligible"] is False
+    original_selection = selection_path.read_bytes()
+    repeated = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+        now=datetime.fromisoformat(observed_at),
+    )
+    assert repeated["write_status"] == "exists"
+    assert selection_path.read_bytes() == original_selection
 
 
 def test_finalize_rejection_reuses_existing_execution_selection(

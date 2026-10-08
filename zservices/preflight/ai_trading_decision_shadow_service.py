@@ -26,6 +26,7 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     AI_TEST_ROOT,
     DEFAULT_POLICY_PATH,
     DEFAULT_RESEARCH_ROOT,
+    _premarket_window,
     _runner_finished_after_premarket_deadline,
     build_ai_trading_decision_outbox_envelope,
     load_ai_trading_decision_policy,
@@ -3042,6 +3043,30 @@ def _apply_authorized_rerun(
         lock.release()
 
 
+def _normal_execution_window_closed(
+    *,
+    outbox: Mapping[str, object],
+    policy: Mapping[str, object],
+    now: datetime,
+) -> bool:
+    """Close only today's normal window, without rewriting runner evidence."""
+    if outbox.get("incident_recovery") is not None:
+        return False
+    compact = _dict_or_empty(outbox.get("compact_request"))
+    clock = _dict_or_empty(compact.get("decision_clock"))
+    if str(clock.get("decision_timing") or "") == "authorized_rerun":
+        return False
+    try:
+        _, deadline = _premarket_window(
+            policy=policy,
+            execution_date=clock.get("execution_date"),
+        )
+    except ValueError:
+        return False
+    observed_local = now.astimezone(deadline.tzinfo)
+    return observed_local.date() == deadline.date() and observed_local >= deadline
+
+
 def finalize_ai_trading_decision_shadow_plan(
     *,
     request_id: str,
@@ -3050,10 +3075,14 @@ def finalize_ai_trading_decision_shadow_plan(
     policy_path: str | Path = DEFAULT_POLICY_PATH,
     trader_rl_serving_registry_path: str | None = None,
     base_generation_config: TradingPlanGenerationConfig | None = None,
+    now: datetime | None = None,
 ) -> JsonDict:
     """Validate one inbox and materialize an immutable A plan unless execution is sealed."""
     if not _REQUEST_ID_PATTERN.fullmatch(str(request_id)):
         raise ValueError("ai_trading_decision_request_id_invalid")
+    observed = now or datetime.now(timezone.utc)
+    if observed.tzinfo is None:
+        raise ValueError("shadow_finalize_now_timezone_missing")
     project = Path(project_root)
     research = _resolve_research_root(project_root=project, research_root=research_root)
     policy = _load_policy_if_enabled(project_root=project, policy_path=policy_path)
@@ -3116,18 +3145,23 @@ def finalize_ai_trading_decision_shadow_plan(
         # retryable.  Sealing fallback here made later scheduled attempts
         # return ``execution_selection_already_sealed`` and turned one bad
         # model response into an avoidable no-AI day.
+        rejected_outbox = _dict_or_empty(
+            _read_json_dict(research / "outbox" / f"{request_id}.json") or {}
+        )
         terminal_after_deadline = (
             runner_receipt is not None
             and str(runner_receipt.get("status") or "") in {"success", "failed"}
-            and _runner_finished_after_premarket_deadline(
-                runner_receipt=runner_receipt,
-                policy=policy,
-                compact_request=_dict_or_empty(
-                    _dict_or_empty(
-                        _read_json_dict(research / "outbox" / f"{request_id}.json")
-                        or {}
-                    ).get("compact_request")
-                ),
+            and (
+                _runner_finished_after_premarket_deadline(
+                    runner_receipt=runner_receipt,
+                    policy=policy,
+                    compact_request=_dict_or_empty(rejected_outbox.get("compact_request")),
+                )
+                or _normal_execution_window_closed(
+                    outbox=rejected_outbox,
+                    policy=policy,
+                    now=observed,
+                )
             )
         )
         if terminal_after_deadline:

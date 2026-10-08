@@ -260,6 +260,8 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("当前能力状态" in text for text in markdown_calls)
     assert any("旧 HPO 退役状态" in text for text in markdown_calls)
     assert any("RL Optuna 较重批次 Readiness" in text for text in markdown_calls)
+    caption_calls = [str(call.args[0]) for call in mock_st.caption.call_args_list if call.args]
+    assert any("不等于 RL 训练入口失效" in text for text in caption_calls)
     assert any("最近一次 RL Optuna 批量研究" in text for text in markdown_calls)
     assert any("最近一次 Optuna 研究" in text for text in markdown_calls)
     assert any("最近一次 LGBM Optuna 研究" in text for text in markdown_calls)

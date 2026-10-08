@@ -380,6 +380,9 @@ def test_registration_uses_one_bounded_research_task() -> None:
     assert "150 % $IntervalMinutes" in text
     assert "155 % $IntervalMinutes" in text
     assert "New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes($offset)" in text
+    assert '[string]$policy.premarket_deadline' in text
+    assert '$deadlinePoll.AddMinutes(5)' in text
+    assert 'New-ScheduledTaskTrigger -Daily -At $terminalPoll' in text
     assert "cloud_review" not in text
     assert "runtime_data\\task_requests" not in text
 

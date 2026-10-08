@@ -92,6 +92,18 @@ def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(payload.get("realistic_with_min_commission"))
 
 
+def _manifest_candidate_snapshot_is_pit_eligible(manifest: dict[str, Any]) -> bool:
+    """Exclude historical runs whose recorded candidate snapshot is future-dated."""
+    selection = _as_dict(manifest.get("selection"))
+    metadata = _as_dict(manifest.get("metadata"))
+    run_as_of = str(manifest.get("as_of_date") or metadata.get("as_of_date") or "").strip()
+    candidate_as_of = str(selection.get("candidate_snapshot_as_of_date") or "").strip()
+    if run_as_of and candidate_as_of and candidate_as_of != run_as_of:
+        return False
+    alignment = _as_dict(metadata.get("formal_candidate_snapshot_alignment"))
+    return str(alignment.get("status") or "").strip().lower() != "blocked"
+
+
 def _load_manifest_metadata_from_result(result_node: dict[str, Any]) -> dict[str, Any]:
     raw = str(result_node.get("manifest_path") or "").strip()
     if not raw:
@@ -411,6 +423,8 @@ def build_cross_seed_consistency(
         if str(manifest.get("status") or "").strip().lower() not in _VALID_COMPLETED_STATUSES:
             continue
         if str(manifest.get("trader_type") or "").strip() != str(trader):
+            continue
+        if not _manifest_candidate_snapshot_is_pit_eligible(manifest):
             continue
         meta = _as_dict(manifest.get("metadata"))
         meta_signature = _as_dict(meta.get("model_compatibility_signature"))

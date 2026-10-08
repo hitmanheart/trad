@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import config.path_manager as _path_manager
@@ -54,7 +55,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trader-types",
         default="",
-        help="可选：逗号分隔，只生成指定 trader；training_manifest 更常用。",
+        help=(
+            "可选：逗号分隔，只生成指定 trader；training_manifest 可用；"
+            "stock_selection_history_live 正式快照固定四席，不能用子集刷新；"
+            "frozen_selector_snapshot 仅 history-only 可用。"
+        ),
     )
     parser.add_argument("--topk", type=int, default=10, help="TopK 统计口径")
     parser.add_argument("--job-id", default="", help="可选：自定义 quality_run_id")
@@ -171,6 +176,13 @@ def main() -> int:
     runtime_dir = Path(pm.get_runtime_dir())
     source = str(args.source or "").strip()
     job_id = str(args.job_id or "").strip()
+    requested_traders = _split_csv(args.trader_types)
+
+    if source == "stock_selection_history_live" and requested_traders:
+        raise RuntimeError(
+            "stock_selection_history_live_requires_all_four_traders;"
+            " use training_manifest or frozen_selector_snapshot for trader-scoped history-only diagnostics"
+        )
 
     if source == "stock_selection_history_live":
         current_selector_version, mature_horizons, label_versions = _resolve_current_selector_lineage(runtime_dir)
@@ -281,7 +293,7 @@ def main() -> int:
         factor_governance = generate_stock_selection_factor_governance(runtime_dir=runtime_dir, write=True)
         out["factor_governance_status"] = str(factor_governance.get("status") or "")
         out["factor_governance_path"] = str((runtime_dir / "stock_selection_factor_governance_last.json").as_posix())
-    print(json.dumps(out, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
     return 0
 
 

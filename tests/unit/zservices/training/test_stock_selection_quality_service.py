@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from share.contracts.stock_selection_quality_contracts import StockSelectionQualitySnapshot
+from share.contracts.stock_selection_quality_contracts import StockSelectionQualitySnapshot, TraderQualitySnapshot
 from zservices.training.stock_selection_quality_service import (
     build_stock_selection_quality_snapshot_from_candidate_history,
     build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
@@ -136,6 +136,12 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     assert stable["feature_group_ic_by_horizon"]["5d"]["ungrouped"]["feature_count"] == 4
     assert stable["feature_group_ic_by_horizon"]["60d"]["ungrouped"]["feature_count"] == 4
 
+    snapshot.by_trader.update(
+        {
+            trader: TraderQualitySnapshot(trader_type=trader)
+            for trader in ("trend", "opportunistic", "explorer")
+        }
+    )
     paths = persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=snapshot)
     assert paths["last_path"].endswith("stock_selection_quality_last.json")
     assert paths["history_path"].endswith("quality_job_1.json")
@@ -177,6 +183,12 @@ def test_load_latest_trader_quality_manifest_summary_marks_stale(tmp_path) -> No
         label_family_version="label_v7",
         training_profile_id="profile_demo",
     )
+    snapshot.by_trader.update(
+        {
+            trader: TraderQualitySnapshot(trader_type=trader)
+            for trader in ("trend", "opportunistic", "explorer")
+        }
+    )
     persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=snapshot)
 
     summary = load_latest_trader_quality_manifest_summary(
@@ -186,6 +198,31 @@ def test_load_latest_trader_quality_manifest_summary_marks_stale(tmp_path) -> No
     )
     assert summary["status"] == "stale"
     assert summary["expected_as_of_date"] == "2026-04-05"
+
+
+def test_load_latest_trader_quality_manifest_summary_rejects_ineligible_shared_latest(tmp_path: Path) -> None:
+    payload = {
+        "quality_run_id": "partial_live_snapshot",
+        "as_of_date": "2026-04-05",
+        "metadata": {
+            "derived_readout_eligible": False,
+            "rank_ic_unavailable_reason": "partial_trader_coverage",
+        },
+        "by_trader": {
+            "stable": {"trader_type": "stable"},
+        },
+    }
+    path = tmp_path / "stock_selection_quality_last.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    summary = load_latest_trader_quality_manifest_summary(
+        runtime_dir=tmp_path,
+        trader_type="stable",
+        as_of_date="2026-04-05",
+    )
+
+    assert summary["status"] == "ineligible"
+    assert summary["reason"] == "shared_latest_requires_all_four_traders"
 
 
 def test_persist_cannot_upgrade_producer_ineligible_snapshot(tmp_path: Path) -> None:
@@ -209,8 +246,47 @@ def test_persist_cannot_upgrade_producer_ineligible_snapshot(tmp_path: Path) -> 
         derived_readout_eligible=True,
     )
 
-    persisted = json.loads(Path(paths["last_path"]).read_text(encoding="utf-8"))
+    assert paths["last_path"] == ""
+    persisted = json.loads(Path(paths["history_path"]).read_text(encoding="utf-8"))
     assert persisted["metadata"]["derived_readout_eligible"] is False
+
+
+def test_persist_partial_snapshot_keeps_shared_latest_and_writes_history(tmp_path: Path) -> None:
+    complete = StockSelectionQualitySnapshot(
+        quality_run_id="complete",
+        generated_at="2026-04-05T00:00:00Z",
+        as_of_date="2026-04-04",
+        window_start="2026-04-01",
+        window_end="2026-04-04",
+        design_version="demo",
+        feature_set_version="demo",
+        label_family_version="demo",
+        training_profile_id="demo",
+        by_trader={trader: TraderQualitySnapshot(trader_type=trader) for trader in ("stable", "trend", "opportunistic", "explorer")},
+    )
+    initial_paths = persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=complete)
+    initial_latest = Path(initial_paths["last_path"]).read_text(encoding="utf-8")
+
+    partial = StockSelectionQualitySnapshot(
+        quality_run_id="partial",
+        generated_at="2026-04-06T00:00:00Z",
+        as_of_date="2026-04-05",
+        window_start="2026-04-01",
+        window_end="2026-04-05",
+        design_version="demo",
+        feature_set_version="demo",
+        label_family_version="demo",
+        training_profile_id="demo",
+        by_trader={"stable": TraderQualitySnapshot(trader_type="stable")},
+    )
+    paths = persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=partial, update_last=True)
+
+    assert paths["last_path"] == ""
+    assert Path(paths["history_path"]).exists()
+    assert Path(initial_paths["last_path"]).read_text(encoding="utf-8") == initial_latest
+    history_payload = json.loads(Path(paths["history_path"]).read_text(encoding="utf-8"))
+    assert history_payload["quality_run_id"] == "partial"
+    assert history_payload["metadata"]["derived_readout_eligible"] is False
 
 
 def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path) -> None:

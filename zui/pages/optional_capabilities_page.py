@@ -194,7 +194,11 @@ class OptionalCapabilitiesPage(ZBasePage):
 
     def _render_rl_optuna_batch_readiness(self, view: dict[str, object]) -> None:
         st.markdown("### RL Optuna 较重批次 Readiness")
-        st.caption("人话：这是开较重的 4-trader research-only 批次前的只读预检。先看 ready 不 ready，再看卡在 scheduler_iofast 还是签名对齐。")
+        st.caption(
+            "人话：这是开较重的 4-trader research-only 批次前的只读预检。"
+            "未就绪只表示该批次的历史兼容性或晋级准备不完整，不等于 RL 训练入口失效；"
+            "单席 research-only 仍须按 RL 主线单独检查输入、假设和隔离产物。"
+        )
         node = _dict_or_empty(view.get("rl_optuna_batch_readiness"))
         c1, c2, c3 = st.columns(3)
         latest_batch = _dict_or_empty(node.get("latest_optuna_batch"))

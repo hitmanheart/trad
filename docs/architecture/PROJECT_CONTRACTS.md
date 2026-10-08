@@ -817,11 +817,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 计划输入一致性护栏（2026-04-07 起，强约束）：
         - `trading_plan_offline_eval` 必须把窗口终点计划的最小一致性诊断写入 `inputs.plan_input_consistency_window_end`。
         - 一致性检查只能覆盖调用方明确请求的 `trader_types`；policy RAW equal-seat 只检查四个席位计划，不得偷偷追加其场景不生产也不消费的 `default/trading_plan_final.json` 并误报 `stale_plan_inputs`。正式组合计划评估若需要检查 `default`，必须由调用方显式请求。
-        - 该诊断至少要比较：
-          - 计划内 `market_env.feature_profile` vs 当前 active MarketEnv pointer；
+        - 该诊断至少要检查：
+          - 计划内 `market_env.feature_profile / model_version` 是否存在，并保留当前 active MarketEnv pointer 作为只读诊断；
+          - 当 `plan_metadata.market_env.binding_scope=plan_generation_current_pointer_diagnostic` 或 `replay_bound_evidence` 时，计划生成阶段的 MarketEnv 版本与当前 active pointer 的差异只属于历史诊断，不得据此把历史计划标记为 `stale_plan_inputs`、要求 scheduler 重导出或改写正式历史；
           - 计划内 `stock_selection.stock_selector_version_id` vs 当前 selector registry；
           - 计划内版本指纹字段是否齐全。
-        - 若关键字段缺失或与当前 active 主链不一致，必须显式标记 `stale_plan_inputs=true`，并把原因写入 `missing_metadata_keys / mismatch_fields`；禁止继续把这类结果静默当成"当前主链真实成绩"。
+        - 若关键字段缺失，或 selector / 真实绑定身份与当前主链不一致，必须显式标记 `stale_plan_inputs=true`，并把原因写入 `missing_metadata_keys / mismatch_fields`；禁止继续把这类结果静默当成"当前主链真实成绩"。RL/selector 的真实绑定必须分别从计划内的 selector snapshot/diagnostics、RL manifest/registry 或调用方提供的冻结证据核验，不得用计划生成阶段的 MarketEnv 诊断字段代替。
         - 历史计划允许缺旧字段，但离线评估/晋升证据必须把这类计划标记为"仅可做历史参考、不可直接代表当前主链"。
         - 研究回放若使用 `binding_scope=replay_bound_evidence`，只能读取调用方提供的冻结 PIT MarketEnv 证据；未提供历史证据时必须保留 `unknown/partial` 和 `replay_pit_evidence_required`，不得读取当前 active pointer 补写历史计划。此类回放可用于完整性、适应性或行为诊断，但一致性结果必须显式保持 stale/unavailable，不能作为正式主链或模型晋级证据。
       - Ranker 分数语义（2026-04-07 起，强约束）：
@@ -2507,6 +2508,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 ### A 轨截止封存补充
 
 - 盘前截止处理必须先按同一计划日解析已通过 validator 的 validated 计划；只有不存在可用 validated 结果时，才封存 `execution_allowed=false` 的 fallback 连续性记录。该规则避免 validator/finalizer 在截止附近竞态时让无 AI 的记录抢先成为不可变执行选择。
+- 普通请求在截止前完成但被 validator 拒绝时，执行日当天截止后的 finalizer 必须以当前可信时间关闭重试窗口并封存不可执行 fallback，不能永久沿用旧 runner 的完成时间判断为可重试；保留原 runner receipt，不将该补偿扩展到其他执行日或 `authorized_rerun` 请求。
+- Windows 现有任务必须保留 policy 截止时刻和截止后 5 分钟的收尾轮询；收尾只走现有 ensure/finalize 入口，不启动超出正常盘前窗口的新推理，也不创建第二个任务或调度链。
 
 ### RL 晋级时间证据补充（2026-09-28）
 

@@ -59,6 +59,7 @@ _QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v1"
 FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v2_same_day_adjusted_ohlc"
 FORWARD_ADJUSTED_PRICE_SEMANTICS = "raw_ohlc_times_same_day_adj_factor_v1"
 _CANONICAL_HORIZONS = (5, 10, 20, 60)
+_SHARED_QUALITY_TRADERS = frozenset(("stable", "trend", "opportunistic", "explorer"))
 _DEFAULT_INCLUDE_SPLITS = ("val",)
 _CANONICAL_CANDIDATE_HISTORY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_candidate_symbols_by_trader\.json$")
 _CANONICAL_SELECTOR_SNAPSHOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_stock_selection_by_trader\.json$")
@@ -2046,17 +2047,29 @@ def persist_stock_selection_quality_snapshot(
     metadata["derived_readout_eligible"] = bool(
         derived_readout_eligible and producer_eligible is not False
     )
+    # `stock_selection_quality_last.json` is a four-trader shared SSOT.  A
+    # targeted/partial diagnostic remains useful history, but must never make
+    # the other traders appear missing in the shared latest view.
+    covered_traders = {
+        str(trader).strip()
+        for trader in dict(payload.get("by_trader") or {}).keys()
+        if str(trader).strip()
+    }
+    shared_latest_eligible = _SHARED_QUALITY_TRADERS.issubset(covered_traders)
+    if not shared_latest_eligible:
+        metadata["derived_readout_eligible"] = False
     payload["metadata"] = metadata
     base_dir = Path(runtime_dir)
     last_path = base_dir / "stock_selection_quality_last.json"
     history_dir = base_dir / "stock_selection_quality_history"
     history_name = f"{str(parsed.as_of_date or 'unknown')}_stock_selection_quality__{str(parsed.quality_run_id or 'manual')}.json"
     history_path = history_dir / history_name
-    if bool(update_last):
+    should_update_last = bool(update_last) and shared_latest_eligible
+    if should_update_last:
         _write_json_atomic(last_path, payload)
     _write_json_atomic(history_path, payload)
     return {
-        "last_path": str(last_path.as_posix()) if bool(update_last) else "",
+        "last_path": str(last_path.as_posix()) if should_update_last else "",
         "history_path": str(history_path.as_posix()),
     }
 
@@ -2082,6 +2095,29 @@ def load_latest_trader_quality_manifest_summary(
             "trader_type": str(trader_type or ""),
             "source_path": str(last_path.as_posix()),
             "error": str(exc),
+        }
+    parsed = StockSelectionQualitySnapshot.from_dict(
+        dict(payload) if isinstance(payload, Mapping) else {}
+    )
+    covered_traders = {str(key).strip() for key in parsed.by_trader if str(key).strip()}
+    if not _SHARED_QUALITY_TRADERS.issubset(covered_traders):
+        return {
+            "status": "ineligible",
+            "trader_type": str(trader_type or ""),
+            "source_path": str(last_path.as_posix()),
+            "snapshot_as_of_date": str(parsed.as_of_date or ""),
+            "reason": "shared_latest_requires_all_four_traders",
+        }
+    if parsed.metadata.get("derived_readout_eligible") is not True:
+        return {
+            "status": "ineligible",
+            "trader_type": str(trader_type or ""),
+            "source_path": str(last_path.as_posix()),
+            "snapshot_as_of_date": str(parsed.as_of_date or ""),
+            "reason": str(
+                parsed.metadata.get("rank_ic_unavailable_reason")
+                or "derived_readout_ineligible"
+            ),
         }
     summary = build_trader_quality_manifest_summary(payload, trader_type=str(trader_type or ""), source_path=str(last_path.as_posix()))
     if str(summary.get("status") or "") != "ready":

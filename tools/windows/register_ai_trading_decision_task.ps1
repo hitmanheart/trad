@@ -270,6 +270,18 @@ if ($IntervalMinutes -gt 155 -or (155 % $IntervalMinutes) -ne 0) {
         (New-ScheduledTaskTrigger -Daily -At $firstPremarket.AddMinutes(155))
     )
 }
+# Poll once at the policy deadline and once after an in-flight runner has
+# had time to finish. IgnoreNew can drop the first poll; neither poll may
+# extend the model/evidence window enforced by the runner and Docker ensure.
+$deadlineTime = [DateTime]::ParseExact(
+    [string]$policy.premarket_deadline,
+    "HH:mm",
+    [Globalization.CultureInfo]::InvariantCulture
+)
+$deadlinePoll = [DateTime]::Today.Add($deadlineTime.TimeOfDay)
+foreach ($terminalPoll in @($deadlinePoll, $deadlinePoll.AddMinutes(5))) {
+    $premarketTriggers.Add((New-ScheduledTaskTrigger -Daily -At $terminalPoll))
+}
 $trigger = @($premarketTriggers)
 $settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable `

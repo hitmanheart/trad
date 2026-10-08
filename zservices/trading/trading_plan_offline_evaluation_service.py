@@ -418,11 +418,44 @@ def _build_window_end_plan_input_consistency_snapshot(
             missing_keys.append("plan_metadata.rl_runtime")
 
         plan_market_env_profile = str(market_env_meta.get("feature_profile") or "").strip()
-        if active_market_env_profile and plan_market_env_profile and plan_market_env_profile != active_market_env_profile:
+        plan_market_env_model = str(market_env_meta.get("model_version") or "").strip()
+        market_env_binding_scope = str(market_env_meta.get("binding_scope") or "").strip()
+        plan_market_env_is_diagnostic = market_env_binding_scope in {
+            "plan_generation_current_pointer_diagnostic",
+            "replay_bound_evidence",
+        }
+        if market_env_binding_scope == "replay_bound_evidence":
+            replay_status = str(market_env_meta.get("status") or "").strip().lower()
+            replay_as_of_date = str(market_env_meta.get("as_of_date") or "").strip()
+            replay_profile = plan_market_env_profile.lower()
+            replay_model = plan_market_env_model.lower()
+            replay_evidence_ready = (
+                replay_status in {"ready", "success"}
+                and bool(replay_as_of_date)
+                and replay_profile not in {"", "unknown", "none", "null"}
+                and replay_model not in {"", "unknown", "none", "null"}
+            )
+            if not replay_evidence_ready:
+                missing_keys.append("plan_metadata.market_env.replay_pit_evidence_required")
+        if (
+            active_market_env_profile
+            and plan_market_env_profile
+            and plan_market_env_profile != active_market_env_profile
+            and not plan_market_env_is_diagnostic
+        ):
             mismatch_fields.append("plan_metadata.market_env.feature_profile")
 
-        plan_market_env_model = str(market_env_meta.get("model_version") or "").strip()
-        if active_market_env_model_version and plan_market_env_model and plan_market_env_model != active_market_env_model_version:
+        # The plan-level MarketEnv object is a generation-time diagnostic.  It
+        # is deliberately not the immutable RL/selector binding (see
+        # PROJECT_CONTRACTS.md).  Once the active pointer advances, a historical
+        # plan must remain evaluable against its own bound inputs instead of
+        # being treated as stale and sent back through formal plan export.
+        if (
+            active_market_env_model_version
+            and plan_market_env_model
+            and plan_market_env_model != active_market_env_model_version
+            and not plan_market_env_is_diagnostic
+        ):
             mismatch_fields.append("plan_metadata.market_env.model_version")
 
         trader_inputs = _dict_or_empty(plan_inputs.get(str(tr)))

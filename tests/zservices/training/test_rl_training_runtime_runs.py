@@ -677,6 +677,30 @@ def test_formal_candidate_snapshot_alignment_requires_same_as_of_date(tmp_path: 
     assert blocked["reason"] == "candidate_snapshot_as_of_date_mismatch"
 
 
+def test_research_smoke_rejects_latest_candidate_snapshot_from_future_date(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        json.dumps(
+            {
+                "request": {"as_of_date": "2026-09-30", "trader_types": ["stable"]},
+                "candidate_symbols_by_trader": {"stable": ["000001.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    blocked = _build_formal_candidate_snapshot_alignment(
+        meta={"mode": "smoke"},
+        runtime_dir=runtime_dir,
+        as_of_date="2026-09-29",
+    )
+
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "candidate_snapshot_as_of_date_mismatch"
+    assert blocked["candidate_snapshot_as_of_date"] == "2026-09-30"
+
+
 def test_formal_candidate_snapshot_alignment_requires_explicit_selector_version_match(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     snapshot_path = runtime_dir / "research" / "current_selector_candidate.json"
@@ -5113,6 +5137,7 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
             "stage1_timesteps": 32,
             "stage2_timesteps": 16,
             "seed": 123,
+            "as_of_date": "2026-03-26",
             "max_broad_symbols": 2,
             "max_fine_symbols": 2,
         },
@@ -5211,6 +5236,7 @@ def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapsh
             "stage1_timesteps": 32,
             "stage2_timesteps": 16,
             "seed": 123,
+            "as_of_date": "2026-03-26",
             "max_broad_symbols": 2,
             "max_fine_symbols": 2,
             "selection_artifact_path": str(reused_selection_path),

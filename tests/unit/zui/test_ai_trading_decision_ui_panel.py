@@ -340,7 +340,7 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
     assert all("计划动作" not in row for row in fallback_rows)
 
 
-def test_prepared_unsealed_view_explains_pending_premarket_seal() -> None:
+def test_prepared_unsealed_view_does_not_infer_clock_or_ai_run_status() -> None:
     mock_st = _streamlit_mock()
 
     render_ai_trading_decision_comparison_panel(
@@ -359,6 +359,10 @@ def test_prepared_unsealed_view_explains_pending_premarket_seal() -> None:
     infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
     assert any("连续性计划已生成" in info for info in infos)
     assert any("selection 尚未封存" in info for info in infos)
+    assert any("需核查后台 AI 运行、校验与封存结果" in info for info in infos)
+    assert all("尚未到执行日盘前窗口" not in info for info in infos)
+    assert all("AI 仍未运行" not in info for info in infos)
+    mock_st.dataframe.assert_not_called()
 
 
 def test_authorized_rerun_is_presented_as_today_ai_plan() -> None:
