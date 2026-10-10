@@ -1505,7 +1505,24 @@ def _resolve_selection_artifact_path(
             p = Path.cwd() / p
         return p
     if selection_reuse_run_id:
-        return runtime_dir / "training_runs" / selection_reuse_run_id / "selection_symbols.json"
+        relative_path = Path("training_runs") / selection_reuse_run_id / "selection_symbols.json"
+        candidate_paths = [
+            runtime_dir / relative_path,
+            Path("runtime_data") / relative_path,
+        ]
+        for research_root in (
+            Path("runtime_data") / "research" / "rl_training_batches",
+            Path("runtime_data") / "research" / "optuna",
+        ):
+            if research_root.is_dir():
+                candidate_paths.extend(research_root.glob(f"*/{relative_path.as_posix()}"))
+                candidate_paths.extend(research_root.glob(f"*/*/{relative_path.as_posix()}"))
+        existing_paths = {path.resolve() for path in candidate_paths if path.is_file()}
+        if len(existing_paths) > 1:
+            raise RuntimeError("selection_reuse_artifact_ambiguous")
+        if existing_paths:
+            return next(iter(existing_paths))
+        return None
     return None
 
 

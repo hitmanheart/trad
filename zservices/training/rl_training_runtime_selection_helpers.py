@@ -199,6 +199,8 @@ def resolve_selection_and_broad_load(
         selection_reuse_run_id=selection_reuse_run_id,
         runtime_dir=runtime_dir,
     )
+    if selection_reuse_run_id and selection_reuse_effective_path is None:
+        raise RuntimeError("selection_reuse_artifact_missing")
     if selection_reuse_effective_path is not None:
         raw_selection_artifact = read_json_dict_fn(selection_reuse_effective_path)
         if not isinstance(raw_selection_artifact, Mapping):

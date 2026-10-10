@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from zservices.training.rl_training_runtime_data import _resolve_selection_artifact_path
 from zservices.training.rl_training_runtime_selection_helpers import (
     TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
     TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY,
@@ -133,6 +134,46 @@ def test_all_training_stages_holdout_requires_static_scratch_training() -> None:
             meta={"training_symbol_holdout_scope": TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES},
             active_symbol_permutation_policy="episode_static_v1",
         )
+
+
+def test_selection_reuse_run_id_resolves_across_research_batch_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_id = "rl_explorer_reuse_001"
+    source = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "rl_training_batches"
+        / "batch_source"
+        / "explorer"
+        / "training_runs"
+        / run_id
+        / "selection_symbols.json"
+    )
+    source.parent.mkdir(parents=True)
+    source.write_text("{}\n", encoding="utf-8")
+
+    resolved = _resolve_selection_artifact_path(
+        selection_artifact_hint="",
+        selection_reuse_run_id=run_id,
+        runtime_dir=tmp_path / "runtime_data" / "research" / "rl_training_batches" / "batch_current" / "explorer",
+    )
+
+    assert resolved == source.resolve()
+
+
+def test_selection_reuse_run_id_missing_returns_none_for_fail_closed_caller(
+    tmp_path: Path,
+) -> None:
+    resolved = _resolve_selection_artifact_path(
+        selection_artifact_hint="",
+        selection_reuse_run_id="missing_run",
+        runtime_dir=tmp_path / "runtime_data" / "research" / "rl_training_batches" / "batch_current" / "explorer",
+    )
+
+    assert resolved is None
 
 
 def test_candidate_snapshot_uses_trader_candidate_pool_for_broad_stage() -> None:
