@@ -80,6 +80,9 @@ from zservices.training.rl_training_runtime_promotion import (
     _compute_compare_score,
     _evaluate_promotion_decision,
 )
+from zservices.training.rl_training_runtime_training_setup_helpers import (
+    _build_symbol_frame_map_content_digest,
+)
 
 if TYPE_CHECKING:
     from zinfra.di.container import Container
@@ -3700,6 +3703,11 @@ def run_eval_once(
         holdout_map_effective=holdout_map_effective,
         fine_map_effective=fine_map_effective,
     )
+    # Hash the exact input, including warmup, before environment construction.
+    prepared_data_identity = _build_symbol_frame_map_content_digest(
+        cast(dict[str, pd.DataFrame], resolved_eval_symbol_map),
+        stage="post_training_eval",
+    )
     requested_eval_episodes = max(1, int(eval_episodes))
     post_eval_semantics = meta.get("post_training_eval_semantics")
     post_eval_payload = post_eval_semantics if isinstance(post_eval_semantics, Mapping) else {}
@@ -3853,6 +3861,7 @@ def run_eval_once(
     result["eval_episodes_requested"] = int(requested_eval_episodes)
     result["eval_episodes_effective"] = int(effective_eval_episodes)
     result["eval_episodes_effective_reason"] = str(effective_eval_reason)
+    result["prepared_training_data_identity"] = prepared_data_identity
     return result
 
 
@@ -3910,6 +3919,19 @@ def _build_trader_window_band_eval_metrics(
             f"band_member_window_days={','.join(str(int(day)) for day in member_days)}",
             "aggregation=mean",
         ]
+        prepared_identities: JsonDict = {}
+        for day in member_days:
+            payload = trader_window_eval_metrics.get(f"window_{int(day)}d")
+            if not isinstance(payload, Mapping):
+                continue
+            metrics = payload.get("metrics")
+            if not isinstance(metrics, Mapping):
+                continue
+            identity = metrics.get("prepared_training_data_identity")
+            if isinstance(identity, Mapping):
+                prepared_identities[f"window_{int(day)}d"] = dict(identity)
+        if prepared_identities:
+            aggregated_metrics["prepared_training_data_identities"] = prepared_identities
         trader_window_band_eval_metrics[band_key] = {
             "label": band_label,
             "window_days": int(member_days[len(member_days) // 2]),

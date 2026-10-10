@@ -1497,6 +1497,66 @@ def test_show_rl_training_batch_summary_default_prefers_mainline_batch_over_evid
     assert "evidence-batch" not in out
 
 
+def test_show_rl_training_batch_summary_default_ignores_explicit_smoke_latest(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    runtime_tmp = tmp_path / "runtime_data" / "tmp"
+    batch_dir = runtime_tmp / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_tmp / "rl_training_batch_last.json").write_text(
+        json_dumps({"status": "finished", "batch_id": "smoke-latest", "mode": "smoke"}),
+        encoding="utf-8",
+    )
+    (batch_dir / "formal.json").write_text(
+        json_dumps(
+            {
+                "status": "finished",
+                "batch_id": "formal-batch",
+                "mode": "formal",
+                "trader_types": ["stable"],
+                "results_by_trader_type": {
+                    "stable": {
+                        "status": "done",
+                        "planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}},
+                        "result": {"run_id": "formal-run", "metrics": {"eval": {}}},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py"])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "formal-batch" in out
+    assert "smoke-latest" not in out
+
+
+def test_write_rl_training_handoff_default_ignores_explicit_smoke_latest(
+    monkeypatch, tmp_path: Path
+) -> None:
+    runtime_tmp = tmp_path / "runtime_data" / "tmp"
+    batch_dir = runtime_tmp / "rl_training_batch"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_tmp / "rl_training_batch_last.json").write_text(
+        json_dumps({"status": "finished", "batch_id": "smoke-latest", "mode": "smoke"}),
+        encoding="utf-8",
+    )
+    (batch_dir / "formal.json").write_text(
+        json_dumps({"status": "finished", "batch_id": "formal-batch", "mode": "formal"}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    resolved = write_handoff_mod._resolve_default_formal_batch_path(
+        Path("runtime_data/tmp/rl_training_batch_last.json")
+    )
+
+    assert resolved.as_posix().endswith("runtime_data/tmp/rl_training_batch/formal.json")
+
+
 def test_show_rl_training_batch_summary_marks_incomplete_formal_trader_set(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:

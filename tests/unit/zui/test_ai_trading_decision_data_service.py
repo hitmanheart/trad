@@ -707,8 +707,22 @@ def test_technical_difference_gap_does_not_hide_validated_plan(
     assert "ai_technical_difference_unavailable" not in _strings(result.get("blockers", []))
 
 
+@pytest.mark.parametrize(
+    ("finished_at", "validated_at", "expected_permission", "expected_boundary"),
+    [
+        ("2026-08-27T01:28:00+00:00", "2026-08-27T01:29:00+00:00", True, "allowed"),
+        ("2026-08-27T01:30:00+00:00", "2026-08-27T01:31:00+00:00", False,
+         "a_execution_selection_not_ready_before_open"),
+        ("2026-08-27T01:28:00+00:00", "", False,
+         "a_execution_selection_open_timing_unavailable"),
+    ],
+)
 def test_exact_date_authorized_rerun_uses_normal_validated_plan(
     tmp_path: Path,
+    finished_at: str,
+    validated_at: str,
+    expected_permission: bool,
+    expected_boundary: str,
 ) -> None:
     _, research_root = _seed_valid_bundle(tmp_path)
     candidate_root = research_root / "history" / AS_OF_DATE / REQUEST_ID
@@ -721,16 +735,32 @@ def test_exact_date_authorized_rerun_uses_normal_validated_plan(
         "incident_id": "c" * 64,
     }
     _write_json(manifest_path, manifest)
+    _write_json(
+        research_root / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {"status": "success", "request_id": REQUEST_ID, "finished_at": finished_at},
+    )
+    _write_json(
+        research_root / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "validated", "request_id": REQUEST_ID, "validated_at": validated_at},
+    )
+    protected = {
+        path: path.read_bytes()
+        for path in research_root.rglob("*")
+        if path.is_file()
+    }
     result = _resolve(tmp_path)
 
     assert result["status"] == "ready"
     assert result["selection_source"] == "validated"
     assert result["decision_timing"] == "authorized_rerun"
     assert result["alpha_eligible"] is False
+    assert result["execution_allowed"] is expected_permission
+    assert result["execution_boundary_status"] == expected_boundary
     selected = _dict(result["selected_plan"])
     assert selected["track_id"] == "A"
     assert selected["execution_allowed"] is True
     assert selected["alpha_eligible"] is False
+    assert all(path.read_bytes() == content for path, content in protected.items())
 
 
 def test_resolver_rejects_outbox_that_no_longer_matches_manifest(tmp_path: Path) -> None:

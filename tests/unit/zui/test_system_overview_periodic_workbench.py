@@ -969,6 +969,37 @@ def test_load_latest_rl_manual_compat_training_report_prefers_mainline_batch_ove
     assert str(out.get("_report_path") or "").endswith("runtime_data/tmp/rl_training_batch/mainline.json")
 
 
+def test_load_latest_rl_manual_compat_training_report_ignores_explicit_smoke_latest(
+    tmp_path,
+    monkeypatch,
+    json_file_writer: JsonFileWriter,
+) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    batch_dir = runtime_root / "rl_training_batch"
+    json_file_writer(
+        runtime_root / "rl_training_batch_last.json",
+        {"status": "finished", "batch_id": "smoke_latest", "mode": "smoke"},
+    )
+    json_file_writer(
+        batch_dir / "formal.json",
+        {
+            "status": "finished",
+            "batch_id": "formal_batch",
+            "mode": "formal",
+            "results_by_trader_type": {
+                "stable": {"planned": {"meta": {"request_purpose": "periodic_scratch_challenger"}}}
+            },
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_rl_manual_compat_training_report()
+
+    assert out is not None
+    assert out["batch_id"] == "formal_batch"
+    assert str(out.get("_report_path") or "").endswith("runtime_data/tmp/rl_training_batch/formal.json")
+
+
 def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(

@@ -105,6 +105,8 @@ def test_build_multi_window_consistency_reports_stable_when_equal_weight_deltas_
 def test_build_cross_seed_consistency_groups_latest_manifest_per_seed(tmp_path: Path) -> None:
     training_runs_root = tmp_path / "runtime_data" / "training_runs"
     manifest_meta = {
+        "as_of_date": "2026-03-13",
+        "repeat_group_id": "fixed-experiment:opportunistic",
         "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "feature_set_id": "feat_v3",
         "training_mode": "self_bootstrap_continue",
@@ -157,6 +159,8 @@ def test_build_cross_seed_consistency_groups_latest_manifest_per_seed(tmp_path: 
 def test_build_cross_seed_consistency_accepts_completed_status(tmp_path: Path) -> None:
     training_runs_root = tmp_path / "runtime_data" / "training_runs"
     manifest_meta = {
+        "as_of_date": "2026-03-13",
+        "repeat_group_id": "fixed-experiment:trend",
         "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "feature_set_id": "feat_v3",
         "training_mode": "self_bootstrap_continue",

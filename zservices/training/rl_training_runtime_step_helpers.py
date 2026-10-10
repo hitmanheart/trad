@@ -666,7 +666,8 @@ def build_step_info_payload(
     done: bool,
     episode_metrics_payload: JsonDict,
 ) -> JsonDict:
-    slot_plans = slot_action_plans[: int(env._seat_symbol_count)]
+    # Model slots stay fixed; diagnostics describe only actual active symbols.
+    slot_plans = slot_action_plans[: min(int(env._seat_symbol_count), len(env._active_symbols))]
     info: JsonDict = {
         "symbols": list(env._active_symbols),
         "trades": list(trades),

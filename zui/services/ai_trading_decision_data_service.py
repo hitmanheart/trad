@@ -19,6 +19,7 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
     build_ai_trading_decision_policy_identity,
 )
 from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_open_timing,
     validate_ai_execution_selection_revision_commit,
 )
 from zui.services.ai_trading_decision_read_model import (
@@ -812,9 +813,14 @@ def _resolve_candidate(
     )
     if selected_plan is None:
         return None, selected_plan_errors
+    execution_timing_error = validate_ai_execution_selection_open_timing(
+        research_root=research_root,
+        selection={**selection, "decision_timing": decision_timing},
+    )
     execution_allowed = (
         selection.get("execution_allowed") is True
         and selected_plan.get("execution_allowed") is True
+        and execution_timing_error is None
     )
     evidence = _dict_or_empty(manifest.get("research_evidence"))
     runner = _dict_or_empty(manifest.get("runner_identity"))
@@ -894,6 +900,8 @@ def _resolve_candidate(
         "execution_boundary_status": (
             "allowed"
             if execution_allowed
+            else execution_timing_error
+            if execution_timing_error is not None
             else "missing"
             if "execution_allowed" not in selection
             or "execution_allowed" not in selected_plan

@@ -130,7 +130,7 @@ function Assert-CodexExecCapabilities {
         throw "codex_exec_help_probe_failed"
     }
     $required = @(
-        "-C", "--model", "--config", "--json", "--disable", "--output-schema",
+        "-C", "--model", "--config", "--json", "--disable", "--enable", "--output-schema",
         "--ephemeral", "--sandbox", "--ignore-rules", "--skip-git-repo-check",
         "--output-last-message"
     )
@@ -250,9 +250,10 @@ $action = New-ScheduledTaskAction `
 # Anchor polling to fixed premarket times instead of registration time.  The
 # ScheduledTasks module does not support repetition on a daily trigger, so
 # create deterministic daily triggers from 06:30 through 09:05 (20 minutes by
-# default, plus explicit 09:00 and 09:05 recovery polls). A registration during the afternoon
-# therefore cannot postpone the next morning's first attempt until that
-# afternoon; the runner still enforces the policy deadline at 09:10.
+# default, plus explicit 09:00 and 09:05 recovery polls), followed by the
+# policy-deadline poll and a 5-minute finalizer poll. A registration during the
+# afternoon therefore cannot postpone the next morning's first attempt until
+# that afternoon; the runner still enforces the policy deadline at 09:10.
 $firstPremarket = [DateTime]::Today.AddHours(6).AddMinutes(30)
 $premarketTriggers = [System.Collections.Generic.List[object]]::new()
 for ($offset = 0; $offset -le 150; $offset += $IntervalMinutes) {

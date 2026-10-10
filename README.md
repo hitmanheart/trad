@@ -3,7 +3,7 @@
 - 工具总目录入口：`tools/readme-tools.md`
 - 机器可验证的入口与边界索引：`tools/repo_governance_index.json`；健康检查：`tools/check_repo_governance.py`
   - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
-  - AI 研究分支工作区：`ai_trading/README-ai.md`（skills、A 轨运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
+  - AI 业务分支工作区：`ai_trading/README-ai.md`（A 轨 skills、运行数据和外部补证边界的唯一入口；不影响正式 F 轨）
   - 本地模型助手工作区：`ai_local/README-local-ai.md`（可替换本地模型的统一入口、运行规范和 research-only 留痕；不属于 AI 业务 skills）
   - 本地桌面软件操作知识库：`ai_cuse/readme-cuse.txt`（静态导航与只读采集规则；不属于正式行情/交易决策链）
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`

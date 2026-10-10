@@ -422,7 +422,11 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> JsonRows:
                 "tools/run_optuna_research_batch.py",
                 "人工复核候选参数包",
             ],
-            "newcomer_hint": "先看旧 HPO 审计结论；较重的 4-trader batch 前先跑 check_rl_optuna_batch_readiness.py，再决定是否开跑。",
+            "newcomer_hint": (
+                "先看旧 HPO 批次兼容性审计；较重的 4-trader batch 前先跑 "
+                "check_rl_optuna_batch_readiness.py。该检查不替代本轮 schedule/data/PIT 前检，"
+                "也不禁止满足明确假设且隔离产物的 research-only 训练。"
+            ),
         },
         {
             "capability_id": "optuna_lgbm_research_hpo",

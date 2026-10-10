@@ -230,6 +230,15 @@ def _build_post_eval_gate_and_compare_payloads(
         recent_compare_summary.get("profitability_after_fee_source") or ""
     )
     challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
+    recent_prepared_identity = (
+        recent_eval_metrics.get("prepared_training_data_identity")
+        if isinstance(recent_eval_metrics, Mapping)
+        else None
+    )
+    if isinstance(recent_prepared_identity, Mapping):
+        challenger_compare_summary["recent_prepared_training_data_identity"] = dict(
+            recent_prepared_identity
+        )
     trader_window_eval_metrics = (
         dict(trader_window_eval_metrics)
         if isinstance(trader_window_eval_metrics, Mapping)

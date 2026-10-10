@@ -1061,7 +1061,7 @@ def _build_eval_summary_payload(
         turnover_cost_ratio_est = estimated_fees_ratio.get("realistic_with_min_commission")
         if isinstance(turnover_cost_ratio_est, (int, float)):
             turnover_cost_ratio = float(turnover_cost_ratio_est)
-    return {
+    summary: JsonDict = {
         "label": str(label),
         "window_days": int(window_days),
         "status": str(metrics.get("status") or "ready"),
@@ -1076,6 +1076,13 @@ def _build_eval_summary_payload(
         "errors": _list_or_empty(metrics.get("errors")),
         "notes": _list_or_empty(metrics.get("notes")),
     }
+    prepared_identity = metrics.get("prepared_training_data_identity")
+    if isinstance(prepared_identity, Mapping):
+        summary["prepared_training_data_identity"] = dict(prepared_identity)
+    prepared_identities = metrics.get("prepared_training_data_identities")
+    if isinstance(prepared_identities, Mapping):
+        summary["prepared_training_data_identities"] = {str(key): dict(value) for key, value in prepared_identities.items() if isinstance(value, Mapping)}
+    return summary
 
 
 def _record_eval_runtime_timing_metadata(

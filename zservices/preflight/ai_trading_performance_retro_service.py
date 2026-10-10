@@ -483,6 +483,7 @@ def validate_ai_trading_performance_retro(
     if evidence.get("evidence_sha256") != _digest(evidence_base):
         raise ValueError("ai_performance_retro_evidence_digest_mismatch")
     review = _read_json(_project_path(project, raw_review_path))
+    validated_path = root / "review.validated.json"
     method_path = root / "method_bundle.json"
     if method_path.is_file():
         method_bundle = _read_method_bundle(
@@ -499,8 +500,12 @@ def validate_ai_trading_performance_retro(
             raise ValueError("ai_performance_retro_method_document_invalid")
         schema = json.loads(schema_content)
     else:
-        # Immutable historical reports predate method snapshots; never invent
-        # their method identity from today's source files.
+        if not validated_path.is_file():
+            raise ValueError("ai_performance_retro_method_bundle_missing")
+        if _canonical_json(_read_json(validated_path)) != _canonical_json(review):
+            raise ValueError("ai_performance_retro_validated_review_drift")
+        # Only an exact-match sealed legacy review may lack a method snapshot.
+        # Never publish a new review or invent its method from today's sources.
         schema = _read_json(_project_path(project, review_schema_path))
     errors = sorted(Draft202012Validator(schema).iter_errors(review), key=lambda item: list(item.path))
     if errors:
@@ -534,7 +539,6 @@ def validate_ai_trading_performance_retro(
             for reference in references:
                 if not isinstance(reference, str) or not _json_pointer_exists(evidence, reference):
                     raise ValueError(f"ai_performance_retro_evidence_ref_missing:{reference}")
-    validated_path = root / "review.validated.json"
     if validated_path.is_file():
         if _canonical_json(_read_json(validated_path)) != _canonical_json(review):
             raise ValueError("ai_performance_retro_validated_review_drift")

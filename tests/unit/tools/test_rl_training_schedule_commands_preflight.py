@@ -186,6 +186,48 @@ def test_formal_plan_context_reuses_selector_lineage_from_canonical_candidate_hi
     assert meta["formal_candidate_snapshot_binding"]["expected_stock_selector_version_id"] == "selector_current_v1"
 
 
+def test_research_plan_context_binds_exact_date_candidate_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    candidate_path = tmp_path / "runtime_data" / "candidate_history" / "2026-09-18_candidate_symbols_by_trader.json"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "base_trade_date": "2026-09-18",
+                "candidate_symbols_by_trader": {"trend": ["000001.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    args = _build_args(observation_profile="")
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg={
+            "window_days": 80,
+            "formal_repeat_runs": 1,
+            "repeat_seed_stride": 1,
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+        },
+        args=args,
+        mode="smoke",
+        batch_id="batch_research_candidate_binding",
+        as_of_date="2026-09-18",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    binding = meta["research_candidate_snapshot_binding"]
+    assert binding["status"] == "ready"
+    assert binding["expected_as_of_date"] == "2026-09-18"
+    assert meta["candidate_snapshot_as_of_date"] == "2026-09-18"
+    assert meta["candidate_snapshot_path"].endswith(
+        "runtime_data/candidate_history/2026-09-18_candidate_symbols_by_trader.json"
+    )
+
+
 def test_frozen_optuna_handoff_binds_verified_current_candidate_pool(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     inputs = tmp_path / "inputs"
@@ -781,7 +823,7 @@ def test_build_trader_plan_context_rejects_action_mean_init_for_non_explorer() -
         )
 
 
-def test_build_trader_plan_context_accepts_promoted_v11_observation_as_formal() -> None:
+def test_build_trader_plan_context_keeps_promoted_v11_smoke_research_only() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
 
     meta, planned, repeat_plan = _build_trader_plan_context(
@@ -800,9 +842,11 @@ def test_build_trader_plan_context_accepts_promoted_v11_observation_as_formal() 
         == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
     )
     assert "observation_schema_release_guard" not in meta
-    assert meta.get("training_release_lane") != "research_only"
-    assert planned["meta"].get("training_release_lane") != "research_only"
-    assert repeat_plan[0]["extra_metadata"].get("training_release_lane") != "research_only"
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert planned["meta"]["training_release_lane"] == "research_only"
+    assert repeat_plan[0]["extra_metadata"]["training_release_lane"] == "research_only"
 
 
 def test_build_trader_plan_context_forces_v12_observation_to_research_only() -> None:

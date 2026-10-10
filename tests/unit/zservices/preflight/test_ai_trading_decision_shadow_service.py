@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from zservices.preflight import ai_trading_decision_shadow_service as svc
+from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_open_timing,
+)
 from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -154,7 +157,7 @@ def test_ensure_current_outbox_skips_non_trading_day_without_writes(
                 "alpha_eligible": False,
                 "decision_timing": "authorized_rerun",
             },
-            True,
+            False,
         ),
         ({"selection_source": "fallback"}, False),
         ({}, False),
@@ -864,6 +867,8 @@ def _write_validated_exchange_history(
     *,
     decision_timing: str = "premarket",
     current_request: bool = False,
+    finished_at: str = "2026-01-06T09:29:00+08:00",
+    validated_at: str = "2026-01-06T09:29:01+08:00",
 ) -> None:
     compact = _compact_request()
     if current_request:
@@ -903,8 +908,20 @@ def _write_validated_exchange_history(
         },
     )
     _write_json(
+        research / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {
+            "status": "success",
+            "request_id": REQUEST_ID,
+            "finished_at": finished_at,
+        },
+    )
+    _write_json(
         research / "inbox" / REQUEST_ID / "validator_receipt.json",
-        {"status": "validated", "request_id": REQUEST_ID},
+        {
+            "status": "validated",
+            "request_id": REQUEST_ID,
+            "validated_at": validated_at,
+        },
     )
 
 
@@ -1765,7 +1782,22 @@ def test_previous_day_does_not_use_r_to_repair_missing_a_history(tmp_path: Path)
         )
 
 
-def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("decision_timing", "alpha_eligible", "recovery_mode", "expected_source"),
+    [
+        ("premarket", True, "", "validated"),
+        ("premarket", False, "", "validated"),
+        ("authorized_rerun", False, "", "fallback"),
+        ("premarket", False, "authorized_rerun", "fallback"),
+    ],
+)
+def test_execution_selection_prefers_normal_validated_plan_and_is_idempotent(
+    tmp_path: Path,
+    decision_timing: str,
+    alpha_eligible: bool,
+    recovery_mode: str,
+    expected_source: str,
+) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
@@ -1777,6 +1809,9 @@ def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: 
             "research_only": True,
             "request_id": REQUEST_ID,
             "as_of_date": "2026-01-05",
+            "decision_timing": decision_timing,
+            "alpha_eligible": alpha_eligible,
+            "incident_recovery": {"mode": recovery_mode} if recovery_mode else {},
         },
     )
     _write_json(
@@ -1797,9 +1832,15 @@ def test_execution_selection_prefers_validated_plan_and_is_idempotent(tmp_path: 
         execution_date="2026-01-06",
     )
 
-    assert first["selection_source"] == "validated"
-    assert first["request_id"] == REQUEST_ID
-    assert first["selected_plan_path"] == (f"plans/A/validated/2026-01-05/{REQUEST_ID}")
+    assert first["selection_source"] == expected_source
+    assert first["alpha_eligible"] is (expected_source == "validated" and alpha_eligible)
+    assert first["execution_allowed"] is (expected_source == "validated")
+    if expected_source == "validated":
+        assert first["request_id"] == REQUEST_ID
+        assert first["selected_plan_path"] == (f"plans/A/validated/2026-01-05/{REQUEST_ID}")
+    else:
+        assert first["request_id"] is None
+        assert first["selected_plan_path"] == "plans/A/fallback/2026-01-05"
     assert first["write_status"] == "published"
     assert second["write_status"] == "exists"
 
@@ -2244,6 +2285,87 @@ def test_finalize_resumes_after_plan_publish_before_receipt(
     assert svc._plan_root_digest(plan_root) == prior_digest
 
 
+@pytest.mark.parametrize(
+    ("target_weight", "held_shares", "has_price", "expect_missing_price"),
+    [
+        (0.0, 0.0, False, False),
+        (0.0, 0.0, True, False),
+        (0.2, 0.0, False, True),
+        (0.0, 1000.0, False, True),
+        (0.0, 1000.0, True, False),
+    ],
+)
+def test_validated_zero_unheld_target_remains_audit_only_without_price(
+    tmp_path: Path,
+    target_weight: float,
+    held_shares: float,
+    has_price: bool,
+    expect_missing_price: bool,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    fallback = research / "plans" / "A" / "fallback" / "2026-01-05"
+    _write_plan_root(fallback)
+    compact = _compact_request()
+    compact["schema_version"] = svc.AI_REQUEST_SCHEMA_VERSION
+    model_input = compact["model_input"]
+    assert isinstance(model_input, dict)
+    evidence = model_input["evidence"]
+    assert isinstance(evidence, dict)
+    symbols = evidence["symbols"]
+    assert isinstance(symbols, dict)
+    symbol = "000001.SZ"
+    if not has_price:
+        symbols.pop(symbol)
+    target = _target_plan(include_account_portfolio=True)
+    portfolio = target["portfolio_targets"]
+    assert isinstance(portfolio, list)
+    portfolio[0]["target_position_account"] = target_weight
+    account = {
+        "as_of_date": "2026-01-05",
+        "cash": 190000.0 if held_shares else 200000.0,
+        "total_value": 200000.0,
+        "positions": {
+            symbol: {
+                "shares": held_shares,
+                "sellable_shares": held_shares,
+                "locked_shares_today": 0.0,
+                "cost_price": 10.0,
+            }
+        } if held_shares else {},
+    }
+    kwargs = {
+        "request_id": REQUEST_ID,
+        "compact_request": compact,
+        "target_plan": target,
+        "fallback_root": fallback,
+        "account_config": account,
+        "account_root": research / "accounts" / "A",
+        "research_root": research,
+        "generation_config": TradingPlanGenerationConfig(),
+        "policy_version": "policy-v1",
+    }
+    if expect_missing_price:
+        with pytest.raises(ValueError, match="validated_plan_frozen_price_missing:000001.SZ"):
+            svc._build_validated_plan_payloads(**kwargs)
+        return
+    payloads = svc._build_validated_plan_payloads(**kwargs)
+    final = payloads["trading_plan_final.json"]
+    signals = final["signals"]
+    assert isinstance(signals, list)
+    audited = [row for row in signals if row["symbol"] == symbol]
+    assert len(audited) == 1
+    assert audited[0]["target_position_account"] == target_weight
+    orders = final["trading_plan"]["orders"]
+    matching_orders = [row for row in orders if row["symbol"] == symbol]
+    diagnostics = final["diagnostics"]["executable_orders"]
+    assert diagnostics["missing_price_count"] == 0
+    if held_shares:
+        assert len(matching_orders) == 1
+        assert matching_orders[0]["action"] == "sell"
+    else:
+        assert matching_orders == []
+
+
 def test_finalize_rechecks_existing_receipt_before_reporting_materialized(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2315,6 +2437,7 @@ def test_finalize_terminal_rejection_seals_named_fallback(
     assert selection["policy_version"] == "policy-v1"
 
 
+@pytest.mark.parametrize("validated_competitor", [False, True])
 @pytest.mark.parametrize(
     ("observed_at", "authorized_rerun", "expected_sealed"),
     [
@@ -2332,10 +2455,31 @@ def test_finalize_early_rejection_closes_only_current_normal_execution_window(
     observed_at: str,
     authorized_rerun: bool,
     expected_sealed: bool,
+    validated_competitor: bool,
 ) -> None:
     project, research = _project_and_research(tmp_path)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     _write_validated_exchange_history(research)
+    competitor_id = "req-20260105-valid-new"
+    if validated_competitor:
+        _write_plan_root(
+            research / "plans" / "A" / "validated" / "2026-01-05" / competitor_id,
+            plan_kind="a_validated",
+            request_id=competitor_id,
+        )
+        _write_json(
+            research / "history" / "2026-01-05" / competitor_id / "manifest.json",
+            {
+                "status": "validated",
+                "research_only": True,
+                "request_id": competitor_id,
+                "as_of_date": "2026-01-05",
+            },
+        )
+        _write_json(
+            research / "inbox" / competitor_id / "validator_receipt.json",
+            {"status": "validated", "request_id": competitor_id},
+        )
     if authorized_rerun:
         outbox_path = research / "outbox" / f"{REQUEST_ID}.json"
         outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
@@ -2391,9 +2535,11 @@ def test_finalize_early_rejection_closes_only_current_normal_execution_window(
         assert result["write_status"] == "retryable_before_deadline"
         return
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
-    assert selection["selection_source"] == "fallback"
-    assert selection["execution_allowed"] is False
-    assert selection["alpha_eligible"] is False
+    assert selection["selection_source"] == ("validated" if validated_competitor else "fallback")
+    assert selection["execution_allowed"] is validated_competitor
+    assert selection["alpha_eligible"] is validated_competitor
+    if validated_competitor:
+        assert selection["request_id"] == competitor_id
     original_selection = selection_path.read_bytes()
     repeated = svc.finalize_ai_trading_decision_shadow_plan(
         request_id=REQUEST_ID,
@@ -2575,16 +2721,112 @@ def _setup_authorized_rerun_before_execution_state(
     return project, research, account_root, target_root
 
 
+@pytest.mark.parametrize(
+    ("finished_at", "validated_at", "expected"),
+    [
+        ("2026-01-06T01:29:00+00:00", "2026-01-06T09:29:01+08:00", None),
+        ("2026-01-06T09:29:00+08:00", "2026-01-06T09:30:00+08:00", "a_execution_selection_not_ready_before_open"),
+        ("2026-01-06T09:31:00+08:00", "2026-01-06T09:31:01+08:00", "a_execution_selection_not_ready_before_open"),
+        ("2026-01-06T09:29:00", "2026-01-06T09:29:01+08:00", "a_execution_selection_open_timing_unavailable"),
+        ("2026-01-06T09:29:00+08:00", "", "a_execution_selection_open_timing_unavailable"),
+    ],
+)
+def test_authorized_rerun_open_timing_requires_validated_decision_before_open(
+    tmp_path: Path,
+    finished_at: str,
+    validated_at: str,
+    expected: str | None,
+) -> None:
+    research = tmp_path / "research"
+    _write_json(
+        research / "inbox" / REQUEST_ID / "runner_receipt.json",
+        {"status": "success", "request_id": REQUEST_ID, "finished_at": finished_at},
+    )
+    _write_json(
+        research / "inbox" / REQUEST_ID / "validator_receipt.json",
+        {"status": "validated", "request_id": REQUEST_ID, "validated_at": validated_at},
+    )
+    selection = {
+        "decision_timing": "authorized_rerun",
+        "request_id": REQUEST_ID,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+    }
+    assert validate_ai_execution_selection_open_timing(
+        research_root=research, selection=selection
+    ) == expected
+
+
+@pytest.mark.parametrize("request_id", ["../invalid", "invalid:request", "short"])
+def test_authorized_rerun_open_timing_missing_identity_fails_closed(
+    tmp_path: Path, request_id: str
+) -> None:
+    selection = {
+        "decision_timing": "authorized_rerun",
+        "request_id": request_id,
+        "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06",
+    }
+    assert validate_ai_execution_selection_open_timing(
+        research_root=tmp_path, selection=selection
+    ) == "a_execution_selection_open_timing_unavailable"
+
+
+@pytest.mark.parametrize("existing_selection", [True, False])
+@pytest.mark.parametrize("recovery_marker", ["decision_timing", "incident_recovery"])
+def test_exact_request_seal_rejects_uncommitted_recovery_without_writes(
+    tmp_path: Path,
+    existing_selection: bool,
+    recovery_marker: str,
+) -> None:
+    project, research, account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    manifest_path = research / "history" / "2026-01-05" / REQUEST_ID / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["decision_timing"] = "premarket"
+    manifest["incident_recovery"] = {}
+    if recovery_marker == "decision_timing":
+        manifest["decision_timing"] = "authorized_rerun"
+    else:
+        manifest["incident_recovery"] = {"mode": "authorized_rerun"}
+    _write_json(manifest_path, manifest)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    if not existing_selection:
+        selection_path.unlink()
+    selection_before = selection_path.read_bytes() if existing_selection else None
+    account_before = {
+        path: path.read_bytes() for path in account_root.rglob("*") if path.is_file()
+    }
+
+    with pytest.raises(ValueError, match="a_execution_selection_revision_not_committed"):
+        svc.seal_ai_trading_decision_execution_selection(
+            project_root=project,
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            use_validated=True,
+        )
+
+    assert (selection_path.read_bytes() if selection_path.exists() else None) == selection_before
+    assert {
+        path: path.read_bytes() for path in account_root.rglob("*") if path.is_file()
+    } == account_before
+
+
+@pytest.mark.parametrize("seal_scope", ["exact_request", "deadline_scan"])
 def test_authorized_rerun_before_execution_replaces_only_fallback_selection(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    seal_scope: str,
 ) -> None:
     monkeypatch.setattr(
         svc,
         "validate_rolling_research_account_snapshot_provenance",
         lambda **_kwargs: None,
     )
-    _project, research, account_root, target_root = (
+    project, research, account_root, target_root = (
         _setup_authorized_rerun_before_execution_state(tmp_path)
     )
     monkeypatch.setattr(
@@ -2652,6 +2894,35 @@ def test_authorized_rerun_before_execution_replaces_only_fallback_selection(
     repeated = svc._apply_authorized_rerun(**kwargs)
     assert repeated["write_status"] == "exists"
     assert repeated["account_write_performed"] is False
+    committed_selection = selection_path.read_bytes()
+    exact_sealed = svc.seal_ai_trading_decision_execution_selection(
+        project_root=project,
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID if seal_scope == "exact_request" else None,
+        use_validated=True,
+    )
+    assert exact_sealed["write_status"] == "exists"
+    assert exact_sealed["decision_timing"] == "authorized_rerun"
+    assert exact_sealed["alpha_eligible"] is False
+    assert exact_sealed["revision_scope"] == "pre_execution_selection"
+    assert selection_path.read_bytes() == committed_selection
+    archive_manifest_path = archive / "manifest.json"
+    committed_manifest = archive_manifest_path.read_bytes()
+    archive_manifest["status"] = "prepared"
+    _write_json(archive_manifest_path, archive_manifest)
+    with pytest.raises(ValueError, match="a_execution_selection_revision_not_committed"):
+        svc.seal_ai_trading_decision_execution_selection(
+            project_root=project,
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID if seal_scope == "exact_request" else None,
+            use_validated=True,
+        )
+    assert selection_path.read_bytes() == committed_selection
+    archive_manifest_path.write_bytes(committed_manifest)
     assert selection_path.read_bytes() == json.dumps(
         selection,
         ensure_ascii=False,
@@ -2746,6 +3017,167 @@ def test_finalize_authorized_rerun_before_execution_requires_four_accepted_seats
         path.read_bytes() == content
         for path, content in original_account_bytes.items()
     )
+
+
+def test_finalize_authorized_rerun_after_open_keeps_fallback_without_materializing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    _patch_recovery_materialization(monkeypatch)
+    inbox = research / "inbox" / REQUEST_ID
+    runner = json.loads((inbox / "runner_receipt.json").read_text(encoding="utf-8"))
+    runner["finished_at"] = "2026-01-06T09:31:00+08:00"
+    _write_json(inbox / "runner_receipt.json", runner)
+    validator = json.loads((inbox / "validator_receipt.json").read_text(encoding="utf-8"))
+    validator["validated_at"] = "2026-01-06T09:31:01+08:00"
+    _write_json(inbox / "validator_receipt.json", validator)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = selection_path.read_bytes()
+    original_events = (account_root / "account_events.jsonl").read_bytes()
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+        now=datetime(2026, 1, 6, 1, 40, tzinfo=timezone.utc),
+    )
+
+    assert result["status"] == "late_after_execution_seal"
+    assert result["reason"] == "a_execution_selection_not_ready_before_open"
+    assert result["account_write_performed"] is False
+    assert selection_path.read_bytes() == original_selection
+    assert (account_root / "account_events.jsonl").read_bytes() == original_events
+    assert not (account_root / "revision_history" / "2026-01-06" / REQUEST_ID).exists()
+
+
+def test_authorized_rerun_timely_decision_may_be_materialized_later(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, _account_root, _target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    _patch_recovery_materialization(monkeypatch)
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+        now=datetime(2026, 1, 6, 2, 0, tzinfo=timezone.utc),
+    )
+    assert result["status"] == "materialized"
+    selection = result["execution_selection"]
+    assert selection["execution_allowed"] is True
+    assert svc._selection_allows_execution(selection, research_root=research)
+
+
+def test_direct_authorized_rerun_after_open_rejects_without_writes(
+    tmp_path: Path,
+) -> None:
+    _project, research, account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    inbox = research / "inbox" / REQUEST_ID
+    runner = json.loads((inbox / "runner_receipt.json").read_text(encoding="utf-8"))
+    runner["finished_at"] = "2026-01-06T09:31:00+08:00"
+    _write_json(inbox / "runner_receipt.json", runner)
+    validator = json.loads((inbox / "validator_receipt.json").read_text(encoding="utf-8"))
+    validator["validated_at"] = "2026-01-06T09:31:01+08:00"
+    _write_json(inbox / "validator_receipt.json", validator)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    original_selection = selection_path.read_bytes()
+    original_events = (account_root / "account_events.jsonl").read_bytes()
+
+    with pytest.raises(ValueError, match="a_execution_selection_not_ready_before_open"):
+        svc._apply_authorized_rerun_unlocked(
+            research_root=research,
+            plan_date="2026-01-05",
+            execution_date="2026-01-06",
+            request_id=REQUEST_ID,
+            target_root=target_root,
+            compact_request=_compact_request(),
+            policy_version="policy-v1",
+            incident_recovery={"incident_id": "b" * 64},
+        )
+    assert selection_path.read_bytes() == original_selection
+    assert (account_root / "account_events.jsonl").read_bytes() == original_events
+    assert not (account_root / "revision_history" / "2026-01-06" / REQUEST_ID).exists()
+
+
+def test_existing_late_authorized_selection_carries_account_without_orders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research, account_root, target_root = (
+        _setup_authorized_rerun_before_execution_state(tmp_path)
+    )
+    monkeypatch.setattr(
+        svc,
+        "validate_rolling_research_account_snapshot_provenance",
+        lambda **_kwargs: None,
+    )
+    svc._apply_authorized_rerun(
+        research_root=research,
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        request_id=REQUEST_ID,
+        target_root=target_root,
+        compact_request=_compact_request(),
+        policy_version="policy-v1",
+        incident_recovery={"incident_id": "b" * 64},
+    )
+    inbox = research / "inbox" / REQUEST_ID
+    runner = json.loads((inbox / "runner_receipt.json").read_text(encoding="utf-8"))
+    runner["finished_at"] = "2026-01-06T09:31:00+08:00"
+    _write_json(inbox / "runner_receipt.json", runner)
+    validator = json.loads((inbox / "validator_receipt.json").read_text(encoding="utf-8"))
+    validator["validated_at"] = "2026-01-06T09:31:01+08:00"
+    _write_json(inbox / "validator_receipt.json", validator)
+    selection_path = research / "execution_selections" / "A" / "2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert selection["execution_allowed"] is True
+    assert not svc._selection_allows_execution(selection, research_root=research)
+
+    monkeypatch.setattr(
+        svc,
+        "build_account_config_from_rolling_snapshot",
+        lambda **_kwargs: {"cash": 100000.0},
+    )
+    monkeypatch.setattr(
+        svc,
+        "append_prior_plan_fills_and_build_next_account_config",
+        lambda **_kwargs: pytest.fail("late plan cannot generate a fill"),
+    )
+    monkeypatch.setattr(
+        svc,
+        "carry_forward_research_account_snapshot",
+        lambda **_kwargs: ({"cash": 100000.0}, {"appended_fill_count": 0}),
+    )
+    _write_json(
+        account_root / "account_epoch.json",
+        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
+    )
+    original_events = (account_root / "account_events.jsonl").read_bytes()
+    account, result = svc._ensure_lane_account_for_day(
+        project_root=project,
+        research_root=research,
+        seed_account_root=project / "formal-account",
+        lane_id="A",
+        as_of_date="2026-01-06",
+        previous_as_of_date="2026-01-05",
+        execution_market_snapshot=None,
+    )
+    assert account["cash"] == 100000.0
+    assert result["status"] == "carried_forward_non_executable_selection"
+    assert (account_root / "account_events.jsonl").read_bytes() == original_events
+    assert not (research / "execution_market_snapshots" / "2026-01-06.json").exists()
 
 
 def test_finalize_authorized_rerun_after_account_advance_stays_late(

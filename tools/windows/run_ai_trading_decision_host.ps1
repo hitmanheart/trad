@@ -151,6 +151,7 @@ function Get-MissingCodexExecCapabilities {
         "--config",
         "--json",
         "--disable",
+        "--enable",
         "--output-schema",
         "--ephemeral",
         "--sandbox",
@@ -1558,19 +1559,19 @@ try {
         $eventScanInstruction = if ($script:RecoveryMode -eq "authorized_rerun") {
             ""
         } elseif ($eventRiskScanDue) {
-            "The frozen input marks model_input.evidence.event_risk.scan_due=true. Scope and priority are explicit: stock-discovery remains local-only, but market-research is allowed to use the configured allowlisted tushareMcp or one bounded native web-search pass, and this requirement overrides the generic no-tool sentence above. After the local-only stock-discovery step completes, the first action when entering market-research must be at least one bounded call, before drafting any market-research conclusion or trading-decision output. This is a required first-action precondition: the model MUST actually issue at least one bounded allowlisted MCP call or bounded native web-search call covering current holdings, eligible symbols, discovery nominations, or material recent movers. A zero-tool-call response violates this request. If the call fails or no verified fact is found, keep external_evidence empty and preserve the evidence gap; do not invent a negative fact."
+            "The frozen input marks model_input.evidence.event_risk.scan_due=true. Scope and priority are explicit: stock-discovery remains local-only, but market-research is allowed to use the configured allowlisted tushareMcp or one bounded native web-search pass, and this requirement overrides the generic no-tool sentence above. After the local-only stock-discovery step completes, when an allowed external tool is available, the first action when entering market-research must be at least one bounded call, before drafting any market-research conclusion or trading-decision output. This is a required first-action precondition for available tools: actually issue a bounded allowlisted MCP call or native web-search call covering current holdings, eligible symbols, discovery nominations, or material recent movers. If both allowed source classes are unavailable, or a call fails or yields no verified fact, keep external_evidence empty and preserve the evidence gap; never claim the scan completed or invent a negative fact. An unavailable tool does not automatically make every seat partial: assess the gap against each affected decision and reject any exposure increase that depends on missing evidence. Tool unavailability is not buy, sell or liquidation evidence; do not mechanically convert a missing scan into an all-cash portfolio, and base each action only on supplied facts. Only mark a seat and the unified portfolio ready when the frozen local facts support their complete defensible decisions and all existing coverage, evidence-reference and risk checks are satisfied. If material uncertainty remains or a required gap pointer is missing, use partial/unavailable and explain the affected abstention; never force ready solely to complete this request."
         } else {
             ""
         }
         $stageScopeInstruction = if ($script:RecoveryMode -eq "authorized_rerun") {
             "This is an authorized rerun. All stages are local-only: do not browse, call MCP, or use any other external tool; market-research and trading-decision must return external_evidence as an empty array."
         } else {
-            "This unattended runner does not provide file-reading, code-mode, shell, browser, or computer-use tools. Those surfaces are disabled globally. The stage scopes are strict: stock-discovery is local-only and must not call MCP or web search; market-research may use only the configured allowlisted tushareMcp and one bounded native web-search pass; trading-decision must not make further external calls. When event_risk.scan_due=true, the market-research allowance becomes a required first action and overrides only the stock-discovery/local-only wording; it does not enable any other host surface."
+            "This unattended runner does not provide file-reading, shell, browser, or computer-use tools. Code-mode is available only to route calls to the configured allowlisted tushareMcp and one bounded native web-search pass; it does not provide filesystem, shell or other host operations. The stage scopes are strict: stock-discovery is local-only and must not call MCP or web search; market-research may use only the configured allowlisted tushareMcp and one bounded native web-search pass; trading-decision must not make further external calls. When event_risk.scan_due=true and an allowed external tool is available, the market-research allowance becomes a required first action and overrides only the stock-discovery/local-only wording; it does not enable any other host surface."
         }
         $prompt = @"
 Use `$stock-discovery first, then `$market-research, then `$trading-decision, for the research-only compact request below.
 
-$stageScopeInstruction The verified method files below contain all three daily skills, their references and the frozen trading system. Apply them in stage order. Their references are already inlined: do not read local files at runtime. A disabled code-mode host is not a research failure and must not cause an unavailable response by itself.
+$stageScopeInstruction The verified method files below contain all three daily skills, their references and the frozen trading system. Apply them in stage order. Their references are already inlined: do not read local files at runtime. Disabled filesystem and shell tools are not a research failure and must not cause an unavailable response by themselves.
 
 <frozen_method_bundle>
 $script:FrozenMethodText
@@ -1588,7 +1589,7 @@ For every portfolio target that increases exposure relative to the supplied A ac
 
 For every unified portfolio target that carries reason code cash_constraint, including a zero target, copy at least one supplied account-cash or /model_input/execution_contract pointer into that final target's own evidence_refs. A seat target's cash reference does not satisfy the final account target's evidence contract. Do not use evidence_gaps or market_breadth alone to justify cash_constraint.
 
-Every evidence reference must be copied character-for-character from an existing compact_request.model_input path or /external_evidence/<index>. The fixed traders path segment is mandatory: for trend, use /model_input/traders/trend/... and never /model_input/trend/.... Adopted external facts require HTTPS sources, applicable eligible symbols, and valid times; omit tool status, failures, misses, inaccessible sources, quota errors, empty results, undated claims, and unrecorded conclusions. Before returning, verify the only seat keys are stable, trend, opportunistic, and explorer; all four seats are ready; seat and account coverage are complete; source_traders are exact; every required reference exists; no array has duplicate symbols; and the account limits hold without scaling. Otherwise return partial or unavailable. Return only one trading_decision_v2 JSON object and echo compact_request.ai_input_fingerprint exactly. Do not read outside the working directory, edit files, or produce prose.
+Every evidence reference must be copied character-for-character from an existing compact_request.model_input path or /external_evidence/<index>. The fixed traders path segment is mandatory: for trend, use /model_input/traders/trend/... and never /model_input/trend/.... Adopted external facts require HTTPS sources, applicable eligible symbols, and valid times; omit tool status, failures, misses, inaccessible sources, quota errors, empty results, undated claims, and unrecorded conclusions. Before returning, verify the only seat keys are stable, trend, opportunistic, and explorer; all four seats are ready; seat and account coverage are complete; source_traders are exact; every required reference exists; no array has duplicate symbols; and the account limits hold without scaling. Otherwise return partial or unavailable. Return only one trading_decision_v2 JSON object. Copy the following literal into the top-level ai_input_fingerprint field character-for-character; do not calculate, normalize, shorten, or edit it: <ai_input_fingerprint>$([string]$script:Outbox.ai_input_fingerprint)</ai_input_fingerprint>. Do not read outside the working directory, edit files, or produce prose.
 
 <frozen_outbox_json>
 $outboxJson
@@ -1652,37 +1653,22 @@ $outboxJson
             "--output-last-message", $temporaryResponse,
             "-"
         )
+        # Both lanes deny host operations. Code-mode is a tool router, not
+        # shell execution; the normal Astra lane needs it to reach MCP.
+        foreach ($externalFeature in @(
+            "apps", "hooks",
+            "browser_use", "browser_use_external", "in_app_browser",
+            "computer_use", "shell_tool", "unified_exec"
+        )) {
+            $codexArguments += @("--disable", $externalFeature)
+        }
         if ($script:RecoveryMode -eq "authorized_rerun") {
-            # An authorized rerun is deliberately local-facts-only. Keep the
-            # same deny list as the normal lane, including web search, so a
-            # recovery cannot introduce new external facts after the cutoff.
-            foreach ($externalFeature in @(
-                "standalone_web_search",
-                "browser_use",
-                "browser_use_external",
-                "in_app_browser",
-                "computer_use",
-                "shell_tool",
-                "unified_exec",
-                "code_mode_host"
-            )) {
+            # Recovery remains local-facts-only after the original cutoff.
+            foreach ($externalFeature in @("standalone_web_search", "code_mode_host")) {
                 $codexArguments += @("--disable", $externalFeature)
             }
         } else {
-            # Normal unattended decisions may use one bounded native web
-            # search pass in addition to the allowlisted Tushare MCP. Keep
-            # browser automation, shell and other host surfaces disabled.
-            foreach ($externalFeature in @(
-                "browser_use",
-                "browser_use_external",
-                "in_app_browser",
-                "computer_use",
-                "shell_tool",
-                "unified_exec",
-                "code_mode_host"
-            )) {
-                $codexArguments += @("--disable", $externalFeature)
-            }
+            $codexArguments += @("--enable", "code_mode_host")
         }
         Set-ProcessArguments -ProcessInfo $processInfo -Arguments $codexArguments
         $process = [System.Diagnostics.Process]::new()

@@ -400,7 +400,7 @@
     - `stock_selection_history_live`：最快，回答"正式 selector 实际 TopK 最近后验如何"
     - `training_manifest`：更完整，回答"训练域全特征里哪组特征更有解释力"
   - live 正式快照固定覆盖 stable/trend/opportunistic/explorer 四席；`--trader-types` 仅用于 training_manifest 或 history-only 的冻结快照诊断，不能用子集刷新 live latest。
-  - shared latest 若不是四席完整快照或 `derived_readout_eligible` 不为真，读取器会返回 `ineligible`，不得作为 RL 上游质量摘要使用。
+  - shared latest 若不是四席完整快照或 `derived_readout_eligible` 不为真，weekly/regime 派生读取器会返回 `ineligible`，不得冒充四席完整质量；RL 归因按席位复用同目录 history 中已有的成熟、完整排名快照，不能因 explorer 未成熟而阻断其他席位，也不能因此放宽正式训练或 registry 门禁。
 - **推荐命令**：
   - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source stock_selection_history_live"`
   - 训练域全特征快照：

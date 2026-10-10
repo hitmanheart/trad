@@ -2264,22 +2264,19 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
     if not isinstance(model_input, Mapping):
         return findings
 
-    decision_context = model_input.get("decision_context")
-    findings.extend(
-        _unexpected_mapping_keys(
-            decision_context,
-            allowed=_DECISION_CONTEXT_KEYS,
-            prefix="model_input.decision_context",
+    for field, allowed in (
+        ("decision_context", _DECISION_CONTEXT_KEYS),
+        ("market", _MARKET_KEYS),
+        ("execution_contract", _EXECUTION_CONTRACT_KEYS),
+    ):
+        findings.extend(
+            _unexpected_mapping_keys(
+                model_input.get(field),
+                allowed=allowed,
+                prefix=f"model_input.{field}",
+            )
         )
-    )
     market = model_input.get("market")
-    findings.extend(
-        _unexpected_mapping_keys(
-            market,
-            allowed=_MARKET_KEYS,
-            prefix="model_input.market",
-        )
-    )
     if isinstance(market, Mapping):
         findings.extend(
             _unexpected_mapping_keys(
@@ -2306,13 +2303,6 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
             )
 
     execution_contract = model_input.get("execution_contract")
-    findings.extend(
-        _unexpected_mapping_keys(
-            execution_contract,
-            allowed=_EXECUTION_CONTRACT_KEYS,
-            prefix="model_input.execution_contract",
-        )
-    )
     if isinstance(execution_contract, Mapping):
         findings.extend(
             _unexpected_mapping_keys(
@@ -2458,24 +2448,19 @@ def validate_ai_model_input_allowlist(model_input: object) -> list[str]:
                 )
                 if not isinstance(symbol_value, Mapping):
                     continue
-                stock_behavior = symbol_value.get("stock_behavior")
-                if stock_behavior is not None:
-                    findings.extend(
-                        _unexpected_mapping_keys(
-                            stock_behavior,
-                            allowed=_STOCK_BEHAVIOR_KEYS,
-                            prefix=f"{symbol_prefix}.stock_behavior",
+                for field, allowed in (
+                    ("stock_behavior", _STOCK_BEHAVIOR_KEYS),
+                    ("price_position", _PRICE_POSITION_KEYS),
+                ):
+                    value = symbol_value.get(field)
+                    if value is not None:
+                        findings.extend(
+                            _unexpected_mapping_keys(
+                                value,
+                                allowed=allowed,
+                                prefix=f"{symbol_prefix}.{field}",
+                            )
                         )
-                    )
-                price_position = symbol_value.get("price_position")
-                if price_position is not None:
-                    findings.extend(
-                        _unexpected_mapping_keys(
-                            price_position,
-                            allowed=_PRICE_POSITION_KEYS,
-                            prefix=f"{symbol_prefix}.price_position",
-                        )
-                    )
                 structure_intent = symbol_value.get("structure_intent")
                 if structure_intent is not None:
                     findings.extend(

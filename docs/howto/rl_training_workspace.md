@@ -68,7 +68,7 @@
 
 - 最近训练批次摘要
   - `runtime_data/tmp/rl_training_batch_last.json`
-  - 当前系统概览 / RL 训练总览已优先按这份正式批次摘要读取
+  - 当前系统概览 / RL 训练总览只把 `mode=formal` 的批次作为正式训练读板；显式 `mode=smoke` / research-only 指针不冒充正式最近批次，研究结果仍从其 run-scoped 隔离目录读取。
 
 - 当前活动训练任务
   - `runtime_data/tmp/active_training_tasks.json`
@@ -77,7 +77,7 @@
 - RL 归因
   - `runtime_data/rl_attribution_last.json`
   - `evidence_channels.formal_current` 与 `evidence_channels.policy_raw_seat_local` 分开记录 current fair25d resolver 的状态、原因和路径。前者是正式下游/风控兑现通道，后者是模型能力 RAW 通道；任一通道缺失都不能用另一通道的结果冒充。
-  - 当前执行质量直接读取已解析 formal-current 同窗报告的 `candidate.execution_diagnostics`；formal 与 RAW 的收益差只作同窗兑现事实。旧 promotion blocker 不得覆盖当前归因；选股质量按 selector 身份、`derived_readout_eligible`、四席成熟度和可读 ICIR 判断，不要求标签成熟日追平 fair25d 末日。证据不齐时固定输出“证据仍不完整”。
+  - 当前执行质量直接读取已解析 formal-current 同窗报告的 `candidate.execution_diagnostics`；formal 与 RAW 的收益差只作同窗兑现事实。旧 promotion blocker 不得覆盖当前归因；选股质量按 selector 身份、席位自身成熟度和可读 ICIR 判断。四席共享 latest 的 `derived_readout_eligible=false` 仅阻断四席完整 weekly/regime 派生读板，RL 归因可复用已有 history 中成熟席位的直接快照；不要求标签成熟日追平 fair25d 末日。证据不齐时固定输出“证据仍不完整”。
 
 - 当前冠军赚钱证据
   - 通过 `resolve_current_research_fair25d_evidence(...)` 解析 current-incumbents fair25d。
@@ -102,12 +102,12 @@
   - 默认 repeat：`formal_repeat_runs=2`
   - 单 seed 仅用于显式诊断，必须禁用 registry 写入，不能作为正式晋级证据
   - 默认行为：`disable_incumbent_continue=true`
-  - 当前对外课程读法：`80+45+25`；`80` 为较长历史训练，`45` 为近期适应（其中 20 行是 observation warmup、25 行是真实决策），`25` 为最新 F25D 同窗比较。
+  - 当前对外课程读法：`80+45+25`；`80` 为 OHLCV loader 的 80 自然日取数范围，`45` 为最后 45 行近期适应课程（其中 20 行是 observation warmup、25 行是决策），`25` 为最新 F25D 的 25 交易日同窗比较。实际行数和交易日对齐必须在本轮预检确认。
   - 兼容说明：`current_market_window_days=30` 仍存在于旧 manifest、运行时和测试契约中，当前只服务训练内 current-eval/最小样本兼容，不是第三段训练，也不是新的业务窗口。不得围绕它新增调度、晋级或报告逻辑；物理删除需另行完成全消费者迁移。
   - F25D 冻结：手动训练开始时解析最新完整共同数据日 `E`，固定最近连续 25 个交易日并写入 run manifest。训练期间新数据不改写本轮输入、不触发重训；“超过 3 个交易日”只表示下一次人工运行必须刷新窗口，不是自动任务。
   - 当前不启用每日或每周自动 RL 训练。建议每周只读检查 F25D，约每 20--25 个交易日且存在明确假设时，四个 trader 使用同一 `E` 同步形成 challenger。
   - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
-  - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前对外课程固定按 `80+45+25` 解释。`20d` 是 observation warmup，`45d` 是近期适应课程；`current_market_window_days=30` 仅保留给旧运行时的 current-eval/最小样本兼容，不得被解释为新的训练或晋级窗口。
+  - 缩窗注意：`25d` 是公平确认窗，不是训练课程窗；当前对外课程固定按 `80+45+25` 解释。observation warmup 和近期适应分别按 20 行、45 行计算；`current_market_window_days=30` 仅保留给旧运行时的 current-eval/最小样本兼容，不得被解释为新的训练或晋级窗口。
   - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是唯一手工正式训练入口，不维护第二条正式训练主链。
 
 - 冻结 Optuna formal challenger

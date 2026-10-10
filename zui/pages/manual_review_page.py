@@ -16,6 +16,7 @@ from zui.services.manual_review_data_service import (
     is_acknowledged,
     list_optional_review_snapshots,
     list_pending_manual_reviews,
+    load_ai_trading_retro_review,
 )
 
 
@@ -43,6 +44,10 @@ class ManualReviewPage(ZBasePage):
         show_ack = st.checkbox("显示已确认项（仅表示已阅 / 已知悉）", value=False)
 
         pending = list_pending_manual_reviews()
+        selected_id = st.session_state.get("manual_review_selected_item_id")
+        selected = next((item for item in pending if item.item_id == selected_id), None)
+        if selected is not None and selected.item_id.startswith("ai_trading_retro:"):
+            self._render_ai_trading_retro_detail(selected)
         visible: list[tuple[ManualReviewItem, bool]] = []
         for it in pending:
             acked = is_acknowledged(item_id=it.item_id)
@@ -106,3 +111,61 @@ class ManualReviewPage(ZBasePage):
                     st.session_state.current_page = it.page_key
                     st.rerun()
                 st.divider()
+
+    def _render_ai_trading_retro_detail(self, item: ManualReviewItem) -> None:
+        loaded = load_ai_trading_retro_review(item)
+        if loaded is None:
+            st.error("AI 候选详情不可用：报告缺失或冻结证据身份不匹配。")
+            return
+        review, evidence = loaded
+        st.subheader("AI 交易候选详情")
+        st.caption("只读复核；提案的建议状态不代表规则已生效。采纳或拒绝意见请反馈给 AI，另行审核发布。")
+        st.write(str(review.get("summary") or ""))
+        st.caption(format_ack_status_caption(acked=is_acknowledged(item_id=item.item_id), ack_at=None))
+        for section, title in (("findings", "分析结论"), ("proposals", "修订提案")):
+            rows = review.get(section)
+            if not isinstance(rows, list):
+                continue
+            st.write(title)
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                heading = row.get("scope") if section == "findings" else row.get("proposal_id")
+                with st.container(border=True):
+                    st.write(str(heading or title))
+                    for key, label in (
+                        ("conclusion", "结论"), ("target", "修订对象"), ("proposal_status", "建议状态"),
+                        ("traders", "适用席位"), ("market_regimes", "适用市场"),
+                        ("observed_trigger", "触发依据"), ("allowed_action", "允许动作"),
+                        ("prohibited_action", "禁止动作"), ("trade_off", "收益与代价"),
+                        ("counterexamples", "反例"), ("caveats", "不确定性"),
+                        ("invalidation", "失效条件"), ("rollback", "回滚方法"),
+                        ("smallest_change", "最小修改"), ("acceptance_test", "验收方法"),
+                    ):
+                        value = row.get(key)
+                        if isinstance(value, str) and value:
+                            st.write(f"{label}：{value}")
+                        elif isinstance(value, list) and value:
+                            st.write(f"{label}：" + "；".join(str(part) for part in value))
+                    refs = row.get("evidence_refs")
+                    if not isinstance(refs, list):
+                        continue
+                    with st.expander("查看对应冻结证据"):
+                        for ref in refs:
+                            if not isinstance(ref, str) or not ref.startswith("/forward_evaluation"):
+                                continue
+                            value_at_ref: object = evidence
+                            try:
+                                for token in ref.split("/")[1:]:
+                                    token = token.replace("~1", "/").replace("~0", "~")
+                                    if isinstance(value_at_ref, dict):
+                                        value_at_ref = value_at_ref[token]
+                                    elif isinstance(value_at_ref, list):
+                                        value_at_ref = value_at_ref[int(token)]
+                                    else:
+                                        raise KeyError(token)
+                            except (KeyError, ValueError, IndexError):
+                                st.warning(f"冻结证据中未找到引用：{ref}")
+                                continue
+                            st.caption(ref)
+                            st.json(value_at_ref)

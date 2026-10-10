@@ -658,9 +658,12 @@ def test_completed_legacy_review_does_not_acquire_todays_method_identity(
     sealed_retro: tuple[Path, Path, Path, dict[str, object]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, root, schema, review = sealed_retro
-    (root / "method_bundle.json").unlink()
     raw = root / "review.raw.json"
     raw.write_text(json.dumps(review), encoding="utf-8")
+    service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+    )
+    (root / "method_bundle.json").unlink()
     service.validate_ai_trading_performance_retro(
         period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
     )
@@ -676,6 +679,44 @@ def test_completed_legacy_review_does_not_acquire_todays_method_identity(
     assert prepared["validated_review_present"] is True
     assert "method_bundle_sha256" not in prepared
     assert not (root / "method_bundle.json").exists()
+
+
+def test_unsealed_review_without_method_cannot_publish(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]],
+) -> None:
+    project, root, schema, review = sealed_retro
+    (root / "method_bundle.json").unlink()
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    with pytest.raises(ValueError, match="ai_performance_retro_method_bundle_missing"):
+        service.validate_ai_trading_performance_retro(
+            period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+        )
+
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_sealed_legacy_review_without_method_rejects_changed_raw(
+    sealed_retro: tuple[Path, Path, Path, dict[str, object]],
+) -> None:
+    project, root, schema, review = sealed_retro
+    raw = root / "review.raw.json"
+    raw.write_text(json.dumps(review), encoding="utf-8")
+    service.validate_ai_trading_performance_retro(
+        period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+    )
+    (root / "method_bundle.json").unlink()
+    raw.write_text(json.dumps({**review, "summary": "修改后的结论"}), encoding="utf-8")
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    with pytest.raises(ValueError, match="ai_performance_retro_validated_review_drift"):
+        service.validate_ai_trading_performance_retro(
+            period_root=root, raw_review_path=raw, project_root=project, review_schema_path=schema
+        )
+
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
 
 
 def test_cli_prepare_validate_with_real_evaluator_and_isolated_missing_outcomes(tmp_path: Path) -> None:

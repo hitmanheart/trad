@@ -176,6 +176,35 @@ def test_incomplete_margin_exchange_failure_is_retryable() -> None:
     assert failure is not None
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "permission denied for margin_detail",
+        "provider API rate limit",
+        "disk write failed",
+    ],
+)
+def test_non_supplier_lag_margin_failure_remains_blocking(error: str) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
+        _blocking_failed_rows,
+    )
+
+    rows = [
+        {
+            "data_type": DataType.MARGIN.value,
+            "status": "failed",
+            "error": error,
+        }
+    ]
+
+    blocking = _blocking_failed_rows(
+        rows,
+        non_blocking_values={DataType.MARGIN.value},
+    )
+
+    assert blocking == rows
+
+
 def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
@@ -509,9 +538,11 @@ def test_stock_price_handler_rejects_unknown_download_mode_before_service_resolu
     assert service_resolved is False
 
 
-def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_blocking_main_chain(
+@pytest.mark.parametrize("additional_failure", [None, "adj_factor", "ths_daily"])
+def test_daily_stock_price_margin_retry_is_independent_of_other_failures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    additional_failure: str | None,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
@@ -547,7 +578,10 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
                         "status": "failed",
                         "error": "empty provider result",
                     }
-                ],
+                ] + (
+                    [{"data_type": additional_failure, "status": "failed", "error": "provider failed"}]
+                    if additional_failure is not None else []
+                ),
             }
 
     svc = _MarginOnlyFailWebService(calendar=cal, calls=calls)
@@ -581,7 +615,11 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     )
 
     task = _make_task(mode="daily", date=today)
-    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    if additional_failure is None:
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    else:
+        with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+            _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert [c["date"] for c in calls] == [today]
     assert submitted and submitted[0]["payload"]["data_types"] == [DataType.MARGIN.value]
@@ -590,7 +628,8 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     assert extra_metadata["margin_retry_attempt"] == 1
 
     dc = _require_mapping(task.metadata.get("data_collection"))
-    assert dc.get("success") is True
+    assert dc.get("success") is (additional_failure is None)
+    assert dc.get("blocking_failed_types") == ([] if additional_failure is None else [additional_failure])
     delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is True
     assert delayed.get("next_attempt") == 1
@@ -698,9 +737,11 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
     assert dc.get("blocking_failed_types") == ["adj_factor"]
 
 
+@pytest.mark.parametrize("additional_failure", [None, "adj_factor"])
 def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    additional_failure: str | None,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
@@ -740,6 +781,17 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
             }
 
     svc = _MarginRetryWebService(calendar=cal, calls=calls)
+    if additional_failure is not None:
+        original_download = svc.download_single_day
+
+        def _mixed_download(**kwargs: Any) -> dict[str, Any]:
+            result = original_download(**kwargs)
+            result["results"].append(
+                {"data_type": additional_failure, "status": "failed", "error": "provider failed"}
+            )
+            return result
+
+        monkeypatch.setattr(svc, "download_single_day", _mixed_download)
 
     import zservices.data.download_status_manager as status_mod
     import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
@@ -764,19 +816,25 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
         metadata={
             "download_mode": "daily",
             "date": today,
-            "data_types": [DataType.MARGIN.value],
+            "data_types": [DataType.MARGIN.value] + ([additional_failure] if additional_failure else []),
             "margin_retry_attempt": 1,
         },
     )
-    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    if additional_failure is None:
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    else:
+        with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+            _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert len(calls) == 1
-    assert calls[0]["data_types"] == [DataType.MARGIN]
+    assert calls[0]["data_types"] == (
+        [DataType.MARGIN] + ([DataType.ADJ_FACTOR] if additional_failure else [])
+    )
     assert submitted and submitted[0]["payload"]["extra_metadata"]["margin_retry_attempt"] == 2
 
     dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
-    assert dc.get("success") is True
+    assert dc.get("success") is (additional_failure is None)
     delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is True
     assert delayed.get("next_attempt") == 2
@@ -849,12 +907,13 @@ def test_margin_retry_does_not_guess_natural_day_when_calendar_has_no_next_sessi
             "margin_retry_attempt": 1,
         },
     )
-    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert len(calls) == 1
     assert submitted == []
     dc = _require_mapping(task.metadata.get("data_collection"))
-    assert dc.get("success") is True
+    assert dc.get("success") is False
     delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is False
     assert delayed.get("reason") == "trading_calendar_unavailable"

@@ -282,6 +282,11 @@ def _dict(value: object) -> dict[str, object]:
     return dict(value)
 
 
+def _number(value: object) -> float:
+    assert isinstance(value, (int, float, str))
+    return float(value)
+
+
 def _empty_seats() -> dict[str, object]:
     return {
         trader: {
@@ -318,7 +323,7 @@ def _snapshot_seed_fixture(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: Prices(),
     )
     formal = tmp_path / "formal"
@@ -371,14 +376,19 @@ def test_snapshot_seed_survives_next_day_and_sell_without_copying_fills(
     ) is None
     day_one = reducer._try_build_snapshot(as_of_date="2026-01-05")
     day_two = reducer._try_build_snapshot(as_of_date="2026-01-06")
-    for snapshot in (day_one, day_two):
+    day_one_payload = _dict(day_one)
+    day_two_payload = _dict(day_two)
+    for snapshot in (day_one_payload, day_two_payload):
         assert snapshot["status"] == "ok"
         assert snapshot["cash"] == pytest.approx(198999.0)
         assert snapshot["current_portfolio_value"] == pytest.approx(199999.0)
-        assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
-    assert day_one["positions"]["000001.SZ"]["sellable_shares"] == 0.0
-    assert day_one["positions"]["000001.SZ"]["locked_shares_today"] == 100.0
-    assert day_two["positions"]["000001.SZ"]["sellable_shares"] == 100.0
+        assert _dict(snapshot["positions"])["000001.SZ"]
+        assert _dict(_dict(snapshot["positions"])["000001.SZ"])["shares"] == 100.0
+    day_one_positions = _dict(day_one_payload["positions"])
+    day_two_positions = _dict(day_two_payload["positions"])
+    assert _dict(day_one_positions["000001.SZ"])["sellable_shares"] == 0.0
+    assert _dict(day_one_positions["000001.SZ"])["locked_shares_today"] == 100.0
+    assert _dict(day_two_positions["000001.SZ"])["sellable_shares"] == 100.0
     reducer.ledger.append_event({
         "event_id": "a_sell_seed_lot", "type": "fill",
         "event_time": "2026-01-06T09:30:00+08:00",
@@ -394,6 +404,271 @@ def test_snapshot_seed_survives_next_day_and_sell_without_copying_fills(
     assert sold["positions"] == {}
     assert sold["source_event_count"] == 1
     assert reducer._try_build_snapshot(as_of_date="2026-01-06") == sold
+
+
+@pytest.mark.parametrize("initial_market", ["empty", "prior_only"])
+@pytest.mark.parametrize("advance_mode", ["carry", "validated_hold"])
+def test_a_carry_forward_waits_for_same_day_market_then_revalues_without_fills(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    initial_market: str,
+    advance_mode: str,
+) -> None:
+    root, _ = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    prior_path = root / "account_snapshot_history/2026-01-05_account_snapshot.json"
+    current_path = root / "account_snapshot_history/2026-01-06_account_snapshot.json"
+    last_path = root / "account_snapshot_last.json"
+    ledger_path = root / "account_events.jsonl"
+    prior_bytes = prior_path.read_bytes()
+    last_bytes = last_path.read_bytes() if last_path.exists() else None
+    ledger_bytes = ledger_path.read_bytes()
+    before = json.loads(prior_bytes)
+    plan_root = tmp_path / "plans/A/validated/2026-01-05/request"
+    plan_root.mkdir(parents=True)
+    (plan_root / "trading_plan_final.json").write_text(
+        json.dumps({
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "trading_plan": {"status": "no_orders", "orders": []},
+        }),
+        encoding="utf-8",
+    )
+
+    def advance() -> tuple[dict[str, object], dict[str, object]]:
+        if advance_mode == "carry":
+            return carry_forward_research_account_snapshot(
+                account_root=root, prior_snapshot_date="2026-01-05",
+                execution_date="2026-01-06", lane_id="A",
+            )
+        return append_prior_plan_fills_and_build_next_account_config(
+            account_root=root, prior_plan_day_root=plan_root,
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+            trader_types=[], lane_id="A",
+        )
+
+    frame = pd.DataFrame(
+        {
+            "open": [10.0], "high": [10.0], "low": [10.0],
+            "close": [10.0], "volume": [100000.0], "pre_close": [10.0],
+        },
+        index=pd.to_datetime(["2026-01-05"]),
+    )
+    if initial_market == "empty":
+        frame = frame.iloc[:0]
+
+    class LocalMarket:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return frame.copy()
+
+    market = LocalMarket()
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: {},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {},
+    )
+    with pytest.raises(ValueError):
+        advance()
+    assert not current_path.exists()
+    assert prior_path.read_bytes() == prior_bytes
+    assert (last_path.read_bytes() if last_path.exists() else None) == last_bytes
+    assert ledger_path.read_bytes() == ledger_bytes
+
+    frame = pd.DataFrame(
+        {
+            "open": [10.0, 11.0], "high": [10.0, 12.0], "low": [10.0, 11.0],
+            "close": [10.0, 12.0], "volume": [100000.0, 100000.0],
+            "pre_close": [10.0, 10.0],
+        },
+        index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+    )
+    config, execution = advance()
+    snapshot = json.loads(current_path.read_text(encoding="utf-8"))
+    assert snapshot["status"] == "ok"
+    assert snapshot["cash"] == before["cash"]
+    assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
+    assert snapshot["positions"]["000001.SZ"]["market_price"] == 12.0
+    assert snapshot["current_portfolio_value"] == pytest.approx(before["cash"] + 1200.0)
+    assert config["total_value"] == snapshot["current_portfolio_value"]
+    assert execution["appended_fill_count"] == 0
+    if advance_mode == "carry":
+        assert execution["plan_consumed"] is False
+    assert ledger_path.read_bytes() == ledger_bytes
+    assert prior_path.read_bytes() == prior_bytes
+    assert not (root.parent.parent / "execution_market_snapshots").exists()
+
+
+def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.named_seat_order_execution import (
+        build_named_seat_execution_market_snapshot,
+    )
+
+    root, _ = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    ledger_path = root / "account_events.jsonl"
+    ledger_bytes = ledger_path.read_bytes()
+    current_path = root / "account_snapshot_history/2026-01-06_account_snapshot.json"
+    holding_ready = False
+
+    class LocalMarket:
+        def get_stock_data(self, symbol: str, **kwargs: object) -> pd.DataFrame:
+            dates = ["2026-01-05", "2026-01-06"]
+            closes = [10.0, 12.0] if symbol == "000001.SZ" else [10.0, 10.0]
+            frame = pd.DataFrame(
+                {"open": [10.0, 10.0], "high": closes, "low": [10.0, 10.0],
+                 "close": closes, "volume": [100000.0, 100000.0],
+                 "pre_close": [10.0, 10.0]},
+                index=pd.to_datetime(dates),
+            )
+            return frame if symbol != "000001.SZ" or holding_ready else frame.iloc[:1]
+
+    market = LocalMarket()
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda _day: {},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {},
+    )
+    frozen_market = build_named_seat_execution_market_snapshot(
+        symbols=["000002.SZ"], plan_date="2026-01-05", execution_date="2026-01-06",
+    )
+    frozen_market_bytes = json.dumps(frozen_market, sort_keys=True)
+    plan_root = tmp_path / "plans/A/validated/2026-01-05/request"
+    plan_root.mkdir(parents=True)
+    (plan_root / "trading_plan_final.json").write_text(
+        json.dumps({
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0}},
+            "trading_plan": {"status": "success", "orders": [{
+                "symbol": "000002.SZ", "side": "buy", "quantity": 100.0, "price": 10.0,
+            }]},
+        }),
+        encoding="utf-8",
+    )
+
+    def advance() -> tuple[dict[str, object], dict[str, object]]:
+        return append_prior_plan_fills_and_build_next_account_config(
+            account_root=root, prior_plan_day_root=plan_root,
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+            trader_types=[], lane_id="A", execution_market_snapshot=frozen_market,
+        )
+
+    with pytest.raises(ValueError):
+        advance()
+    assert ledger_path.read_bytes() == ledger_bytes
+    assert not current_path.exists()
+
+    holding_ready = True
+    config, execution = advance()
+    positions = _dict(config["positions"])
+    assert _dict(positions["000001.SZ"])["shares"] == 100.0
+    assert _dict(positions["000001.SZ"])["market_price"] == 12.0
+    assert _dict(positions["000002.SZ"])["shares"] == 100.0
+    assert _dict(positions["000002.SZ"])["market_price"] == 10.0
+    assert execution["appended_fill_count"] == 1
+    events = AccountLedger(paths=AccountLedgerPaths(base_dir=root)).load_events()
+    assert len(events) == 1
+    fill = _dict(events[0]["payload"])
+    assert fill["symbol"] == "000002.SZ"
+    assert config["cash"] == pytest.approx(198999.0 - 1000.0 - _number(fill["fees_total"]))
+    assert config["total_value"] == pytest.approx(_number(config["cash"]) + 2200.0)
+    assert json.dumps(frozen_market, sort_keys=True) == frozen_market_bytes
+
+
+def test_a_carry_forward_accepts_prior_close_only_for_confirmed_suspension(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, _ = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    ledger_path = root / "account_events.jsonl"
+    ledger_bytes = ledger_path.read_bytes()
+
+    class LocalMarket:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"open": [10.0], "high": [10.0], "low": [10.0],
+                 "close": [10.0], "volume": [100000.0], "pre_close": [10.0]},
+                index=pd.to_datetime(["2026-01-05"]),
+            )
+
+    market = LocalMarket()
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: market,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
+        lambda day: {"000001.SZ": {}} if day == "20260106" else {},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {},
+    )
+    config, execution = carry_forward_research_account_snapshot(
+        account_root=root, prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06", lane_id="A",
+    )
+    assert config["total_value"] == pytest.approx(199999.0)
+    positions = _dict(config["positions"])
+    assert _dict(positions["000001.SZ"])["market_price"] == 10.0
+    assert execution["appended_fill_count"] == 0
+    assert ledger_path.read_bytes() == ledger_bytes
+
+
+def test_empty_a_carry_forward_does_not_require_market_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_root = tmp_path / "seed"
+    _write_seed(seed_root)
+    root = tmp_path / "accounts/A"
+    prepare_rolling_research_account(
+        seed_account_root=seed_root, output_root=root,
+        first_day="2026-01-05", lane_id="A",
+    )
+    ledger_path = root / "account_events.jsonl"
+    ledger_bytes = ledger_path.read_bytes()
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: pytest.fail("empty account must not require valuation prices"),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.get_local_unified_data_manager",
+        lambda: pytest.fail("empty account must not require execution market data"),
+    )
+    config, execution = carry_forward_research_account_snapshot(
+        account_root=root, prior_snapshot_date="2026-01-05",
+        execution_date="2026-01-06", lane_id="A",
+    )
+    assert config["cash"] == 200000.0
+    assert config["positions"] == {}
+    assert config["total_value"] == 200000.0
+    assert execution["appended_fill_count"] == 0
+    assert ledger_path.read_bytes() == ledger_bytes
 
 
 def test_old_zero_event_position_snapshot_is_not_a_valid_seed(
@@ -428,7 +703,9 @@ def test_snapshot_seed_rejects_corrupt_or_formal_seed(
     path.write_text(json.dumps(epoch), encoding="utf-8")
     snapshot = reducer._try_build_snapshot(as_of_date="2026-01-06")
     assert snapshot["status"] == "error"
-    assert any("account_snapshot_seed" in reason for reason in snapshot["reasons"])
+    reasons = snapshot.get("reasons")
+    assert isinstance(reasons, list)
+    assert any("account_snapshot_seed" in str(reason) for reason in reasons)
     assert reducer.ledger.load_events() == []
 
 
@@ -524,7 +801,7 @@ def test_a_execution_uses_unified_final_when_seat_views_have_no_orders(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     seed_root = tmp_path / "seed"
@@ -638,7 +915,7 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     monkeypatch.setattr(
@@ -693,7 +970,7 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         assert payload["source_epoch_id"]
         assert payload["source_plan_date"] == "2026-01-05"
         assert payload["source_execution_date"] == "2026-01-06"
-        assert payload["source_plan_path"].endswith(
+        assert str(payload["source_plan_path"]).endswith(
             f"plans/{track}/2026-01-05/trading_plan_stable.json"
         )
         assert len(str(payload["source_plan_sha256"])) == 64
@@ -815,7 +1092,7 @@ def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     monkeypatch.setattr(

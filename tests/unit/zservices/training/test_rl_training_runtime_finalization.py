@@ -62,6 +62,30 @@ def test_internal_runtime_helpers_preserve_seed_and_selection_artifact_contract(
     assert artifact["fine_symbols"] == ["000001.SZ"]
 
 
+def test_runtime_finish_timing_uses_current_global_dependencies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime as runtime
+
+    manifest = SimpleNamespace(finished_at_utc="2026-08-17T01:00:00Z")
+    started_at = datetime(2026, 8, 17, tzinfo=timezone.utc)
+    monkeypatch.setattr(runtime, "_finalization_elapsed_seconds_since", lambda _: 41)
+    assert runtime._resolve_training_finish_timing(
+        manifest=manifest, started_at_dt=started_at
+    ) == (manifest.finished_at_utc, 41)
+
+    def resolve_timing(**kwargs: object) -> tuple[str | None, int | None]:
+        assert kwargs["manifest"] is manifest
+        assert kwargs["started_at_dt"] is started_at
+        assert kwargs["elapsed_seconds_since_fn"] is runtime._finalization_elapsed_seconds_since
+        return "patched", 73
+
+    monkeypatch.setattr(runtime, "_finalization_resolve_training_finish_timing", resolve_timing)
+    assert runtime._resolve_training_finish_timing(
+        manifest=manifest, started_at_dt=started_at
+    ) == ("patched", 73)
+
+
 def test_write_training_run_manifest_replaces_payload(tmp_path: Path) -> None:
     manifest_path = tmp_path / "run" / "manifest.json"
     manifest_path.parent.mkdir(parents=True)

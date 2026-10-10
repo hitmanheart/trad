@@ -701,6 +701,28 @@ def test_research_smoke_rejects_latest_candidate_snapshot_from_future_date(tmp_p
     assert blocked["candidate_snapshot_as_of_date"] == "2026-09-30"
 
 
+def test_research_smoke_blocks_when_same_date_candidate_history_is_missing(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    expected_path = runtime_dir / "candidate_history" / "2026-09-29_candidate_symbols_by_trader.json"
+
+    blocked = _build_formal_candidate_snapshot_alignment(
+        meta={
+            "mode": "smoke",
+            "research_candidate_snapshot_binding": {
+                "status": "missing",
+                "candidate_snapshot_path": str(expected_path),
+                "expected_as_of_date": "2026-09-29",
+            },
+        },
+        runtime_dir=runtime_dir,
+        as_of_date="2026-09-29",
+    )
+
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "research_candidate_snapshot_not_ready"
+    assert blocked["candidate_snapshot_path"] == str(expected_path)
+
+
 def test_formal_candidate_snapshot_alignment_requires_explicit_selector_version_match(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     snapshot_path = runtime_dir / "research" / "current_selector_candidate.json"
@@ -1389,6 +1411,107 @@ def test_prepared_frame_digest_covers_index_dtype_columns_and_values() -> None:
     assert base["covers"] == ["symbol", "index", "columns", "dtype", "values"]
 
 
+def test_post_eval_digest_tracks_full_warmup_and_each_actual_static_slice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_eval = eval_flow_helpers.run_eval_once
+    calls: list[tuple[dict, dict]] = []
+
+    def capture_eval(**kwargs):
+        result = run_eval(**kwargs)
+        calls.append((kwargs, result))
+        return result
+
+    monkeypatch.setattr(eval_flow_helpers, "run_eval_once", capture_eval)
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        symbols=["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"],
+        extra_metadata={
+            **_seat_env_training_metadata(action_space_family="continuous_target_position"),
+            "schedule_mode": "smoke",
+            "recent_adaptation_window_days": 45,
+            "registry_write_enabled": False,
+        },
+    )
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    assert len(calls) == 2
+    long_kwargs, long_result = calls[0]
+    recent_kwargs, recent_result = calls[1]
+    for kwargs, result in calls:
+        expected = _build_symbol_frame_map_content_digest(
+            kwargs["eval_symbol_map"], stage="post_training_eval"
+        )
+        assert result["prepared_training_data_identity"] == expected
+    long_identity = long_result["prepared_training_data_identity"]
+    recent_identity = recent_result["prepared_training_data_identity"]
+    assert long_identity["row_count"] > recent_identity["row_count"]
+    assert manifest["metrics"]["eval"]["prepared_training_data_identity"] == long_identity
+    assert set(_manifest_metadata(manifest)["prepared_training_data_identity"]) == {
+        "contract_version", "stage1_broad", "stage2_fine", "promotion_authority"
+    }
+    repeated = run_eval(**long_kwargs)
+    assert repeated == long_result
+    full_map = long_kwargs["eval_symbol_map"]
+    changed_map = {symbol: frame.copy() for symbol, frame in full_map.items()}
+    frame = next(iter(changed_map.values()))
+    assert len(frame) > 45
+    frame.loc[frame.index[0], "close"] += 1.0
+    original_fine_slice = {symbol: data.tail(45) for symbol, data in full_map.items()}
+    changed_fine_slice = {symbol: data.tail(45) for symbol, data in changed_map.items()}
+    assert _build_symbol_frame_map_content_digest(
+        original_fine_slice, stage="stage2_fine"
+    ) == _build_symbol_frame_map_content_digest(changed_fine_slice, stage="stage2_fine")
+    changed = run_eval(**{**long_kwargs, "eval_symbol_map": changed_map})
+    assert changed["prepared_training_data_identity"]["sha256"] != long_identity["sha256"]
+    assert recent_result["prepared_training_data_identity"] == recent_identity
+    fallback = run_eval(**{**recent_kwargs, "eval_symbol_map": {}})
+    assert fallback["prepared_training_data_identity"] == recent_identity
+    window_map = {symbol: frame.tail(45) for symbol, frame in full_map.items()}
+    window_result = run_eval(**{**long_kwargs, "eval_symbol_map": window_map})
+    assert window_result["prepared_training_data_identity"] == _build_symbol_frame_map_content_digest(
+        window_map, stage="post_training_eval"
+    )
+    assert window_result["prepared_training_data_identity"] != recent_identity
+    band_payload = {"window_20d": {"metrics": window_result}}
+    window_without_identity = {
+        key: value for key, value in window_result.items() if key != "prepared_training_data_identity"
+    }
+    stripped_band_payload = {"window_20d": {"metrics": window_without_identity}}
+    band_with_identity = eval_flow_helpers._build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics=band_payload
+    )
+    band_without_identity = eval_flow_helpers._build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics=stripped_band_payload
+    )
+    assert band_with_identity != band_without_identity
+    assert band_with_identity["band_20d"]["metrics"]["prepared_training_data_identities"][
+        "window_20d"
+    ] == window_result["prepared_training_data_identity"]
+    assert "prepared_training_data_identities" not in band_without_identity["band_20d"]["metrics"]
+    summary_kwargs = {"window_days": 25, "label": "same_input"}
+    summary_with_identity = eval_flow_helpers._build_eval_summary_payload(
+        eval_metrics=long_result, **summary_kwargs
+    )
+    summary_without_identity = eval_flow_helpers._build_eval_summary_payload(
+        eval_metrics={k: v for k, v in long_result.items() if k != "prepared_training_data_identity"},
+        **summary_kwargs,
+    )
+    assert summary_with_identity["prepared_training_data_identity"] == long_identity
+    assert "prepared_training_data_identity" not in summary_without_identity
+    band_metrics = eval_flow_helpers._build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics=band_payload
+    )
+    band_summary = eval_flow_helpers._build_eval_summary_payload(
+        eval_metrics=band_metrics["band_20d"]["metrics"],
+        window_days=20,
+        label="approx20d",
+    )
+    assert band_summary["prepared_training_data_identities"]["window_20d"] == window_result[
+        "prepared_training_data_identity"
+    ]
+
+
 def test_rl_training_runtime_applies_seeded_random_start_to_stage1_only(
     tmp_path: Path,
 ) -> None:
@@ -1456,6 +1579,12 @@ def test_rl_training_runtime_blocks_seeded_random_start_registry_write(
 
     assert res.get("success") is False
     assert res.get("error") == "seeded_random_start_registry_write_forbidden"
+    assert set(res) == {"success", "error", "trader_type", "trigger_source", "as_of_date", "metadata"}
+    metadata = res["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["training_symbol_holdout_scope"] == "stage1_only_v1"
+    assert metadata["training_symbol_holdout_identity"]["stage1_excludes_holdout"] is True
+    assert "episode_start_sampling" not in metadata
 
 
 def test_rl_training_runtime_does_not_repeat_static_holdout_that_fits_seat(
@@ -1509,7 +1638,16 @@ def test_eval_episode_contract_is_scoped_to_each_static_slice() -> None:
 
 def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_post_eval(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    run_eval = eval_flow_helpers.run_eval_once
+    actual_eval_maps: list[dict] = []
+
+    def capture_eval(**kwargs):
+        actual_eval_maps.append(kwargs["eval_symbol_map"])
+        return run_eval(**kwargs)
+
+    monkeypatch.setattr(eval_flow_helpers, "run_eval_once", capture_eval)
     runtime_dir = tmp_path / "runtime_data"
     snapshot_root = runtime_dir / "stock_selection_history"
     snapshot_root.mkdir(parents=True)
@@ -1649,6 +1787,13 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     )
     result_eval = dict((res.get("metrics") or {}).get("eval") or {})
     assert result_eval["evaluation_semantics"] == post_eval_semantics
+    assert len(actual_eval_maps) == 1
+    assert result_eval["prepared_training_data_identity"] == _build_symbol_frame_map_content_digest(
+        actual_eval_maps[0], stage="post_training_eval"
+    )
+    assert meta["prepared_training_data_identity"]["stage2_fine"] == _build_symbol_frame_map_content_digest(
+        actual_eval_maps[0], stage="stage2_fine"
+    )
     assert int(meta.get("eval_episodes_requested") or 0) == 2
     assert int(meta.get("eval_episodes_effective") or 0) == 1
     assert str(meta.get("eval_episodes_effective_reason") or "") == (
@@ -2044,7 +2189,10 @@ def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path, m
     assert int(((stage_breakdown.get("stage2") or {}).get("num_envs")) or 0) == 2
 
 
-def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("training_release_lane", ["formal", "research_only"])
+def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(
+    tmp_path: Path, monkeypatch, training_release_lane: str,
+) -> None:
     class _FakeSectorProvider:
         def __init__(self, udm) -> None:  # noqa: ANN001
             self._udm = udm
@@ -2097,13 +2245,22 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
             "source": "runtime_data/sector_env_model_last.json",
         },
     )
-    monkeypatch.setattr(
-        "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
-        lambda **kwargs: {
+    published_preflight = tmp_path / "published_d1_preflight.json"
+    published_preflight.write_text("previous formal report", encoding="utf-8")
+
+    def _run_preflight(**kwargs: object) -> dict[str, object]:
+        result: dict[str, object] = {
             "status": "success",
             "reason": "",
             "latest_complete_trade_date": "2025-12-31",
-        },
+        }
+        if kwargs["write_report"]:
+            published_preflight.write_text(json.dumps(result), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(
+        "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
+        _run_preflight,
     )
 
     _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
@@ -2114,6 +2271,8 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
             "stage2_timesteps": 32,
             "eval_episodes": 2,
             "seed": 123,
+            "training_release_lane": training_release_lane,
+            "registry_write_enabled": False,
         },
     )
 
@@ -2124,6 +2283,11 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
     assert str((meta or {}).get("sector_env_calibration_status") or "") == "ready"
     assert str((meta or {}).get("sector_env_model_version_id") or "") == "sector_env_v_test"
     assert str((meta or {}).get("sector_env_calibration_source") or "") == "runtime_data/sector_env_model_last.json"
+    assert meta["observation_preflight"]["status"] == "success"
+    if training_release_lane == "research_only":
+        assert published_preflight.read_text(encoding="utf-8") == "previous formal report"
+    else:
+        assert json.loads(published_preflight.read_text(encoding="utf-8")) == meta["observation_preflight"]
 
 
 def test_rl_training_runtime_clamps_risk_pressure_reward_scale_in_formal_mode(tmp_path: Path) -> None:

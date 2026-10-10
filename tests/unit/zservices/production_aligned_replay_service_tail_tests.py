@@ -372,6 +372,30 @@ def test_production_aligned_replay_request_fingerprint_includes_account_and_seat
     assert old_seat_ordering != stable_seat_ordering
 
 
+def test_replay_fingerprint_changes_when_account_valuation_contract_changes(monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    request = {
+        "start_date": "2026-08-24", "end_date": "2026-09-29",
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "trader_types": ["trend"], "horizons": [25],
+    }
+    current = svc.build_request_fingerprint(
+        request_payload=request, current_incumbents_snapshot=None,
+    )
+    monkeypatch.setattr(svc, "ACCOUNT_VALUATION_SEMANTICS", "legacy_next_day_close")
+    previous = svc.build_request_fingerprint(
+        request_payload=request, current_incumbents_snapshot=None,
+    )
+    assert current != previous
+    # A request cannot opt back into the retired valuation implementation.
+    monkeypatch.setattr(svc, "ACCOUNT_VALUATION_SEMANTICS", "local_close_as_of_date_inclusive_v1")
+    assert current == svc.build_request_fingerprint(
+        request_payload={**request, "account_valuation_semantics": "legacy_next_day_close"},
+        current_incumbents_snapshot=None,
+    )
+
+
 def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

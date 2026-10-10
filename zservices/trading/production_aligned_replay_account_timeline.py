@@ -18,6 +18,7 @@ from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPath
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
 from zservices.trading.named_seat_order_execution import (
     NamedSeatExecutionMarketSnapshotProvider,
+    build_named_seat_execution_market_snapshot,
     execute_named_seat_orders_at_open,
 )
 
@@ -117,6 +118,27 @@ def _float_or_zero(value: object) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _require_holding_market_for_day(
+    *,
+    prior_snapshot: Mapping[str, object],
+    prior_snapshot_date: str,
+    execution_date: str,
+) -> None:
+    holding_symbols = sorted(
+        str(symbol)
+        for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items()
+        if _float_or_zero(_dict_or_empty(row).get("shares")) > 0.0
+    )
+    if holding_symbols:
+        # Reuse exact-day/suspension checks before any ledger/snapshot write.
+        # This reads facts only; orders still use their sealed execution input.
+        build_named_seat_execution_market_snapshot(
+            symbols=holding_symbols,
+            plan_date=str(prior_snapshot_date),
+            execution_date=str(execution_date),
+        )
 
 
 def _snapshot_seats(snapshot: Mapping[str, object]) -> JsonDict:
@@ -1044,6 +1066,12 @@ def append_prior_plan_fills_and_build_next_account_config(
     )
     if str(prior_snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_prior_snapshot_missing")
+    if str(lane_id) == "A":
+        _require_holding_market_for_day(
+            prior_snapshot=prior_snapshot,
+            prior_snapshot_date=prior_snapshot_date,
+            execution_date=execution_date,
+        )
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
     plan_payloads: list[JsonDict] = []
     canonical_orders: list[JsonDict] = []
@@ -1350,6 +1378,11 @@ def carry_forward_research_account_snapshot(
     prior_snapshot = _read_json_dict(prior_path)
     if str(prior_snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_prior_snapshot_missing")
+    _require_holding_market_for_day(
+        prior_snapshot=prior_snapshot,
+        prior_snapshot_date=prior_snapshot_date,
+        execution_date=execution_date,
+    )
     # A is a unified research account, so its ledger uses the aggregate A seat
     # rather than the four formal trader seat ids used by the default service.
     account_config = _build_account_snapshot_service(

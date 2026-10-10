@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -33,11 +34,68 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return result
 
 
+@pytest.mark.parametrize(
+    ("override_name", "summary_fields"),
+    [
+        ("trading_policy", ("policy_version", "schema_version")),
+        ("offline_eval_report", ("run_id", "window_end")),
+    ],
+)
+@pytest.mark.parametrize("case", ["absent", "official", "invalid", "loaded"])
+def test_research_override_preserves_isolation_and_summary(
+    tmp_path: Path, override_name: str, summary_fields: tuple[str, str], case: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    path = tmp_path / "override.json"
+    payload = {summary_fields[0]: "验证版本", summary_fields[1]: 7}
+    path.write_text("[]" if case == "invalid" else json.dumps(payload), encoding="utf-8")
+    channel = svc.DEFAULT_RUNTIME_CHANNEL if case in {"absent", "official"} else "research_unit"
+    if case in {"official", "invalid"}:
+        expected = (
+            f"official_runtime_channel_cannot_use_{override_name}_override_path"
+            if case == "official" else f"invalid_{override_name}_override_path:{path}"
+        )
+        with pytest.raises(ValueError) as exc:
+            svc._load_research_override(
+                override_path=str(path), runtime_channel=channel,
+                override_name=override_name, summary_fields=summary_fields,
+            )
+        assert str(exc.value) == expected
+        return
+    actual, summary = svc._load_research_override(
+        override_path=None if case == "absent" else str(path), runtime_channel=channel,
+        override_name=override_name, summary_fields=summary_fields,
+    )
+    if case == "absent":
+        assert actual is None
+        assert summary == {"status": "not_requested", "runtime_channel": channel, "facts_only": True}
+    else:
+        assert actual == payload
+        assert summary == {
+            "status": "loaded", "runtime_channel": channel, "path": path.as_posix(),
+            **payload, "facts_only": True,
+            "content_digest": hashlib.sha256(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16],
+        }
+
+
 def _require_json_path(value: object, *keys: str) -> dict[str, object]:
     current = _require_json_dict(value)
     for key in keys:
         current = _require_json_dict(current[key])
     return current
+
+
+def _require_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return list(value)
+
+
+def _require_json_number(value: object) -> float:
+    assert isinstance(value, (int, float, str))
+    return float(value)
 
 
 def _empty_formal_seats(*, cash: float = 25000.0) -> dict[str, object]:
@@ -56,7 +114,7 @@ def write_valid_account_snapshots(runtime_dir: Path, days: list[str]) -> None:
         payload = _require_json_dict(json.loads(path.read_text(encoding="utf-8")))
         payload["seats"] = _empty_formal_seats()
         payload["seat_cash_by_id"] = {
-            seat_id: float(_require_json_dict(seat).get("cash") or 0.0)
+            seat_id: _require_json_number(_require_json_dict(seat).get("cash") or 0.0)
             for seat_id, seat in _empty_formal_seats().items()
         }
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -91,7 +149,10 @@ def test_public_replay_config_builder_delegates_without_changing_semantics(tmp_p
     assert public_config.max_orders_per_trader == 8
 
 
-def test_replay_config_preserves_explicit_market_env_evidence_override(tmp_path: Path) -> None:
+@pytest.mark.parametrize("target_source", ["formal_current", "policy_raw_seat_local"])
+def test_replay_config_preserves_explicit_market_env_evidence_override(
+    tmp_path: Path, target_source: str,
+) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
     evidence = {
@@ -102,11 +163,25 @@ def test_replay_config_preserves_explicit_market_env_evidence_override(tmp_path:
     }
     config = svc.build_replay_plan_generation_config(
         generated_plan_root=tmp_path / "plans",
-        evaluation_target_source="policy_raw_seat_local",
+        evaluation_target_source=target_source,
         market_env_evidence_override=evidence,
     )
 
     assert config.market_env_evidence_override == evidence
+
+
+def test_replay_config_does_not_inherit_unbound_base_market_env_evidence(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    config = svc.build_replay_plan_generation_config(
+        generated_plan_root=tmp_path / "plans",
+        base_config=svc.TradingPlanGenerationConfig(
+            market_env_evidence_override={"source": "current_pointer", "status": "success"},
+        ),
+    )
+
+    assert config.market_env_evidence_override is not None
+    assert config.market_env_evidence_override["source"] == "replay_pit_evidence_required"
 
 
 def test_policy_raw_replay_without_market_env_evidence_does_not_read_current_pointer() -> None:
@@ -115,6 +190,23 @@ def test_policy_raw_replay_without_market_env_evidence_does_not_read_current_poi
     config = svc.build_replay_plan_generation_config(
         generated_plan_root=Path("/tmp/replay-plans"),
         evaluation_target_source="policy_raw_seat_local",
+    )
+
+    assert config.market_env_evidence_override == {
+        "status": "missing",
+        "as_of_date": None,
+        "source": "replay_pit_evidence_required",
+        "replay_bound": True,
+        "reason": "replay_market_env_evidence_not_supplied",
+    }
+
+
+def test_formal_current_replay_without_market_env_evidence_does_not_read_current_pointer() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    config = svc.build_replay_plan_generation_config(
+        generated_plan_root=Path("/tmp/replay-plans"),
+        evaluation_target_source="formal_current",
     )
 
     assert config.market_env_evidence_override == {
@@ -777,6 +869,7 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert raw_trend_seat["constraints_applied"] == []
     assert raw_trend_seat["deployable_cash"] == 45000.0
     raw_cfg = captured["cfg"]
+    assert isinstance(raw_cfg, svc.TradingPlanGenerationConfig)
     assert raw_cfg.max_position_size == 1.0
     assert raw_cfg.rebalance_scheduler_mode_requested_override == "off"
     raw_signals = _require_json_dict(captured["signals"])
@@ -1370,7 +1463,9 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
         current_incumbents_snapshot=selector_mismatch_snapshot,
     )
     assert selector_mismatch["status"] == "mismatch"
-    assert selector_mismatch["by_trader"]["stable"]["mismatch_fields"] == ["stock_selector_version_id"]
+    assert _require_json_path(selector_mismatch, "by_trader", "stable")["mismatch_fields"] == [
+        "stock_selector_version_id"
+    ]
 
     selector_snapshot_path = tmp_path / "selector_snapshot.json"
     selector_snapshot_path.write_text(
@@ -1403,20 +1498,21 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
         current_incumbents_snapshot=per_trader_selector_snapshot,
     )
     assert per_trader_alignment["status"] == "ok"
-    assert per_trader_alignment["by_trader"]["stable"]["expected_stock_selector_model_path"] == (
+    assert _require_json_path(per_trader_alignment, "by_trader", "stable")["expected_stock_selector_model_path"] == (
         "/app/models/stable.pkl"
     )
 
-    per_trader_selector_snapshot["stock_selector"]["model_path_by_trader"]["stable"] = (
-        "/app/models/other.pkl"
-    )
+    per_trader_selector_snapshot["stock_selector"] = {
+        **_require_json_path(per_trader_selector_snapshot, "stock_selector"),
+        "model_path_by_trader": {"stable": "/app/models/other.pkl"},
+    }
     per_trader_mismatch = svc._build_current_incumbents_plan_alignment(
         plan_root=plan_root,
         trading_days=[day],
         trader_types=["stable"],
         current_incumbents_snapshot=per_trader_selector_snapshot,
     )
-    assert per_trader_mismatch["by_trader"]["stable"]["mismatch_fields"] == [
+    assert _require_json_path(per_trader_mismatch, "by_trader", "stable")["mismatch_fields"] == [
         "stock_selector_model_path"
     ]
 
@@ -1425,7 +1521,7 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
         **_require_json_dict(snapshot["rl_incumbents"]),
         "by_trader": {
             "stable": {
-                **_require_json_dict(_require_json_dict(snapshot["rl_incumbents"])["by_trader"])["stable"],
+                **_require_json_path(snapshot, "rl_incumbents", "by_trader", "stable"),
                 "artifact_id": "other-artifact",
             }
         },
@@ -1447,7 +1543,7 @@ def test_current_incumbents_plan_alignment_requires_frozen_selector_and_rl_ident
     )
 
     assert mismatch["status"] == "mismatch"
-    assert mismatch["by_trader"]["stable"]["mismatch_fields"] == ["artifact_id"]
+    assert _require_json_path(mismatch, "by_trader", "stable")["mismatch_fields"] == ["artifact_id"]
     assert qualified["status"] == "incumbent_identity_mismatch"
     assert qualified["can_be_used_for_replace_decision"] is False
 
@@ -1549,7 +1645,7 @@ def test_stock_selector_snapshot_wires_per_trader_model_paths_into_plan_alignmen
         },
     )
     assert alignment["status"] == "ok"
-    assert alignment["by_trader"]["trend"]["expected_stock_selector_model_path"] == (
+    assert _require_json_path(alignment, "by_trader", "trend")["expected_stock_selector_model_path"] == (
         model_path.as_posix()
     )
 
@@ -1593,7 +1689,9 @@ def test_formal_current_selector_snapshot_root_validation_rejects_historical_mod
 
     assert result["status"] == "mismatch"
     assert result["issue_count"] == 1
-    assert result["issue_samples"][0]["issue"] == "stock_selector_model_path_mismatch"
+    assert _require_json_dict(_require_json_list(result["issue_samples"])[0])["issue"] == (
+        "stock_selector_model_path_mismatch"
+    )
 
 
 def test_formal_current_selector_snapshot_root_validation_accepts_current_models(
@@ -1663,7 +1761,9 @@ def test_formal_current_selector_snapshot_root_validation_rejects_pre_activation
 
     assert result["status"] == "mismatch"
     assert result["reason"] == "current_selector_snapshot_predates_explicit_activation"
-    assert result["issue_samples"][0]["issue"] == "selector_snapshot_predates_explicit_activation"
+    assert _require_json_dict(_require_json_list(result["issue_samples"])[0])["issue"] == (
+        "selector_snapshot_predates_explicit_activation"
+    )
 
 
 def test_formal_current_selector_snapshot_root_accepts_pre_activation_days_for_explicit_override(
@@ -1889,6 +1989,10 @@ def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: 
     assert report["status"] == "ok"
     assert len(backfill_calls) == 1
     assert backfill_calls[0]["horizon_trading_days"] == len(trading_days)
+    replay_config = backfill_calls[0]["plan_generation_config"]
+    assert isinstance(replay_config, svc.TradingPlanGenerationConfig)
+    assert replay_config.market_env_evidence_override is not None
+    assert replay_config.market_env_evidence_override["source"] == "replay_pit_evidence_required"
     assert _require_json_dict(report["results"])["selected_window_ends"] == ["2026-01-09", "2026-01-16"]
     assert [call["window_end"] for call in eval_calls] == ["2026-01-09", "2026-01-16"]
 
@@ -2109,7 +2213,7 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
             svc.ProductionAlignedReplayRequest(
                 start_date="2026-01-05",
                 end_date="2026-01-05",
-                trader_types=("stable",),
+                trader_types=["stable"],
                 replay_mode="rebuild_all_with_current_incumbents",
                 snapshot_root=str(snapshot_root),
                 account_snapshot_root=str(runtime_dir / "accounting"),
@@ -2125,14 +2229,14 @@ def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_f
         "trading_policy_override_digest": "",
         "current_incumbents_snapshot_override_digest": "",
         "trader_rl_serving_registry_override_digest": "",
-        "selector_snapshot_content_digest": svc._build_frozen_replay_input_digests(
+        "selector_snapshot_content_digest": _require_json_path(svc._build_frozen_replay_input_digests(
             snapshot_root=snapshot_root,
             account_snapshot_root=runtime_dir / "accounting",
-        )["selector_snapshot"]["content_digest"],
-        "account_seed_content_digest": svc._build_frozen_replay_input_digests(
+        ), "selector_snapshot")["content_digest"],
+        "account_seed_content_digest": _require_json_path(svc._build_frozen_replay_input_digests(
             snapshot_root=snapshot_root,
             account_snapshot_root=runtime_dir / "accounting",
-        )["account_seed"]["content_digest"],
+        ), "account_seed")["content_digest"],
         "shared_execution_condition_identity": dict(shared_execution_identity),
     }
     fingerprint = svc.build_request_fingerprint(
@@ -2234,6 +2338,39 @@ def _lane_evidence(
     }
 
 
+@pytest.mark.parametrize(
+    ("target_source", "replay_mode", "identity_changes"),
+    [
+        ("formal_current", "rebuild_all_with_current_incumbents", True),
+        ("formal_current", "rebuild_missing_artifacts", False),
+        ("formal_current", "historical_artifacts_only", False),
+        ("policy_raw_seat_local", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local_after_budget", "rebuild_all_with_current_incumbents", False),
+    ],
+)
+def test_market_env_replay_semantics_version_changes_only_rebuilt_formal_identity(
+    monkeypatch: pytest.MonkeyPatch, target_source: str, replay_mode: str,
+    identity_changes: bool,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    payload = {
+        "evaluation_target_source": target_source,
+        "replay_mode": replay_mode,
+        "start_date": "2026-01-05",
+        "end_date": "2026-01-06",
+    }
+    fingerprint = svc.build_request_fingerprint(
+        request_payload=payload, current_incumbents_snapshot=None,
+    )
+    monkeypatch.setattr(svc, "REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS", "old_active_pointer_semantics")
+    old_fingerprint = svc.build_request_fingerprint(
+        request_payload=payload, current_incumbents_snapshot=None,
+    )
+
+    assert (fingerprint != old_fingerprint) is identity_changes
+
+
 def test_shared_execution_condition_identity_changes_request_fingerprint() -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -2262,7 +2399,69 @@ def test_shared_execution_condition_identity_changes_request_fingerprint() -> No
     assert fingerprint_a != fingerprint_b
 
 
-def test_fra_comparability_allows_lane_plan_and_account_divergence() -> None:
+@pytest.mark.parametrize("required_lanes", [("F", "R", "A"), ("F", "R")])
+def test_fra_comparability_allows_lane_plan_and_account_divergence(
+    required_lanes: tuple[str, ...],
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    evidence = {
+        lane_id: _lane_evidence(
+            svc,
+            lane_id=lane_id,
+            shared_identity=shared_identity,
+            plan_set_digest=f"plan-{lane_id}",
+        )
+        for lane_id in required_lanes
+    }
+
+    assert svc.build_fra_comparability_qualification(
+        evidence, required_lanes=required_lanes
+    ) == {
+        "status": "comparable",
+        "reasons": [],
+    }
+    if "A" not in required_lanes:
+        assert svc.build_fra_comparability_qualification(evidence) == {
+            "status": "not_comparable",
+            "reasons": ["lane_evidence_missing:A"],
+        }
+
+
+@pytest.mark.parametrize("required_lanes", [("F", "R", "A"), ("F", "R")])
+def test_fra_comparability_rejects_shared_execution_condition_drift(
+    required_lanes: tuple[str, ...],
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    evidence = {
+        lane_id: _lane_evidence(
+            svc,
+            lane_id=lane_id,
+            shared_identity=(
+                _shared_execution_identity(svc, calendar_digest="calendar-b")
+                if lane_id == required_lanes[-1]
+                else shared_identity
+            ),
+            plan_set_digest=f"plan-{lane_id}",
+        )
+        for lane_id in required_lanes
+    }
+
+    qualification = svc.build_fra_comparability_qualification(
+        evidence, required_lanes=required_lanes
+    )
+
+    assert qualification["status"] == "not_comparable"
+    assert "shared_execution_condition_digest_mismatch" in _require_json_list(qualification["reasons"])
+
+
+@pytest.mark.parametrize("required_lanes", [(), ("F", "F"), ("F", "unknown")])
+def test_fra_comparability_rejects_invalid_required_lanes(
+    required_lanes: tuple[str, ...],
+) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
     shared_identity = _shared_execution_identity(svc)
@@ -2276,34 +2475,9 @@ def test_fra_comparability_allows_lane_plan_and_account_divergence() -> None:
         for lane_id in svc.FRA_COMPARISON_LANES
     }
 
-    assert svc.build_fra_comparability_qualification(evidence) == {
-        "status": "comparable",
-        "reasons": [],
-    }
-
-
-def test_fra_comparability_rejects_shared_execution_condition_drift() -> None:
-    from zservices.trading import production_aligned_replay_service as svc
-
-    shared_identity = _shared_execution_identity(svc)
-    evidence = {
-        lane_id: _lane_evidence(
-            svc,
-            lane_id=lane_id,
-            shared_identity=(
-                _shared_execution_identity(svc, calendar_digest="calendar-b")
-                if lane_id == "A"
-                else shared_identity
-            ),
-            plan_set_digest=f"plan-{lane_id}",
-        )
-        for lane_id in svc.FRA_COMPARISON_LANES
-    }
-
-    qualification = svc.build_fra_comparability_qualification(evidence)
-
-    assert qualification["status"] == "not_comparable"
-    assert "shared_execution_condition_digest_mismatch" in qualification["reasons"]
+    assert svc.build_fra_comparability_qualification(
+        evidence, required_lanes=required_lanes
+    ) == {"status": "not_comparable", "reasons": ["required_lanes_invalid"]}
 
 
 @pytest.mark.parametrize("missing_kind", ["lane", "shared", "alignment", "plan_set"])
@@ -2401,7 +2575,7 @@ def _execution_alignment_fixture(
         **identity_body,
         "digest": svc._canonical_payload_digest(identity_body),
     }
-    backfill = {
+    backfill: dict[str, object] = {
         "rolling_research_account": {
             "execution_days": [
                 {
@@ -2529,7 +2703,7 @@ def test_lane_comparability_evidence_rejects_shared_condition_drift(
     assert alignment["status"] == "incomplete"
     assert any(
         f"shared_execution_condition_changed:2026-01-06:{drift_field}" == reason
-        for reason in alignment["reasons"]
+        for reason in _require_json_list(alignment["reasons"])
     )
 
 
@@ -3319,7 +3493,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     monkeypatch.setattr(
@@ -3427,37 +3601,37 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
 
     assert summary["appended_fill_count"] == 1
     assert summary["blocked_buy_count"] == 0
-    assert float(account_config["cash"]) == pytest.approx(188996.4797)
+    assert _require_json_number(account_config["cash"]) == pytest.approx(188996.4797)
     assert account_config["account_recovery_evidence_history_dir"] == str(
         rolling_root / "account_snapshot_history"
     ).replace("\\", "/")
     assert account_config["source"] == f"ssot({rolling_root.as_posix()})"
     positions = _require_json_dict(account_config["positions"])
-    assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
+    assert _require_json_number(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
     stable_seat = _require_json_dict(_require_json_dict(account_config["seats"])["stable"])
-    assert float(stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
-    assert float(stable_seat["reserved_cash"]) == 0.0
+    assert _require_json_number(stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
+    assert _require_json_number(stable_seat["reserved_cash"]) == 0.0
     persisted_next_snapshot = json.loads(
         (rolling_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json").read_text(
             encoding="utf-8"
         )
     )
     persisted_stable_seat = _require_json_dict(persisted_next_snapshot["seats"]["stable"])
-    assert float(persisted_stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
-    assert float(persisted_stable_seat["reserved_cash"]) == 0.0
-    stable_position = stable_seat["positions"]["000001.SZ"]
-    assert float(stable_position["shares_total"]) == 1000.0
-    assert float(stable_position["sellable_shares"]) == 0.0
-    assert float(stable_position["locked_shares_today"]) == 1000.0
+    assert _require_json_number(persisted_stable_seat["deployable_cash"]) == pytest.approx(38996.4797)
+    assert _require_json_number(persisted_stable_seat["reserved_cash"]) == 0.0
+    stable_position = _require_json_path(stable_seat, "positions", "000001.SZ")
+    assert _require_json_number(stable_position["shares_total"]) == 1000.0
+    assert _require_json_number(stable_position["sellable_shares"]) == 0.0
+    assert _require_json_number(stable_position["locked_shares_today"]) == 1000.0
     events = [
         json.loads(line)
         for line in (rolling_root / "account_events.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     fill_payload = _require_json_dict(events[-1]["payload"])
-    assert float(fill_payload["planned_price"]) == 10.0
-    assert float(fill_payload["price"]) == pytest.approx(11.0022)
-    assert float(fill_payload["fees_total"]) == pytest.approx(1.3203)
+    assert _require_json_number(fill_payload["planned_price"]) == 10.0
+    assert _require_json_number(fill_payload["price"]) == pytest.approx(11.0022)
+    assert _require_json_number(fill_payload["fees_total"]) == pytest.approx(1.3203)
 
     snapshot_path = rolling_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
     snapshot_before_resume = snapshot_path.read_bytes()
@@ -3472,9 +3646,9 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     )
 
     assert resumed_summary["appended_fill_count"] == 1
-    assert float(resumed_config["cash"]) == pytest.approx(188996.4797)
+    assert _require_json_number(resumed_config["cash"]) == pytest.approx(188996.4797)
     resumed_positions = _require_json_dict(resumed_config["positions"])
-    assert float(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
+    assert _require_json_number(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
     assert snapshot_path.read_bytes() == snapshot_before_resume
 
 
@@ -3504,7 +3678,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
             )
 
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
     monkeypatch.setattr(
@@ -3592,10 +3766,14 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
     assert summary["appended_fill_count"] == 0
     assert summary["skipped_sell_count"] == 1
     positions = _require_json_dict(account_config["positions"])
-    assert float(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
+    assert _require_json_number(_require_json_dict(positions["000001.SZ"])["shares"]) == 1000.0
     seats = _require_json_dict(account_config["seats"])
-    assert float(_require_json_dict(_require_json_dict(seats["stable"])["positions"])["000001.SZ"]["shares_total"]) == 200.0
-    assert float(_require_json_dict(_require_json_dict(seats["trend"])["positions"])["000001.SZ"]["shares_total"]) == 800.0
+    assert _require_json_number(
+        _require_json_path(seats, "stable", "positions", "000001.SZ")["shares_total"]
+    ) == 200.0
+    assert _require_json_number(
+        _require_json_path(seats, "trend", "positions", "000001.SZ")["shares_total"]
+    ) == 800.0
 
 
 def test_rolling_research_account_rejects_incompatible_existing_root(tmp_path: Path) -> None:

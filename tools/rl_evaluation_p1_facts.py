@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -93,12 +94,13 @@ def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
 
 
 def _manifest_candidate_snapshot_is_pit_eligible(manifest: dict[str, Any]) -> bool:
-    """Exclude historical runs whose recorded candidate snapshot is future-dated."""
+    """Apply the same exact-date candidate contract used before training."""
     selection = _as_dict(manifest.get("selection"))
     metadata = _as_dict(manifest.get("metadata"))
     run_as_of = str(manifest.get("as_of_date") or metadata.get("as_of_date") or "").strip()
     candidate_as_of = str(selection.get("candidate_snapshot_as_of_date") or "").strip()
-    if run_as_of and candidate_as_of and candidate_as_of != run_as_of:
+    has_snapshot = bool(selection.get("candidate_snapshot_path") or candidate_as_of)
+    if has_snapshot and (not run_as_of or candidate_as_of != run_as_of):
         return False
     alignment = _as_dict(metadata.get("formal_candidate_snapshot_alignment"))
     return str(alignment.get("status") or "").strip().lower() != "blocked"
@@ -413,6 +415,16 @@ def build_cross_seed_consistency(
     current_pack_id = str(manifest_meta.get("optimization_pack_id") or "").strip()
     current_training_mode = str(manifest_meta.get("training_mode") or "").strip()
     current_algo = str(signature.get("algo") or "").strip()
+    current_group = str(manifest_meta.get("repeat_group_id") or "").strip()
+    current_as_of = str(manifest_meta.get("as_of_date") or "").strip()
+    if not current_group or not current_as_of or not signature:
+        return {
+            "status": "insufficient_runs",
+            "sample_runs": 0,
+            "seed_list": [],
+            "metric_spread": {},
+            "summary_line": "缺少同组、同日或模型兼容签名，不能判断跨 seed 稳定性。",
+        }
 
     latest_by_seed: dict[int, dict[str, Any]] = {}
     for manifest_path in sorted(training_runs_root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -428,6 +440,12 @@ def build_cross_seed_consistency(
             continue
         meta = _as_dict(manifest.get("metadata"))
         meta_signature = _as_dict(meta.get("model_compatibility_signature"))
+        if (
+            str(meta.get("repeat_group_id") or "").strip() != current_group
+            or str(manifest.get("as_of_date") or meta.get("as_of_date") or "").strip() != current_as_of
+            or meta_signature != signature
+        ):
+            continue
         if current_obs and str(meta.get("observation_schema_version") or "").strip() != current_obs:
             continue
         if current_feature_set and str(meta.get("feature_set_id") or "").strip() != current_feature_set:
@@ -457,6 +475,15 @@ def build_cross_seed_consistency(
             "trade_win_rate_mean": _coerce_float(evalm.get("trade_win_rate_mean")),
             "max_drawdown_mean": _coerce_float(evalm.get("max_drawdown_mean")),
         }
+        if any(
+            value is None or not math.isfinite(value)
+            for value in (
+                _coerce_float(row.get("profitability_after_fee")),
+                _coerce_float(row.get("trade_win_rate_mean")),
+                _coerce_float(row.get("max_drawdown_mean")),
+            )
+        ):
+            continue
         if seed not in latest_by_seed:
             latest_by_seed[seed] = row
 

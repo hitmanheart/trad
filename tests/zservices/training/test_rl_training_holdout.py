@@ -179,7 +179,13 @@ def test_holdout_split_recorded_in_manifest(tmp_path: Path, monkeypatch) -> None
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    cand = {"candidate_symbols_by_trader": {"stable": symbols}}
+    cand = {
+        "request": {
+            "as_of_date": "2025-08-01",
+            "trader_types": ["stable"],
+        },
+        "candidate_symbols_by_trader": {"stable": symbols},
+    }
     (runtime_dir / "candidate_symbols_by_trader.json").write_text(
         json.dumps(cand) + "\n", encoding="utf-8"
     )

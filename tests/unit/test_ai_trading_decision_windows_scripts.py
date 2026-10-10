@@ -119,10 +119,20 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "configured tushareMcp tools plus one bounded native web-search pass" in text
     assert '$eventRiskScanDue = (' in text
     assert '$script:Outbox.compact_request.model_input.evidence.event_risk.scan_due -eq $true' in text
-    assert "After the local-only stock-discovery step completes, the first action when entering market-research must be at least one bounded call" in text
+    assert "when an allowed external tool is available, the first action when entering market-research must be at least one bounded call" in text
     assert "This is a required first-action precondition" in text
     assert "before drafting any market-research conclusion or trading-decision output" in text
-    assert "A zero-tool-call response violates this request" in text
+    assert "A zero-tool-call response violates this request" not in text
+    assert "If both allowed source classes are unavailable" in text
+    assert "never claim the scan completed or invent a negative fact" in text
+    assert "does not automatically make every seat partial" in text
+    assert "reject any exposure increase that depends on missing evidence" in text
+    assert "Tool unavailability is not buy, sell or liquidation evidence" in text
+    assert "do not mechanically convert a missing scan into an all-cash portfolio" in text
+    assert "base each action only on supplied facts" in text
+    assert "frozen local facts support their complete defensible decisions" in text
+    assert "If material uncertainty remains or a required gap pointer is missing" in text
+    assert "never force ready solely to complete this request" in text
     assert "Scope and priority are explicit" in text
     assert "market-research allowance becomes a required first action" in text
     assert "trading-decision must not make further external calls" in text
@@ -139,8 +149,14 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "do not read local files at runtime" in text
     assert "frozen_method_size_exceeded" in text
     assert "frozen_method_sha256_mismatch" in text
-    assert "does not provide file-reading, code-mode, shell, browser, or computer-use tools" in text
-    assert "A disabled code-mode host is not a research failure" in text
+    assert "does not provide file-reading, shell, browser, or computer-use tools" in text
+    assert "Code-mode is available only to route calls" in text
+    assert "Disabled filesystem and shell tools are not a research failure" in text
+    assert '$codexArguments += @("--enable", "code_mode_host")' in text
+    assert '@("standalone_web_search", "code_mode_host")' in text
+    normal_router = text.split('foreach ($externalFeature in @("standalone_web_search", "code_mode_host"))', 1)[1]
+    assert 'if ($script:RecoveryMode -eq "authorized_rerun")' in text
+    assert '} else {\n            $codexArguments += @("--enable", "code_mode_host")' in normal_router
     assert "For every unified portfolio target that carries reason code cash_constraint" in text
     assert "$researchInstruction $eventScanInstruction" in text
     assert '"--json"' in text

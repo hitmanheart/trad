@@ -103,6 +103,74 @@ def test_step_helper_float_fast_path_preserves_decimal_text_conversion() -> None
     assert _float_or_default("4.25") == pytest.approx(4.25)
 
 
+@pytest.mark.parametrize("active_count", [1, 4, 8])
+@pytest.mark.parametrize("action_family", ["continuous_target_position", "bucketed_target_position"])
+def test_step_diagnostics_exclude_padding_without_changing_model_or_trading(
+    active_count: int,
+    action_family: str,
+) -> None:
+    frames = {
+        f"{idx + 1:06d}.SZ": build_env_market_frame(
+            close=np.full(60, 10.0), symbol=f"{idx + 1:06d}.SZ"
+        )
+        for idx in range(8)
+    }
+    symbols = list(frames)[:active_count]
+
+    def _make_env(emit_step_info: bool) -> _SeatPortfolioEnv:
+        return _SeatPortfolioEnv(
+            symbol_to_df=frames,
+            window_size=20,
+            initial_balance=50_000.0,
+            trader_id="stable_rl_trainer",
+            seed=42,
+            seat_symbol_count=8,
+            action_space_family=action_family,
+            risk_params_override={"max_position_size": 0.2},
+            disable_dynamic_risk_scaling=True,
+            reward_mode="log_return_net_fee",
+            emit_step_info=emit_step_info,
+        )
+
+    env = _make_env(True)
+    control = _make_env(False)
+    full_obs, _ = env.reset(seed=42, options={"fixed_active_symbols": list(frames)})
+    obs, _ = env.reset(seed=42, options={"fixed_active_symbols": symbols})
+    control_obs, _ = control.reset(seed=42, options={"fixed_active_symbols": symbols})
+    assert obs.shape == full_obs.shape == env.observation_space.shape
+    assert env.action_space.shape == (8,)
+    np.testing.assert_array_equal(obs, control_obs)
+    continuous = action_family == "continuous_target_position"
+    action_values = [1.0, 0.5, 0.0] if continuous else [4, 2, 0]
+    total_fee = 0.0
+    for value in action_values:
+        action = np.full(8, value, dtype=np.float32 if continuous else np.int64)
+        next_obs, reward, done, truncated, info = env.step(action)
+        control_next, control_reward, control_done, control_truncated, control_info = control.step(action)
+        np.testing.assert_array_equal(next_obs, control_next)
+        assert next_obs.shape == full_obs.shape
+        assert reward == control_reward
+        assert (done, truncated) == (control_done, control_truncated) == (False, False)
+        assert control_info == {}
+        assert env._balance == control._balance
+        assert env._positions == control._positions
+        assert env._avg_costs == control._avg_costs
+        assert env._purchase_dates == control._purchase_dates
+        assert env.get_performance_metrics() == control.get_performance_metrics()
+        assert info["symbols"] == symbols
+        for field in (
+            "slot_action_kinds",
+            "slot_target_position_ratio_raws",
+            "slot_target_position_ratios",
+            "slot_current_position_ratios",
+        ):
+            assert len(_as_list(info[field])) == active_count
+        assert len(_as_list(info["slot_target_bucket_ids"])) == (0 if continuous else active_count)
+        total_fee += _as_float(info["estimated_fee_value"])
+    assert total_fee > 0.0
+    assert all(shares == 0.0 for shares in env._positions.values())
+
+
 def test_seat_portfolio_env_net_fee_is_accounted_in_cash_and_not_double_subtracted() -> None:
     import numpy as np
 

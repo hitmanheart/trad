@@ -29,6 +29,7 @@ from share.contracts.model_version_contracts import (
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.accounting.account_snapshot_service import (
     ACCOUNT_EVENT_ORDERING_SEMANTICS,
+    ACCOUNT_VALUATION_SEMANTICS,
     SEAT_POSITION_ORDERING_SEMANTICS,
 )
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
@@ -74,6 +75,7 @@ RUNTIME_STATUS_PATH = RUNTIME_DIR / "production_aligned_replay_runtime.json"
 LOCK_PATH = RUNTIME_DIR / "locks" / "production_aligned_replay.lock"
 GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"
 REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH = Path("research_inputs") / "fair25d_evidence_seed.json"
+REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS = "replay_bound_pit_only_v1"
 RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
 
 SUPPORTED_REPLAY_MODES = {
@@ -186,10 +188,12 @@ def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, (list, tuple)) else []
 
 
-def _load_research_trading_policy_override(
+def _load_research_override(
     *,
     override_path: str | None,
     runtime_channel: str,
+    override_name: str,
+    summary_fields: tuple[str, str],
 ) -> tuple[JsonDict | None, JsonDict]:
     path_text = str(override_path or "").strip()
     channel = _normalize_runtime_channel(runtime_channel)
@@ -200,11 +204,11 @@ def _load_research_trading_policy_override(
             "facts_only": True,
         }
     if channel == DEFAULT_RUNTIME_CHANNEL:
-        raise ValueError("official_runtime_channel_cannot_use_trading_policy_override_path")
+        raise ValueError(f"official_runtime_channel_cannot_use_{override_name}_override_path")
     path = Path(path_text)
     payload = _read_json_dict(path)
     if not isinstance(payload, dict) or not payload:
-        raise ValueError(f"invalid_trading_policy_override_path:{path_text}")
+        raise ValueError(f"invalid_{override_name}_override_path:{path_text}")
     digest = hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:16]
@@ -212,41 +216,8 @@ def _load_research_trading_policy_override(
         "status": "loaded",
         "runtime_channel": channel,
         "path": str(path).replace("\\", "/"),
-        "policy_version": str(payload.get("policy_version") or ""),
-        "schema_version": payload.get("schema_version"),
-        "content_digest": digest,
-        "facts_only": True,
-    }
-
-
-def _load_research_offline_eval_override(
-    *,
-    override_path: str | None,
-    runtime_channel: str,
-) -> tuple[JsonDict | None, JsonDict]:
-    path_text = str(override_path or "").strip()
-    channel = _normalize_runtime_channel(runtime_channel)
-    if not path_text:
-        return None, {
-            "status": "not_requested",
-            "runtime_channel": channel,
-            "facts_only": True,
-        }
-    if channel == DEFAULT_RUNTIME_CHANNEL:
-        raise ValueError("official_runtime_channel_cannot_use_offline_eval_report_override_path")
-    path = Path(path_text)
-    payload = _read_json_dict(path)
-    if not isinstance(payload, dict) or not payload:
-        raise ValueError(f"invalid_offline_eval_report_override_path:{path_text}")
-    digest = hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:16]
-    return dict(payload), {
-        "status": "loaded",
-        "runtime_channel": channel,
-        "path": str(path).replace("\\", "/"),
-        "run_id": str(payload.get("run_id") or ""),
-        "window_end": payload.get("window_end"),
+        summary_fields[0]: str(payload.get(summary_fields[0]) or ""),
+        summary_fields[1]: payload.get(summary_fields[1]),
         "content_digest": digest,
         "facts_only": True,
     }
@@ -727,15 +698,15 @@ def _build_replay_plan_generation_config(
     )
     if _is_policy_raw_evaluation_target_source(evaluation_target_source):
         max_orders_per_trader = max(8, max_orders_per_trader)
-    # A historical policy-raw replay must never fall back to the mutable
-    # current MarketEnv pointer.  Callers with valid PIT facts pass an
-    # explicit replay-bound override; otherwise keep the evidence unavailable
-    # and let the plan record the gap instead of reading future data.
+    # No historical replay target may fall back to the mutable current
+    # MarketEnv pointer.  This applies to both formal-current and policy-raw
+    # research lanes: a replay target is still historical evidence, and the
+    # active pointer may have been trained/generated after the replay dates.
+    # Callers with valid PIT facts pass an explicit replay-bound override;
+    # otherwise keep the evidence unavailable and let the plan record the gap
+    # instead of reading future data.
     replay_market_env_override = market_env_evidence_override
-    if (
-        _is_policy_raw_evaluation_target_source(evaluation_target_source)
-        and not isinstance(replay_market_env_override, Mapping)
-    ):
+    if not isinstance(replay_market_env_override, Mapping):
         replay_market_env_override = {
             "status": "missing",
             "as_of_date": None,
@@ -1951,6 +1922,9 @@ def build_request_fingerprint(
     current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> str:
     compact_request = {
+        # Valuation changes affect subsequent account inputs and model actions;
+        # old rolling plans cannot be resumed or read as current evidence.
+        "account_valuation_semantics": ACCOUNT_VALUATION_SEMANTICS,
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(request_payload.get("end_date") or ""),
         "evaluation_trading_days": _list_or_empty(request_payload.get("evaluation_trading_days")),
@@ -2006,6 +1980,14 @@ def build_request_fingerprint(
         ),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
+    # Only formal-target reconstruction changed: old plans may contain future
+    # active-pointer evidence. Keep existing RAW and historical-only identities
+    # stable, but give rebuilt formal plans a new root before resume can occur.
+    if (
+        str(request_payload.get("evaluation_target_source") or "formal_current") == "formal_current"
+        and str(request_payload.get("replay_mode") or "") == "rebuild_all_with_current_incumbents"
+    ):
+        compact_request["market_env_evidence_semantics"] = REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS
     incumbents_digest = None
     if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
         selector = _dict_value_or_empty(current_incumbents_snapshot, "stock_selector")
@@ -2390,11 +2372,16 @@ def _build_single_lane_comparability_result(
 
 def build_fra_comparability_qualification(
     lane_evidence_by_id: Mapping[str, Mapping[str, object]],
+    *,
+    required_lanes: Sequence[str] = FRA_COMPARISON_LANES,
 ) -> JsonDict:
-    """Qualify F/R/A comparability without requiring lane plans or accounts to match."""
+    """Qualify requested lanes without requiring their decisions or accounts to match."""
     reasons: list[str] = []
     shared_digests: set[str] = set()
-    for lane_id in FRA_COMPARISON_LANES:
+    lanes = tuple(required_lanes)
+    if not lanes or len(set(lanes)) != len(lanes) or not set(lanes).issubset(FRA_COMPARISON_LANES):
+        return {"status": "not_comparable", "reasons": ["required_lanes_invalid"]}
+    for lane_id in lanes:
         evidence = lane_evidence_by_id.get(lane_id)
         if not isinstance(evidence, Mapping):
             reasons.append(f"lane_evidence_missing:{lane_id}")
@@ -3189,13 +3176,17 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             evaluation_target_source
         ):
             raise ValueError("selector_candidate_order_control_requires_policy_raw_target_source")
-        trading_policy_override, trading_policy_override_diag = _load_research_trading_policy_override(
+        trading_policy_override, trading_policy_override_diag = _load_research_override(
             override_path=request.trading_policy_override_path,
             runtime_channel=runtime_channel,
+            override_name="trading_policy",
+            summary_fields=("policy_version", "schema_version"),
         )
-        offline_eval_report_override, offline_eval_report_override_diag = _load_research_offline_eval_override(
+        offline_eval_report_override, offline_eval_report_override_diag = _load_research_override(
             override_path=request.offline_eval_report_override_path,
             runtime_channel=runtime_channel,
+            override_name="offline_eval_report",
+            summary_fields=("run_id", "window_end"),
         )
         current_incumbents_snapshot_override, current_incumbents_snapshot_override_diag = (
             _load_current_incumbents_snapshot_override(
@@ -3654,6 +3645,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 horizon_trading_days=int(len(trading_days)),
                 trader_types=list(trader_types),
                 dry_run=False,
+                plan_generation_config=_build_replay_plan_generation_config(
+                    generated_plan_root=effective_plan_root,
+                    offline_eval_horizon_override=request.offline_eval_horizon_override,
+                    trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+                    trading_policy_override=trading_policy_override,
+                    evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
+                    evaluation_target_source=evaluation_target_source,
+                    base_config=replay_generation_base_config,
+                ),
             )
             backfill_summary = _summarize_backfill_result(
                 result=backfill_result,

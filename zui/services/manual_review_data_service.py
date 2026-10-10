@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -34,12 +35,14 @@ JsonDict = dict[str, object]
 _summarize_d1d2_evidence_chain_issues: Callable[[Mapping[str, object]], Mapping[str, object]] | None
 try:
     from zservices.preflight.readout.index_service import (
-        summarize_d1d2_evidence_chain_issues as _summarize_d1d2_evidence_chain_issues,
+        summarize_d1d2_evidence_chain_issues as _summarize_d1d2_evidence_chain_issues_impl,
     )
+    _summarize_d1d2_evidence_chain_issues = _summarize_d1d2_evidence_chain_issues_impl
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
     _summarize_d1d2_evidence_chain_issues = None
 
 RUNTIME_DIR = Path("runtime_data")
+AI_TRADING_RETRO_ROOT = Path("ai_trading") / "runtime" / "retro"
 
 # ---- TradeGate: 离线对照报告（对比 preview recommendation vs backtest/实际表现） ----
 TRADE_GATE_OFFLINE_COMPARE_LAST = RUNTIME_DIR / "trade_gate_offline_compare_last.json"
@@ -184,6 +187,46 @@ def _read_json(path: Path) -> JsonDict | None:
         return _dict_or_empty(obj) if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def load_ai_trading_retro_review(item: ManualReviewItem) -> tuple[JsonDict, JsonDict] | None:
+    """只读打开已列出的周/月候选及其冻结证据，不执行审核或规则发布。"""
+    if item.page_key != "manual_review" or not item.item_id.startswith("ai_trading_retro:"):
+        return None
+    try:
+        path = Path(item.detail_hint or "").resolve()
+        relative = path.relative_to(AI_TRADING_RETRO_ROOT.resolve())
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if (
+        len(relative.parts) != 3
+        or relative.parts[0] not in {"weekly", "monthly"}
+        or relative.name != "review.validated.json"
+        or item.item_id != f"ai_trading_retro:{relative.parts[1]}"
+    ):
+        return None
+    review = _read_json(path)
+    evidence = _read_json(path.parent / "evidence.json")
+    manifest = _read_json(path.parent / "manifest.json")
+    if not review or not evidence or not manifest:
+        return None
+    base = {key: value for key, value in evidence.items() if key != "evidence_sha256"}
+    digest = hashlib.sha256(
+        json.dumps(base, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    period = _dict_or_empty(evidence.get("period"))
+    if (
+        manifest.get("ai_review_status") != "validated"
+        or manifest.get("status") != "ready"
+        or period != _dict_or_empty(manifest.get("period"))
+        or period.get("kind") != relative.parts[0]
+        or period.get("key") != relative.parts[1]
+        or review.get("period_kind") != period.get("kind")
+        or review.get("period_key") != period.get("key")
+        or any(obj.get("evidence_sha256") != digest for obj in (review, evidence, manifest))
+    ):
+        return None
+    return review, evidence
 
 
 def _safe_mtime_iso(path: Path) -> str | None:
@@ -502,10 +545,14 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             )
 
     # AI 交易体系候选：复用 performance-retro 已验证产物，只读提示，不自动发布规则。
-    retro_root = Path("ai_trading") / "runtime" / "retro"
+    retro_root = AI_TRADING_RETRO_ROOT
     if retro_root.exists():
-        validated = sorted(retro_root.glob("**/review.validated.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for path in validated[:3]:
+        validated = sorted(
+            (path for kind in ("weekly", "monthly") for path in retro_root.glob(f"{kind}/*/review.validated.json")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for path in validated:
             payload = _read_json(path)
             if not isinstance(payload, dict):
                 continue

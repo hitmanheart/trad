@@ -202,7 +202,12 @@ def test_ledger_fill_deduplication_and_snapshot_last_are_monotonic(
 
     import zinfra.persistence.unified_data_manager as data_manager_module
 
-    monkeypatch.setattr(data_manager_module, "get_unified_data_manager", lambda: _DeterministicDataManager())
+    # Snapshot valuation must use the local-only PIT manager.
+    monkeypatch.setattr(
+        data_manager_module,
+        "get_local_unified_data_manager",
+        lambda: _DeterministicDataManager(),
+    )
     snapshot_paths = AccountSnapshotPaths(base_dir=accounting_dir)
     snapshots = AccountSnapshotService(
         ledger=ledger,

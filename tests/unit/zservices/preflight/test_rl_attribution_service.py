@@ -7,9 +7,213 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 import zservices.preflight.rl_attribution_service as service
+from zservices.trading.production_aligned_replay_service import _canonical_payload_digest
+
+
+def test_selection_quality_uses_mature_trader_when_other_trader_is_immature() -> None:
+    payload = {
+        "source": "stock_selection_history_live_scores",
+        "metadata": {
+            "all_requested_traders_mature": False,
+            "derived_readout_eligible": True,
+        },
+        "by_trader": {
+            "stable": {
+                "diagnostics": {"mature_window": {"status": "ready"}},
+                "rank_ic_by_horizon": {
+                    "20d": {"ic_ir": -0.8, "rank_ic_mean": -0.2}
+                },
+            }
+        },
+    }
+
+    result = service._build_selection_quality_summary(
+        payload,
+        "stable",
+        expected_as_of_date="",
+        expected_selector_version="",
+    )
+
+    assert result["status"] == "weak"
+    assert "20d ICIR=-0.800" in result["headline"]
+
+
+def test_selection_quality_keeps_immature_trader_unavailable() -> None:
+    payload = {
+        "source": "stock_selection_history_live_scores",
+        "metadata": {
+            "all_requested_traders_mature": False,
+            "derived_readout_eligible": True,
+        },
+        "by_trader": {
+            "explorer": {
+                "diagnostics": {"mature_window": {"status": "insufficient_mature_signal_days"}},
+                "rank_ic_by_horizon": {
+                    "20d": {"ic_ir": 0.4, "rank_ic_mean": 0.1}
+                },
+            }
+        },
+    }
+
+    result = service._build_selection_quality_summary(
+        payload,
+        "explorer",
+        expected_as_of_date="",
+        expected_selector_version="",
+    )
+
+    assert result["status"] == "missing"
+    assert "标签尚未成熟" in result["headline"]
+
+
+def test_selection_quality_accepts_mature_trader_from_partial_shared_snapshot() -> None:
+    """共享 latest 未达四席资格时，成熟席位仍可做独立只读归因。"""
+
+    result = service._build_selection_quality_summary(
+        {
+            "as_of_date": "2026-10-08",
+            "window_end": "2026-09-22",
+            "source": "stock_selection_history_live_scores",
+            "metadata": {
+                "all_requested_traders_mature": False,
+                "derived_readout_eligible": False,
+            },
+            "by_trader": {
+                "trend": {
+                    "diagnostics": {"mature_window": {"status": "ready"}},
+                    "rank_ic_by_horizon": {
+                        "10d": {"ic_ir": -0.4, "rank_ic_mean": -0.03}
+                    },
+                }
+            },
+        },
+        "trend",
+        expected_as_of_date="2026-09-30",
+        expected_selector_version="",
+    )
+
+    assert result["status"] == "weak"
+    assert "10d ICIR=-0.400" in result["headline"]
+
+
+def test_selection_quality_keeps_partial_snapshot_immature_seat_unavailable() -> None:
+    result = service._build_selection_quality_summary(
+        {
+            "as_of_date": "2026-10-08",
+            "source": "stock_selection_history_live_scores",
+            "metadata": {
+                "all_requested_traders_mature": False,
+                "derived_readout_eligible": False,
+            },
+            "by_trader": {
+                "explorer": {
+                    "diagnostics": {
+                        "mature_window": {
+                            "status": "insufficient_mature_signal_days"
+                        }
+                    },
+                    "rank_ic_by_horizon": {
+                        "20d": {"ic_ir": 0.4, "rank_ic_mean": 0.1}
+                    },
+                }
+            },
+        },
+        "explorer",
+        expected_as_of_date="2026-09-30",
+        expected_selector_version="",
+    )
+
+    assert result["status"] == "missing"
+    assert "标签尚未成熟" in result["headline"]
+
+
+def test_quality_history_resolver_skips_newer_topk_only_snapshot(tmp_path: Path) -> None:
+    history = tmp_path / "stock_selection_quality_history"
+    history.mkdir()
+    (history / "2026-10-08_topk_only.json").write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-10-08",
+                "metadata": {
+                    "rank_ic_unavailable_reason": "topk_only",
+                },
+                "by_trader": {"trend": {"rank_ic_by_horizon": {}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    usable = history / "2026-09-30_partial_mature.json"
+    usable.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-09-30",
+                "metadata": {"rank_ic_unavailable_reason": ""},
+                "by_trader": {
+                    "trend": {"rank_ic_by_horizon": {"10d": {"ic_ir": -0.2}}}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload, path = service._resolve_selector_quality_snapshot(
+        tmp_path,
+        expected_as_of_date="2026-09-30",
+    )
+
+    assert payload is not None
+    assert path.endswith(usable.name)
+
+
+def _write_paired_replay_reports(tmp_path: Path) -> dict[str, str]:
+    days = [
+        (date(2026, 8, 17) + timedelta(days=offset)).isoformat()
+        for offset in range(33)
+        if (date(2026, 8, 17) + timedelta(days=offset)).weekday() < 5
+    ]
+    shared_body = {"execution_semantics": "t1_open", "commission": 0.00012}
+    shared = {
+        **shared_body,
+        "status": "ok",
+        "content_digest": _canonical_payload_digest(shared_body),
+    }
+    paths: dict[str, str] = {}
+    for lane_id, target in (("F", "formal_current"), ("R", "policy_raw_seat_local")):
+        plan_body = {"orders": [lane_id]}
+        report = {
+            "request": {
+                "evaluation_trading_days": days,
+                "selector_snapshot_content_digest": "same_selector",
+                "account_seed_content_digest": "same_initial_account",
+            },
+            "results": {
+                "current_incumbents_snapshot": {
+                    "generated_at": lane_id,
+                    "stock_selector": {"version_id": "same_selector"},
+                    "rl_incumbents": {"trend": {"artifact_id": "same_model"}},
+                },
+                "lane_comparability_evidence": {
+                    "lane_id": lane_id,
+                    "shared_execution_condition_identity": shared,
+                    "actual_execution_alignment": {"status": "ok"},
+                    "lane_plan_set_identity": {
+                        **plan_body,
+                        "status": "ok",
+                        "content_digest": _canonical_payload_digest(plan_body),
+                    },
+                },
+            },
+        }
+        path = tmp_path / f"{target}_replay.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        paths[target] = path.as_posix()
+    return paths
 
 
 def test_rejected_formal_channel_does_not_turn_stale_blockers_into_rl_cause() -> None:
@@ -210,6 +414,7 @@ def test_current_fair25d_facts_ignore_ineligible_quality_and_stale_promotion(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    replay_paths = _write_paired_replay_reports(tmp_path)
     formal_path = tmp_path / "formal_current.json"
     raw_path = tmp_path / "policy_raw.json"
     for path, total_return, rejected in (
@@ -247,6 +452,7 @@ def test_current_fair25d_facts_ignore_ineligible_quality_and_stale_promotion(
             "status": "ok",
             "facts_only": True,
             "offline_eval_report_path": path.as_posix(),
+            "replay_last_path": replay_paths[target_source],
             "window_end": "2026-09-18",
         }
 
@@ -316,6 +522,49 @@ def test_current_fair25d_facts_ignore_ineligible_quality_and_stale_promotion(
     assert trend["regime_slice_summary"]["status"] == "missing"
     assert trend["root_cause_code"] == "evidence_still_incomplete"
     assert "propose_pause_and_investigate" not in trend["current_claim_boundary"]
+
+
+@pytest.mark.parametrize(
+    "mismatch",
+    ["missing_report", "evaluation_trading_days", "selector_snapshot_content_digest",
+     "account_seed_content_digest", "rl_incumbents", "shared_execution", "alignment"],
+)
+def test_same_end_date_does_not_allow_unpaired_channel_return_comparison(
+    tmp_path: Path,
+    mismatch: str,
+) -> None:
+    paths = _write_paired_replay_reports(tmp_path)
+    raw_path = Path(paths["policy_raw_seat_local"])
+    report = json.loads(raw_path.read_text(encoding="utf-8"))
+    if mismatch == "missing_report":
+        raw_path.unlink()
+    else:
+        if mismatch in {"evaluation_trading_days", "selector_snapshot_content_digest", "account_seed_content_digest"}:
+            report["request"][mismatch] = "different"
+        elif mismatch == "rl_incumbents":
+            report["results"]["current_incumbents_snapshot"]["rl_incumbents"] = {"trend": {"artifact_id": "other"}}
+        elif mismatch == "shared_execution":
+            shared = report["results"]["lane_comparability_evidence"]["shared_execution_condition_identity"]
+            shared["commission"] = 0.001
+            shared["content_digest"] = _canonical_payload_digest({"execution_semantics": "t1_open", "commission": 0.001})
+        else:
+            report["results"]["lane_comparability_evidence"]["actual_execution_alignment"]["status"] = "incomplete"
+        raw_path.write_text(json.dumps(report), encoding="utf-8")
+    channels = []
+    for target, value in (("formal_current", 0.01), ("policy_raw_seat_local", -0.04)):
+        path = tmp_path / f"{target}_offline_eval.json"
+        path.write_text(json.dumps({"window_end": "2026-09-18", "results": {
+            "trend__25": {"candidate": {"metrics": {"total_return": value}}}
+        }}), encoding="utf-8")
+        channels.append({"target_source": target, "status": "ok", "facts_only": True,
+                         "offline_eval_report_path": path.as_posix(), "replay_last_path": paths[target]})
+    before = {path: path.read_bytes() for path in tmp_path.glob("*.json")}
+    summary = service._build_risk_control_summary(
+        formal_channel=channels[0], raw_channel=channels[1], trader_type="trend",
+    )
+    assert summary["status"] == "unavailable"
+    assert "不能归因收益差异" in summary["headline"]
+    assert {path: path.read_bytes() for path in tmp_path.glob("*.json")} == before
 
 
 def test_regime_slice_accepts_mature_lag_instead_of_requiring_same_window_end() -> None:

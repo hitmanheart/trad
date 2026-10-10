@@ -13,6 +13,7 @@ import os
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -1705,6 +1706,47 @@ def test_positive_allowlist_rejects_unknown_nested_formal_answer() -> None:
     violations = validate_ai_model_input_allowlist(model_input)
 
     assert "model_input.traders.stable.formal_summary" in violations
+
+
+@pytest.mark.parametrize(
+    ("field", "optional"),
+    [
+        ("decision_context", False),
+        ("market", False),
+        ("execution_contract", False),
+        ("stock_behavior", True),
+        ("price_position", True),
+    ],
+)
+@pytest.mark.parametrize("value_kind", ["mapping", "unknown_keys", "none", "list"])
+def test_positive_allowlist_preserves_mapping_boundaries(
+    tmp_path: Path, field: str, optional: bool, value_kind: str,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    model_input = _dict(_build_request(tmp_path, fixture)["model_input"])
+    container = model_input
+    prefix = "model_input"
+    if optional:
+        symbols = _dict(_dict(model_input["evidence"])["symbols"])
+        container = _dict(symbols["000001.SZ"])
+        symbols["000001.SZ"] = container
+        prefix = "model_input.evidence.symbols.000001.SZ"
+        evidence = _dict(model_input["evidence"])
+        evidence["symbols"] = symbols
+        model_input["evidence"] = evidence
+    original = _dict(container[field])
+    expected: list[str] = []
+    if value_kind == "mapping":
+        container[field] = MappingProxyType(original)
+    elif value_kind == "unknown_keys":
+        container[field] = {**original, "zzz_unknown": 1, "aaa_unknown": 2}
+        expected = [f"{prefix}.{field}.aaa_unknown", f"{prefix}.{field}.zzz_unknown"]
+    else:
+        container[field] = None if value_kind == "none" else []
+        if not optional or value_kind == "list":
+            expected = [f"{prefix}.{field}:expected_mapping"]
+
+    assert validate_ai_model_input_allowlist(model_input) == expected
 
 
 def test_positive_allowlist_rejects_evidence_outside_eligible_universe(

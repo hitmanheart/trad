@@ -227,6 +227,13 @@ def _load_preferred_formal_training_batch(runtime_root: Path) -> JsonDict | None
                 mtime = 0.0
             candidates.append((_formal_batch_priority(payload), mtime, path, payload))
     if isinstance(latest_payload, dict):
+        # Research/smoke batches must never masquerade as the formal training
+        # readout.  Keep the legacy no-mode payload compatible, but reject an
+        # explicit non-formal mode before considering the shared pointer.
+        latest_mode = str(latest_payload.get("mode") or "").strip().lower()
+        if latest_mode and latest_mode != "formal":
+            latest_payload = None
+    if isinstance(latest_payload, dict):
         selected_path = latest_path
         selected_payload = dict(latest_payload)
         if candidates:

@@ -443,6 +443,18 @@ def _build_selection_artifact_payload(
     }
 
 
+def _resolve_training_finish_timing(
+    *,
+    manifest: TraderRLTrainingRunManifest,
+    started_at_dt: datetime,
+) -> tuple[str | None, int | None]:
+    return _finalization_resolve_training_finish_timing(
+        manifest=manifest,
+        started_at_dt=started_at_dt,
+        elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
+    )
+
+
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -473,17 +485,6 @@ def _finalize_completed_training_run(
     initial_post_commit_failures: Sequence[Mapping[str, object]] | None = None,
     diagnostic_exceptions: tuple[type[BaseException], ...] = RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
 ) -> JsonDict:
-    def resolve_training_finish_timing(
-        *,
-        manifest: TraderRLTrainingRunManifest,
-        started_at_dt: datetime,
-    ) -> tuple[str | None, int | None]:
-        return _finalization_resolve_training_finish_timing(
-            manifest=manifest,
-            started_at_dt=started_at_dt,
-            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-        )
-
     return _helper_finalize_completed_training_run(
         manifest=manifest,
         runtime_metadata=dict(runtime_metadata),
@@ -512,7 +513,7 @@ def _finalize_completed_training_run(
         write_manifest_fn=_finalization_write_training_run_manifest,
         build_completed_history_entry_from_context_fn=_finalization_build_completed_history_entry_from_finalize_context,
         append_history_fn=_append_history,
-        resolve_training_finish_timing_fn=resolve_training_finish_timing,
+        resolve_training_finish_timing_fn=_resolve_training_finish_timing,
         best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
         build_run_receipt_finish_payload_fn=_build_run_receipt_finish_payload,
         build_training_progress_finish_payload_fn=_build_training_progress_finish_payload,
@@ -550,17 +551,6 @@ def _finalize_failed_training_run(
     update_artifact_metadata_fn: Callable[..., None] | None,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> JsonDict:
-    def resolve_training_finish_timing(
-        *,
-        manifest: TraderRLTrainingRunManifest,
-        started_at_dt: datetime,
-    ) -> tuple[str | None, int | None]:
-        return _finalization_resolve_training_finish_timing(
-            manifest=manifest,
-            started_at_dt=started_at_dt,
-            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-        )
-
     return _helper_finalize_failed_training_run(
         exc=exc,
         manifest=manifest,
@@ -588,7 +578,7 @@ def _finalize_failed_training_run(
         write_manifest_fn=_finalization_write_training_run_manifest,
         build_failed_history_entry_from_context_fn=_finalization_build_failed_history_entry_from_finalize_context,
         append_history_fn=_append_history,
-        resolve_training_finish_timing_fn=resolve_training_finish_timing,
+        resolve_training_finish_timing_fn=_resolve_training_finish_timing,
         best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
         build_run_receipt_exception_payload_fn=_build_run_receipt_exception_payload,
         build_training_progress_exception_payload_fn=_build_training_progress_exception_payload,
@@ -1076,6 +1066,17 @@ def _build_formal_candidate_snapshot_alignment(
     as_of_date: str,
 ) -> JsonDict:
     mode = str(meta.get("mode") or meta.get("schedule_mode") or "").strip().lower()
+    research_binding_raw = meta.get("research_candidate_snapshot_binding")
+    research_binding = dict(research_binding_raw) if isinstance(research_binding_raw, Mapping) else {}
+    if mode != "formal" and str(research_binding.get("status") or "").strip().lower() == "missing":
+        return {
+            "status": "blocked",
+            "reason": "research_candidate_snapshot_not_ready",
+            "expected_as_of_date": str(as_of_date or ""),
+            "candidate_snapshot_as_of_date": "",
+            "candidate_snapshot_path": str(research_binding.get("candidate_snapshot_path") or ""),
+            "selection_source": "candidate_history_canonical_by_as_of_date",
+        }
     raw_binding = meta.get("formal_candidate_snapshot_binding")
     binding_required = bool(isinstance(raw_binding, Mapping) and str(raw_binding.get("status") or "").strip().lower() == "required")
     expected_selector_version = str(meta.get("expected_candidate_stock_selector_version_id") or "").strip()
@@ -1283,6 +1284,17 @@ def run_scheduled_trader_rl_training_job(
         ):
             raise ValueError("research_algorithm_seed_selection_artifact_missing")
     as_of_date = str(basic_params["as_of_date"])
+
+    def preflight_failure(error: str) -> JsonDict:
+        return {
+            "success": False,
+            "error": error,
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
+
     candidate_snapshot_alignment = _build_formal_candidate_snapshot_alignment(
         meta=meta,
         runtime_dir=runtime_dir,
@@ -1290,14 +1302,7 @@ def run_scheduled_trader_rl_training_job(
     )
     meta["formal_candidate_snapshot_alignment"] = dict(candidate_snapshot_alignment)
     if str(candidate_snapshot_alignment.get("status") or "") == "blocked":
-        return {
-            "success": False,
-            "error": f"candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(f"candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}")
 
     max_broad = int(basic_params["max_broad"])
     max_fine = int(basic_params["max_fine"])
@@ -1443,14 +1448,7 @@ def run_scheduled_trader_rl_training_job(
         and bool(enable_market_env_features_requested)
         and not market_env_binding_version_id
     ):
-        return {
-            "success": False,
-            "error": "formal_observation_market_env_binding_missing",
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure("formal_observation_market_env_binding_missing")
     enable_market_env_global_once = bool(observation_profile_diag.get("enable_market_env_global_once", False) and enable_market_env_features)
     meta["market_env_placement"] = str(observation_profile_diag.get("market_env_placement") or "slot_repeated_v1")
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
@@ -1479,14 +1477,7 @@ def run_scheduled_trader_rl_training_job(
         formal_observation_schema_version=get_formal_rl_observation_schema_version(tt),
     )
     if bool(meta.get("formal_observation_contract_required")) and bool(enable_market_env_features_requested) and not bool(enable_market_env_features):
-        return {
-            "success": False,
-            "error": f"formal_observation_market_env_features_not_ready:{str(market_env_disabled_reason or 'unknown')}",
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(f"formal_observation_market_env_features_not_ready:{str(market_env_disabled_reason or 'unknown')}")
 
     try:
         reward_state = _metadata_initialize_reward_and_state_effective_metadata(
@@ -1502,14 +1493,7 @@ def run_scheduled_trader_rl_training_job(
         )
     except ValueError as exc:
         meta.setdefault("reward_mode_invalid_requested", str(meta.get("reward_mode") or "").strip())
-        return {
-            "success": False,
-            "error": str(exc),
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(str(exc))
     reward_mode_eff = str(reward_state["reward_mode_eff"])
     turnover_penalty_coef_eff = float(reward_state["turnover_penalty_coef_eff"])
     invalid_action_penalty_eff = float(reward_state["invalid_action_penalty_eff"])
@@ -1534,14 +1518,7 @@ def run_scheduled_trader_rl_training_job(
         "step_cyclic_v1",
         "selector_daily_held_first_v1",
     }:
-        return {
-            "success": False,
-            "error": (f"unsupported_active_symbol_permutation_policy:{active_symbol_permutation_policy_requested}"),
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(f"unsupported_active_symbol_permutation_policy:{active_symbol_permutation_policy_requested}")
     active_symbol_permutation_policy_eff = active_symbol_permutation_policy_requested
     if algorithm_seed_decoupled and active_symbol_permutation_policy_eff != "episode_static_v1":
         raise ValueError("research_algorithm_seed_requires_episode_static_symbols")
@@ -1562,14 +1539,7 @@ def run_scheduled_trader_rl_training_job(
             active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
         )
     except ValueError as exc:
-        return {
-            "success": False,
-            "error": str(exc),
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(str(exc))
     meta["training_symbol_holdout_scope"] = str(training_symbol_holdout_scope_eff)
     meta["training_symbol_holdout_identity"] = {
         "scope": str(training_symbol_holdout_scope_eff),
@@ -1588,27 +1558,13 @@ def run_scheduled_trader_rl_training_job(
         EPISODE_START_FIXED_ZERO,
         EPISODE_START_SEEDED_RANDOM,
     }:
-        return {
-            "success": False,
-            "error": f"unsupported_episode_start_policy:{episode_start_policy_requested}",
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure(f"unsupported_episode_start_policy:{episode_start_policy_requested}")
     if (
         episode_start_policy_requested == EPISODE_START_SEEDED_RANDOM
         and schedule_mode != "smoke"
         and bool(meta.get("registry_write_enabled", True))
     ):
-        return {
-            "success": False,
-            "error": "seeded_random_start_registry_write_forbidden",
-            "trader_type": str(tt),
-            "trigger_source": str(trigger),
-            "as_of_date": str(as_of_date),
-            "metadata": dict(meta),
-        }
+        return preflight_failure("seeded_random_start_registry_write_forbidden")
     episode_start_policy_eff = episode_start_policy_requested
     meta["episode_start_sampling"] = {
         "schema_version": 1,
@@ -2124,7 +2080,7 @@ def run_scheduled_trader_rl_training_job(
                     pd.Timestamp(value).strftime("%Y%m%d")
                     for value in training_market_calendar.index
                 ],
-                write_report=True,
+                write_report=training_release_lane != "research_only",
             )
             meta["observation_preflight"] = dict(observation_preflight)
             if str(observation_preflight.get("status") or "").strip().lower() != "success":

@@ -288,6 +288,21 @@ def _build_ic_decay_summary(rank_ic_by_horizon: dict[str, HorizonICSummary]) -> 
     return f"{summary} | decay=mixed"
 
 
+def _build_horizon_ic_summary(*, horizon: int, values: list[float], window_days: int) -> HorizonICSummary:
+    ic_arr = np.asarray(values, dtype=float)
+    mean = float(np.mean(ic_arr)) if ic_arr.size else 0.0
+    std = float(np.std(ic_arr)) if ic_arr.size else 0.0
+    return HorizonICSummary(
+        horizon_days=int(horizon),
+        rank_ic_mean=mean,
+        rank_ic_std=std,
+        ic_ir=float(mean / std) if std > 1e-12 else 0.0,
+        positive_rate=float(np.mean(ic_arr > 0.0)) if ic_arr.size else 0.0,
+        coverage=float(ic_arr.size / max(1, window_days)),
+        sample_days=int(ic_arr.size),
+    )
+
+
 def _build_candidate_pool_stats(
     *,
     included_group_sizes: list[int],
@@ -562,29 +577,6 @@ def _frozen_snapshot_ranked_rows(
             return []
         rows.append((symbol, float(score)))
     return sorted(rows, key=lambda item: (-item[1], item[0]))
-
-
-def _frozen_snapshot_has_full_ranked_rows(
-    *,
-    payload: Mapping[str, object],
-    trader_type: str,
-) -> bool:
-    by_trader = _dict_or_empty(payload.get("stock_selection_by_trader"))
-    trader_payload = _dict_or_empty(by_trader.get(trader_type))
-    symbols = _list_or_empty(trader_payload.get("ranked_symbols"))
-    scores = _list_or_empty(trader_payload.get("ranked_scores"))
-    schema_version = str(trader_payload.get("ranked_score_schema_version") or "").strip()
-    if (
-        not symbols
-        or len(symbols) != len(scores)
-        or len({str(symbol or "").strip() for symbol in symbols}) != len(symbols)
-        or schema_version != "v1_float_aligned"
-    ):
-        return False
-    return all(
-        bool(str(symbol or "").strip()) and _safe_float(score) is not None
-        for symbol, score in zip(symbols, scores, strict=True)
-    )
 
 
 def _frozen_topk_drawdown(
@@ -969,8 +961,6 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         raise ValueError("frozen_selector_snapshots_have_no_rows_on_trading_calendar")
     if len(observed_selector_versions) != 1:
         raise ValueError(f"frozen_selector_snapshot_mixed_selector_versions:{sorted(observed_selector_versions)}")
-    payload_by_date = {iso_date: payload for iso_date, _index, payload in parsed_rows}
-
     requested_days_raw = int(recent_mature_signal_days)
     use_all_mature_days = requested_days_raw == 0
     # Keep the CLI contract: zero means do not truncate the mature history.
@@ -978,6 +968,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     requested_days = max(1, requested_days_raw)
     rows_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
     full_ranked_row_dates: dict[str, set[str]] = {}
+    ranked_rows_by_trader_date: dict[tuple[str, str], list[tuple[str, float]]] = {}
     for iso_date, index, payload in parsed_rows:
         for trader_raw in _dict_or_empty(payload.get("stock_selection_by_trader")).keys():
             trader = str(trader_raw or "").strip().lower()
@@ -987,7 +978,8 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             if selected:
                 rows_by_trader.setdefault(trader, []).append((iso_date, index, selected))
                 ranked = _frozen_snapshot_ranked_rows(payload=payload, trader_type=trader)
-                if ranked and _frozen_snapshot_has_full_ranked_rows(payload=payload, trader_type=trader):
+                ranked_rows_by_trader_date[(trader, iso_date)] = ranked
+                if ranked:
                     full_ranked_row_dates.setdefault(trader, set()).add(iso_date)
 
     selected_by_trader: dict[str, list[tuple[str, int, list[tuple[str, float]]]]] = {}
@@ -1086,11 +1078,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
                     if drawdown is not None and math.isfinite(float(drawdown)):
                         drawdowns.append(float(drawdown))
                 if full_ranked_ready:
-                    ranked = _frozen_snapshot_ranked_rows(
-                        payload=payload_by_date.get(iso_date) or {},
-                        trader_type=trader,
-                    )
-                    for symbol, score in ranked:
+                    for symbol, score in ranked_rows_by_trader_date[(trader, iso_date)]:
                         entry_bar = (bars_by_day.get(entry_day) or {}).get(symbol)
                         exit_bar = (bars_by_day.get(exit_day) or {}).get(symbol)
                         if entry_bar is None or exit_bar is None:
@@ -1158,21 +1146,12 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         decile_spread_by_horizon: dict[str, DecileSpreadSummary] = {}
         if full_ranked_ready:
             for horizon in measurement_horizons:
-                ic_arr = np.asarray(rank_ic_values[int(horizon)], dtype=float)
                 candidate_arr = np.asarray(candidate_pool_values[int(horizon)], dtype=float)
                 top_arr = np.asarray(decile_top_values[int(horizon)], dtype=float)
                 bottom_arr = np.asarray(decile_bottom_values[int(horizon)], dtype=float)
                 mono_arr = np.asarray(decile_monotonicity[int(horizon)], dtype=float)
-                ic_mean = float(np.mean(ic_arr)) if ic_arr.size else 0.0
-                ic_std = float(np.std(ic_arr)) if ic_arr.size else 0.0
-                rank_ic_by_horizon[f"{int(horizon)}d"] = HorizonICSummary(
-                    horizon_days=int(horizon),
-                    rank_ic_mean=ic_mean,
-                    rank_ic_std=ic_std,
-                    ic_ir=float(ic_mean / ic_std) if ic_std > 1e-12 else 0.0,
-                    positive_rate=float(np.mean(ic_arr > 0.0)) if ic_arr.size else 0.0,
-                    coverage=float(ic_arr.size / max(1, len(rows))),
-                    sample_days=int(ic_arr.size),
+                rank_ic_by_horizon[f"{int(horizon)}d"] = _build_horizon_ic_summary(
+                    horizon=horizon, values=rank_ic_values[int(horizon)], window_days=len(rows),
                 )
                 candidate_avg = float(np.mean(candidate_arr)) if candidate_arr.size else 0.0
                 top_avg = float(np.mean(top_arr)) if top_arr.size else 0.0
@@ -1192,10 +1171,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
         candidate_sizes = all_selected_sizes
         if full_ranked_ready:
             candidate_sizes = [
-                len(_frozen_snapshot_ranked_rows(
-                    payload=payload_by_date.get(date) or {},
-                    trader_type=trader,
-                ))
+                len(ranked_rows_by_trader_date[(trader, date)])
                 for date, _index, _selected in rows
             ]
             candidate_sizes = [size for size in candidate_sizes if size > 0] or all_selected_sizes
@@ -1906,27 +1882,8 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         feature_group_ic_by_horizon: dict[str, dict[str, FeatureGroupICSummary]] = {}
 
         for horizon in _CANONICAL_HORIZONS:
-            daily_ic = np.asarray(horizon_daily_ic[int(horizon)], dtype=float)
-            if daily_ic.size > 0:
-                ic_mean = float(np.mean(daily_ic))
-                ic_std = float(np.std(daily_ic))
-                positive_rate = float(np.mean(daily_ic > 0.0))
-                coverage = float(daily_ic.size / max(1, total_window_days))
-                ic_ir = float(ic_mean / ic_std) if ic_std > 1e-12 else 0.0
-            else:
-                ic_mean = 0.0
-                ic_std = 0.0
-                positive_rate = 0.0
-                coverage = 0.0
-                ic_ir = 0.0
-            rank_ic_by_horizon[f"{int(horizon)}d"] = HorizonICSummary(
-                horizon_days=int(horizon),
-                rank_ic_mean=float(ic_mean),
-                rank_ic_std=float(ic_std),
-                ic_ir=float(ic_ir),
-                positive_rate=float(positive_rate),
-                coverage=float(coverage),
-                sample_days=int(daily_ic.size),
+            rank_ic_by_horizon[f"{int(horizon)}d"] = _build_horizon_ic_summary(
+                horizon=horizon, values=horizon_daily_ic[int(horizon)], window_days=total_window_days,
             )
 
             top_decile = np.asarray(top_decile_returns[int(horizon)], dtype=float)

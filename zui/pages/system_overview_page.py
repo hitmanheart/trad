@@ -474,6 +474,14 @@ def _formal_batch_priority(batch_obj: JsonDict | None) -> int:
 def _load_preferred_formal_batch_latest() -> JsonDict | None:
     batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
     latest_payload = _try_read_json_dict(batch_path)
+    # The shared pointer is also used by smoke/research runs.  The system
+    # overview is a formal readout, so an explicit non-formal pointer must not
+    # masquerade as the current formal batch.  Legacy payloads without mode
+    # remain compatible and are resolved by the existing priority logic.
+    if isinstance(latest_payload, dict):
+        latest_mode = str(latest_payload.get("mode") or "").strip().lower()
+        if latest_mode and latest_mode != "formal":
+            latest_payload = None
     batch_dir = Path("runtime_data") / "tmp" / "rl_training_batch"
     candidates: list[tuple[int, float, Path, JsonDict]] = []
     if batch_dir.exists():

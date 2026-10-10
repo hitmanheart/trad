@@ -32,6 +32,7 @@ JsonRows = list[JsonDict]
 SeatLotsBySymbol = dict[str, dict[str, JsonRows]]
 SeatHoldingsBySymbol = dict[str, JsonRows]
 ACCOUNT_EVENT_ORDERING_SEMANTICS = "event_time_stable_ledger_order_v1"
+ACCOUNT_VALUATION_SEMANTICS = "local_close_as_of_date_inclusive_v1"
 SEAT_POSITION_ORDERING_SEMANTICS = "earliest_open_lot_date_then_symbol_v1"
 ACCOUNT_SNAPSHOT_SCHEMA_VERSION = 2
 
@@ -980,6 +981,7 @@ class AccountSnapshotService:
                 "source_event_count": snap.get("source_event_count"),
                 "source_events_sha256": snap.get("source_events_sha256"),
                 "seat_position_ordering_semantics": snap.get("seat_position_ordering_semantics"),
+                "account_valuation_semantics": snap.get("account_valuation_semantics"),
             },
             "risk_inputs": {
                 "current_portfolio_value": _to_float(snap.get("current_portfolio_value"), 0.0),
@@ -1203,6 +1205,7 @@ class AccountSnapshotService:
         out["source_event_count"] = len(active_events)
         out["source_events_sha256"] = _events_sha256(active_events)
         out["seat_position_ordering_semantics"] = SEAT_POSITION_ORDERING_SEMANTICS
+        out["account_valuation_semantics"] = ACCOUNT_VALUATION_SEMANTICS
         if epoch_seed_evidence:
             evidence["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
         if seat_cash_by_id:
@@ -1245,9 +1248,13 @@ class AccountSnapshotService:
         prices: dict[str, float] = {}
         missing_price: list[str] = []
         try:
-            from zinfra.persistence.unified_data_manager import get_unified_data_manager
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-            dm = get_unified_data_manager()
+            # Account valuation is a historical SSOT read.  The default
+            # manager may fall back to remote providers when local bars are
+            # missing; that would make a snapshot depend on network state and
+            # violate the local-only PIT contract.
+            dm = get_local_unified_data_manager()
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             dm = None
             out["status"] = "no_data"
@@ -1259,17 +1266,12 @@ class AccountSnapshotService:
                 return None
             start = (d - timedelta(days=30)).isoformat()
             try:
-                # ``UnifiedDataManager.get_stock_data`` treats ``end_date`` as
-                # an exclusive upper bound.  Passing the snapshot day itself
-                # therefore valued holdings at the prior close whenever the
-                # day was present in the local store.  Advance the bound by
-                # one calendar day so an exact-date snapshot is truly valued
-                # at its own close while never admitting a later trading day.
-                end_exclusive = (d + timedelta(days=1)).isoformat()
+                # Local UnifiedDataManager includes end_date. Advancing it
+                # admits a future close when rebuilding historical snapshots.
                 df = dm.get_stock_data(
                     symbol,
                     start_date=start,
-                    end_date=end_exclusive,
+                    end_date=d.isoformat(),
                     with_indicators=False,
                 )
             except (RuntimeError, OSError, TypeError, ValueError, AttributeError):

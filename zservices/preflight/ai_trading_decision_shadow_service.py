@@ -40,6 +40,7 @@ from zservices.preflight.ai_trading_decision_request_service import (
     build_ai_trading_decision_request,
 )
 from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_open_timing,
     validate_ai_execution_selection_revision_commit,
 )
 from zservices.trading.ai_trading_decision_fallback_compiler import (
@@ -96,20 +97,28 @@ def _selection_source(selection: Mapping[str, object]) -> str:
     return str(selection.get("selection_source") or "")
 
 
-def _selection_allows_execution(selection: Mapping[str, object]) -> bool:
+def _selection_allows_execution(
+    selection: Mapping[str, object], *, research_root: Path | None = None
+) -> bool:
     """Return whether an immutable A selection may advance the account.
 
-    ``alpha_eligible`` is deliberately not part of this predicate: an
-    authorized rerun is executable but is excluded from unbiased alpha
+    ``alpha_eligible`` is deliberately not part of this predicate: a timely
+    authorized rerun may execute while remaining excluded from unbiased alpha
     attribution.  The execution boundary is fail-closed: a validated
-    selection must explicitly carry ``execution_allowed=true``.  Historical
-    selections that predate this field remain audit evidence and cannot be
-    reinterpreted as executable input.
+    selection must explicitly carry ``execution_allowed=true``, and rerun
+    receipts must prove the model response finished before the market open.
+    Historical selections without this evidence remain audit-only.
     """
-    return (
-        _selection_source(selection) == "validated"
-        and selection.get("execution_allowed") is True
-    )
+    if _selection_source(selection) != "validated" or selection.get("execution_allowed") is not True:
+        return False
+    if (
+        str(selection.get("decision_timing") or "") == "authorized_rerun"
+        or str(selection.get("revision_scope") or "") == AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+    ):
+        return research_root is not None and validate_ai_execution_selection_open_timing(
+            research_root=research_root, selection=selection
+        ) is None
+    return True
 
 
 def _list_or_empty(value: object) -> list[object]:
@@ -1167,6 +1176,20 @@ def seal_ai_trading_decision_execution_selection(
     selection_path = _selection_path(research_root=research, execution_date=execution_day)
     a_epoch = _read_json_dict(research / "accounts" / AI_TRACK_ID / "account_epoch.json")
     a_epoch_id = str(_dict_or_empty(a_epoch).get("epoch_id") or "").strip()
+    existing = _read_json_dict(selection_path)
+    if (
+        request_id is None
+        and existing is not None
+        and str(existing.get("decision_timing") or "") == "authorized_rerun"
+        and str(existing.get("revision_scope") or "") == AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+    ):
+        # Deadline polling consumes a committed recovery, never republishes it.
+        _load_sealed_selection_plan_root(
+            research_root=research,
+            plan_date=plan_day,
+            execution_date=execution_day,
+        )
+        return {**existing, "write_status": "exists", "selection_path": selection_path.as_posix()}
 
     fallback_root = research / "plans" / AI_TRACK_ID / "fallback" / plan_day
     _validate_existing_plan_root(
@@ -1226,6 +1249,17 @@ def seal_ai_trading_decision_execution_selection(
                 request_id=candidate_request_id,
             ):
                 continue
+            candidate_manifest = _read_json_dict(
+                research / "history" / plan_day / candidate_request_id / "manifest.json"
+            ) or {}
+            candidate_recovery = _dict_or_empty(candidate_manifest.get("incident_recovery"))
+            if (
+                str(candidate_manifest.get("decision_timing") or "") == "authorized_rerun"
+                or str(candidate_recovery.get("mode") or "") == "authorized_rerun"
+            ):
+                # Recovery needs its own authorized revision commit; ordinary
+                # deadline scans must not bypass that submission boundary.
+                continue
             candidate_rows.append((candidate, candidate_identity))
         if len(candidate_rows) > 1:
             identities = {
@@ -1241,6 +1275,9 @@ def seal_ai_trading_decision_execution_selection(
     selected_root = candidate_rows[0][0] if candidate_rows else fallback_root
     selected_identity = candidate_rows[0][1] if candidate_rows else request_identity
     source = "validated" if candidate_rows else "fallback"
+    selected_manifest = _read_json_dict(
+        research / "history" / plan_day / str(selected_identity.get("request_id") or "") / "manifest.json"
+    ) or {}
     receipt: JsonDict = {
         "schema_version": AI_EXECUTION_SELECTION_SCHEMA_VERSION,
         "status": "sealed",
@@ -1260,7 +1297,7 @@ def seal_ai_trading_decision_execution_selection(
         # A fallback is a continuity plan, not an AI-valid decision.  Persist
         # the distinction in every new immutable selection so downstream
         # attribution cannot infer eligibility from a missing field.
-        "alpha_eligible": source == "validated",
+        "alpha_eligible": source == "validated" and selected_manifest.get("alpha_eligible") is not False,
         "execution_allowed": source == "validated",
         "immutable": True,
     }
@@ -1271,7 +1308,27 @@ def seal_ai_trading_decision_execution_selection(
     # no request id, while the finalizer's immutable receipt does.  Treat
     # that exact fallback identity as idempotent; a changed plan still fails
     # through the normal immutable-content check below.
-    existing = _read_json_dict(selection_path)
+    if (
+        existing is not None
+        and request_id is not None
+        and str(existing.get("decision_timing") or "") == "authorized_rerun"
+        and str(existing.get("revision_scope") or "") == AI_AUTHORIZED_RERUN_PRE_EXECUTION_SCOPE
+        and all(existing.get(key) == value for key, value in receipt.items())
+    ):
+        # The committed recovery receipt is a strict superset of the normal
+        # receipt. Preserve its revision provenance on exact-request retries.
+        _load_sealed_selection_plan_root(
+            research_root=research,
+            plan_date=plan_day,
+            execution_date=execution_day,
+        )
+        return {**existing, "write_status": "exists", "selection_path": selection_path.as_posix()}
+    selected_recovery = _dict_or_empty(selected_manifest.get("incident_recovery"))
+    if source == "validated" and (
+        str(selected_manifest.get("decision_timing") or "") == "authorized_rerun"
+        or str(selected_recovery.get("mode") or "") == "authorized_rerun"
+    ):
+        raise ValueError("a_execution_selection_revision_not_committed")
     if (
         request_id is None
         and existing is not None
@@ -1484,7 +1541,7 @@ def _ensure_lane_account_for_day(
         # A account.  Fallbacks and historical/incomplete validated receipts
         # are audit-only continuity artifacts; carrying the prior snapshot is
         # safer than interpreting a missing execution flag as permission.
-        if not _selection_allows_execution(selection):
+        if not _selection_allows_execution(selection, research_root=research_root):
             account_config, execution = carry_forward_research_account_snapshot(
                 account_root=research_root / "accounts" / lane_id,
                 prior_snapshot_date=previous_as_of_date,
@@ -1632,7 +1689,9 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
         )
         if selection is None:
             raise ValueError("a_execution_selection_missing_or_invalid")
-        execution_allowed = _selection_allows_execution(selection)
+        execution_allowed = _selection_allows_execution(
+            selection, research_root=research
+        )
         if execution_allowed:
             a_prior_plan_root = _load_sealed_selection_plan_root(
                 research_root=research,
@@ -2477,7 +2536,15 @@ def _build_validated_plan_payloads(
             "execution_scope": "unified_a_account",
         }
     frozen_prices = _frozen_plan_prices(compact_request=compact_request)
-    required_price_symbols = set(unified_signals) | set(_account_shares(account_config=account_config))
+    account_shares = _account_shares(account_config=account_config)
+    # Explicit zero targets remain in the audit plan. An unheld zero target
+    # has no order or valuation duty and needs no execution price.
+    order_signals = {
+        symbol: signal
+        for symbol, signal in unified_signals.items()
+        if symbol in account_shares or (_finite_float(signal.get("target_position")) or 0.0) > 0.0
+    }
+    required_price_symbols = set(order_signals) | set(account_shares)
     missing_price_symbols = sorted(required_price_symbols - set(frozen_prices))
     if missing_price_symbols:
         raise ValueError("validated_plan_frozen_price_missing:" + ",".join(missing_price_symbols))
@@ -2495,8 +2562,8 @@ def _build_validated_plan_payloads(
             "total_value": account_config.get("total_value"),
             "cash": account_config.get("cash"),
         },
-        shares_by_symbol=_account_shares(account_config=account_config),
-        signals=unified_signals,
+        shares_by_symbol=account_shares,
+        signals=order_signals,
         seat_state_snapshot=_account_order_builder_snapshot(account_config=account_config),
         risk_hard_limits=None,
         enable_rebalance=False,
@@ -2606,7 +2673,7 @@ def _seal_selection_for_finalize(
     research_root: Path,
     plan_date: str,
     execution_date: str,
-    request_id: str,
+    request_id: str | None,
     use_validated: bool,
     reuse_existing: bool = False,
 ) -> JsonDict:
@@ -2990,6 +3057,18 @@ def _apply_authorized_rerun_unlocked(
         execution_date=execution_date,
     ) or market_snapshot_path.exists():
         raise ValueError("authorized_rerun_after_account_advance_forbidden")
+    if str(_dict_or_empty(prior_manifest).get("status") or "") != "applied":
+        timing_error = validate_ai_execution_selection_open_timing(
+            research_root=research_root,
+            selection={
+                "decision_timing": "authorized_rerun",
+                "request_id": request_id,
+                "plan_date": plan_date,
+                "execution_date": execution_date,
+            },
+        )
+        if timing_error is not None:
+            raise ValueError(timing_error)
 
     return _apply_authorized_rerun_before_execution(
         research_root=research_root,
@@ -3148,6 +3227,11 @@ def finalize_ai_trading_decision_shadow_plan(
         rejected_outbox = _dict_or_empty(
             _read_json_dict(research / "outbox" / f"{request_id}.json") or {}
         )
+        normal_window_closed = _normal_execution_window_closed(
+            outbox=rejected_outbox,
+            policy=policy,
+            now=observed,
+        )
         terminal_after_deadline = (
             runner_receipt is not None
             and str(runner_receipt.get("status") or "") in {"success", "failed"}
@@ -3157,11 +3241,7 @@ def finalize_ai_trading_decision_shadow_plan(
                     policy=policy,
                     compact_request=_dict_or_empty(rejected_outbox.get("compact_request")),
                 )
-                or _normal_execution_window_closed(
-                    outbox=rejected_outbox,
-                    policy=policy,
-                    now=observed,
-                )
+                or normal_window_closed
             )
         )
         if terminal_after_deadline:
@@ -3170,8 +3250,8 @@ def finalize_ai_trading_decision_shadow_plan(
                 research_root=research,
                 plan_date=str(request_identity.get("plan_date") or ""),
                 execution_date=str(request_identity.get("execution_date") or ""),
-                request_id=request_id,
-                use_validated=False,
+                request_id=None if normal_window_closed else request_id,
+                use_validated=normal_window_closed,
                 reuse_existing=True,
             )
             if str(selection.get("status") or "") == "conflict":
@@ -3272,6 +3352,27 @@ def finalize_ai_trading_decision_shadow_plan(
         "alpha_eligible": manifest.get("alpha_eligible") is not False,
         "incident_recovery": incident_recovery,
     }
+    if is_authorized_rerun:
+        timing_error = validate_ai_execution_selection_open_timing(
+            research_root=research,
+            selection={
+                "decision_timing": decision_timing,
+                "request_id": request_id,
+                "plan_date": plan_day,
+                "execution_date": execution_day,
+            },
+        )
+        if timing_error is not None:
+            return _write_finalize_receipt(
+                research_root=research,
+                request_id=request_id,
+                payload={
+                    **receipt_base,
+                    "status": "late_after_execution_seal",
+                    "reason": timing_error,
+                    "account_write_performed": False,
+                },
+            )
     if late and not authorized_rerun_can_supersede:
         if (
             not execution_snapshot.exists()

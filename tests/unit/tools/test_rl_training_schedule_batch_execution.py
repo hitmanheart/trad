@@ -288,6 +288,50 @@ def test_smoke_context_binds_explicit_current_selector_candidate_snapshot(monkey
     assert repeat_plan
 
 
+def test_smoke_context_auto_binds_same_date_canonical_candidate_history(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    candidate_path = (
+        tmp_path
+        / "runtime_data"
+        / "candidate_history"
+        / "2026-07-24_candidate_symbols_by_trader.json"
+    )
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "request": {"as_of_date": "2026-07-24"},
+                "candidate_symbols_by_trader": {
+                    "stable": ["000001.SZ", "000002.SZ"]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={},
+        args=_build_args(),
+        mode="smoke",
+        batch_id="batch_auto_candidate_history",
+        as_of_date="2026-07-24",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["candidate_snapshot_path"] == (
+        "runtime_data/candidate_history/2026-07-24_candidate_symbols_by_trader.json"
+    )
+    assert meta["candidate_snapshot_as_of_date"] == "2026-07-24"
+    binding = _as_str_object_dict(meta["research_candidate_snapshot_binding"])
+    assert binding["status"] == "ready"
+    assert binding["expected_as_of_date"] == "2026-07-24"
+    assert repeat_plan
+
+
 def test_formal_context_rejects_unpaired_explicit_candidate_binding(monkeypatch, tmp_path: Path) -> None:
     import pytest
 
@@ -563,6 +607,55 @@ def test_research_algorithm_seed_forces_single_research_run_and_propagates() -> 
     assert meta["selection_reuse_required"] is True
     assert len(repeat_plan) == 1
     assert command[command.index("--research-algorithm-seed") + 1] == "43"
+
+
+def test_smoke_training_context_is_research_isolated() -> None:
+    args = _build_args()
+
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={"formal_repeat_runs": 1},
+        args=args,
+        mode="smoke",
+        batch_id="smoke_isolation",
+        as_of_date="2026-08-19",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["research_only"] is True
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert meta["runtime_dir"].endswith("runtime_data/research/rl_training_batches/smoke_isolation/stable")
+    assert repeat_plan[0]["extra_metadata"]["runtime_dir"] == meta["runtime_dir"]
+
+
+def test_research_batch_runtime_uses_supplied_output_root(tmp_path: Path) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    args = Namespace(
+        dry_run=False,
+        inner_child_run=False,
+        device="cpu",
+        seed=42,
+        max_parallel_traders=1,
+    )
+    isolated_root = tmp_path / "runtime_data" / "research" / "rl_training_batches" / "batch-1" / "batch"
+    out = helpers._initialize_training_batch_runtime(
+        mode="smoke",
+        bid="batch-1",
+        as_of_date="2026-08-19",
+        args=args,
+        traders=["stable"],
+        training_preflight={"status": "ready"},
+        publish_last=False,
+        output_dir=isolated_root,
+    )
+
+    assert out["out_path"] == isolated_root / "batch-1.json"
+    assert out["results"]["last_path"] == ""
+    assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_batch").exists()
 
 
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:
@@ -2228,8 +2321,8 @@ def test_main_diagnostic_schedule_does_not_overwrite_last_pointers(monkeypatch, 
     assert mod.main() == 0
     capsys.readouterr()
 
-    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
-    batch_files = sorted(batch_dir.glob("*.json"))
+    batch_dir = tmp_path / "runtime_data" / "research" / "rl_training_batches"
+    batch_files = sorted(batch_dir.glob("*/batch/*.json"))
     assert len(batch_files) == 1
     assert json.loads(batch_files[0].read_text(encoding="utf-8"))["batch_id"] != "outer_parent"
     batch_last_payload = json.loads(batch_last_path.read_text(encoding="utf-8"))
@@ -2646,8 +2739,9 @@ def test_main_dry_run_does_not_write_batch_homogeneity_or_receipt_artifacts(
     assert payload["dry_run"] is True
     assert payload["result_path"] == ""
     assert payload["planned_result_path"].endswith(
-        "rl_training_batch/" + payload["batch_id"] + ".json"
+        "rl_training_batches/" + payload["batch_id"] + "/batch/" + payload["batch_id"] + ".json"
     )
+    assert not (tmp_path / "runtime_data" / "research" / "rl_training_batches").exists()
     assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_batch").exists()
     assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity").exists()
     receipts = tmp_path / "runtime_data" / "run_receipts"

@@ -13,12 +13,13 @@
 
 ### readiness 的含义（必须区分）
 
-- `RL Optuna batch readiness=not_ready` 只表示当前**较重批量研究 / 同窗比较 / 晋级准备**不具备完整条件，例如最近批次不是四席完整批次，或训练产物与当前 incumbent 的 observation 签名不一致。
+- `RL Optuna batch readiness=not_ready` 表示读板引用的历史批次不满足其完整性或兼容性检查，例如该批次不是四席完整批次，或训练产物与当前 incumbent 的 observation 签名不一致；不能据此判定本轮新研究训练不可启动。
 - 该读板主要汇总最近已完成批次的兼容性证据和当前冲突资源；它不替代具体训练 schedule 的输入、日期、PIT、候选数据 preflight，也不等于授予启动许可。
 - 它不表示 RL 训练入口失效，也不表示所有 research-only 实验都被禁止。满足明确假设、固定输入和隔离产物的单席研究仍可运行，但只能用于研究，不能据此替换 incumbent、写正式 registry 或宣称赚钱能力提升。
-- 研究训练至少要固定当前正式输入版本（当前为 v11、485 维）、selector、费用、账户、执行语义和窗口；只改变一个可反证因素，并补齐 policy RAW 对照及不重叠窗口证据。没有这些条件时，`not_ready` 应被理解为“暂停扩大实验，先修正可比性”，不是“继续盲调参数”。
+- 研究训练至少要核实本轮真实输入、日期和版本，并固定 selector、费用、账户、执行语义和窗口；只改变一个可反证因素、隔离产物并禁止 registry 写入。输入研究应显式留痕 schema 差异，不能伪装成兼容现有冠军的续训。policy RAW 对照用于判断改动效果；训练后不重叠 OOS 和双 seed 属于正式晋级证据，不得前移为所有研究启动的条件。具体训练 schedule 数据预检未通过时暂停该实验，不能用旧批次 readiness 代替本轮预检。
 - RL 高原只读诊断会把 `smoke_precheck`、`research_only` 与 `diagnostic_only` 记录保留为运行事实，但不计入“连续未晋升”或晋级率；它们只能说明链路预检/隔离研究，不构成正式 challenger 证据。没有晋级型证据时，headline 仅以“登记门记录主因”呈现已有 `registry_write_gate_reason`，不是训练阻断或晋级结论；有晋级型证据时才显示“晋级判定主原因”。`dominant_promotion_reason=unknown` 仍表示没有可比较的晋级理由。
 - 读板或新 AI 若只看到 `not_ready`，必须同时说明三件事：训练入口是否可运行、研究实验是否允许、正式晋级是否允许；不得把三者合并成一个结论。
+- seat 环境的模型 observation/action 保持固定槽数；step info 的 `slot_action_kinds`、bucket 与仓位诊断数组只描述当步真实 active symbols。空补位槽不得计入持有率、动作边界率或平均目标仓位。历史报告若统计了补位，只能作为旧口径审计，不据此判断模型塌缩或选择训练参数；收益、费用和成交结果不因此重算或改写。
 
 ## 2）当前正式主线
 - 当前正式训练大脑：只有 `trader RL`，不恢复 AutoGen 交易指挥，不新增第二个训练大脑。
@@ -39,7 +40,7 @@
   - `soft_tol + hard_cap + compensation` 回撤联动门
   - 双 seed 共识只能替代旧综合分，不能越过 PIT、身份、数据完整性或风险补偿失败等安全边界
   - 旧 `120d recent market window` 已退役为历史口径，只允许按 `business_advisory` 只读提示理解，不再作为正式硬门
-  - 对外训练窗口统一按 `80+45+25` 理解：`80` 是较长历史训练，`45` 是近期适应课程（包含 20 行 observation warmup 与 25 个真实决策步），`25` 是最新 F25D 同窗比较。历史代码中的 `current_market_window_days=30` 不再是独立训练阶段或业务决策窗口，只作为现有训练内评估/最小样本兼容字段保留；新设计不得围绕它新增逻辑或报告。
+  - 对外训练窗口统一按 `80+45+25` 理解：`80` 是 OHLCV loader 的 80 自然日取数范围，`45` 是最后 45 行近期适应课程（20 行 observation warmup 与 25 个决策步），`25` 是最新 F25D 的 25 交易日同窗比较；实际行数须经本轮预检，不把三者都称为交易日。历史代码中的 `current_market_window_days=30` 不再是独立训练阶段或业务决策窗口，只作为现有训练内评估/最小样本兼容字段保留；新设计不得围绕它新增逻辑或报告。
   - 手动训练/评估启动时先解析最新完整共同数据日 `E`，固定 `[E-24, E]` 的连续 25 个交易日及其 selector、行情、MarketEnv/板块事实和身份指纹；运行开始后输入不可因新数据到达而改变。已完成报告距其 F25D 末日不超过 3 个交易日时可继续作为当前只读参考，超过 3 个交易日必须在下一次人工运行刷新；3 日阈值不触发自动训练，也不追改正在运行的批次。
   - 当前四席不启用每日/每周自动 RL 训练。每周只读检查 F25D；约每 20--25 个交易日且存在明确改进假设时，才考虑用同一 `E` 同步形成四席 challenger。
   - 历史 `730d long horizon` 只允许按旧 run 的 manifest metadata 追溯理解，不得再当成当前训练课程 reference
@@ -55,6 +56,7 @@
 - “五层职责迁移”、Step C / Step D、H2/H3 阶段完成卡、independent override readiness 和 same-direction assist apply-candidate compare 均已退役。
 - 这些内容没有正式交易、资金、订单、仓位、训练或晋级消费者；历史文档、报告和 runtime 文件不得作为当前契约、晋级证据或正式计划输入。
 - 当前仍保留的业务证据只有：held-action 事实归因、Team Gate held-quality shadow、selector quality、paired policy RAW fair25d 适应性诊断、训练后 paired policy RAW OOS、formal/downstream 独立归因、profit-path、RL manifest / registry / 晋级证据。
+- selector quality 的 RL 归因按 trader 独立判断标签成熟度：某一席成熟时可用于该席只读归因，其他席位仍显示 unavailable；只有四席都成熟时，才可称为四席完整质量读板。部分席位可用不等于正式晋级证据，也不改变训练或 registry 门禁。
 - 人话：不再维护“阶段做到了哪一步”的审批展示；只维护能解释真实计划、收益或模型晋级的证据。
 
 ### 学习意图主读口

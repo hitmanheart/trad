@@ -301,7 +301,7 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -312,6 +312,9 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert isinstance(account_config, dict)
     assert account_config["timezone"] == "Asia/Shanghai"
     assert account_config["positions_schema_version"] == "account_positions_v1"
+    assert account_config["account_snapshot"]["account_valuation_semantics"] == (
+        "local_close_as_of_date_inclusive_v1"
+    )
     positions = _require_object(account_config["positions"])
     aaa_position = _require_object(positions["AAA"])
     assert aaa_position["shares"] == 100.0
@@ -332,6 +335,65 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
         assert trader_type in seats
     assert seats["stable"]["positions"]["AAA"]["shares_total"] == 100.0
     assert "legacy_unassigned" not in seats
+
+
+def test_historical_snapshot_valuation_excludes_next_day_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Adding future local bars must not change the target day's account value."""
+    base_dir = tmp_path / "accounting"
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    paths = AccountSnapshotPaths(base_dir=base_dir)
+    ledger.append_event({
+        "event_id": "deposit", "event_time": "2026-08-24T09:00:00",
+        "type": "deposit", "payload": {"amount": 10000.0},
+    })
+    ledger.append_event({
+        "event_id": "buy", "event_time": "2026-08-25T09:30:00",
+        "type": "fill", "payload": {
+            "symbol": "002050.SZ", "side": "buy", "quantity": 100.0,
+            "price": 35.48, "fees_total": 0.4258,
+            "owner_trader": "stable", "seat_id": "stable",
+        },
+    })
+    bars = pd.DataFrame({
+        "date": pd.to_datetime(["2026-08-24", "2026-08-25"]),
+        "close": [35.71, 35.95],
+    })
+    requested_end_dates: list[str] = []
+
+    class _InclusiveLocalDM:
+        def get_stock_data(
+            self, symbol: str, start_date: str, end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            requested_end_dates.append(end_date)
+            return bars.loc[
+                (bars["date"] >= pd.Timestamp(start_date))
+                & (bars["date"] <= pd.Timestamp(end_date))
+            ].set_index("date")
+
+    import zinfra.persistence.unified_data_manager as udm
+
+    def _unexpected_remote_manager() -> object:
+        raise AssertionError("account snapshot must not use the default remote-capable manager")
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", _unexpected_remote_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _InclusiveLocalDM())
+    svc = AccountSnapshotService(ledger=ledger, snapshot_paths=paths)
+    first = svc._try_build_snapshot(as_of_date="2026-08-25")
+    bars = pd.concat([
+        bars, pd.DataFrame({"date": pd.to_datetime(["2026-08-26"]), "close": [36.14]}),
+    ], ignore_index=True)
+    second = svc._try_build_snapshot(as_of_date="2026-08-25")
+
+    assert first["status"] == second["status"] == "ok"
+    assert _require_object(second["evidence"])["prices_used"] == {"002050.SZ": 35.95}
+    assert first["current_portfolio_value"] == second["current_portfolio_value"]
+    assert first["cash"] == second["cash"]
+    assert first["positions"] == second["positions"]
+    assert requested_end_dates == ["2026-08-25", "2026-08-25"]
+    assert not paths.snapshot_last_path.exists()
 
 
 def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -373,7 +435,7 @@ def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.M
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -434,7 +496,7 @@ def test_daily_risk_baselines_use_prior_same_epoch_closes_without_intraday_peak(
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -553,7 +615,7 @@ def test_cash_only_snapshot_does_not_require_data_manager(tmp_path: Path, monkey
     def _raise() -> None:
         raise RuntimeError("udm unavailable")
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", _raise)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", _raise)
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -814,7 +876,7 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -963,7 +1025,7 @@ def test_event_ledger_snapshot_replays_fills_by_event_time(
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -1108,7 +1170,7 @@ def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_p
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger=ledger,
@@ -1463,7 +1525,7 @@ def test_account_config_fails_closed_when_formal_seat_cash_is_negative(
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     svc = AccountSnapshotService(
         ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),

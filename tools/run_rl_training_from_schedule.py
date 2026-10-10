@@ -1016,12 +1016,23 @@ def _build_trader_plan_context(
     schedule_authority = dict(schedule_meta or {})
     diagnostic_schedule = bool(schedule_authority.get("diagnostic_only"))
     research_schedule = bool(schedule_authority.get("research_only"))
-    if diagnostic_schedule or research_schedule:
+    smoke_schedule = str(mode).strip().lower() == "smoke"
+    if diagnostic_schedule or research_schedule or smoke_schedule:
         meta["diagnostic_only"] = bool(diagnostic_schedule)
-        meta["research_only"] = bool(research_schedule)
+        meta["research_only"] = True
         meta["training_release_lane"] = "research_only"
         meta["registry_write_enabled"] = False
         meta["disable_incumbent_continue"] = True
+        meta["research_runtime_scope"] = "batch_isolated"
+        meta["runtime_dir"] = str(
+            (
+                Path("runtime_data")
+                / "research"
+                / "rl_training_batches"
+                / str(batch_id)
+                / str(trader_type)
+            ).as_posix()
+        )
     meta.setdefault("trace_id", f"manual_rl_batch_{batch_id}")
     meta["device"] = str(args.device)
     meta["as_of_date"] = str(as_of_date)
@@ -1099,6 +1110,34 @@ def _build_trader_plan_context(
             selected_symbols = selected.get("selected_symbols")
             if isinstance(selected_symbols, list) and any(str(symbol).strip() for symbol in selected_symbols):
                 meta["selection_reuse_summary_line"] = "选股池=冻结 current selector selected_symbols"
+    elif research_schedule or smoke_schedule:
+        # Research/smoke runs must be reproducible when the canonical, exact-date
+        # candidate history already exists.  The isolated runtime directory is
+        # intentionally empty, so leaving this path unset makes the training
+        # kernel look only inside the batch directory and fail with the opaque
+        # ``candidate_pool_missing_or_empty`` error.  Bind the immutable
+        # same-date snapshot here without promoting it to the formal selector
+        # identity contract; explicit current-selector bindings keep using the
+        # stricter branch above.
+        candidate_snapshot_path = _formal_candidate_history_snapshot_path(
+            as_of_date=str(as_of_date)
+        )
+        if candidate_snapshot_path.is_file():
+            meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
+            meta["candidate_snapshot_as_of_date"] = str(as_of_date)
+            meta["research_candidate_snapshot_binding"] = {
+                "status": "ready",
+                "source": "candidate_history_canonical_by_as_of_date",
+                "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
+                "expected_as_of_date": str(as_of_date),
+            }
+        else:
+            meta["research_candidate_snapshot_binding"] = {
+                "status": "missing",
+                "source": "candidate_history_canonical_by_as_of_date",
+                "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
+                "expected_as_of_date": str(as_of_date),
+            }
     if bool(getattr(args, "new_standard_precheck", False)):
         meta["new_standard_precheck"] = True
         meta["new_standard_precheck_summary_line"] = (
@@ -2566,6 +2605,17 @@ def main() -> int:
             return 2
 
         def _run_one_batch(*, mode: str, bid: str) -> dict[str, Any]:
+            batch_is_research = (
+                str(mode).strip().lower() == "smoke"
+                or bool(schedule_meta.get("diagnostic_only"))
+                or bool(schedule_meta.get("research_only"))
+            )
+            batch_publish_last = bool(publish_last) and not batch_is_research
+            batch_output_dir = (
+                Path("runtime_data") / "research" / "rl_training_batches" / str(bid) / "batch"
+                if batch_is_research
+                else None
+            )
             batch_runtime = _start_training_batch_runtime(
                 mode=str(mode),
                 bid=bid,
@@ -2575,7 +2625,8 @@ def main() -> int:
                 sched_path=sched_path,
                 auto_ymd=str(auto_ymd or ""),
                 training_preflight=training_preflight,
-                publish_last=bool(publish_last),
+                publish_last=batch_publish_last,
+                output_dir=batch_output_dir,
             )
             job_key = str(batch_runtime["job_key"])
             batch_started_at = float(batch_runtime["batch_started_at"])
@@ -2619,7 +2670,7 @@ def main() -> int:
                 _write_batch_results(
                     results=results,
                     out_path=out_path,
-                    publish_last=bool(publish_last),
+                    publish_last=batch_publish_last,
                 )
 
             def _mark_interrupted(exc: KeyboardInterrupt) -> None:
@@ -2789,7 +2840,12 @@ def main() -> int:
                             as_of_date=str(as_of_date),
                             results=results,
                             write_results=_write_results,
-                            publish_last=bool(publish_last),
+                            publish_last=batch_publish_last,
+                            output_dir=(
+                                batch_output_dir.parent / "homogeneity"
+                                if batch_output_dir is not None
+                                else None
+                            ),
                         )
                     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
                         # best-effort only; never break training batch.
@@ -2809,7 +2865,7 @@ def main() -> int:
                         out_path=out_path,
                         results=results,
                         traders=traders,
-                        publish_last=bool(publish_last),
+                        publish_last=batch_publish_last,
                     )
                 return results
             except KeyboardInterrupt as exc:

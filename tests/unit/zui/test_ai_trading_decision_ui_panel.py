@@ -416,6 +416,31 @@ def test_historical_validated_plan_without_execution_boundary_is_read_only() -> 
     assert not any("A轨今日计划订单" in item for item in markdowns)
 
 
+def test_late_authorized_plan_warns_without_claiming_open_execution() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view.update(
+        {
+            "execution_allowed": False,
+            "execution_boundary_status": "a_execution_selection_not_ready_before_open",
+            "decision_timing": "authorized_rerun",
+            "alpha_eligible": False,
+        }
+    )
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    assert any("不能按更早的开盘价追溯成交" in item for item in markdowns)
+    assert any("无订单结转" in item for item in markdowns)
+    assert any("color:#b00020;font-weight:700" in item for item in markdowns)
+    assert not any("A轨今日计划订单" in item for item in markdowns)
+
+
 def test_ready_ai_plan_remains_visible_when_technical_diagnostic_is_unavailable() -> None:
     mock_st = _streamlit_mock()
     view = _research_view()

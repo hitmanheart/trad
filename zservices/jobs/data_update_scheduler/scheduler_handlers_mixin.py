@@ -246,22 +246,34 @@ def _blocking_failed_rows(
     *,
     non_blocking_values: set[str],
 ) -> JsonRows:
-    return [
-        row for row in rows
-        if str(row.get("data_type") or "").strip().lower() not in non_blocking_values
-    ]
+    # Keep the scheduler's terminal-status classification aligned with the
+    # canonical web download service.  ``margin`` is configured as a
+    # non-blocking data type only for supplier-lag/empty/partial-coverage
+    # responses.  Permission, API, disk, or other provider failures must
+    # remain blocking so a failed margin download cannot be reported as a
+    # successful daily task.
+    from zservices.data.data_download_web_service import (
+        _is_non_blocking_margin_failure,
+    )
+
+    blocking: JsonRows = []
+    for row in rows:
+        data_type = str(row.get("data_type") or "").strip().lower()
+        if data_type not in non_blocking_values:
+            blocking.append(row)
+            continue
+        if data_type == DataType.MARGIN.value and not _is_non_blocking_margin_failure(row):
+            blocking.append(row)
+    return blocking
 
 
 def _find_retryable_margin_failure(result: object) -> JsonDict | None:
+    from zservices.data.data_download_web_service import (
+        _is_non_blocking_margin_failure,
+    )
+
     for row in _extract_failed_rows(result):
-        if str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value:
-            continue
-        err = str(row.get("error") or "").strip().lower()
-        if (
-            "empty provider result" in err
-            or "returned empty" in err
-            or "incomplete exchange coverage" in err
-        ):
+        if _is_non_blocking_margin_failure(row):
             return dict(row)
     return None
 
@@ -979,7 +991,6 @@ class DataUpdateSchedulerHandlersMixin:
         trace_id: object | None,
         targeted_daily_retry: bool,
         margin_retry_attempt: int,
-        failed_rows: JsonRows,
         blocking_failed_rows: JsonRows,
         selected_daily_type_values: set[str],
         day_ok: bool,
@@ -998,27 +1009,26 @@ class DataUpdateSchedulerHandlersMixin:
             if "incomplete exchange coverage" in margin_error
             else "empty_provider_result"
         )
-        if targeted_daily_retry and margin_retry_attempt < 2:
-            return True, self._schedule_margin_retry_request(
+        if not targeted_daily_retry or margin_retry_attempt < 2:
+            retry = self._schedule_margin_retry_request(
                 task=task,
                 svc=svc,
                 trade_date=str(today),
-                next_attempt=int(margin_retry_attempt) + 1,
-                reason=f"{retry_reason}_followup",
+                next_attempt=int(margin_retry_attempt) + 1 if targeted_daily_retry else 1,
+                reason=f"{retry_reason}_{'followup' if targeted_daily_retry else 'initial'}",
                 trace_id=str(trace_id) if trace_id else None,
             )
-        if (not targeted_daily_retry) and not blocking_failed_rows and len(failed_rows) == 1:
-            return True, self._schedule_margin_retry_request(
-                task=task,
-                svc=svc,
-                trade_date=str(today),
-                next_attempt=1,
-                reason=f"{retry_reason}_initial",
-                trace_id=str(trace_id) if trace_id else None,
-            )
+            # A deferred margin failure cannot hide other required failures.
+            # Targeted repairs are successful only when their retry is queued.
+            if targeted_daily_retry:
+                day_ok = bool(retry.get("scheduled")) and not any(
+                    str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value
+                    for row in blocking_failed_rows
+                )
+            return day_ok, retry
         margin_retry.update(
             {
-                "reason": "retry_limit_exhausted" if targeted_daily_retry else "not_margin_only_failure",
+                "reason": "retry_limit_exhausted",
                 "last_error": str(retryable_margin_failure.get("error") or ""),
             }
         )
@@ -1302,7 +1312,6 @@ class DataUpdateSchedulerHandlersMixin:
                 trace_id=trace_id,
                 targeted_daily_retry=targeted_daily_retry,
                 margin_retry_attempt=margin_retry_attempt,
-                failed_rows=failed_rows,
                 blocking_failed_rows=blocking_failed_rows,
                 selected_daily_type_values=selected_daily_type_values,
                 day_ok=day_ok,
@@ -1349,7 +1358,7 @@ class DataUpdateSchedulerHandlersMixin:
                 }
             )
             task.metadata["margin_delayed_retry"] = dict(margin_retry)
-            if not bool(day_ok) and not bool(margin_retry.get("scheduled")):
+            if not bool(day_ok):
                 failed_preview = [
                     {
                         "data_type": str(row.get("data_type") or ""),

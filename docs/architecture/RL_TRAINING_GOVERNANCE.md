@@ -17,8 +17,9 @@
 - `runtime_data/trader_rl_incumbent_registry.json` 当前仍是历史 incumbent 快照：`trend`、`explorer` 的最近 artifact 为 2026-08-04，`opportunistic` 为 2026-08-12，`stable` 为 2026-07-22；不能把 registry 的更新时间或旧 fair25d 数字解释为近期市场已验证。
 - 四席均记录 `quality_gate_passed=true`、`evidence_gate_passed=true`、`effective_25d_evidence_status=ok`，但 `trend/explorer/opportunistic` 的 `fairness_window_qualification` 为 `research_current_overlap`，`can_be_used_for_replace_decision=false`；`stable` 的 `full_coverage_current_fair25d` 只表示覆盖完整，仍须单独满足训练后 OOS 才能写 registry。
 - `opportunistic` 历史 fair25d 费后收益约 `-16.48%`、最大回撤约 `-23.03%`、风险调整收益约 `-3.25`；这是旧窗口诊断事实，不足以单独证明近期应训练或替换。
-- 处理决定：当前没有满足“单席、单职责、单因果变量、至少两个不重叠窗口”的新训练假设，不启动长训、Optuna 或参数枚举；继续使用现有 incumbent，并等待新的同窗、同费用、同账户 policy-RAW 证据。
-- 该审计只读，不改变 registry、serving、模型产物或正式交易链；下次候选训练必须先证明公平窗口为 `can_be_used_for_replace_decision=true`，再进入 seed1。
+- 处理决定（当次审计）：尚未形成有数据依据的单席、单职责、单因果变量训练假设，未启动长训、Optuna 或参数枚举；保留 incumbent，先补同窗、同费用、同账户 policy-RAW 证据。
+- 该审计不是所有新研究训练的启动门禁。早期 `research_only` 实验在本轮真实数据、日期、输入版本与隔离产物检查通过后，可以验证明确的单变量假设；不要求先有两个不重叠盈利窗口或 `can_be_used_for_replace_decision=true`。旧 Optuna 批次的 readiness 只提供历史兼容性与资源参考，不能代替本轮数据预检。正式 seed 确认和 registry 晋级仍遵守 3.1 与 3.14 的训练后 OOS、连续账户和双 seed 契约；本段不改变 registry、serving 或正式交易链。
+- 隔离研究仍执行 D1 observation 完整性预检，并在本次 run manifest 保存结果；`training_release_lane=research_only` 不发布全局 `d1_observation_preflight_last/history`。正式训练保留既有预检报告发布行为；是否发布报告不影响缺数据时阻断训练的语义。
 
 ## 1）当前正式范围
 
@@ -91,6 +92,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 
 - `runtime_data/training_history.json` 是训练审计历史，不是 incumbent/latest 指针；多个 trader 训练可同时完成，因此追加必须使用 `runtime_data/tmp/locks/training_history.json.lock` 串行化完整的读-改-写事务，并通过 `AtomicFileWriter` 原子替换。禁止恢复无锁直接写文件的实现，否则后完成的席位可能覆盖先完成的历史记录。
 - 历史修复只能依据已完成 manifest 只追加，不覆盖原记录；修复行必须带 `history_repair` 标记，且不能被读成晋级证据。plateau diagnostics 读取 training history 时按 timestamp 排序，并同时读取 manifest metadata 判断 smoke/research/promotion 身份。
+- 训练解释中的跨 seed 诊断只比较同一 `repeat_group_id`、训练日期和模型兼容签名一致的已完成 manifest；候选快照日期不合规、指标缺失或非有限值的记录不进入统计。缺少可比身份或两个有效 seed 时输出 `insufficient_runs`，不得把不同批次、动作空间或无指标记录拼成稳定性证据；该诊断不提供 OOS 或晋级资格。
 - 该护栏只保护训练审计写入，不改变训练、reward、observation、action、registry、serving、正式计划或账户语义；缺失历史记录不得通过改写 manifest 或 registry 补造。
 
 ### 3.2 训练期 TradingPolicy 配置快照
@@ -154,14 +156,14 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 
 - formal schedule run 默认必须显式绑定 `runtime_data/candidate_history/<as_of_date>_candidate_symbols_by_trader.json` 这一 canonical 历史快照；不得把可变的 `runtime_data/candidate_symbols_by_trader.json` 当作 formal 默认输入。仅当 current selector 已变更、canonical 历史快照无法代表本轮公平窗口时，允许通过 CLI 显式绑定批次只读的 current-selector 候选快照；该快照不得覆盖 canonical history，必须带来源快照、批次和 selector 版本留痕。
 - 显式 current-selector 候选快照允许直接复用冻结的 `*_stock_selection_by_trader.json`：训练池只读取对应 trader 的 `selected_symbols`，并以顶层 `as_of_date / stock_selector_version_id` 作为日期和版本事实。它不是新的候选生成器，也不得把分数、Team Gate、资金或订单结果倒灌进 RL；快照缺少该 trader、日期、版本或 `selected_symbols` 时必须 fail-closed，不得静默退回 canonical `candidate_history`。该适配解决的是“训练实际看到的候选集合”与 serving selector TopK 一致性；训练策略的正式替换仍须经训练截止日之后的 paired policy RAW `post_training_oos` 和双 seed 共识，冻结同窗 compare 只作当前适应性诊断。
-- 显式 current-selector 绑定也允许用于 `smoke`，用途仅为验证“训练候选输入、日期和 selector 指纹”确已贯通，并将事实写入 manifest；没有显式绑定的 smoke 继续跳过该校验。训练内核强制 `smoke => registry_write_enabled=false`；smoke 不执行 formal-reference sidecar、不生成晋级证据、不写 registry，不能因输入校验通过而误读为 formal challenger。
+- 显式 current-selector 绑定也允许用于 `smoke`，用途仅为验证“训练候选输入、日期和 selector 指纹”确已贯通，并将事实写入 manifest；未显式绑定时，`smoke` / research-only 入口若存在同日 canonical `candidate_history`，会自动绑定该只读快照，避免隔离运行目录为空导致接线假失败。训练内核强制 `smoke => registry_write_enabled=false`；smoke 不执行 formal-reference sidecar、不生成晋级证据、不写 registry，不能因输入校验通过而误读为 formal challenger。
 - 当命令同时提供显式候选快照、预期 selector 版本和逐日冻结快照根时，正式训练 preflight 中发现的 `reports/trader_plans` 历史输入落后只能作为只读审计提示；不得为了消除提示而重写 scheduler-owned 正式历史计划，也不得因此阻止该冻结输入的 challenger。缺少任一身份字段时不适用此例外，仍按原有正式计划一致性规则处理。
 - 正式 current-selector challenger 必须把显式候选快照、预期 selector 版本和逐日冻结快照根作为不可拆分的输入三元组；正式训练 preflight 必须在特征加载和训练前复用同一 formal-reference resolver，只读验证最近 25 个评价交易日及 1 个前置交易日的文件、日期、selector 身份与逐席模型路径。任一字段缺失、覆盖不完整、身份漂移或校验异常均须 fail-closed；不得在训练后才发现，也不得从其他候选目录静默猜测或重建评价 root。smoke 不执行该 RAW sidecar 门禁。
 - 显式候选快照包含逐 trader selector 模型路径时，formal-reference 无论直接复用还是在 run 隔离目录重建逐日快照，都必须把同一份逐 trader 路径映射带入 paired 身份门禁；不得因重建分支漏传映射而退化为聚合 selector 版本比较，避免单席 selector 更新误伤其他席位的公平证据。
 - 训练 manifest 的 `selector_replay_identity` 必须同时冻结 selector 版本与完整配置、selector manifest 内容摘要、四席 LGBM 模型内容摘要，以及候选生成版本、完整配置和配置摘要；OOS sidecar 必须优先复用该 run 身份，缺任一关键内容时继续 fail-closed，不得用当前 registry、当前候选生成配置或新模型路径补齐旧 run。该身份覆盖 selector/LGBM 主路径；若未另外封存 style-fit shadow 模型内容身份，只能称为主 selector replay，不能宣称完整 style-fit 历史重放。
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`；若使用显式 current-selector 快照，其内嵌 selector 版本还必须等于命令声明的预期版本。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
-- 本约束只把 canonical 默认候选池收紧到 formal schedule；research / smoke 可以在没有 candidate snapshot 时使用 sampled fallback，但只要命令或 metadata 给出了明确 `as_of_date`，任何实际读取的 candidate snapshot 也必须与该日期严格相等。较新、较旧或缺少日期的 snapshot 都必须在训练前 fail-closed，不能把 latest 文件当作历史输入；若要使用当前 selector，必须显式绑定同日快照或复用同日 selection artifact。解析出 `candidate_symbols_snapshot_v1` 时，stage1 broad pool 必须在该席完整候选序列内按原顺序加载，跳过缺失、空或短于训练最低行数的标的，并向后补至 `max_broad_symbols` 上限；不得因单个短历史标的整池失败，也不得回到全市场 `universe` 随机补位。stage2 fine pool 继续按候选池和既有 fine policy 加载。只有没有 candidate snapshot 的 research / smoke 才允许 sampled fallback。research / smoke 一旦显式声明 current-selector 绑定，也必须校验同日和 selector 版本，但只用于输入真实性验证；显式 `formal_selector_snapshot_selected_symbols_v1` 和复用 selection artifact 都以已冻结的固定标的身份为准，继续保持逐标的数据完整性 fail-closed，禁止用候选后排替换，并在 formal compare 前要求其 `as_of_date` 同日。
+- 本约束把 canonical 默认候选池收紧到 formal、research 和 smoke 的同日输入：只要同日 `candidate_history` 存在，入口必须绑定它；命令或 metadata 给出明确 `as_of_date` 时，实际读取的 candidate snapshot 必须与该日期严格相等。较新、较旧、缺失或无法读取的 snapshot 都必须在训练前 fail-closed，不能把 mutable latest、全市场 `universe` 或随机 sampled fallback 当作候选池；若要使用当前 selector，必须显式绑定同日快照或复用同日 selection artifact。缺少同日 canonical 快照时，research / smoke 返回 `research_candidate_snapshot_not_ready`，先补齐输入再训练。解析出 `candidate_symbols_snapshot_v1` 时，stage1 broad pool 必须在该席完整候选序列内按原顺序加载，跳过缺失、空或短于训练最低行数的标的，并向后补至 `max_broad_symbols` 上限；不得因单个短历史标的整池失败，也不得回到全市场 `universe` 随机补位。stage2 fine pool 继续按候选池和既有 fine policy 加载。research / smoke 一旦显式声明 current-selector 绑定，也必须校验同日和 selector 版本，但只用于输入真实性验证；显式 `formal_selector_snapshot_selected_symbols_v1` 和复用 selection artifact 都以已冻结的固定标的身份为准，继续保持逐标的数据完整性 fail-closed，禁止用候选后排替换，并在 formal compare 前要求其 `as_of_date` 同日。
   - research-only 的 RL 模型文件必须落在本次 study / trial 的运行目录内；其 `model_artifact_store_base_dir` 必须同时留在 run manifest 与 formal sidecar registry override。仅 sidecar 的隔离 serving 可读取该路径，正式 serving / registry / latest 不得引用研究模型目录。
 
 ### 3.10 单环境可交易性结果缓存
@@ -204,7 +206,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 
 ### 3.16 stage2 每日候选投影
 
-- 默认 `episode_static_v1` 保持历史训练行为。`selector_daily_held_first_v1` 只允许作为 stage2 近期适配实验：stage1 仍使用同一固定候选快照内的静态槽位（没有 candidate snapshot 的 research / smoke 才允许 sampled fallback），stage2 每个决策日只复用 canonical 历史中该日当时可知且已完成血缘校验的 selector 排名；已有持仓按存续 purchase lot 最早买入日、同日按 symbol 排序，其后按当日排名补满剩余槽位，与正式 serving 的候选投影职责一致。不得把 binding/as-of 终点快照的 `selected_symbols` 当成逐日历史输入或存活过滤器。
+- 默认 `episode_static_v1` 保持历史训练行为。`selector_daily_held_first_v1` 只允许作为 stage2 近期适配实验：stage1 仍使用同一固定候选快照内的静态槽位；若同日 candidate snapshot 缺失，入口必须先补齐快照并 fail-closed，不得 sampled fallback。stage2 每个决策日只复用 canonical 历史中该日当时可知且已完成血缘校验的 selector 排名；已有持仓按存续 purchase lot 最早买入日、同日按 symbol 排序，其后按当日排名补满剩余槽位，与正式 serving 的候选投影职责一致。不得把 binding/as-of 终点快照的 `selected_symbols` 当成逐日历史输入或存活过滤器。
 - 术语映射：这里的“静态”只指同一训练链 stage1 使用固定候选槽位；“动态”只指同一训练链 stage2 按决策日替换候选，二者不是两套模型、环境或训练入口。
 - 该模式必须读取 canonical `runtime_data/stock_selection_history` 中每个决策日当时真实可得的 selector 排名，按实际市场日历和近期窗口精确推导 `required_state_dates / required_trade_dates`。逐日 selector 版本、模型和已正式签出的 `v2_float_aligned / selector_score_return_blend_v1` schema 可以随历史事实变化，但每一天都必须按快照里的 selector 版本和 trader 模型路径闭合 registry/manifest 血缘，且模型数据截止日不得晚于该决策日。缺日、血缘冲突、未来泄漏、日期轴错位、候选不足或任何已持仓股票可能被移出 active slots 时 fail-closed，不得退回随机候选或冻结 current-selector 根。
 - stage2 fine 数据域必须取 required state dates 的逐日 TopK，按“日期升序、日内排名”去重形成有序并集；不得用 binding/as-of 终点快照的 `selected_symbols` 做存活过滤。复用 selection artifact 时，仍必须比较其候选快照与 binding 快照中当前 trader 的有序 `selected_symbols`，不一致即拒绝；该比较只防止两份终点候选身份混用，不得成为逐日并集过滤器。`formal_candidate_snapshot_binding.source_snapshot_root` 继续只服务冻结 current-selector 的 paired RAW，不参与 stage2 PIT 训练。最后训练信号日不等于标签已知日，禁止用它证明无未来泄漏。
@@ -260,12 +262,12 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
   - 当前窗口口径：
     - `window_days=80`
     - `recent_adaptation_window_days=45`（20 行 observation warmup + 25 个真实决策步）
-    - 对外简化为 `80+45+25`：80 日较长训练、45 日近期适应、25 日最新 F25D 同窗比较。
+    - 对外简化为 `80+45+25`，三个数字的单位不同：`window_days=80` 是 OHLCV loader 截止日前 80 个自然日的取数范围；`recent_adaptation_window_days=45` 是该数据最后 45 行课程（20 行 observation warmup + 25 个决策步）；F25D 是 25 个交易日的同窗比较。实际可用行数和日历对齐仍须在本轮数据预检确认，不能把 80 自然日写成 80 个交易日。
     - `current_market_window_days=30` 仅作为旧 manifest、运行时和最小样本兼容字段保留，不再视为独立训练阶段、调度周期或晋级窗口。
     - `window_size=20`
     - `min_rows_required=30`
   - 课程缩窗纪律：
-    - 当前正式读法应统一理解为：训练课程是 `80+45` 两阶段，F25D 是单独的 25 日比较窗口；30 日字段只承担兼容/最小样本职责。
+    - 当前正式读法应统一理解为：训练课程是 `80+45` 两阶段，F25D 是单独的 25 交易日比较窗口；单位以本节 loader/课程说明为准，30 日字段只承担兼容/最小样本职责。
     - 新代码和新文档不得围绕 `current_market_window_days` 新增调度、晋级或报告逻辑；物理删除需另行完成全消费者迁移。
     - 若要缩短课程，近期适应窗口必须大于 `window_size`，且必须保留 20 行 observation warmup 与 25 个真实决策步的最低语义。
     - H5/H10/H20/H60 成熟性只属于离线后验分析；训练环境不再读取未来 horizon。后验分析必须按真实成熟日拒绝缺失，不得把片段末日夹值当作成熟结果，也不得把后验值回灌 RL 决策闭环。
@@ -276,7 +278,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
     - formal repeat 的第 2 轮只允许复用第 1 轮已固定的候选池身份；不得加载第 1 轮 challenger 的模型权重。调度层只可传递 `selection_artifact_path / selection_reuse_run_id`，不得写入 `force_continue_*`。两个 seed 必须从同一个训练开始时已登记的 incumbent 起步，且不得彼此串接。
   - 训练起点默认 `fixed_zero_v1`。`seeded_random_start_v1` 只允许 stage1 research-only 诊断，至少保留 25 个剩余交易步，stage2 与训练后 eval 仍固定起点，且禁止 registry write；它是同一窗口内的起点状态增广，不是独立市场轨迹或新增数据。既有 `episode_start_sampling` 对所有策略统一记录 stage1/stage2 的实际 episode 数、环境最大轨迹长度和唯一开始步；默认固定起点也必须留痕，避免把大量 timesteps 误读为同等数量的独立市场经验。正式 manifest/history 只保存聚合事实，不复制逐 episode 起点明细；run 级 registry 请求与提交事实分别只看 `registry_write_enabled` 和 `registry_write_applied`。
   - `seed` 是 canonical run seed，继续控制 selection、数据采样、训练/评估环境，并在无研究覆盖时同时控制算法，保持既有 formal 行为不变。只有显式 research-only 拆因实验可以设置不同的 `research_algorithm_seed` 专门控制算法初始化、随机 rollout action 与 minibatch shuffle；该能力必须同时满足 `registry_write_enabled=false / disable_incumbent_continue=true / selection_mode=reused_artifact`，否则 fail-closed。stage1/stage2 环境仍分别使用 `seed` 与 `seed+7`；因 Stable-Baselines3 构造算法时会重播绑定环境 seed，runtime 必须在 learn 前恢复 canonical 环境 seed。manifest 必须在 `training_seed_contract` 留存 run、算法、环境和两阶段 seed、解耦状态与 `promotion_eligible=false`，不得把实际 seed 写入模型兼容签名。
-  - 上述拆因实验必须把裁剪后的 broad/fine 实际训练 DataFrame 做全内容 digest，至少覆盖 symbol、index、columns、dtype 与 values；还必须对 stage1/stage2 每个环境实际 reset 得到的逐 episode 槽位序列做聚合 digest。两臂的 selection artifact、数据 digest、槽位 schedule digest、窗口、预算、reward、observation、动作、账户、费用与执行语义必须一致，唯一因果变量只能是算法 `seed`。任一身份不一致则实验无效；正式 manifest 只保留 digest 与聚合计数，不复制完整数据或逐 episode 明细。
+  - 上述拆因实验必须把裁剪后的 broad/fine 实际训练 DataFrame 做全内容 digest，至少覆盖 symbol、index、columns、dtype 与 values；还必须对 stage1/stage2 每个环境实际 reset 得到的逐 episode 槽位序列做聚合 digest。每次训练后评估在 `run_eval_once` 完成真实输入选择后，复用同一 digest 方法把含 observation warmup 的完整 DataFrame 身份记录在该次返回 metrics 的 `prepared_training_data_identity`；long、recent、窗口评估各自保留自己的输入摘要，task-aligned 评估按实际完整 fine map 记录，不写全局 meta、不复制快照、不回填旧 manifest。该身份仅供只读复核，缺少旧摘要不构成后续训练门禁。两臂的 selection artifact、数据 digest、槽位 schedule digest、窗口、预算、reward、observation、动作、账户、费用与执行语义必须一致，唯一因果变量只能是算法 `seed`。任一身份不一致则实验无效；正式 manifest 只保留 digest 与聚合计数，不复制完整数据或逐 episode 明细。
   - 人话：
     - 这是正式 schedule 参数基线，不再是每周自动给冠军续训/重训的固定任务；需要训练时必须明确启动，且不能和诊断入口混用。
 
@@ -303,7 +305,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
     - 旧 observation 冠军不得继续表述成"最新版正式冠军"。
   - 当前窗口口径：
     - 默认复用正式 `config/training_schedule.json`
-    - 当前对外课程：`80+45` 两阶段训练，最新 F25D 作为 25 日同窗比较。
+    - 当前对外课程：`80+45` 两阶段训练（80 自然日取数、最后 45 行近期课程），最新 F25D 作为 25 交易日同窗比较。
     - 兼容字段：`current_market_window_days=30` 仍由旧 manifest/运行时读取，但不得被解释为第三阶段或新的业务窗口。
     - 当前默认观测与最小样本：`window_size=20`、`min_rows_required=30`
   - 人话：
@@ -398,7 +400,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
   - `2026-06-20` 曾引入的 training-side recent hard floor 已随 paired policy RAW 双 seed 契约退役；相关字段只允许解释历史 run，不得否决当前 RAW 胜者或阻止 seed2。
   - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门
   - 旧 `120d recent market window` 只保留在 `business_advisory`
-  - 当前对外统一训练课程按 `80+45+25` 理解：80 日较长训练、45 日近期适应、25 日最新 F25D 同窗比较
+  - 当前对外统一训练课程按 `80+45+25` 理解：80 自然日取数、最后 45 行近期适应、25 交易日最新 F25D 同窗比较；不足行数不能靠日期名称或合成可成交行情补齐
   - `current_market_window_days=30` 仅作为兼容字段保留，不得混写成第三段训练、调度周期或晋级窗口
   - F25D 默认取冻结时最新完整共同数据日结束的连续 25 个交易日；训练期间不因新数据到达而改写本轮窗口
   - 历史 `730d long horizon` 只保留为旧 run manifest metadata 追溯字段，不再参与正式 `model_gate` 计分或硬阻断，也不再作为当前训练页主表字段

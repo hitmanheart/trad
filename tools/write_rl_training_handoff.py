@@ -588,6 +588,38 @@ def _load_latest_batch_pointer_summary() -> dict[str, str]:
     }
 
 
+def _resolve_default_formal_batch_path(batch_path: Path) -> Path:
+    """Resolve the default pointer without allowing smoke/research masquerading."""
+    if batch_path.as_posix() != "runtime_data/tmp/rl_training_batch_last.json":
+        return batch_path
+    try:
+        payload = _read_json(batch_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return batch_path
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode in {"", "formal"}:
+        return batch_path
+    batch_dir = Path("runtime_data/tmp/rl_training_batch")
+    candidates: list[tuple[int, float, Path]] = []
+    if batch_dir.exists():
+        for path in batch_dir.glob("*.json"):
+            try:
+                obj = _read_json(path)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                continue
+            if str(obj.get("mode") or "").strip().lower() != "formal":
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((_auto_mode_formal_priority(obj), mtime, path))
+    if not candidates:
+        return batch_path
+    candidates.sort(key=lambda item: (item[0], -item[1]))
+    return candidates[0][2]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -641,6 +673,7 @@ def main() -> int:
             batch_path = cands[0][0]
     else:
         batch_path = Path(str(args.batch))
+        batch_path = _resolve_default_formal_batch_path(batch_path)
     if not batch_path.exists():
         print(f"未找到 batch 文件：{batch_path}")
         return 2

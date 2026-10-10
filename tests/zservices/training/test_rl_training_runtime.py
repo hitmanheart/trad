@@ -1329,6 +1329,11 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_profitability
         recent_eval_metrics={
             "profitability_mean": 0.05,
             "profitability_after_fee": 0.03,
+            "prepared_training_data_identity": {
+                "contract_version": "test_digest_v1",
+                "stage": "post_training_eval",
+                "sha256": "recent-input",
+            },
             "risk_adjusted_return_mean": 0.28,
             "max_drawdown_mean": -0.06,
             "win_rate_mean": 0.57,
@@ -1421,6 +1426,7 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_profitability
     assert challenger_compare_summary["trader_type"] == ""
     assert challenger_compare_summary["recent_profitability_after_fee"] == pytest.approx(0.03)
     assert challenger_compare_summary["recent_profitability_after_fee_source"] == "eval_metrics.profitability_after_fee"
+    assert challenger_compare_summary["recent_prepared_training_data_identity"]["sha256"] == "recent-input"
     assert "eval_profitability_after_fee_20d_equivalent" not in challenger_compare_summary
     assert "eval_profitability_after_fee_20d_equivalent_source" not in challenger_compare_summary
     assert "eval_profitability_after_fee_20d_equivalent_target_trading_days" not in challenger_compare_summary

@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_generate as mod,
 )
@@ -71,6 +73,34 @@ def _sector_snapshot(*, nonnull: int, turnover: int, nonzero: int, selection_cou
             }
         }
     }
+
+
+def test_replay_without_market_env_evidence_keeps_risk_capped_account_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.production_aligned_replay_service import build_replay_plan_generation_config
+
+    monkeypatch.chdir(tmp_path)
+    replay_config = build_replay_plan_generation_config(generated_plan_root=tmp_path / "plans")
+    monkeypatch.setattr(mod, "_load_recent_account_recovery_evidence", lambda **_kwargs: {"tier": "strong"})
+    monkeypatch.setattr(mod, "_load_sector_reentry_evidence_from_snapshot", lambda **_kwargs: {"tier": "strong"})
+
+    out = _require_dict(mod._apply_reentry_governance_to_risk_hard_limits(
+        as_of_date="2026-01-08",
+        cfg=SimpleNamespace(max_position_size=0.1),
+        base_risk_hard_limits=_base_risk_capped(),
+        market_env_evidence=replay_config.market_env_evidence_override,
+        account_config={},
+        snapshot={},
+        trader_type="stable",
+    ))
+
+    permissions = _dict_or_empty(out.get("trade_permissions"))
+    reentry = _dict_or_empty(_dict_or_empty(out.get("evidence")).get("reentry_governance"))
+    assert permissions["allow_new_buy"] is False
+    assert permissions["allow_reduce_sell"] is True
+    assert reentry["stage"] == "wait"
+    assert _dict_or_empty(reentry.get("market_recovery"))["status"] == "missing"
 
 
 def test_reentry_governance_keeps_sell_only_when_recovery_evidence_is_weak(tmp_path, monkeypatch) -> None:

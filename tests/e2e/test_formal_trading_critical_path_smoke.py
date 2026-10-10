@@ -276,7 +276,9 @@ def test_formal_trading_account_snapshot_rebuilds_from_same_execution_fact(
 
     import zinfra.persistence.unified_data_manager as udm
 
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+    # Account valuation is a local-SSOT/PIT read; patch the local-only entrypoint
+    # rather than the remote-capable default manager.
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
 
     account_config = AccountSnapshotService(
         ledger=ledger,

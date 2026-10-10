@@ -119,6 +119,8 @@ def _resolve_default_batch_path(batch_path: Path) -> Path:
     if batch_path.as_posix() != "runtime_data/tmp/rl_training_batch_last.json":
         return batch_path
     payload = _read_json(batch_path)
+    latest_mode = str(payload.get("mode") or "").strip().lower()
+    latest_is_explicitly_nonformal = bool(latest_mode and latest_mode != "formal")
     batch_dir = Path("runtime_data/tmp/rl_training_batch")
     candidates: list[tuple[int, float, Path]] = []
     if batch_dir.exists():
@@ -138,7 +140,7 @@ def _resolve_default_batch_path(batch_path: Path) -> Path:
         return batch_path
     candidates.sort(key=lambda item: (item[0], -item[1]))
     best_priority, _, best_path = candidates[0]
-    if best_priority < _formal_batch_priority(payload):
+    if latest_is_explicitly_nonformal or best_priority < _formal_batch_priority(payload):
         return best_path
     return batch_path
 

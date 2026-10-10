@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from share.contracts.stock_selection_quality_contracts import StockSelectionQualitySnapshot, TraderQualitySnapshot
+from zservices.training import stock_selection_quality_service as quality_service
 from zservices.training.stock_selection_quality_service import (
     build_stock_selection_quality_snapshot_from_candidate_history,
     build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
@@ -64,7 +65,8 @@ class _FakePredictModel:
         return arr[:, 0] * 2.0 + arr[:, 1] * 0.1
 
 
-def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
+@pytest.mark.parametrize("second_group_date, expected_ic_coverage", [("2026-04-04", 1.0), ("2026-03-28", 2.0)])
+def test_build_stock_selection_quality_snapshot_and_persist(tmp_path, second_group_date, expected_ic_coverage) -> None:
     score_a, ret5_a, x_a = _build_group(0.01)
     score_b, ret5_b, x_b = _build_group(0.02)
     dd_a = np.linspace(0.01, 0.10, 10, dtype=float)
@@ -84,7 +86,7 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
                     ]
                 },
                 "group_sizes": {"val": [10, 10]},
-                "group_as_of_dates": {"val": ["2026-03-28", "2026-04-04"]},
+                "group_as_of_dates": {"val": ["2026-03-28", second_group_date]},
                 "future_return_parts": {
                     "val": {
                         "5d": [ret5_a, ret5_b],
@@ -114,10 +116,11 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     payload = snapshot.to_dict()
     stable = payload["by_trader"]["stable"]
     assert payload["window_start"] == "2026-03-28"
-    assert payload["window_end"] == "2026-04-04"
+    assert payload["window_end"] == second_group_date
     assert stable["candidate_pool_stats"]["coverage_days"] == 2
     assert payload["canonical_horizons_days"] == [5, 10, 20, 60]
     assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
+    assert stable["rank_ic_by_horizon"]["5d"]["coverage"] == expected_ic_coverage
     assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["60d"]["rank_ic_mean"] > 0.99
@@ -721,7 +724,22 @@ def test_frozen_selector_snapshot_quality_is_topk_only_and_keeps_lineage(tmp_pat
         )
 
 
-def test_frozen_selector_snapshot_quality_uses_full_ranked_arrays_when_present(tmp_path) -> None:
+@pytest.mark.parametrize(
+    "ranked_override",
+    [None, {"ranked_score_schema_version": "invalid"}, {"ranked_scores": [1.0]},
+     {"ranked_symbols": ["S0"] * 10}, {"ranked_symbols": [""] + [f"S{i}" for i in range(1, 10)]},
+     {"ranked_scores": [float("nan")] + [float(i) for i in range(1, 10)]},
+     {"ranked_scores": [None] + [float(i) for i in range(1, 10)]}],
+)
+def test_frozen_selector_snapshot_quality_uses_full_ranked_arrays_when_present(tmp_path, monkeypatch, ranked_override) -> None:
+    projection_calls = []
+    original_projection = quality_service._frozen_snapshot_ranked_rows
+
+    def record_projection(*, payload, trader_type):
+        projection_calls.append((payload["as_of_date"], trader_type))
+        return original_projection(payload=payload, trader_type=trader_type)
+
+    monkeypatch.setattr(quality_service, "_frozen_snapshot_ranked_rows", record_projection)
     root = tmp_path / "frozen_selector"
     root.mkdir(parents=True, exist_ok=True)
     unified_root = tmp_path / "trad_data" / "unified"
@@ -757,6 +775,7 @@ def test_frozen_selector_snapshot_quality_uses_full_ranked_arrays_when_present(t
                         "ranked_symbols": list(reversed(symbols)),
                         "ranked_scores": [float(index) for index in range(9, -1, -1)],
                         "ranked_score_schema_version": "v1_float_aligned",
+                        **(ranked_override or {}),
                         "diagnostics": {
                             "feature_set_version": "feature_set_demo",
                             "training_profile_id": "profile_demo",
@@ -782,16 +801,33 @@ def test_frozen_selector_snapshot_quality_uses_full_ranked_arrays_when_present(t
 
     payload = snapshot.to_dict()
     stable = payload["by_trader"]["stable"]
+    assert projection_calls == [("2026-01-02", "stable")]
+    if ranked_override is not None:
+        assert stable["diagnostics"]["full_ranked_rows"] is False
+        assert stable["rank_ic_by_horizon"] == {}
+        assert stable["decile_spread_by_horizon"] == {}
+        assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] > 0.0
+        return
     assert stable["diagnostics"]["metric_scope"] == "frozen_full_ranked_universe"
     assert stable["diagnostics"]["full_ranked_rows"] is True
     assert stable["candidate_pool_stats"]["avg_candidate_count"] == 10.0
     assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
+    assert stable["rank_ic_by_horizon"]["5d"]["coverage"] == 1.0
+    assert stable["rank_ic_by_horizon"]["10d"]["sample_days"] == 0
+    assert stable["rank_ic_by_horizon"]["10d"]["coverage"] == 0.0
     assert stable["decile_spread_by_horizon"]["5d"]["spread"] > 0.0
     assert (
         stable["topk_quality_by_horizon"]["5d"]["avg_return"]
         < stable["decile_spread_by_horizon"]["5d"]["top_decile_avg_return"]
     )
     assert stable["topk_quality_by_horizon"]["5d"]["excess_vs_candidate_pool"] > 0.0
+
+
+@pytest.mark.parametrize("by_trader", [None, [], {"stable": None}, {"stable": []}])
+def test_frozen_ranked_projection_rejects_non_mapping_trader_payload(by_trader) -> None:
+    assert quality_service._frozen_snapshot_ranked_rows(
+        payload={"stock_selection_by_trader": by_trader}, trader_type="stable",
+    ) == []
 
 
 def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) -> None:

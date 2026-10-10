@@ -14,7 +14,10 @@ from pathlib import Path
 
 from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
-from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
+    generate_trading_plan_for_date,
+)
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 JsonDict = dict[str, object]
@@ -114,6 +117,7 @@ def backfill_missing_trader_plans(
     trader_types: list[str] | None = None,
     dry_run: bool,
     rewrite_no_signals_reason: str | None = None,
+    plan_generation_config: TradingPlanGenerationConfig | None = None,
 ) -> BackfillResult:
     plan_root_path = Path(plan_root)
     snapshot_root_path = Path(snapshot_root)
@@ -197,6 +201,7 @@ def backfill_missing_trader_plans(
                 output_dir=str(day_dir).replace("\\", "/"),
                 plan_inputs=plan_inputs,
                 prefer_governed_output=False,
+                config=plan_generation_config,
             )
             for trader_type in missing_traders:
                 written_path = plan_path_for(plan_root=plan_root_path, as_of=day, trader_type=trader_type)

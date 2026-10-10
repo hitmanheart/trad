@@ -150,7 +150,16 @@ def _render_execution_boundary_warning(
     boundary_status = str(
         research_view.get("execution_boundary_status") or "unknown"
     ).strip().lower()
-    message = (
+    timing_messages = {
+        "a_execution_selection_not_ready_before_open": (
+            "AI 补跑未满足开盘前完成条件，不能按更早的开盘价追溯成交。"
+            "本区保留决策记录，账户保持原持仓和现金并无订单结转。"
+        ),
+        "a_execution_selection_open_timing_unavailable": (
+            "AI 补跑缺少可信的开盘前完成时间，本区仅供只读，不能执行或记账。"
+        ),
+    }
+    message = timing_messages.get(boundary_status) or (
         "历史记录缺少 execution_allowed：本区仅作只读审计，禁止执行或记账。"
         if boundary_status == "missing"
         else "该历史 AI 计划未获执行权限：本区仅作只读审计，禁止执行或记账。"

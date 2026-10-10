@@ -802,6 +802,7 @@ def _write_style_divergence_for_batch(
     results: dict[str, Any],
     write_results: Callable[[], None],
     publish_last: bool = True,
+    output_dir: Path | None = None,
 ) -> None:
     compare_score_weight_audit = _build_compare_score_weight_audit(
         sched=sched if isinstance(sched, dict) else {},
@@ -823,6 +824,7 @@ def _write_style_divergence_for_batch(
         batch_id=str(batch_id),
         report=homo_report,
         publish_last=bool(publish_last),
+        output_dir=output_dir,
     )
     _write_style_divergence_manifest_metadata(
         batch_id=str(batch_id),
@@ -1230,8 +1232,9 @@ def _initialize_training_batch_runtime(
     traders: list[str],
     training_preflight: dict[str, Any],
     publish_last: bool,
+    output_dir: Path | None = None,
 ) -> dict[str, Any]:
-    out_dir = _RL_TRAINING_BATCH_DIR
+    out_dir = Path(output_dir) if output_dir is not None else _RL_TRAINING_BATCH_DIR
     # dry-run is a read-only planning/preflight mode.  Keep the intended path
     # in memory for the printed plan, but do not create the output directory.
     if not bool(args.dry_run):
@@ -1268,6 +1271,7 @@ def _start_training_batch_runtime(
     auto_ymd: str,
     training_preflight: dict[str, Any],
     publish_last: bool,
+    output_dir: Path | None = None,
 ) -> dict[str, Any]:
     job_key = _derive_training_job_key(mode=str(mode))
     batch_started_at = time.monotonic()
@@ -1296,6 +1300,7 @@ def _start_training_batch_runtime(
         traders=traders,
         training_preflight=training_preflight,
         publish_last=bool(publish_last),
+        output_dir=output_dir,
     )
     return {
         "job_key": job_key,
@@ -1858,8 +1863,10 @@ def _persist_style_divergence_report(
     batch_id: str,
     report: dict[str, Any],
     publish_last: bool = True,
+    output_dir: Path | None = None,
 ) -> Path:
-    homo_path = _RL_TRAINING_HOMOGENEITY_DIR / f"{batch_id}.json"
+    homo_dir = Path(output_dir) if output_dir is not None else _RL_TRAINING_HOMOGENEITY_DIR
+    homo_path = homo_dir / f"{batch_id}.json"
     _write_json_atomic_and_last(
         path=homo_path,
         payload=report,

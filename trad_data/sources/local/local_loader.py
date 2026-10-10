@@ -12,11 +12,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import threading
 from collections import OrderedDict
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -29,7 +30,6 @@ from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
 JsonDict = dict[str, object]
-STOCK_BASIC_SNAPSHOT_RETENTION_DAYS = 60
 
 
 def _timestamp_yyyymmdd(value: object) -> str | None:
@@ -715,42 +715,6 @@ class LocalLoader(BaseDataLoader):
             logger.error("Failed to load index %s data from local files: %s", symbol, exc)
             return None
 
-    def _cleanup_old_stock_basic_files(
-        self,
-        basic_dir: Path,
-        all_files: list[Path],
-        latest_file: Path,
-    ) -> None:
-        """清理超过 fair25d 重建保留期的旧 stock_basic_*.csv（保留最新文件）。"""
-
-        try:
-            cutoff_timestamp = (
-                datetime.now() - timedelta(days=STOCK_BASIC_SNAPSHOT_RETENTION_DAYS)
-            ).timestamp()
-
-            deleted_count = 0
-            for file in all_files:
-                if file == latest_file:
-                    continue
-
-                try:
-                    if file.stat().st_mtime < cutoff_timestamp:
-                        file.unlink()
-                        deleted_count += 1
-                        logger.info("Deleted old stock basic file: %s", file.name)
-                except OSError as exc:
-                    logger.warning("Failed to delete old file %s: %s", file.name, exc)
-
-            if deleted_count:
-                logger.info(
-                    "Cleaned up %s old stock basic files (older than %s days)",
-                    deleted_count,
-                    STOCK_BASIC_SNAPSHOT_RETENTION_DAYS,
-                )
-
-        except (OSError, TypeError, ValueError, AttributeError) as exc:
-            logger.warning("Failed to cleanup old stock basic files: %s", exc)
-
     def load_stock_basic(self) -> pd.DataFrame:
         """从本地文件加载股票基本信息。
 
@@ -782,10 +746,39 @@ class LocalLoader(BaseDataLoader):
                         ymd = name[len(prefix) : len(prefix) + 8]
                         candidates.append((ymd, p))
 
-                stock_basic_files = [p for _, p in candidates]
-                if stock_basic_files:
+                if candidates:
                     # 优先按“文件名中的日期”选最新，避免 mtime 不稳定导致读到旧快照。
-                    latest_file = max(candidates, key=lambda x: x[0])[1]
+                    latest_ymd = max(ymd for ymd, _ in candidates)
+                    latest_candidates = [path for ymd, path in candidates if ymd == latest_ymd]
+                    if len(latest_candidates) > 1:
+                        # 两种历史命名可能同时存在。若内容完全一致，固定优先
+                        # 新命名；若内容不同，不能让 glob/目录顺序决定股票全集。
+                        digests: dict[Path, str] = {}
+                        try:
+                            for path in latest_candidates:
+                                digests[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+                        except (OSError, TypeError, ValueError) as exc:
+                            logger.error(
+                                "Unable to compare same-date stock basic snapshots for %s: %s",
+                                latest_ymd,
+                                exc,
+                            )
+                            return pd.DataFrame()
+                        if len(set(digests.values())) != 1:
+                            logger.error(
+                                "Conflicting same-date stock basic snapshots for %s: %s",
+                                latest_ymd,
+                                ", ".join(sorted(path.name for path in latest_candidates)),
+                            )
+                            return pd.DataFrame()
+                        preferred = [
+                            path
+                            for path in latest_candidates
+                            if path.name.startswith("stock_basic_")
+                        ]
+                        latest_file = sorted(preferred or latest_candidates, key=lambda path: path.name)[0]
+                    else:
+                        latest_file = latest_candidates[0]
                     logger.info("Loading stock basic info from %s", latest_file.name)
 
                     df = pd.read_csv(latest_file, dtype=str)
@@ -795,7 +788,6 @@ class LocalLoader(BaseDataLoader):
                         if "ts_code" in df.columns:
                             df["ts_code"] = df["ts_code"].astype(str)
 
-                        self._cleanup_old_stock_basic_files(basic_dir, stock_basic_files, latest_file)
                         logger.info("Successfully loaded %s stocks from %s", len(df), latest_file.name)
                         return df
 

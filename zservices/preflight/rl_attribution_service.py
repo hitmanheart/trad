@@ -153,6 +153,66 @@ def _try_read_json(path: Path) -> dict[str, object] | None:
         return None
 
 
+def _quality_snapshot_as_of(payload: Mapping[str, object]) -> str:
+    value = payload.get("as_of_date") or payload.get("window_end") or ""
+    return str(value).strip()
+
+
+def _quality_snapshot_has_ranked_metrics(payload: Mapping[str, object]) -> bool:
+    metadata = _as_dict(payload.get("metadata"))
+    if str(metadata.get("rank_ic_unavailable_reason") or "").strip():
+        return False
+    by_trader = _as_dict(payload.get("by_trader"))
+    return any(
+        bool(_as_dict(item).get("rank_ic_by_horizon"))
+        for item in by_trader.values()
+        if isinstance(item, dict)
+    )
+
+
+def _resolve_selector_quality_snapshot(
+    input_root: Path,
+    *,
+    expected_as_of_date: str = "",
+) -> tuple[dict[str, object] | None, str]:
+    """复用 quality history 解析当前归因可用的最新 selector 快照。
+
+    ``stock_selection_quality_last.json`` 是四席共享 latest，可能因某一席
+    尚未成熟而保持旧值；RL 归因按席位读取历史中的同一正式快照，不改变
+    latest、历史文件或任何正式 selector 状态。
+    """
+
+    candidates: list[tuple[str, Path, dict[str, object]]] = []
+    latest_path = input_root / "stock_selection_quality_last.json"
+    latest_payload = _try_read_json(latest_path)
+    if latest_payload is not None:
+        candidates.append((_quality_snapshot_as_of(latest_payload), latest_path, latest_payload))
+    history_dir = input_root / "stock_selection_quality_history"
+    for path in sorted(history_dir.glob("*.json"), reverse=True) if history_dir.is_dir() else ():
+        payload = _try_read_json(path)
+        if payload is not None:
+            candidates.append((_quality_snapshot_as_of(payload), path, payload))
+    if not candidates:
+        return None, ""
+    candidates.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+    if expected_as_of_date:
+        eligible = [
+            item
+            for item in candidates
+            if item[0] >= expected_as_of_date
+            and _quality_snapshot_has_ranked_metrics(item[2])
+        ]
+        if eligible:
+            as_of, path, payload = eligible[0]
+            return payload, path.as_posix()
+    ranked = [item for item in candidates if _quality_snapshot_has_ranked_metrics(item[2])]
+    if ranked:
+        as_of, path, payload = ranked[0]
+        return payload, path.as_posix()
+    as_of, path, payload = candidates[0]
+    return payload, path.as_posix()
+
+
 def _latest_evidence_date(*values: object) -> str:
     """Choose the newest valid evidence date instead of a stale review label."""
 
@@ -244,10 +304,14 @@ def _build_selection_quality_summary(
     quality_as_of_date = str(
         quality.get("as_of_date") or quality.get("window_end") or ""
     ).strip()
+    # 质量快照的 ``as_of_date`` 是 selector 信号快照日期；其 forward
+    # label 的 ``window_end`` 可能因成熟期落后于该日期。只要快照没有
+    # 早于当前 fair25d 末日，就可以作为该席位的只读上游证据，不能因为
+    # 标签成熟滞后而把较新的快照误判为过期。
     if (
         expected_as_of_date
         and quality_as_of_date
-        and quality_as_of_date != expected_as_of_date
+        and quality_as_of_date < expected_as_of_date
     ):
         return {
             "status": "missing",
@@ -272,19 +336,6 @@ def _build_selection_quality_summary(
             ),
             "source": source,
         }
-    if metadata.get("derived_readout_eligible") is False:
-        reason = str(metadata.get("rank_ic_unavailable_reason") or "derived_readout_ineligible")
-        return {
-            "status": "missing",
-            "headline": f"选股质量快照不可进入派生归因读板：{reason}。",
-            "source": source,
-        }
-    if metadata.get("all_requested_traders_mature") is False:
-        return {
-            "status": "missing",
-            "headline": "选股质量快照尚未覆盖全部请求 trader 的成熟标签。",
-            "source": source,
-        }
     by_trader = _as_dict(quality.get("by_trader"))
     payload = by_trader.get(trader_type)
     if not isinstance(payload, dict):
@@ -293,6 +344,31 @@ def _build_selection_quality_summary(
             "headline": "缺少 ICIR / 选股质量快照，当前不能判断上游排序是否仍有信息含量。",
             "source": source,
         }
+    diagnostics = _as_dict(payload.get("diagnostics"))
+    mature_window = _as_dict(diagnostics.get("mature_window"))
+    mature_status = str(mature_window.get("status") or "").strip()
+    if mature_window and mature_status != "ready":
+        return {
+            "status": "missing",
+            "headline": (
+                f"{trader_type} 的选股标签尚未成熟，不能用于当前 RL 根因归因："
+                f"{mature_status or 'unknown'}。"
+            ),
+            "source": source,
+        }
+    if metadata.get("all_requested_traders_mature") is False and not mature_window:
+        return {
+            "status": "missing",
+            "headline": (
+                "选股质量快照未覆盖全部请求 trader，且当前 trader 没有独立成熟度证据。"
+            ),
+            "source": source,
+        }
+    # ``derived_readout_eligible`` 是四席共享 latest 的整体资格，供
+    # weekly/regime 派生读板使用。RL 归因按席位读取已有成熟、完整排名
+    # 的直接证据；不能让 explorer 未成熟或 stable 仅保留 TopK，阻断
+    # trend/opportunistic 的独立只读归因。席位自身若缺 IC/IR，仍由下方
+    # 的指标检查返回 unavailable。
     horizons = _as_dict(payload.get("rank_ic_by_horizon"))
     selected_key = next(
         (
@@ -471,6 +547,51 @@ def _build_research_execution_quality_summary(
     }
 
 
+def _replay_channels_are_comparable(
+    formal_channel: EvidenceChannelSummary,
+    raw_channel: EvidenceChannelSummary,
+) -> bool:
+    """Reuse replay identities before subtracting otherwise valid channel returns."""
+    from zservices.trading.replay.index_service import build_fra_comparability_qualification
+
+    reports: list[Mapping[str, object]] = []
+    for channel in (formal_channel, raw_channel):
+        path = channel.get("replay_last_path")
+        if not isinstance(path, str) or not path:
+            return False
+        report = _as_dict(_try_read_json(Path(path)))
+        if not report:
+            return False
+        reports.append(report)
+    formal, raw = reports
+    formal_request = _as_dict(formal.get("request"))
+    raw_request = _as_dict(raw.get("request"))
+    for key in (
+        "evaluation_trading_days",
+        "selector_snapshot_content_digest",
+        "account_seed_content_digest",
+    ):
+        value = formal_request.get(key)
+        if not value or value != raw_request.get(key):
+            return False
+    formal_results = _as_dict(formal.get("results"))
+    raw_results = _as_dict(raw.get("results"))
+    formal_incumbents = _as_dict(formal_results.get("current_incumbents_snapshot"))
+    raw_incumbents = _as_dict(raw_results.get("current_incumbents_snapshot"))
+    for key in ("stock_selector", "rl_incumbents"):
+        value = _as_dict(formal_incumbents.get(key))
+        if not value or value != _as_dict(raw_incumbents.get(key)):
+            return False
+    qualification = build_fra_comparability_qualification(
+        {
+            "F": _as_dict(formal_results.get("lane_comparability_evidence")),
+            "R": _as_dict(raw_results.get("lane_comparability_evidence")),
+        },
+        required_lanes=("F", "R"),
+    )
+    return qualification.get("status") == "comparable"
+
+
 def _build_risk_control_summary(
     *,
     formal_channel: EvidenceChannelSummary,
@@ -505,6 +626,13 @@ def _build_risk_control_summary(
         return {
             "status": "unavailable",
             "headline": "formal-current 与 policy RAW 缺少严格同窗收益事实，不能判断下游兑现差异。",
+            "cand_minus_eq_ret": None,
+            "recommendation_decision": "",
+        }
+    if not _replay_channels_are_comparable(formal_channel, raw_channel):
+        return {
+            "status": "unavailable",
+            "headline": "F/RAW 共享执行条件、选股、账户种子或模型身份未配对，不能归因收益差异。",
             "cand_minus_eq_ret": None,
             "recommendation_decision": "",
         }
@@ -719,7 +847,12 @@ def generate_rl_attribution(
     out_hist_dir = output_root_path / "rl_attribution_history"
 
     formal_evidence_summary, formal_input_sources = build_formal_evidence_summary(input_root=input_root_path)
-    stock_selection_quality = _try_read_json(input_root_path / "stock_selection_quality_last.json")
+    # 共享 latest 只代表四席完整读板；RL 归因按席位复用现有 history
+    # 解析较新的正式 selector 快照，避免 explorer 尚未成熟时把其他席位
+    # 的当前证据一并冻结在旧 latest。
+    stock_selection_quality, stock_selection_quality_path = (
+        _resolve_selector_quality_snapshot(input_root_path)
+    )
     regime_slice = _try_read_json(input_root_path / "stock_selection_quality_regime_slice_last.json")
     review_case_pack = _try_read_json(input_root_path / "review" / "review_case_pack_last.json")
     evidence_channels = {
@@ -771,6 +904,12 @@ def generate_rl_attribution(
         or _as_dict(research_offline_eval).get("window_end")
         or as_of_date
         or ""
+    )
+    stock_selection_quality, stock_selection_quality_path = (
+        _resolve_selector_quality_snapshot(
+            input_root_path,
+            expected_as_of_date=window_end,
+        )
     )
 
     by_trader: dict[str, RlAttributionTraderRow] = {}
@@ -860,7 +999,7 @@ def generate_rl_attribution(
         },
         "evidence_paths": {
             **formal_input_sources,
-            "stock_selection_quality": (input_root_path / "stock_selection_quality_last.json").as_posix() if isinstance(stock_selection_quality, dict) else None,
+            "stock_selection_quality": stock_selection_quality_path or None,
             "stock_selection_quality_regime_slice": (input_root_path / "stock_selection_quality_regime_slice_last.json").as_posix() if isinstance(regime_slice, dict) else None,
             "review_case_pack": (input_root_path / "review" / "review_case_pack_last.json").as_posix() if isinstance(review_case_pack, dict) else None,
             "research_offline_eval": str(evidence_channels["policy_raw_seat_local"].get("offline_eval_report_path") or "") or None,

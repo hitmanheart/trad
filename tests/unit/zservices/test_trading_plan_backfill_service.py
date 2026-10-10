@@ -16,9 +16,11 @@ from typing import Any
 import pytest
 
 
+@pytest.mark.parametrize("with_replay_config", [False, True])
 def test_backfill_missing_trader_plans_only_writes_missing_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    with_replay_config: bool,
 ) -> None:
     from zservices.trading import trading_plan_backfill_service as svc
 
@@ -40,6 +42,11 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
             _ = (start_date, end_date)
             return SimpleNamespace(trading_days=["2026-01-08"])
 
+    from zservices.trading.production_aligned_replay_service import build_replay_plan_generation_config
+
+    replay_config = build_replay_plan_generation_config(generated_plan_root=plan_root) if with_replay_config else None
+    received_configs: list[object] = []
+
     def _fake_generate_trading_plan_for_date(
         *,
         as_of_date: str,
@@ -48,8 +55,10 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
         output_dir: str,
         plan_inputs: Any,
         prefer_governed_output: bool,
+        config: object = None,
     ) -> None:
         _ = (account_config, plan_inputs, prefer_governed_output)
+        received_configs.append(config)
         output = tmp_path / output_dir
         output.mkdir(parents=True, exist_ok=True)
         for trader_type in trader_types:
@@ -74,6 +83,7 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
         horizon_trading_days=60,
         trader_types=["default", "stable", "trend"],
         dry_run=False,
+        plan_generation_config=replay_config,
     )
 
     assert result.considered_days == 1
@@ -83,6 +93,10 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(
     assert (plan_root / "2026-01-08" / "trading_plan_final.json").exists()
     assert (plan_root / "2026-01-08" / "trading_plan_stable.json").exists()
     assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload
+    assert received_configs == [replay_config]
+    if replay_config is not None:
+        assert replay_config.market_env_evidence_override is not None
+        assert replay_config.market_env_evidence_override["source"] == "replay_pit_evidence_required"
 
 
 def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(

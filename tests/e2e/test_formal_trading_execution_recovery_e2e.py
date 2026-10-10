@@ -111,7 +111,7 @@ def test_formal_plan_to_execution_ledger_snapshot_closes_single_day_loop(
         lambda _day: [],
     )
     monkeypatch.setattr(
-        "zinfra.persistence.unified_data_manager.get_unified_data_manager",
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
         lambda: _DataManager(),
     )
 

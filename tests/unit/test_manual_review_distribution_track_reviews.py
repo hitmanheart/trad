@@ -68,6 +68,16 @@ class _ManualReviewStreamlitStub:
     def divider(self) -> None:
         self.messages.append(("divider", ""))
 
+    def container(self, **kwargs: object) -> _NoopColumn:
+        return _NoopColumn()
+
+    def expander(self, label: str, **kwargs: object) -> _NoopColumn:
+        self.messages.append(("expander", label))
+        return _NoopColumn()
+
+    def json(self, value: object) -> None:
+        self.messages.append(("json", json.dumps(value)))
+
     def rerun(self) -> None:
         self.messages.append(("rerun", ""))
 
@@ -192,3 +202,31 @@ def test_manual_review_page_renders_distribution_track_review_prompts(
     assert "09:00 自动正式修订已经在生产链固定运行" in rendered_text
     assert "D轨 formal pre-review 待人工解释复核" not in rendered_text
     assert "R轨 isolated training result 待人工复核" not in rendered_text
+
+
+def test_selected_ai_retro_renders_proposal_reason_and_frozen_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zui.pages.manual_review_page as page_mod
+    from zui.services.manual_review_data_service import ManualReviewItem
+
+    item = ManualReviewItem("ai_trading_retro:2026-W40", "AI candidate", "pending", "warning", None, "manual_review", "summary")
+    review = {"summary": "review summary", "findings": [], "proposals": [{
+        "proposal_id": "candidate-test", "proposal_status": "trial", "observed_trigger": "trigger fact",
+        "counterexamples": ["contrary case"], "rollback": "previous method", "acceptance_test": "forward test",
+        "evidence_refs": ["/forward_evaluation/outcomes/0"],
+    }]}
+    streamlit_stub = _ManualReviewStreamlitStub()
+    streamlit_stub.session_state["manual_review_selected_item_id"] = item.item_id
+    monkeypatch.setattr(page_mod, "st", streamlit_stub)
+    monkeypatch.setattr(page_mod, "list_pending_manual_reviews", lambda: [item])
+    monkeypatch.setattr(page_mod, "list_optional_review_snapshots", lambda: [])
+    monkeypatch.setattr(page_mod, "is_acknowledged", lambda **kwargs: False)
+    monkeypatch.setattr(page_mod, "load_ai_trading_retro_review", lambda _: (review, {"forward_evaluation": {"outcomes": ["frozen date"]}}))
+    page: Any = SimpleNamespace()
+    page._render_ai_trading_retro_detail = lambda selected: page_mod.ManualReviewPage._render_ai_trading_retro_detail(page, selected)
+    page_mod.ManualReviewPage.render_content(page)
+    rendered = "\n".join(text for _, text in streamlit_stub.messages)
+    for required in ("trigger fact", "contrary case", "previous method", "forward test", "frozen date", "不代表规则已生效"):
+        assert required in rendered
+    assert ("json", '"frozen date"') in streamlit_stub.messages
