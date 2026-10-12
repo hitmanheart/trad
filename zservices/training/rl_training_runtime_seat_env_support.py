@@ -192,7 +192,15 @@ def _build_buy_execution_summary_payload(*, stats: Mapping[str, object] | None, 
             buy_lot_size_blocked_count += 1
         buy_reallocation_fill_count += _safe_int(item.get("reallocation_fill_count"))
         buy_reallocated_value_total += _safe_float(item.get("reallocated_value"))
-    fill_ratio = float(executed / requested) if requested > 0.0 else None
+    # Keep the established fill-ratio contract bounded to [0, 1]. A
+    # research-only lot-floor projection may execute one lot above the raw
+    # requested value; the unbounded facts remain available in the requested
+    # and executed totals plus per-trade projection diagnostics.
+    fill_ratio = (
+        float(min(1.0, executed / requested))
+        if requested > 0.0
+        else None
+    )
     return {
         "buy_request_count": int(len(rows)),
         "buy_trade_count": int(buy_trade_count),

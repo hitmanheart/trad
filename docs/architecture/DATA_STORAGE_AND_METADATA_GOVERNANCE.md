@@ -16,6 +16,7 @@
   - 数据类型分类、事件驱动 / 日期驱动差异、无数据语义都以本文为准。
 - 存储布局
   - 统一存储与目录分层以本文为总入口，代码事实仍以正式契约和实现为准。
+  - `cyq_perf` 的日期快照是增量来源；单日与批量 `date snapshot -> symbol store` 转换都必须保持每股每个可解析交易日唯一，日期统一为 `YYYYMMDD`。同日冲突由本次快照覆盖旧行，既有历史重复保留最后一行，不推断缺失值。快速追加仅适用于实际历史日期可解析、无重复且早于新日期的文件；否则走既有合并路径，修复历史重复并同步 metadata。重复转换不得增加行数。该约束作用于数据生产者，不在 CYQ 特征消费者另建去重链；代码验证不等于正式历史文件已修复，历史修复须另行限定范围并确认写入。
 - 元数据
   - 元数据的职责、格式约束、修复边界和重建原则统一收口在本文。
 - 缺口治理
@@ -99,6 +100,7 @@
 - 当前交易日和当前 RL 研究窗口内的数据缺口仍必须 fail-closed 或修复后再消费；窗口外历史限制不得升级成正式 serving、交易计划、订单或仓位门禁。
 - AI 数据检查只能在 `daily_workflow` 完成后运行，优先只读审计；发现可修缺口时必须调用既有统一下载/市场广度回填入口，禁止新增下载器或与 `scheduler` 并发写同一日期。上游无数据、超出真实消费者窗口或已达有限重试上限时停止重试并保留事实状态。融资融券按供应商通常滞后一交易日发布；若 daily 检查的截止日就是当前本地交易日，当前日缺口只记录为 `deferred_current_day`，不提交无效补拉；若 daily/weekly 检查发生在该日下一交易日 `08:45` 发布窗口之前，则复用 scheduler 的同一发布时间计算，把既有 request 以 `not_before` 延后消费，而不是先请求空数据再派生重试。发布时间已过的历史缺口仍可立即提交。当前实现入口为 `tools/run_ai_data_health_check.py`，主机转发为 `tools/windows/run_ai_data_health_host.ps1`。健康 request 的 `accepted` receipt 只代表 scheduler 已接收，不代表下载任务完成；只有任务终态才停止同一缺口的提交，真实失败最多使用 `retry2`/`retry3` 两个新 request identity，避免“已接收即永久阻塞”和无限重复提交。`--dry-run` 仅返回内存审计与拟议补缺，不更新覆盖率 last/history 或 AI automation receipt；只有正式调度运行才可写入运行态事实。
 - 当前已注册 Codex 工作日 21:00 的 `trad 每日数据健康检查与有限补缺` 自动任务（Windows 名称：`trad-ai-data-health-daily`，晚于 17:30 `daily_workflow`）；21:00 是在晚间计划链通常完成后进行检查的协调点，不代表外部供应商在 17:30 已经提供全部数据。任务先确认日更结束，再按数据类型自身频率检查全部仍在管理中的数据：每日类型检查最新交易日和近期窗口，月度/global_versioned 类型检查版本新鲜度，季度类型按报告期和披露截止日检查，symbol 派生/按需类型检查 metadata 与实际文件，不把低频或按需数据误判成“缺少每日快照”。发现当前窗口内、上游可提供且既有统一链路可修复的缺口时，才调用既有补缺入口并复验。该任务是 facts-only 运维编排，不替代 scheduler，不直接接入交易或模型裁决。
+- `ai_trading/runtime/automation/data_health_last.json` 是健康编排的运行回执，记录任务状态、检查截止日和补缺请求；它不是正式交易、A 计划或 RL 训练的直接门禁输入。正式消费者应读取同次运行写入的 `runtime_data/raw_snapshot_coverage_last.json` 与 `runtime_data/required_open_day_snapshot_gap_repair_last.json`，并分别按 `missing_required_total`、窗口日期匹配和 `deferred_current_day` 解释 `success`、`partial` 与 `deferred`，不得把回执顶层 `success` 当作所有可选数据已就绪。
 - `team_account_exposure_last.json` 与 `team_seat_budget_last.json` 的更新必须在各自快照根的跨进程锁内完成“读取 last → 日期比较 → 原子写 last/history”；锁只保护写入顺序，不改变快照字段或历史覆盖语义。拿不到锁时必须显式失败并由既有任务重试，禁止跳过比较后写入，也禁止把 `.lock` 文件当作业务事实。该护栏覆盖 scheduler 线程池、启动补跑和显式研究调用在同一输出根上的并发，研究根仍必须与正式根隔离。
 - 当前另注册每周六 03:00 的 `trad 周度数据完整性检查与有限补缺` 本地项目自动任务（Windows 名称：`trad-ai-data-health-weekly`）；它复用同一套审计和统一下载入口检查上一周实际交易日，补齐周内可修缺口并复验。若 scheduler、周训或其他下载仍在写入，任务必须 deferred，不得并发写。每日与周度任务均不得下载已退役的 `index_minute_30m`；`news / policy` 按 AI 研究 request 的外部事实口径留痕，不伪装成统一 Tushare 日更文件；`fina_indicator` 的 PIT 与 quarterly 必须分开解释，混合 metadata 提示不得直接触发覆盖下载。
 - 健康任务发现 `fina_indicator` 报告期文件为 `missing/empty/partial` 时，只通过确定性 request_id 提交 `quarterly_repair`，由 scheduler/core 执行覆盖率校验和原子替换；已接收或在途的请求不重复投递，成功或不可重试终态跳过，真实失败沿用上述 `retry2/retry3` 有限重试。这样“检查所有存储语义”与“仅对已有安全入口补缺”保持一致。

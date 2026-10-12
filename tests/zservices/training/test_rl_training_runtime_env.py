@@ -1721,6 +1721,10 @@ def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() 
     assert abs(_as_float(step_info.get("buy_allocation_scale") or 0.0) - 0.625) < 1e-6
     assert abs(values[0] - 4000.0) < 1e-6
     assert abs(values[1] - 5000.0) < 1e-6
+    assert all(
+        float(t.get("requested_buy_shares") or 0.0) == pytest.approx(800.0)
+        for t in trades
+    )
     buy_summary = step_info.get("buy_execution_summary") if isinstance(step_info, dict) else {}
     assert isinstance(buy_summary, dict)
     assert int(buy_summary.get("buy_request_count") or 0) == 2
@@ -3406,6 +3410,11 @@ def test_seat_portfolio_env_continuous_buy_blocks_sub_lot_request() -> None:
     assert len(buy_trades) == 1
     assert bool(buy_trades[0].get("executed")) is False
     assert str(buy_trades[0].get("reason") or "") == "lot_size_blocked"
+    assert float(buy_trades[0].get("current_price") or 0.0) == pytest.approx(10.0)
+    assert str(buy_trades[0].get("trade_date") or "") == "2025-01-21"
+    assert float(buy_trades[0].get("pre_buy_balance") or 0.0) == pytest.approx(10_000.0)
+    assert float(buy_trades[0].get("available_cash_before_request") or 0.0) == pytest.approx(10_000.0)
+    assert float(buy_trades[0].get("buy_lot_value") or 0.0) == pytest.approx(1_000.0)
     assert abs(float(buy_trades[0].get("requested_buy_value") or 0.0) - 200.0) < 1e-5
     assert abs(float(buy_trades[0].get("requested_buy_shares") or 0.0) - 20.0) < 1e-5
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
@@ -3420,6 +3429,81 @@ def test_seat_portfolio_env_continuous_buy_blocks_sub_lot_request() -> None:
     assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 1
     assert abs(float(buy_summary.get("requested_value_total") or 0.0) - 200.0) < 1e-5
     assert abs(float(buy_summary.get("executed_value_total") or 0.0)) < 1e-6
+
+
+def test_seat_portfolio_env_research_lot_floor_projection_executes_one_lot() -> None:
+    env = build_single_symbol_env(
+        build_env_market_frame(close=np.full(60, 10.0)),
+        initial_balance=10_000.0,
+        trader_id="opportunistic_rl_trainer",
+        risk_params_override={"max_position_size": 0.2},
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    _obs, _reward, _terminated, _truncated, info = env.step(
+        np.asarray([1.0], dtype=np.float32)
+    )
+    buy_trades = [
+        t
+        for t in _as_list(info.get("trades") or [])
+        if isinstance(t, dict) and str(t.get("action") or "") == "buy"
+    ]
+    assert len(buy_trades) == 1
+    trade = buy_trades[0]
+    assert bool(trade.get("executed")) is True
+    assert _as_float(trade.get("requested_buy_value") or 0.0) == pytest.approx(500.0)
+    assert _as_float(trade.get("requested_buy_shares") or 0.0) == pytest.approx(50.0)
+    assert _as_float(trade.get("projected_buy_value") or 0.0) == pytest.approx(1000.0)
+    assert bool(trade.get("buy_execution_projection_applied")) is True
+    assert _as_float(trade.get("shares") or 0.0) == pytest.approx(100.0)
+    assert _as_float(env._positions.get("000001.SZ") or 0.0) == pytest.approx(100.0)
+    buy_summary = _as_dict(info.get("buy_execution_summary") or {})
+    assert _as_float(buy_summary.get("requested_value_total") or 0.0) == pytest.approx(500.0)
+    assert _as_float(buy_summary.get("executed_value_total") or 0.0) == pytest.approx(1000.0)
+    assert _as_float(buy_summary.get("fill_ratio_total") or 0.0) == pytest.approx(1.0)
+
+
+def test_seat_portfolio_env_research_lot_floor_projection_keeps_zero_and_cash_short() -> None:
+    zero_target_env = build_single_symbol_env(
+        build_env_market_frame(close=np.full(60, 10.0)),
+        initial_balance=10_000.0,
+        trader_id="opportunistic_rl_trainer",
+        risk_params_override={"max_position_size": 0.2},
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
+    )
+    zero_target_env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs, _reward, _terminated, _truncated, zero_info = zero_target_env.step(
+        np.asarray([0.0], dtype=np.float32)
+    )
+    assert not any(
+        isinstance(t, dict) and str(t.get("action") or "") == "buy"
+        for t in _as_list(zero_info.get("trades") or [])
+    )
+
+    cash_short_env = build_single_symbol_env(
+        build_env_market_frame(close=np.full(60, 10.0)),
+        initial_balance=900.0,
+        trader_id="opportunistic_rl_trainer",
+        risk_params_override={"max_position_size": 0.2},
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
+    )
+    cash_short_env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs, _reward, _terminated, _truncated, short_info = cash_short_env.step(
+        np.asarray([1.0], dtype=np.float32)
+    )
+    short_buy = [
+        t
+        for t in _as_list(short_info.get("trades") or [])
+        if isinstance(t, dict) and str(t.get("action") or "") == "buy"
+    ]
+    assert len(short_buy) == 1
+    assert bool(short_buy[0].get("executed")) is False
+    assert bool(short_buy[0].get("buy_execution_projection_applied")) is False
+    assert str(short_buy[0].get("reason") or "") in {
+        "lot_size_blocked",
+        "insufficient_cash_with_fee",
+    }
 
 
 def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> None:
@@ -3813,6 +3897,13 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     assert len(buy_trades) == 1
     assert bool(buy_trades[0].get("executed")) is False
     assert str(buy_trades[0].get("reason") or "") == "limit_up_block_buy"
+    assert float(buy_trades[0].get("current_price") or 0.0) == pytest.approx(10.0)
+    assert str(buy_trades[0].get("trade_date") or "") == "2025-01-21"
+    assert float(buy_trades[0].get("pre_buy_balance") or 0.0) == pytest.approx(10_000.0)
+    assert buy_trades[0].get("available_cash_before_request") is None
+    assert float(buy_trades[0].get("buy_lot_value") or 0.0) == pytest.approx(1_000.0)
+    assert float(buy_trades[0].get("requested_buy_value") or 0.0) == pytest.approx(8_000.0)
+    assert float(buy_trades[0].get("requested_buy_shares") or 0.0) == pytest.approx(800.0)
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
     assert int(info.get("invalid_action_count") or 0) == 1
     assert float(info.get("invalid_action_reward_penalty") or 0.0) > 0.0

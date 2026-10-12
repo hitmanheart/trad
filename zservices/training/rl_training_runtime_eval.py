@@ -27,6 +27,7 @@ from share.utils.utc_time import utc_now
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+RESEARCH_EXECUTION_TRACE_MAX_ROWS = 4096
 
 
 def _float_or_none(value: object) -> float | None:
@@ -681,6 +682,10 @@ def _record_eval_step_info_diagnostics(
     order_cls: _OrderFactory | None,
     trade_cls: _TradeFactory | None,
     dt_module: _DatetimeModule | None,
+    execution_trace: JsonRows | None = None,
+    execution_trace_state: JsonDict | None = None,
+    execution_trace_episode: int = 0,
+    execution_trace_step: int = 0,
 ) -> tuple[bool, bool, list[str]]:
     _record_eval_reward_step_decomposition(
         reward_step_state=reward_step_state,
@@ -718,6 +723,14 @@ def _record_eval_step_info_diagnostics(
         symbols_touched=symbols_touched,
     )
     for trade in trade_items:
+        if execution_trace is not None:
+            if len(execution_trace) < RESEARCH_EXECUTION_TRACE_MAX_ROWS:
+                trace_row = dict(trade)
+                trace_row["episode_index"] = int(execution_trace_episode)
+                trace_row["step_index"] = int(execution_trace_step)
+                execution_trace.append(trace_row)
+            elif execution_trace_state is not None:
+                execution_trace_state["truncated"] = True
         executed_trade, sym_trade = _record_eval_trade_diagnostics(
             trade=trade,
             fallback_symbol=str(fallback_symbol),

@@ -46,8 +46,13 @@ logger = get_logger(__name__)
 SCHEDULER_TCP_PROBE_EXCEPTIONS = (OSError,)
 SCHEDULER_HEARTBEAT_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
 SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
-_SCHEDULER_SOURCE_ROOT = Path(__file__).resolve().parent
-_SCHEDULER_WORKSPACE_SOURCE_ROOT = Path("/app/zservices/jobs/data_update_scheduler")
+# The formal process imports the complete immutable release tree.  The
+# heartbeat must fingerprint that same tree (and the complete workspace
+# candidate tree), otherwise changes in data, training, or preflight modules
+# can be silently reported as already released merely because the scheduler
+# package itself is unchanged.
+_SCHEDULER_SOURCE_ROOT = Path("/opt/trad_release")
+_SCHEDULER_WORKSPACE_SOURCE_ROOT = Path("/app")
 
 _SCHEDULER_IMPORT_CONTRACT: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -76,7 +81,20 @@ def _iso_utc_now() -> str:
 def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT) -> tuple[str, int]:
     digest = hashlib.sha256()
     file_count = 0
-    for path in sorted(source_root.rglob("*.py")):
+    # These generated-state roots are excluded by the Docker build and must
+    # never be interpreted as unpublished code (for example runner skills).
+    generated_roots = {"runtime_data", "ai_trading/runtime", "tmp", "temp"}
+    source_paths: list[Path] = []
+    for directory, subdirectories, filenames in os.walk(source_root):
+        directory_path = Path(directory)
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name != "__pycache__"
+            and (directory_path / name).relative_to(source_root).as_posix() not in generated_roots
+        ]
+        source_paths.extend(directory_path / name for name in filenames if name.endswith(".py"))
+    for path in sorted(source_paths):
         try:
             relative = path.relative_to(source_root).as_posix()
             digest.update(relative.encode("utf-8"))
@@ -277,7 +295,7 @@ def _write_scheduler_heartbeat(
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
-        "source_fingerprint_algorithm": "scheduler_py_content_sha256_v1",
+        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v3",
         "loaded_source_root": str(_SCHEDULER_SOURCE_ROOT),
         "observed_source_root": str(observed_source_root),
         "loaded_source_fingerprint": str(loaded_source_fingerprint),

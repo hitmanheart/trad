@@ -1855,6 +1855,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         slot_index=int(slot_idx),
                         target_bucket_id=target_bucket_id,
                         target_position_ratio=float(desired_target_ratio),
+                        **(
+                            {
+                                "current_price": None,
+                                "trade_date": current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                                "pre_buy_balance": float(self._balance),
+                                "available_cash_before_request": None,
+                                "buy_lot_value": None,
+                                "requested_buy_value": None,
+                                "requested_buy_shares": None,
+                                "buy_lot_size": int(_A_SHARE_BUY_LOT_SIZE),
+                            }
+                            if pass_side == "buy"
+                            else {}
+                        ),
                     )
                     continue
                 if pass_side == "sell":
@@ -1959,6 +1973,14 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         slot_index=int(slot_idx),
                         target_bucket_id=target_bucket_id,
                         target_position_ratio=float(desired_target_ratio),
+                        current_price=float(current_price),
+                        trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                        pre_buy_balance=float(self._balance),
+                        available_cash_before_request=None,
+                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
+                        requested_buy_value=0.0,
+                        requested_buy_shares=0.0,
+                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
                     )
                     continue
                 if target_value_to_buy <= 0.0:
@@ -1972,6 +1994,14 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         slot_index=int(slot_idx),
                         target_bucket_id=target_bucket_id,
                         target_position_ratio=float(desired_target_ratio),
+                        current_price=float(current_price),
+                        trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                        pre_buy_balance=float(self._balance),
+                        available_cash_before_request=None,
+                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
+                        requested_buy_value=float(target_value_to_buy),
+                        requested_buy_shares=0.0,
+                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
                     )
                     continue
                 tradability = self._check_symbol_tradability(
@@ -1993,6 +2023,14 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         slot_index=int(slot_idx),
                         target_bucket_id=target_bucket_id,
                         target_position_ratio=float(desired_target_ratio),
+                        current_price=float(current_price),
+                        trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                        pre_buy_balance=float(self._balance),
+                        available_cash_before_request=None,
+                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
+                        requested_buy_value=float(target_value_to_buy),
+                        requested_buy_shares=float(target_value_to_buy / current_price),
+                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
                         tradability_reasons=list(reasons),
                         tradability_details=_dict_or_empty(tradability.get("details")),
                     )

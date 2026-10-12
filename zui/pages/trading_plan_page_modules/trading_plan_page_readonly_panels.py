@@ -120,7 +120,7 @@ def _humanize_ai_research_blocker(value: object) -> str:
     labels = {
         "ai_exact_date_history_missing": "未找到与本计划日严格对应的 A 轨历史记录",
         "ai_fallback_prepared_selection_unsealed": (
-            "A 轨连续性计划已生成，但 selection 尚未封存，不能作为可执行订单"
+            "A 轨请求已准备，结果尚未封存，不能作为可执行订单"
         ),
         "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
@@ -245,10 +245,13 @@ def _render_ai_holdings(
     name_map: dict[str, str],
     humanize_trader: Callable[[object], str],
     lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None,
+    historical_reference: bool = False,
 ) -> None:
     rows = _dict_rows_or_empty(readout.get("rows"))
-    st.markdown(f"#### A轨当前持仓-{len(rows)}只")
     status = str(readout.get("status") or "missing").strip().lower()
+    label = "快照持仓" if historical_reference else "当前持仓"
+    suffix = f"-{len(rows)}只" if status == "ok" else "（快照未就绪）"
+    st.markdown(f"#### A轨{label}{suffix}")
     if status != "ok":
         st.warning(
             f"A 轨账户当前不可用：{_humanize_ai_account_status(status)}；"
@@ -267,7 +270,7 @@ def _render_ai_holdings(
                     lookup_stock_name_for_ui=lookup_stock_name_for_ui,
                 ),
                 "持股(股)": _int_or_zero(row.get("shares")),
-                "可卖(股)": _int_or_zero(row.get("sellable_shares")),
+                "可卖(股)": "-" if historical_reference else _int_or_zero(row.get("sellable_shares")),
                 "席位": "、".join(
                     humanize_trader(item)
                     for item in _list_or_empty(row.get("owner_traders"))
@@ -320,11 +323,15 @@ def _render_ai_plan_orders(
     except ValueError:
         execution_date_label = execution_date
     status = str(research_view.get("status") or "").strip().lower()
-    is_fallback = status == "fallback"
+    if status != "ready":
+        st.markdown(f"#### A轨计划状态 {execution_date_label}")
+        if status == "no_ai_plan":
+            st.info("本日未生成有效 AI 计划；不执行交易，账户无订单结转。")
+        return
     execution_allowed = research_view.get("execution_allowed") is True
     heading = (
         "A轨计划订单（预计执行日）"
-        if status != "ready" or execution_allowed
+        if execution_allowed
         else "A轨历史AI计划（仅供只读）"
     )
     st.markdown(f"#### {heading} {execution_date_label}")
@@ -349,12 +356,8 @@ def _render_ai_plan_orders(
             hide_index=True,
             height=_table_height(len(display_rows)),
         )
-    elif status in {"ready", "fallback"}:
-        st.info(
-            "本日无有效 AI 计划，A 轨账户保持不动。"
-            if is_fallback
-            else "A 轨今天计划订单为空：不买、不卖、不调仓。"
-        )
+    else:
+        st.info("A 轨今天计划订单为空：不买、不卖、不调仓。")
     if status == "ready":
         _render_execution_boundary_warning(st=st, research_view=research_view)
 
@@ -369,32 +372,48 @@ def render_ai_trading_decision_comparison_panel(
     style_order_rows: Callable[[JsonRows], object] | None = None,
     load_stock_name_map_for_ui: Callable[[], dict[str, str]] | None = None,
     lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str] | None = None,
+    continuity_readout: JsonDict | None = None,
 ) -> None:
     """用与正式业务一致的结构展示 A 轨账户、持仓和已封存计划。"""
     status = str(research_view.get("status") or "unavailable").strip().lower()
     st.markdown("---")
     st.markdown("### AI 业务线（A轨，隔离模拟）")
     st.caption("目标信号是 AI 对候选组合的判断，计划订单是按账户、席位和交易约束生成的实际计划；两者都不等同于已成交。推荐舒适价只作参考，不改变成交价设计。当前不展示未经校准的盈利置信度。")
-    if status == "fallback" and research_view.get("fallback_used") is True:
+    if status == "no_ai_plan":
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
         st.markdown(
             "<p style='color:#b00020;font-weight:700'>"
-            "AI 未参与：本日无有效 AI 计划，A 轨账户保持不动。"
+            "本日未生成有效 AI 计划。"
             "</p>",
             unsafe_allow_html=True,
         )
         st.warning(
             f"A 轨计划日={plan_date}、执行日={execution_date} 未形成可验证 AI 计划；"
-            "后台仅保留生产 F RAW 在 A 账户上的确定性投影作为审计证据，"
-            "页面不展示其订单，A 轨账户保持前一日状态且不产生成交记账；"
-            "该执行日没有 AI 参与。"
+            "不执行买卖，现金、持股和成本沿用连续账户，持仓市值按当日有效行情更新；"
+            "这不能解释为 AI 主动选择持有。"
         )
+        audits = _dict_rows_or_empty(research_view.get("failure_audit"))
+        if not audits:
+            st.caption("失败审计：未找到身份闭合的同日请求回执，具体原因未知。")
+        for audit in audits:
+            reason = str(audit.get("failure_reason") or "")
+            reason_label = {
+                "provider_identity_mismatch": "AI 服务配置与冻结请求不一致，调用前被拒绝",
+                "timeout": "AI 调用超时",
+            }.get(reason, reason or "未提供可核验失败原因")
+            errors = "、".join(str(item) for item in _list_or_empty(audit.get("validator_errors")))
+            st.caption(
+                f"失败审计：请求 {audit.get('request_id')}；"
+                f"运行状态={audit.get('runner_status')}；原因={reason_label}；"
+                f"校验状态={audit.get('validator_status')}"
+                + (f"；校验原因={errors}" if errors else "")
+            )
     elif status == "prepared_unsealed":
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
         st.info(
-            f"A 轨计划日={plan_date}、执行日={execution_date} 的连续性计划已生成；"
+            f"A 轨计划日={plan_date}、执行日={execution_date} 的请求已准备，结果待封存；"
             "selection 尚未封存，暂不展示为可执行订单；"
             "该状态不能证明 AI 未运行，需核查后台 AI 运行、校验与封存结果。"
         )
@@ -443,11 +462,21 @@ def render_ai_trading_decision_comparison_panel(
         )
         activity = _dict_or_empty(research_view.get("research_activity"))
         external_count = activity.get("external_evidence_count")
+        capture_time = activity.get("capture_time")
+        capture_scope = activity.get("capture_time_scope")
+        exact_capture_time = activity.get("exact_tool_capture_time")
         scan_status = activity.get("event_scan_status")
         if isinstance(external_count, int) and not isinstance(external_count, bool):
             st.caption(f"本次采用外部事实：{external_count} 条；零条不代表没有尝试查询。")
         else:
             st.caption("本次外部事实数量：未知（历史记录未提供）。")
+        if capture_time and capture_scope == "response_received":
+            st.caption(
+                f"外部事实响应捕获时间上界：{capture_time}；"
+                f"逐工具抓取时间：{exact_capture_time or 'unavailable'}。"
+            )
+        elif external_count:
+            st.caption("外部事实逐工具抓取时间：unavailable（历史回执未提供）。")
         if activity.get("event_scan_due") is True and scan_status == "not_observed":
             st.warning("事件风险扫描到期，但本次未观察到事件类工具调用；扫描未完成，不能视为已排除解禁等风险。")
         elif activity.get("event_scan_due") is True and scan_status == "attempted":
@@ -457,6 +486,20 @@ def render_ai_trading_decision_comparison_panel(
         elif activity.get("event_scan_due") is None:
             st.caption("事件风险扫描状态：未知（历史请求未提供）。")
 
+    historical_reference = (
+        status == "no_ai_plan"
+        and account_readout.get("status") == "history_missing"
+        and continuity_readout is not None
+        and continuity_readout.get("status") == "ok"
+        and continuity_readout.get("as_of_date") == research_view.get("as_of_date")
+    )
+    if historical_reference and continuity_readout is not None:
+        st.warning(
+            f"执行日 {research_view.get('execution_date')} 的账户估值尚未就绪。"
+            f"以下为连续账户参考，快照日 {continuity_readout.get('as_of_date')}；"
+            "资产和市值属于该快照日，可卖数量待本日账户更新。"
+        )
+        account_readout = continuity_readout
     account_status = str(account_readout.get("status") or "missing").strip().lower()
     _render_ai_account_metrics(st=st, readout=account_readout)
     if account_status == "ok":
@@ -476,6 +519,7 @@ def render_ai_trading_decision_comparison_panel(
             name_map=name_map,
             humanize_trader=humanize_trader,
             lookup_stock_name_for_ui=lookup_stock_name_for_ui,
+            historical_reference=historical_reference,
         )
     with right:
         _render_ai_plan_orders(
@@ -486,7 +530,7 @@ def render_ai_trading_decision_comparison_panel(
         )
         if status not in {
             "ready",
-            "fallback",
+            "no_ai_plan",
             "prepared_unsealed",
         }:
             st.info("A 轨同计划日没有可展示的已封存计划订单。")

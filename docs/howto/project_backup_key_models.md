@@ -6,9 +6,9 @@
 
 # 项目备份（代码 + 关键模型）
 
-- 当前正式语义：`tools/create_backup_v2.py` 默认打包代码、当前关键模型与本地 `.env`；只备份代码必须显式传 `--code-only`。
+- 当前正式语义：`tools/create_backup_v2.py` 默认在一个 ZIP 中打包四层恢复材料：代码重建材料、正式账户与计划、registry current 指向的关键模型及 manifest、本地 `.env`；只备份代码必须显式传 `--code-only`。
 - 业务收益：冠军模型、选股模型、市场/板块环境产物和本地密钥共同决定恢复能力；漏备份会让换机器后恢复不出完整交易能力。
-- 固定验收：备份 zip 中能看到当前 4 类 trader 的正式冠军模型、当前正式 `LGBM ranker` 选股模型、当前市场环境 / 板块环境产物，以及本地 `.env`。
+- 固定验收：备份 zip 中能看到 Dockerfile/Compose/依赖与 README 等重建材料、`runtime_data/accounting/**`、当前正式计划及账本引用计划、4 类 trader 正式冠军、registry current 对应的 LGBM/style-fit/MarketEnv 模型与 manifest，以及本地 `.env`。
 
 ## 0）当前默认口径（先看这个）
 
@@ -43,23 +43,27 @@
     - `models/models/<artifact_id>.zip`
     - `models/metadata/<artifact_id>.json`
     - `runtime_data/training_runs/<run_id>/manifest.json`
+- 正式账户与交易计划
+  - 收集 `runtime_data/accounting/**`，包括账本、账户 epoch 与正式审计状态。
+  - 收集 `reports/trader_plans/*/trading_plan_final.json` 中当前最新计划，以及 `account_events.jsonl` 引用的历史正式计划。
+  - 账本中若引用的计划已缺失，会写入 `BACKUP_MANIFEST.json` 的 `missing_referenced_plans`，不能把缺口当作已恢复。
 - 市场环境模型
   - 来源：`runtime_data/market_env_daily_facts_last.json`
   - 收集：
     - `models/registry/models/<model_version_id>.pkl`
     - `runtime_data/market_env_daily_facts_last.json`
+    - `runtime_data/stock_selector_registry__global.json` 中 `market_env_model_version_id_by_trader` 绑定的 4 个模型，以及 `models/registry/versions.json` 身份索引
 - 板块环境产物
   - 来源：`runtime_data/sector_env_model_last.json`
   - 收集：
     - `runtime_data/sector_env_model_last.json`
     - `runtime_data/sector_env_training_runs/<job_id>/manifest.json`
 - `LGBM ranker` 选股模型（人话：当前正式生产选股主链）
-  - 来源：
-    - `models/stock_selection_lgbm_ranker/`
-    - `runtime_data/stock_selection_lgbm_ranker/`
   - 收集：
-    - 每个 trader（`stable / trend / opportunistic / explorer`）当前最新的 `models/stock_selection_lgbm_ranker/<trader>__*.pkl`
-    - 对应的最近 `runtime_data/stock_selection_lgbm_ranker/*_lgbm_ranker_manifest__*.json`
+    - 从 `runtime_data/stock_selector_registry__global.json` 的 `current.metadata.selector_model_matrix_by_trader` 精确读取每个 trader 的 model/manifest 路径，不再按文件修改时间猜测。
+    - 读取 current metadata 中的 style-fit manifest，并收集其 `models[*].model_path` 指向的四个 style-fit 模型。
+    - 收集 current metadata 中 `market_env_model_version_id_by_trader` 指向的各 trader MarketEnv 模型。
+  - style-fit 产物标记为 `shadow_research_only`，恢复时不得自动接入正式裁决。
 - 本地密钥文件
   - `.env`
   - 说明：这是本地私有备份增强项；因为 `--include-key-models` 的目标已经从`只保模型`升级为`保住当前可恢复的关键能力`
@@ -77,6 +81,9 @@
 ## 5）恢复口径
 
 - 代码仍按原方式解压恢复。
+- 新电脑上解压后按项目文件中的 `Dockerfile` / `docker-compose.yml` 重建并启动：`docker compose build`、`docker compose up -d`；`.env` 仅在受控环境恢复，不能外传。
+- `BACKUP_MANIFEST.json` 的 `file_checksums` 可用于恢复前后逐文件 SHA-256 校验；账本引用的计划缺失项见 `key_model_groups.formal_state.missing_referenced_plans`。
+- 行情 CSV、Docker 镜像、named volume 和研究缓存不在本包内；行情按项目采集流程重新下载。
 - 完整项目备份与 RL serving snapshot 是两类东西：前者保留当前 registry 指向的 artifact / metadata / manifest，用于整项目迁移或灾难恢复；后者只保留最近两代的瘦身 recovery bundle，用于短期 serving 恢复锚点与人工审计。两者都不能成为正常 serving 的第二个读取路径，也不能互相替代。
 - recovery bundle 固定只含模型 artifact、artifact metadata、`manifest.json`、存在时的 `selection_symbols.json`，以及记录来源、文件大小和 SHA-256 的 `recovery_bundle.json`；不复制整棵 `training_run`、回放、Optuna trial 或其他研究目录。同步入口只接受 `completed` 且 artifact identity 与 registry 一致的 manifest；历史 deterministic observation migration 仅按 registry 中 `applied + source_artifact_id` 的精确映射兼容，不接受其他 artifact 别名。同一 artifact 再同步时会重新构建并替换两处 bundle，避免 index 已更新而 bundle 仍保留旧 manifest。同步失败时 registry 仍是唯一正式事实源，snapshot 只允许重建，不得反向回滚或覆盖其他席位的 registry。
 - 使用 recovery bundle 前，先在隔离目录按 `recovery_bundle.json` 核验文件名、大小和 SHA-256，再把 artifact / metadata 恢复到 persistence，并用 bundle 内原始 registry entry 与 manifest 恢复或核验 registry。恢复演练不得让 serving 从 bundle 直接读取，也不得覆盖当前 registry。

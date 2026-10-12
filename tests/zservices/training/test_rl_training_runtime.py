@@ -44,6 +44,7 @@ from zservices.training.rl_training_runtime import (
     _instantiate_training_env_from_factory_config,
     _normalize_reward_mode,
     _reconcile_market_env_preflight_effective_state,
+    _resolve_buy_execution_projection_mode,
     _resolve_observation_profile,
     _resolve_vector_env_runtime_config,
     _restrict_symbols_to_formal_universe,
@@ -55,9 +56,13 @@ from zservices.training.rl_training_runtime import (
 )
 from zservices.training.rl_training_runtime_env import _normalize_action_ids as _env_normalize_action_ids
 from zservices.training.rl_training_runtime_eval import (
+    RESEARCH_EXECUTION_TRACE_MAX_ROWS,
     _apply_eval_fee_impact_diagnostics,
+    _build_eval_diagnostics_initial_state,
+    _build_eval_reward_step_state,
     _build_eval_summary_payload,
     _estimate_executed_trade_fees_reward,
+    _record_eval_step_info_diagnostics,
 )
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
@@ -70,6 +75,124 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_window_eval_summary,
 )
 from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_policy_config_snapshot
+
+
+def test_research_execution_trace_preserves_trade_context_with_fixed_bound() -> None:
+    action_counts, bucket_state, continuous_state, trade_diag = _build_eval_diagnostics_initial_state(
+        seat_target_position_buckets=[0.0, 0.2, 0.8],
+    )
+    trace: list[dict[str, object]] = []
+    info = {
+        "symbols": ["000001.SZ"],
+        "slot_action_kinds": ["buy"],
+        "slot_target_position_ratios": [0.02],
+        "slot_target_position_ratio_raws": [0.1],
+        "slot_current_position_ratios": [0.0],
+        "trades": [
+            {
+                "action": "buy",
+                "symbol": "000001.SZ",
+                "executed": False,
+                "reason": "lot_size_blocked",
+                "current_price": 10.0,
+                "trade_date": "2025-01-21",
+                "pre_buy_balance": 10000.0,
+                "available_cash_before_request": 10000.0,
+                "requested_buy_value": 200.0,
+                "requested_buy_shares": 20.0,
+                "buy_lot_value": 1000.0,
+            }
+        ],
+    }
+    _record_eval_step_info_diagnostics(
+        info=info,
+        action_ids=[1],
+        fallback_symbol="000001.SZ",
+        symbols_touched=set(),
+        action_counts=action_counts,
+        bucket_action_state=bucket_state,
+        continuous_action_state=continuous_state,
+        trade_diag=trade_diag,
+        fee_diag={},
+        reward_step_state=_build_eval_reward_step_state(),
+        reward_value=0.0,
+        action_space_family="continuous_target_position",
+        bucket_action_space_family_id="bucketed_target_position",
+        continuous_action_space_family_id="continuous_target_position",
+        seat_target_position_buckets=[0.0, 0.2, 0.8],
+        continuous_action_edge_epsilon=1e-6,
+        fee_model_rate_only=None,
+        fee_model_with_min=None,
+        order_cls=None,
+        trade_cls=None,
+        dt_module=None,
+        execution_trace=trace,
+        execution_trace_episode=3,
+        execution_trace_step=7,
+    )
+    assert len(trace) == 1
+    assert trace[0]["reason"] == "lot_size_blocked"
+    assert trace[0]["current_price"] == pytest.approx(10.0)
+    assert trace[0]["trade_date"] == "2025-01-21"
+    assert trace[0]["episode_index"] == 3
+    assert trace[0]["step_index"] == 7
+
+    bounded_trace = [{"row": idx} for idx in range(RESEARCH_EXECUTION_TRACE_MAX_ROWS - 1)]
+    bounded_trace_state: dict[str, object] = {"truncated": False}
+    _record_eval_step_info_diagnostics(
+        info=info,
+        action_ids=[1],
+        fallback_symbol="000001.SZ",
+        symbols_touched=set(),
+        action_counts=action_counts,
+        bucket_action_state=bucket_state,
+        continuous_action_state=continuous_state,
+        trade_diag=trade_diag,
+        fee_diag={},
+        reward_step_state=_build_eval_reward_step_state(),
+        reward_value=0.0,
+        action_space_family="continuous_target_position",
+        bucket_action_space_family_id="bucketed_target_position",
+        continuous_action_space_family_id="continuous_target_position",
+        seat_target_position_buckets=[0.0, 0.2, 0.8],
+        continuous_action_edge_epsilon=1e-6,
+        fee_model_rate_only=None,
+        fee_model_with_min=None,
+        order_cls=None,
+        trade_cls=None,
+        dt_module=None,
+        execution_trace=bounded_trace,
+        execution_trace_state=bounded_trace_state,
+    )
+    assert len(bounded_trace) == RESEARCH_EXECUTION_TRACE_MAX_ROWS
+    assert bounded_trace_state["truncated"] is False
+    _record_eval_step_info_diagnostics(
+        info=info,
+        action_ids=[1],
+        fallback_symbol="000001.SZ",
+        symbols_touched=set(),
+        action_counts=action_counts,
+        bucket_action_state=bucket_state,
+        continuous_action_state=continuous_state,
+        trade_diag=trade_diag,
+        fee_diag={},
+        reward_step_state=_build_eval_reward_step_state(),
+        reward_value=0.0,
+        action_space_family="continuous_target_position",
+        bucket_action_space_family_id="bucketed_target_position",
+        continuous_action_space_family_id="continuous_target_position",
+        seat_target_position_buckets=[0.0, 0.2, 0.8],
+        continuous_action_edge_epsilon=1e-6,
+        fee_model_rate_only=None,
+        fee_model_with_min=None,
+        order_cls=None,
+        trade_cls=None,
+        dt_module=None,
+        execution_trace=bounded_trace,
+        execution_trace_state=bounded_trace_state,
+    )
+    assert len(bounded_trace) == RESEARCH_EXECUTION_TRACE_MAX_ROWS
+    assert bounded_trace_state["truncated"] is True
 
 
 def test_rl_training_runtime_rejects_unknown_formal_trader_type() -> None:
@@ -975,6 +1098,26 @@ def test_evaluate_registry_write_gate_blocks_research_only_lane_even_when_promot
     assert bool(out.get("allowed")) is False
     assert str(out.get("reason") or "") == "research_only_lane_forbids_registry_write"
     assert str(out.get("training_release_lane") or "") == "research_only"
+
+
+def test_research_projection_mode_requires_research_only_lane() -> None:
+    with pytest.raises(
+        ValueError,
+        match="research_projection_mode_requires_research_only_lane",
+    ):
+        _resolve_buy_execution_projection_mode(
+            requested="research_lot_floor_projection_candidate_v1",
+            training_release_lane="formal_challenger",
+        )
+
+    assert _resolve_buy_execution_projection_mode(
+        requested="research_lot_floor_projection_candidate_v1",
+        training_release_lane="research_only",
+    ) == "research_lot_floor_projection_candidate_v1"
+    assert _resolve_buy_execution_projection_mode(
+        requested="unknown_mode",
+        training_release_lane="formal_challenger",
+    ) == "training_cash_only_v1"
 
 
 def test_evaluate_registry_write_gate_blocks_schedule_marked_diagnostic_only() -> None:

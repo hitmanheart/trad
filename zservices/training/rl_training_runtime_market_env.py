@@ -100,6 +100,23 @@ def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
     return pd.Series(pd.NaT, index=df.index)
 
 
+def _symbol_map_trade_date_bounds(
+    symbol_map: Mapping[str, pd.DataFrame] | None,
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Resolve symbol-map bounds from explicit date fields before the index."""
+    bounds: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    for frame in (symbol_map or {}).values():
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            continue
+        dates = _coerce_trade_date_series(frame).dropna()
+        if dates.empty:
+            continue
+        bounds.append((pd.Timestamp(dates.min()), pd.Timestamp(dates.max())))
+    if not bounds:
+        return None
+    return min(start for start, _ in bounds), max(end for _, end in bounds)
+
+
 def _build_market_env_default_feature_row() -> dict[str, float]:
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
@@ -189,14 +206,14 @@ def _build_market_env_preflight_summary(
         "required_range_start": "",
         "required_range_end": "",
     }
-    valid_frames = [
-        df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
-    ]
-    if not valid_frames:
+    if not any(isinstance(df, pd.DataFrame) and not df.empty for df in (symbol_map or {}).values()):
         return summary
-
-    min_dt = min(pd.Timestamp(df.index.min()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
-    max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    bounds = _symbol_map_trade_date_bounds(symbol_map)
+    if bounds is None:
+        summary["status"] = "symbol_map_trade_date_missing"
+        summary["reason"] = "symbol_map_trade_date_missing"
+        return summary
+    min_dt, max_dt = bounds
     start_date = (
         pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))
     ).strftime("%Y-%m-%d")
@@ -306,17 +323,9 @@ def _resolve_fine_market_env_feature_frame(
 ) -> tuple[pd.DataFrame | None, JsonDict]:
     fine_frame = broad_market_env_frame
     fine_frame_diag: JsonDict = {"reused_broad_frame": False}
-    valid_fine_frames = [df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty]
-    fine_min_dt = (
-        min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-        if valid_fine_frames
-        else None
-    )
-    fine_max_dt = (
-        max(pd.Timestamp(df.index.max()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
-        if valid_fine_frames
-        else None
-    )
+    fine_bounds = _symbol_map_trade_date_bounds(fine_map)
+    fine_min_dt = fine_bounds[0].normalize() if fine_bounds is not None else None
+    fine_max_dt = fine_bounds[1].normalize() if fine_bounds is not None else None
     if (
         fine_frame is not None
         and not fine_frame.empty
@@ -993,13 +1002,12 @@ def _build_market_env_feature_frame_for_symbol_map(
     data_manager_typed = cast(_MarketEnvDataManagerLike, data_manager)
     market_env_service_typed = cast(_MarketEnvServiceLike, market_env_service)
     raw_fact_mode = bool(enable_market_env_raw_facts or enable_market_env_raw_breadth)
-    valid_frames = [
-        df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
-    ]
-    if not valid_frames:
+    if not any(isinstance(df, pd.DataFrame) and not df.empty for df in (symbol_map or {}).values()):
         return pd.DataFrame(), {"reason": "symbol_map_empty"}
-    min_dt = min(pd.Timestamp(df.index.min()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
-    max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    bounds = _symbol_map_trade_date_bounds(symbol_map)
+    if bounds is None:
+        return pd.DataFrame(), {"reason": "symbol_map_trade_date_missing"}
+    min_dt, max_dt = bounds
     start_date = (pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))).strftime("%Y-%m-%d")
     end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
     raw_market_frame = pd.DataFrame()

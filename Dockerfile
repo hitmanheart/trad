@@ -87,6 +87,10 @@ RUN mkdir -p /usr/local/share/nltk_data && \
 # scheduler mounts runtime state separately and never imports from that mount.
 COPY . /opt/trad_release
 
+# Exclude root-level numeric scratch files that have no runtime consumers.
+# Keep them in the workspace for user review without carrying them into images.
+RUN rm -f /opt/trad_release/0.0001 /opt/trad_release/0.01
+
 RUN mkdir -p /app
 
 # Set environment variables

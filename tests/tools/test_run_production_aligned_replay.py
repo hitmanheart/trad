@@ -39,6 +39,8 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
             "runtime_data/research/demo/trajectories",
             "--evaluation-target-source",
             "policy_raw_seat_local",
+            "--preserve-selector-candidate-order",
+            "--research-candidate-budget-prelimit",
         ],
     )
 
@@ -53,6 +55,10 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
     assert captured["trader_rl_serving_registry_override_path"] == "runtime_data/tmp/pre_pollution_registry.json"
     assert captured["trajectory_output_dir"] == "runtime_data/research/demo/trajectories"
     assert captured["evaluation_target_source"] == "policy_raw_seat_local"
+    assert captured["research_experiment_flags"] == {
+        "preserve_selector_candidate_order_v1": True,
+        "research_candidate_budget_prelimit_v1": True,
+    }
 
 
 def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(monkeypatch) -> None:

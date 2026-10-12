@@ -3340,14 +3340,35 @@ class TradingPlanPage(ZBasePage):
             render_ai_trading_decision_comparison_panel,
         )
 
+        # F 页面按来源快照日加载计划，但 A 账户事实按实际执行日封存。
+        # 使用 resolver 已确认的执行日，避免把不同交易日的账户快照与计划拼在一起。
+        account_as_of_date = str(
+            research_view.get("execution_date")
+            or full_plan.get("display_date")
+            or full_plan.get("source_as_of_date")
+            or full_plan.get("date")
+            or ""
+        ).strip()
+
+        account_readout = _load_ai_account_readout(
+            requested_as_of_date=account_as_of_date
+        )
+        continuity_readout = None
+        if (
+            research_view.get("status") == "no_ai_plan"
+            and account_readout.get("status") == "history_missing"
+        ):
+            plan_date = str(research_view.get("as_of_date") or "").strip()
+            if plan_date:
+                continuity_readout = _load_ai_account_readout(
+                    requested_as_of_date=plan_date
+                )
+
         render_ai_trading_decision_comparison_panel(
             st=as_streamlit_like(st),
             research_view=research_view,
-            account_readout=_load_ai_account_readout(
-                requested_as_of_date=str(
-                    full_plan.get("source_as_of_date") or full_plan.get("date") or ""
-                )
-            ),
+            account_readout=account_readout,
+            continuity_readout=continuity_readout,
             order_rows=[
                 {
                     **row,

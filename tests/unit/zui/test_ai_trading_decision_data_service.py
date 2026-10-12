@@ -347,6 +347,9 @@ def test_exact_date_validated_bundle_is_ready(tmp_path: Path) -> None:
     assert _dict(result["technical_difference"])["status"] == "ready"
     assert _dict(result["research_activity"]) == {
         "external_evidence_count": None,
+        "capture_time": None,
+        "capture_time_scope": None,
+        "exact_tool_capture_time": None,
         "tool_call_count": None,
         "event_scan_due": None,
         "event_scan_status": None,
@@ -385,6 +388,9 @@ def test_validated_view_projects_same_request_research_activity(tmp_path: Path) 
     assert result["status"] == "ready"
     assert _dict(result["research_activity"]) == {
         "external_evidence_count": 0,
+        "capture_time": None,
+        "capture_time_scope": None,
+        "exact_tool_capture_time": None,
         "tool_call_count": 0,
         "event_scan_due": True,
         "event_scan_status": "not_observed",
@@ -1200,14 +1206,66 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
 
     result = _resolve(tmp_path)
 
-    assert result["status"] == "fallback"
+    assert result["status"] == "no_ai_plan"
     assert result["enabled"] is False
     assert result["selection_source"] == "fallback"
     assert result["ai_call_valid"] is False
     assert result["alpha_eligible"] is False
-    assert result["fallback_used"] is True
+    assert result["execution_allowed"] is False
+    assert result["fallback_used"] is False
+    assert result["blockers"] == ["ai_plan_not_generated"]
     assert result["target_rows"] == []
     assert "selected_plan" not in result
+
+
+@pytest.mark.parametrize("receipt_change", [{}, {"request_id": "wrong"}, {"outbox_sha256": "0" * 64}])
+def test_no_plan_audit_binds_runner_and_keeps_all_same_clock_requests(
+    tmp_path: Path, receipt_change: dict[str, object]
+) -> None:
+    _, root = _seed_valid_bundle(tmp_path)
+    path = root / "outbox" / f"{REQUEST_ID}.json"
+    original = path.read_bytes()
+    outbox = _dict(json.loads(original))
+    receipt = {
+        "request_id": REQUEST_ID,
+        "outbox_sha256": outbox["outbox_sha256"],
+        "outbox_file_sha256": hashlib.sha256(original).hexdigest(),
+        "status": "failed",
+        "failure_reason": "provider_identity_mismatch",
+        **receipt_change,
+    }
+    _write_json(root / "inbox" / REQUEST_ID / "runner_receipt.json", receipt)
+    second_id = "atd_" + "c" * 32
+    other = dict(outbox)
+    other["request_id"] = second_id
+    other.pop("outbox_sha256")
+    other["outbox_sha256"] = _digest(other)
+    _write_json(root / "outbox" / f"{second_id}.json", other)
+    rows = data_service._build_no_ai_plan_failure_audit(
+        research_root=root, plan_date=AS_OF_DATE, execution_date="2026-08-27"
+    )
+    assert [row["request_id"] for row in rows] == [REQUEST_ID, second_id]
+    assert rows[0]["runner_status"] == ("unknown" if receipt_change else "failed")
+    assert rows[0]["failure_reason"] == ("" if receipt_change else "provider_identity_mismatch")
+    assert rows[1]["runner_status"] == "unknown"
+    assert path.read_bytes() == original
+    assert data_service._build_no_ai_plan_failure_audit(
+        research_root=root, plan_date=AS_OF_DATE, execution_date="2026-08-28"
+    ) == []
+
+
+@pytest.mark.parametrize("change", [{"as_of_date": "2026-08-25"}, {"outbox_sha256": "0" * 64}])
+def test_no_plan_audit_excludes_old_date_or_corrupt_outbox(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    _, root = _seed_valid_bundle(tmp_path)
+    path = root / "outbox" / f"{REQUEST_ID}.json"
+    outbox = _dict(json.loads(path.read_text(encoding="utf-8")))
+    outbox.update(change)
+    _write_json(path, outbox)
+    assert data_service._build_no_ai_plan_failure_audit(
+        research_root=root, plan_date=AS_OF_DATE, execution_date="2026-08-27"
+    ) == []
 
 
 def test_unsealed_validated_target_is_not_displayed_as_business_plan(tmp_path: Path) -> None:

@@ -885,6 +885,23 @@ def test_market_tool_activity_does_not_satisfy_due_event_scan(
     result = _validate(project, policy, research, request_id)
 
     assert result["status"] == "validated"
+    manifest = _dict(
+        json.loads(
+            (
+                research
+                / "history"
+                / "2026-08-26"
+                / request_id
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+    )
+    evidence_manifest = _dict(manifest["research_evidence"])
+    assert evidence_manifest["capture_time_scope"] == "response_received"
+    assert evidence_manifest["exact_tool_capture_time"] == "unavailable"
+    assert evidence_manifest["capture_time"] == _dict(
+        json.loads((research / "inbox" / request_id / "runner_receipt.json").read_text(encoding="utf-8"))
+    )["finished_at"]
     receipt = _dict(
         json.loads(
             (

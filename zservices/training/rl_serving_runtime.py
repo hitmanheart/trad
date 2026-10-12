@@ -110,6 +110,7 @@ _SERVING_BUNDLE_CACHE: dict[tuple[object, ...], JsonDict] = {}
 _SERVING_BUNDLE_CACHE_MAX_SIZE = 16
 _RESEARCH_ONLY_OBSERVATION_SCHEMA_FLAG = "research_only_observation_schema_version"
 _RESEARCH_ONLY_OVERRIDE_REGISTRY_FILENAME = "trader_rl_serving_registry_override.json"
+_RESEARCH_CANDIDATE_BUDGET_FILTER_FLAG = "research_candidate_budget_prelimit_v1"
 _SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
 _READ_JSON_DICT_EXCEPTIONS = (
     OSError,
@@ -1225,6 +1226,14 @@ def predict_trader_rl_target_rows(
             symbol_to_df=dict(safe_symbol_to_df),
             runtime_root=str(bundle.get("runtime_root") or "runtime_data"),
         )
+    research_candidate_budget_filter: JsonDict | None = None
+    if safe_research_experiment_flags.get(_RESEARCH_CANDIDATE_BUDGET_FILTER_FLAG) is True:
+        research_candidate_budget_filter = {
+            "enabled": True,
+            "training_release_lane": str(bundle_meta.get("training_release_lane") or ""),
+            "registry_write_enabled": bundle_meta.get("registry_write_enabled"),
+            "registry_path_name": Path(registry_path).name,
+        }
     live_state = build_live_seat_runtime_state(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
@@ -1233,6 +1242,7 @@ def predict_trader_rl_target_rows(
         owned_symbol_positions=_nested_mapping_dict(owned_symbol_positions),
         portfolio_context=dict(safe_portfolio_context),
         seat_symbol_count=_safe_int_or_default(bundle.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT),
+        research_candidate_budget_filter=research_candidate_budget_filter,
     )
     if str(live_state.get("status") or "") != "ready":
         raise TraderRlServingRuntimeError(str(live_state.get("reason") or "live_state_not_ready"))
@@ -1253,6 +1263,9 @@ def predict_trader_rl_target_rows(
         symbol_to_df=dict(active_symbol_to_df),
     )
     projection = _as_dict(live_state.get("projection"))
+    research_candidate_budget_filter_diag = _as_dict(
+        live_state.get("research_candidate_budget_filter")
+    )
     dropped_ranked_symbols = [
         str(sym) for sym in _list_or_empty(projection.get("dropped_ranked_symbols")) if str(sym).strip()
     ]
@@ -1473,10 +1486,7 @@ def predict_trader_rl_target_rows(
                 "research_experiment_candidate_a_held_days_estimate": int(held_days_estimate if research_candidate_a_enabled else 0),
             }
         )
-    return {
-        "status": "ready",
-        "rows": list(rows),
-        "diagnostics": {
+    diagnostics: JsonDict = {
             "status": "ready",
             "decision_source": "trader_rl_incumbent_serving",
             "registry_path": str(Path(registry_path).as_posix()),
@@ -1528,7 +1538,13 @@ def predict_trader_rl_target_rows(
                 "hit": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_a_hit")))),
                 "candidate_b_hit": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_b_hit")))),
             },
-        },
+        }
+    if research_candidate_budget_filter_diag:
+        diagnostics["research_candidate_budget_filter"] = dict(research_candidate_budget_filter_diag)
+    return {
+        "status": "ready",
+        "rows": list(rows),
+        "diagnostics": diagnostics,
     }
 
 

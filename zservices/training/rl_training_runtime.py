@@ -293,6 +293,8 @@ from zservices.training.rl_training_runtime_shadow_helpers import (
     _build_learning_fields_shadow_artifact as _helper_build_learning_fields_shadow_artifact,
 )
 from zservices.training.rl_training_runtime_step_helpers import (
+    BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
+    BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
     normalize_buy_execution_projection_mode as _normalize_buy_execution_projection_mode,
 )
 from zservices.training.rl_training_runtime_training_flow_helpers import (
@@ -306,6 +308,22 @@ from zservices.training.serving_model_snapshots import (
 )
 
 logger = get_logger(__name__)
+
+
+def _resolve_buy_execution_projection_mode(
+    *,
+    requested: object,
+    training_release_lane: object,
+) -> str:
+    """Resolve projection mode while keeping research candidates out of formal lanes."""
+    effective = _normalize_buy_execution_projection_mode(requested)
+    lane = str(training_release_lane or "").strip().lower()
+    if effective in {
+        BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
+        BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
+    } and lane != "research_only":
+        raise ValueError("research_projection_mode_requires_research_only_lane")
+    return effective
 
 
 def _write_rl_training_prepared_cache_pickle(
@@ -1504,7 +1522,10 @@ def run_scheduled_trader_rl_training_job(
     risk_pressure_semantics_eff = str(reward_state["risk_pressure_semantics_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
     buy_execution_projection_mode_requested = str(meta.get("buy_execution_projection_mode") or "").strip()
-    buy_execution_projection_mode_eff = _normalize_buy_execution_projection_mode(buy_execution_projection_mode_requested)
+    buy_execution_projection_mode_eff = _resolve_buy_execution_projection_mode(
+        requested=buy_execution_projection_mode_requested,
+        training_release_lane=meta.get("training_release_lane"),
+    )
     meta["buy_execution_projection_mode_requested"] = buy_execution_projection_mode_requested
     meta["buy_execution_projection_mode_effective"] = str(buy_execution_projection_mode_eff)
     meta["buy_execution_projection_identity"] = {

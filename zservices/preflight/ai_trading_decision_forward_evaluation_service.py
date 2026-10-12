@@ -203,6 +203,13 @@ def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
     return {
         "status": str(evidence.get("status") or "").strip() or "unknown",
         "external_evidence_count": int(count) if count is not None else None,
+        "capture_time": str(evidence.get("capture_time") or "").strip() or None,
+        "capture_time_scope": str(evidence.get("capture_time_scope") or "").strip()
+        or None,
+        "exact_tool_capture_time": str(
+            evidence.get("exact_tool_capture_time") or ""
+        ).strip()
+        or None,
         "tool_activity_status": str(runner.get("tool_activity_status") or "").strip() or None,
         "tool_event_count": int(event_count) if event_count is not None else None,
         "tool_call_count": int(call_count) if call_count is not None else None,

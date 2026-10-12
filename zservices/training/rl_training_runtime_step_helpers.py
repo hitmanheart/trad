@@ -21,12 +21,18 @@ PurchaseLot = tuple[pd.Timestamp, float]
 
 BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1 = "training_cash_only_v1"
 BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1 = "risk_reserve_shared_projection_candidate_v1"
+BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1 = (
+    "research_lot_floor_projection_candidate_v1"
+)
 
 
 def normalize_buy_execution_projection_mode(value: object) -> str:
     """Keep the established training cash behavior unless an explicit candidate is requested."""
     raw = str(value or "").strip().lower()
-    if raw == BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1:
+    if raw in {
+        BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
+        BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
+    }:
         return raw
     return BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1
 
@@ -364,6 +370,7 @@ def execute_buy_requests(
         buy_request_count=int(len(buy_requests)),
     )
     pre_buy_balance = float(env._balance)
+    pre_buy_balance_for_trace = float(pre_buy_balance)
     risk_cash_reserve_ratio = float(buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)
     reserved_cash_target = float(pre_buy_balance * risk_cash_reserve_ratio)
     cash_reserve_controls: JsonDict = {
@@ -400,9 +407,31 @@ def execute_buy_requests(
     for req in buy_requests_sorted:
         sym = str(req.get("symbol") or "")
         current_price = _float_or_default(req.get("current_price"))
+        current_date = _timestamp_or_none(req.get("current_date"))
         requested_value = _float_or_default(req.get("requested_value"))
+        raw_requested_shares = (
+            float(requested_value / current_price) if current_price > 0.0 else 0.0
+        )
         buy_diag_index = _int_or_default(req.get("buy_diag_index"))
-        value_to_buy = float(min(_remaining_buy_cash(), requested_value * allocation_scale))
+        available_cash_before_request = float(_remaining_buy_cash())
+        buy_lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
+        value_to_buy = float(min(available_cash_before_request, requested_value * allocation_scale))
+        buy_execution_projection_applied = False
+        if (
+            projection_mode == BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1
+            and requested_value > 0.0
+            and value_to_buy > 0.0
+            and buy_lot_value > value_to_buy
+        ):
+            lot_fee = _trade_fee(
+                env=env,
+                symbol=str(sym),
+                side="buy",
+                trade_value=float(buy_lot_value),
+            )
+            if buy_lot_value + lot_fee <= available_cash_before_request + 1e-9:
+                value_to_buy = float(buy_lot_value)
+                buy_execution_projection_applied = True
         requested_shares = float(value_to_buy / current_price) if current_price > 0.0 else 0.0
         shares_to_buy, executed_buy_value, transaction_fee = _fit_affordable_buy(
             env=env,
@@ -429,7 +458,15 @@ def execute_buy_requests(
                 slot_index=_int_or_default(req.get("slot_index")),
                 target_bucket_id=req.get("target_bucket_id"),
                 target_position_ratio=_float_or_default(req.get("target_position_ratio")),
+                current_price=float(current_price) if current_price > 0.0 else None,
+                trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                pre_buy_balance=float(pre_buy_balance_for_trace),
+                available_cash_before_request=float(available_cash_before_request),
+                buy_lot_value=float(buy_lot_value),
                 requested_buy_value=float(requested_value),
+                requested_buy_shares=float(raw_requested_shares),
+                projected_buy_value=float(value_to_buy),
+                buy_execution_projection_applied=bool(buy_execution_projection_applied),
                 base_allocation_scale=float(base_allocation_scale),
                 allocation_scale=float(allocation_scale),
                 risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
@@ -458,8 +495,15 @@ def execute_buy_requests(
                 slot_index=_int_or_default(req.get("slot_index")),
                 target_bucket_id=req.get("target_bucket_id"),
                 target_position_ratio=_float_or_default(req.get("target_position_ratio")),
+                current_price=float(current_price) if current_price > 0.0 else None,
+                trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+                pre_buy_balance=float(pre_buy_balance_for_trace),
+                available_cash_before_request=float(available_cash_before_request),
+                buy_lot_value=float(buy_lot_value),
                 requested_buy_value=float(requested_value),
-                requested_buy_shares=float(requested_shares),
+                requested_buy_shares=float(raw_requested_shares),
+                projected_buy_value=float(value_to_buy),
+                buy_execution_projection_applied=bool(buy_execution_projection_applied),
                 buy_lot_size=int(lot_size),
                 base_allocation_scale=float(base_allocation_scale),
                 allocation_scale=float(allocation_scale),
@@ -477,7 +521,6 @@ def execute_buy_requests(
                 (old_position_value + float(executed_buy_value) + float(transaction_fee)) / total_shares
             )
         cumulative_buy_fee_by_request[int(buy_diag_index)] = float(transaction_fee)
-        current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
         updated_turnover_value += abs(float(executed_buy_value))
@@ -503,8 +546,15 @@ def execute_buy_requests(
             slot_index=_int_or_default(req.get("slot_index")),
             target_bucket_id=req.get("target_bucket_id"),
             target_position_ratio=_float_or_default(req.get("target_position_ratio")),
+            current_price=float(current_price),
+            trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+            pre_buy_balance=float(pre_buy_balance_for_trace),
+            available_cash_before_request=float(available_cash_before_request),
+            buy_lot_value=float(buy_lot_value),
             requested_buy_value=float(requested_value),
-            requested_buy_shares=float(requested_shares),
+            requested_buy_shares=float(raw_requested_shares),
+            projected_buy_value=float(value_to_buy),
+            buy_execution_projection_applied=bool(buy_execution_projection_applied),
             buy_lot_size=int(lot_size),
             base_allocation_scale=float(base_allocation_scale),
             allocation_scale=float(allocation_scale),
@@ -562,6 +612,9 @@ def execute_buy_requests(
         req = _as_dict(chosen.get("request"))
         sym = str(req.get("symbol") or "")
         current_price = _float_or_default(req.get("current_price"))
+        current_date = _timestamp_or_none(req.get("current_date"))
+        available_cash_before_request = float(_remaining_buy_cash())
+        buy_lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
         lot_value = _float_or_default(chosen.get("lot_value"))
         incremental_fee = _float_or_default(chosen.get("incremental_fee"))
         if (
@@ -585,7 +638,6 @@ def execute_buy_requests(
         cumulative_buy_fee_by_request[_int_or_default(chosen.get("buy_diag_index"))] = _float_or_default(
             chosen.get("new_total_fee")
         )
-        current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
         updated_turnover_value += abs(float(lot_value))
@@ -610,8 +662,15 @@ def execute_buy_requests(
             slot_index=_int_or_default(req.get("slot_index")),
             target_bucket_id=req.get("target_bucket_id"),
             target_position_ratio=_float_or_default(req.get("target_position_ratio")),
+            current_price=float(current_price),
+            trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
+            pre_buy_balance=float(pre_buy_balance_for_trace),
+            available_cash_before_request=float(available_cash_before_request),
+            buy_lot_value=float(buy_lot_value),
             requested_buy_value=_float_or_default(req.get("requested_value")),
             requested_buy_shares=float(_float_or_default(req.get("requested_value")) / float(current_price)),
+            projected_buy_value=float(lot_value),
+            buy_execution_projection_applied=False,
             buy_lot_size=int(lot_size),
             base_allocation_scale=float(base_allocation_scale),
             allocation_scale=float(allocation_scale),

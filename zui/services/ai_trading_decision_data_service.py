@@ -430,19 +430,54 @@ def _outbox_matches_current_policy(
     return not expected_bundle_sha
 
 
+def _build_no_ai_plan_failure_audit(
+    *, research_root: Path, plan_date: str, execution_date: str
+) -> JsonRows:
+    """Read exact-clock request results without assigning an anonymous selection."""
+    rows: JsonRows = []
+    for path in sorted((research_root / "outbox").glob("atd_*.json")):
+        envelope = _dict_or_empty(_read_json_dict(path))
+        request_id = str(envelope.get("request_id") or "")
+        compact = _dict_or_empty(envelope.get("compact_request"))
+        clock = _dict_or_empty(compact.get("decision_clock"))
+        if (
+            not _REQUEST_ID_PATTERN.fullmatch(request_id)
+            or request_id != path.stem
+            or envelope.get("as_of_date") != plan_date
+            or clock.get("as_of_date") != plan_date
+            or clock.get("execution_date") != execution_date
+        ):
+            continue
+        recorded_digest = str(envelope.get("outbox_sha256") or "")
+        content = dict(envelope)
+        content.pop("outbox_sha256", None)
+        if not _SHA256_PATTERN.fullmatch(recorded_digest) or recorded_digest != _content_digest(content):
+            continue
+        inbox = research_root / "inbox" / request_id
+        runner = _dict_or_empty(_read_json_dict(inbox / "runner_receipt.json"))
+        runner_bound = (
+            runner.get("request_id") == request_id
+            and runner.get("outbox_sha256") == recorded_digest
+            and runner.get("outbox_file_sha256") == _file_digest(path)
+        )
+        validator = _dict_or_empty(_read_json_dict(inbox / "validator_receipt.json"))
+        validator_bound = validator.get("request_id") == request_id
+        rows.append({
+            "request_id": request_id,
+            "runner_status": str(runner.get("status") or "unknown") if runner_bound else "unknown",
+            "failure_reason": str(runner.get("failure_reason") or "") if runner_bound else "",
+            "validator_status": str(validator.get("status") or "unknown") if validator_bound else "unknown",
+            "validator_errors": (_string_list(validator.get("errors")) or []) if validator_bound else [],
+        })
+    return rows
+
+
 def _resolve_fallback_selection_status(
     *,
     as_of_date: str,
     research_root: Path,
 ) -> JsonDict | None:
-    """Return an explicit no-AI status when this date sealed a fallback plan.
-
-    A fallback is useful for continuity and for an intention-to-treat
-    comparison, but it is not a validated AI decision.  Keep this read-only
-    resolver deliberately small: it reads only the immutable A selection
-    receipts and never attempts to reinterpret the fallback plan as an AI
-    target.
-    """
+    """Expose sealed failure as no plan; preserve immutable storage identities."""
     selection_root = research_root / "execution_selections" / "A"
     if not selection_root.is_dir():
         return None
@@ -479,7 +514,7 @@ def _resolve_fallback_selection_status(
     if selected_plan is None:
         return _unavailable(as_of_date=as_of_date, blockers=plan_errors)
     return {
-        "status": "fallback",
+        "status": "no_ai_plan",
         "enabled": False,
         "as_of_date": as_of_date,
         "research_only": True,
@@ -488,8 +523,14 @@ def _resolve_fallback_selection_status(
         "base_plan_source": "formal_F_raw_projection",
         "ai_call_valid": False,
         "alpha_eligible": False,
-        "fallback_used": True,
-        "blockers": ["ai_call_not_validated_fallback_used"],
+        "execution_allowed": False,
+        "fallback_used": False,
+        "blockers": ["ai_plan_not_generated"],
+        "failure_audit": _build_no_ai_plan_failure_audit(
+            research_root=research_root,
+            plan_date=as_of_date,
+            execution_date=str(payload.get("execution_date") or ""),
+        ),
         "target_rows": [],
         "technical_difference": {},
         "source_paths": {
@@ -601,6 +642,7 @@ def _resolve_unsealed_fallback_status(
         "base_plan_source": "formal_F_raw_projection",
         "ai_call_valid": False,
         "alpha_eligible": False,
+        "execution_allowed": False,
         "fallback_used": False,
         "blockers": ["ai_fallback_prepared_selection_unsealed"],
         "target_rows": [],
@@ -862,6 +904,13 @@ def _resolve_candidate(
         "external_evidence_count": external_count
         if isinstance(external_count, int) and not isinstance(external_count, bool) and external_count >= 0
         else None,
+        "capture_time": str(evidence.get("capture_time") or "").strip() or None,
+        "capture_time_scope": str(evidence.get("capture_time_scope") or "").strip()
+        or None,
+        "exact_tool_capture_time": str(
+            evidence.get("exact_tool_capture_time") or ""
+        ).strip()
+        or None,
         "tool_call_count": tool_count
         if isinstance(tool_count, int) and not isinstance(tool_count, bool) and tool_count >= 0
         else None,

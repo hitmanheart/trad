@@ -216,6 +216,32 @@ def test_due_event_scan_with_tool_call_does_not_claim_risk_cleared() -> None:
     assert any("不证明覆盖完整或已排除风险" in text for text in captions)
 
 
+def test_external_evidence_panel_shows_capture_boundary_and_exact_time_gap() -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["research_activity"] = {
+        "external_evidence_count": 1,
+        "capture_time": "2026-10-08T23:15:10+00:00",
+        "capture_time_scope": "response_received",
+        "exact_tool_capture_time": "unavailable",
+        "tool_call_count": 5,
+        "event_scan_due": False,
+        "event_scan_status": None,
+    }
+
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view=view,
+        account_readout=_account_readout(),
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    assert any("响应捕获时间上界" in text for text in captions)
+    assert any("逐工具抓取时间：unavailable" in text for text in captions)
+
+
 def test_due_event_scan_market_only_call_is_not_completion() -> None:
     mock_st = _streamlit_mock()
     view = _research_view()
@@ -300,8 +326,8 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
     assert markdowns == [
         "---",
         "### AI 业务线（A轨，隔离模拟）",
-        "#### A轨当前持仓-0只",
-        "#### A轨计划订单（预计执行日） -",
+        "#### A轨当前持仓（快照未就绪）",
+        "#### A轨计划状态 -",
     ]
     assert mock_st.columns.call_args_list[0].args == (4,)
     assert mock_st.columns.call_args_list[1].args == (2,)
@@ -309,15 +335,15 @@ def test_unavailable_view_exposes_blockers_without_formal_layout() -> None:
     mock_st.expander.assert_not_called()
 
 
-def test_fallback_view_labels_plan_and_execution_dates() -> None:
+def test_no_ai_plan_view_labels_dates_without_fake_plan_orders() -> None:
     mock_st = _streamlit_mock()
 
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
         research_view={
-            "status": "fallback",
+            "status": "no_ai_plan",
             "enabled": False,
-            "fallback_used": True,
+            "fallback_used": False,
             "as_of_date": "2026-09-03",
             "execution_date": "2026-09-04",
             "source_paths": {"execution_selection": "selection.json"},
@@ -330,10 +356,11 @@ def test_fallback_view_labels_plan_and_execution_dates() -> None:
     warning = str(mock_st.warning.call_args.args[0])
     assert "计划日=2026-09-03" in warning
     assert "执行日=2026-09-04" in warning
-    assert "后台仅保留生产 F RAW 在 A 账户上的确定性投影" in warning
-    assert "该执行日没有 AI 参与" in warning
+    assert "现金、持股和成本沿用连续账户" in warning
+    assert "不能解释为 AI 主动选择持有" in warning
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
-    assert "#### A轨计划订单（预计执行日） 2026年9月4日" in markdowns
+    assert "#### A轨计划状态 2026年9月4日" in markdowns
+    assert all("计划订单" not in item for item in markdowns)
     assert all("RAW连续性记录" not in item for item in markdowns)
     assert mock_st.dataframe.call_count == 1
     fallback_rows = mock_st.dataframe.call_args.args[0]
@@ -357,12 +384,70 @@ def test_prepared_unsealed_view_does_not_infer_clock_or_ai_run_status() -> None:
     )
 
     infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
-    assert any("连续性计划已生成" in info for info in infos)
+    assert any("请求已准备，结果待封存" in info for info in infos)
     assert any("selection 尚未封存" in info for info in infos)
     assert any("需核查后台 AI 运行、校验与封存结果" in info for info in infos)
     assert all("尚未到执行日盘前窗口" not in info for info in infos)
     assert all("AI 仍未运行" not in info for info in infos)
     mock_st.dataframe.assert_not_called()
+
+
+def test_no_plan_reference_snapshot_is_dated_and_hides_sellable() -> None:
+    mock_st = _streamlit_mock()
+    reference = _account_readout()
+    reference["as_of_date"] = "2026-08-26"
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view={"status": "no_ai_plan", "as_of_date": "2026-08-26", "execution_date": "2026-08-27"},
+        account_readout={"status": "history_missing", "rows": []},
+        continuity_readout=reference,
+        order_rows=_order_rows(),
+        humanize_trader=str,
+    )
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    assert any("快照日 2026-08-26" in item and "估值尚未就绪" in item for item in warnings)
+    assert mock_st.dataframe.call_count == 1
+    assert all(row["可卖(股)"] == "-" for row in mock_st.dataframe.call_args.args[0])
+    assert any("快照持仓" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+
+
+def test_page_no_plan_loads_only_selection_bound_reference_date() -> None:
+    view = {"status": "no_ai_plan", "as_of_date": "2026-08-26", "execution_date": "2026-08-27"}
+    with (
+        patch("zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view", return_value=view),
+        patch("zui.pages.trading_plan_page._load_ai_account_readout", side_effect=[{"status": "history_missing"}, _account_readout()]) as loader,
+        patch("zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_ai_trading_decision_comparison_panel") as renderer,
+    ):
+        TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
+    assert [call.kwargs["requested_as_of_date"] for call in loader.call_args_list] == ["2026-08-27", "2026-08-26"]
+    assert renderer.call_args.kwargs["order_rows"] == []
+    assert renderer.call_args.kwargs["account_readout"]["status"] == "history_missing"
+    assert renderer.call_args.kwargs["continuity_readout"] == _account_readout()
+
+
+def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
+    mock_st = _streamlit_mock()
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st), research_view=_research_view(),
+        account_readout={"status": "ok", "rows": []}, order_rows=[], humanize_trader=str,
+    )
+    infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
+    assert any("不买、不卖、不调仓" in item for item in infos)
+    assert all("未生成" not in item for item in infos)
+
+
+def test_no_plan_does_not_use_unrelated_reference_snapshot() -> None:
+    mock_st = _streamlit_mock()
+    reference = _account_readout()
+    reference["as_of_date"] = "2026-08-25"
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view={"status": "no_ai_plan", "as_of_date": "2026-08-26", "execution_date": "2026-08-27"},
+        account_readout={"status": "history_missing", "rows": []},
+        continuity_readout=reference, order_rows=[], humanize_trader=str,
+    )
+    mock_st.dataframe.assert_not_called()
+    assert all("连续账户参考" not in str(call.args[0]) for call in mock_st.warning.call_args_list)
 
 
 def test_authorized_rerun_is_presented_as_today_ai_plan() -> None:
@@ -574,6 +659,10 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
             "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_ai_trading_decision_comparison_panel"
         ) as renderer,
         patch(
+            "zui.pages.trading_plan_page._load_ai_account_readout",
+            return_value=_account_readout(),
+        ) as account_loader,
+        patch(
             "zui.pages.trading_plan_page._build_executable_order_summary_rows",
             return_value=[{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}],
         ) as order_builder,
@@ -582,6 +671,7 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
 
     renderer.assert_called_once()
     assert renderer.call_args.kwargs["research_view"] == research_view
+    account_loader.assert_called_once_with(requested_as_of_date="2026-08-27")
     order_builder.assert_called_once_with(selected_plan)
     assert len(renderer.call_args.kwargs["order_rows"]) == 2
 

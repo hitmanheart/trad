@@ -111,6 +111,15 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 - 验收先覆盖默认等价、候选保留现金、同一步买入同比例缩放与卖出不变；只有 smoke 显示训练/执行质量存在明确正向方向时，才允许进入同窗双 seed formal challenger。候选失败不得修改默认模式、正式服务端或 incumbent。
 - 2026-08-05 trend Seed1 `rl_trend_20260805_153340_11981` 在 smoke 正向后进入冻结同窗 paired policy RAW fair25d，但 challenger/incumbent 费后收益约为 `-18.69%/-7.24%`，MDD 约为 `-23.20%/-14.40%`，Seed1 明确失败，Seed2 不启动，正式默认继续使用 `training_cash_only_v1`。初始结果曾因 incumbent 摘要漏传 `evaluation_target_source` 而错误显示 `formal_current`；只读核验确认两侧各 26 份计划均为 `policy_raw_seat_local`、RAW 适配器均为 `ok`，收益数值未混入 formal。sidecar 已改为两侧来源和执行语义任一不一致即拒绝 winner。该假设在当前窗口关闭，不得原样复跑；只有新市场窗口或不同机制性假设才可重开。
 
+### 3.2B research-only 整手成交投影候选
+
+- `research_lot_floor_projection_candidate_v1` 是针对 2026-10-09 opportunistic smoke 中“现金足够但正向请求低于一手”的单变量执行假设：仅对正向、可交易、请求金额低于一手且现金（含费用）足够的买入请求，把本次执行投影到一手；零目标、无效价格、停牌/涨跌停、现金不足和卖出语义不变。
+- 该候选保留 `requested_buy_value` 作为 RL 原始目标金额，并额外留痕投影前后执行金额及 `buy_execution_projection_applied`；汇总中的既有 `fill_ratio_total` 继续保持 `[0,1]` 口径，投影超出原始请求的事实由 `requested_value_total / executed_value_total` 和逐单投影字段解释；不得把投影后的成交金额回写为原始目标，也不得改变 reward 公式、selector、资金仲裁、正式 serving、replay 或生产订单。
+- 候选只允许 `training_release_lane=research_only` 的 smoke/diagnostic 入口使用；默认 `training_cash_only_v1` 和任何 formal 入口 fail-closed 回退默认行为。研究产物必须留在隔离 batch/run 目录，不写 registry、latest/history、账户或正式计划。
+- 停止标准：若单席小批量出现零目标新增买入、现金约束失效、投影字段与原始请求混淆、或拒单原因改变但无法逐单解释，则停止候选，不进入更大窗口。成交率、有效持仓率、现金使用和拒单原因只能作为执行诊断，不构成盈利或正式晋级证据。
+- 2026-10-10 单席同输入/seed/selection、同 `512/256` smoke 对照 `6b1a3c6828e8`（默认）与 `9d60f74b76b6`（投影）：买入请求/成交/整手阻塞分别为 `49/21/28` 与 `36/36/0`，但投影侧 20 笔中 3 笔的执行金额超过原始请求 10 倍，最大 22.74 倍，且成交总额高于原始请求总额。投影改变训练环境及后续动作，不能把成交率或单 episode 盈亏差解释为策略改善。该单变量假设在当前窗口已关闭，候选维持 `not_ready`；正式 schedule、request 与自动消费者均不配置此模式，显式 research-only 入口仅保留旧批次复现能力，不再据此同窗扩跑或正式晋级。隔离产物保持不可变；代码退役需另行完成消费者与历史复现边界核对。
+- 2026-10-10 消费者闭包核对确认：正式 `config/training_schedule.json`、task request、receipt、自动 scheduler 和正式模型入口均未配置该候选；现存有效消费者仅为显式 research CLI、runtime 兼容路径及隔离测试。候选代码因此继续保留为旧批次复现兼容面，不得被解释为可用研究假设，也不得接入正式 selector、reward、registry、账户、订单或调度。
+
 ### 3.3 只读训练快照的本地数据缓存
 
 - `scheduler_iofast` 的统一行情快照必须保持只读；`LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT` 仅把 UnifiedDataManager 的可重建缓存迁到容器可写临时目录。
@@ -137,6 +146,12 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 - 学习环境非终局只返回空 `info`；终局保留 `episode_metrics`，保证训练汇总和早停读数完整。评估、formal-current compare、replay 和生产相关环境继续返回完整 `info`，以保留逐日轨迹、交易和风险诊断。
 - 这是学习构造器的固定职责，不暴露为用户配置、调度开关或第二条环境链；不得改变市场数据、action、订单、费用、止损、reward、seed、episode 边界或模型产物。
 - 验收必须证明：相同输入/seed/actions 下完整与学习最小模式的 observation、reward、done 和最终 `episode_metrics` 等价；评估路径的逐 step 完整 `info` 保持不变；正式 Docker 回归通过。
+
+### 3.6A research-only 执行可成交性逐单留痕
+
+- `SeatPortfolioEnv.step()` 的买入 trade row 必须保留其已计算的 `current_price`、`trade_date`、`target_position_ratio`、`requested_buy_value`、`requested_buy_shares`、`buy_lot_value`、`pre_buy_balance` 和 `available_cash_before_request`，用于解释整手阻塞、现金不足、可交易性阻塞与实际成交；`requested_buy_shares` 对应原始 `requested_buy_value / current_price`，资金缩放或 research-only 投影后的执行请求由 `projected_buy_value` 表达。尚未进入资金分配的前置拒单将 `available_cash_before_request` 留为 `null`，不得伪造为执行阶段现金。这些字段不改变执行结果或 reward。
+- 只有 `training_release_lane=research_only` 的 eval 才在既有 `action_diagnostics` 下写入有界 `research_execution_trace`，上限为 4096 行；新生成的 trace 使用 `schema_version=2` 表示 `requested_buy_shares` 为原始请求股数。旧 v1 产物不回写；审计旧 v1 时应从 `requested_buy_value / current_price` 重算该股数。正式 eval、registry、latest/history、账户、订单和调度不消费或写入该 trace。
+- trace 缺失或达到上限必须显式标记 `unavailable`/`truncated`，不得用聚合计数补造逐单价格、现金或日期。该留痕只服务执行归因，不构成 selector、资金仲裁、reward 或正式晋级证据。
 
 
 ### 3.7 未来塑形历史实验边界

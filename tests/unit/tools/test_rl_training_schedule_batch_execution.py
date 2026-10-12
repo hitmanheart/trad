@@ -67,6 +67,7 @@ def _build_args(**overrides: object) -> Namespace:
         "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "observation_schema_version": "",
         "research_action_space_family": "",
+        "buy_execution_projection_mode": "",
         "research_continuous_action_mean_init": None,
         "research_continuous_action_log_std_init": None,
         "research_algorithm_seed": None,
@@ -557,6 +558,59 @@ def test_build_parallel_child_command_propagates_research_action_space_family() 
     )
 
     assert out[out.index("--research-action-space-family") + 1] == "bucketed_target_position"
+
+
+def test_build_parallel_child_command_propagates_research_projection_mode() -> None:
+    args = _build_args(
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1"
+    )
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("runtime_data/tmp/diagnostic_schedule.json"),
+        as_of_date="2026-07-10",
+        mode="smoke",
+    )
+
+    assert out[out.index("--buy-execution-projection-mode") + 1] == (
+        "research_lot_floor_projection_candidate_v1"
+    )
+
+
+def test_projection_mode_override_is_research_only() -> None:
+    args = _build_args(
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1"
+    )
+    with pytest.raises(
+        ValueError,
+        match="buy_execution_projection_mode_requires_research_only_schedule",
+    ):
+        _build_trader_plan_context(
+            trader_type="stable",
+            cfg={"formal_repeat_runs": 1},
+            args=args,
+            mode="formal",
+            batch_id="formal_projection_rejected",
+            as_of_date="2026-07-10",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={"formal_repeat_runs": 1},
+        args=args,
+        mode="smoke",
+        batch_id="smoke_projection_allowed",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+    assert meta["buy_execution_projection_mode"] == (
+        "research_lot_floor_projection_candidate_v1"
+    )
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
 
 
 def test_build_parallel_child_command_propagates_research_action_mean_init() -> None:

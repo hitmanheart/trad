@@ -87,6 +87,11 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
 
     assert "Resolve-CodexProviderConfig" in text
     assert "provider_identity_mismatch" in text
+    assert "$script:ProviderActual = $provider" in text
+    assert "$script:ProviderBaseUrl = $baseUrl" in text
+    assert text.index("$script:ProviderActual = $provider") < text.index(
+        'throw "provider_identity_mismatch"'
+    )
     assert "provider_credential_missing" in text
     assert "provider_credential_user_sid_missing" in text
     assert "ai_trading_user_environment.ps1" in text

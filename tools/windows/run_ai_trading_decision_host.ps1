@@ -674,6 +674,14 @@ function Resolve-CodexProviderConfig {
     $environmentKey = Get-TomlStringSetting -Text $section -Name "env_key"
     $requiresOpenAiAuth = Get-TomlBooleanSetting -Text $section -Name "requires_openai_auth"
 
+    # Preserve the parsed identity in the existing receipt fields even when
+    # the policy comparison rejects the configuration.  This keeps the
+    # failure actionable without exposing the credential value.
+    $script:ProviderActual = $provider
+    $script:ProviderBaseUrl = $baseUrl
+    $script:ProviderWireApi = $wireApi
+    $script:ProviderRequiresOpenAiAuth = $requiresOpenAiAuth
+
     if (
         $provider -ne [string]$Policy.provider -or
         $baseUrl -ne [string]$Policy.provider_base_url -or

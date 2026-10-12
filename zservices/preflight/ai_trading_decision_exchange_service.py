@@ -1455,6 +1455,8 @@ def validate_and_publish_ai_trading_decision_response(
         "response_sha256": _content_digest(response),
         "target_portfolio_sha256": _content_digest(target),
         "runner_identity": {
+            "started_at": runner_receipt.get("started_at"),
+            "finished_at": runner_receipt.get("finished_at"),
             "provider": runner_receipt.get("provider"),
             "model": runner_receipt.get("model"),
             "reasoning_effort": runner_receipt.get("reasoning_effort"),
@@ -1473,6 +1475,15 @@ def validate_and_publish_ai_trading_decision_response(
             "external_evidence_count": len(external_evidence)
             if isinstance(external_evidence, list)
             else 0,
+            "capture_time": runner_receipt.get("finished_at")
+            if isinstance(external_evidence, list) and external_evidence
+            else None,
+            "capture_time_scope": "response_received"
+            if isinstance(external_evidence, list) and external_evidence
+            else None,
+            "exact_tool_capture_time": "unavailable"
+            if isinstance(external_evidence, list) and external_evidence
+            else None,
         },
         "bundle": envelope.get("bundle"),
         "formal_write_performed": False,

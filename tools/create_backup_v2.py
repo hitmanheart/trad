@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import subprocess
 import zipfile
@@ -38,6 +39,8 @@ class ProjectBackupV2:
         self.include_dotenv = bool(include_dotenv or include_key_models)
         self.include_key_models = bool(include_key_models)
         self.skipped_deleted_tracked_files: list[str] = []
+        self.plan_hash_mismatches: list[dict[str, str]] = []
+        self.plan_parse_errors: int = 0
 
     def _get_porcelain_status(self) -> dict[str, str]:
         try:
@@ -196,9 +199,73 @@ class ProjectBackupV2:
             out_files.append(candidate)
             seen.add(candidate)
         if group_entries is not None:
-            rel_s = str(rel)
+            rel_s = rel.as_posix()
             if rel_s not in group_entries:
                 group_entries.append(rel_s)
+
+    def _collect_formal_state_files(self) -> tuple[list[Path], dict[str, Any]]:
+        """Collect formal accounting state and plans needed to explain executions."""
+        self.plan_hash_mismatches = []
+        self.plan_parse_errors = 0
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {
+            "accounting": [],
+            "current_plan": [],
+            "referenced_plans": [],
+            "missing_referenced_plans": [],
+            "missing_required_files": [],
+        }
+        accounting_dir = self.project_root / "runtime_data" / "accounting"
+        for required_name in ("account_epoch.json", "account_events.jsonl", "account_snapshot_last.json"):
+            required_path = accounting_dir / required_name
+            if not required_path.exists() or not required_path.is_file():
+                groups["missing_required_files"].append(str(required_path.relative_to(self.project_root)).replace("\\", "/"))
+        if accounting_dir.exists():
+            for path in sorted(accounting_dir.rglob("*")):
+                if path.is_file():
+                    self._append_existing_file(files, seen, path, group_entries=groups["accounting"])
+
+        plan_root = self.project_root / "reports" / "trader_plans"
+        current_candidates = list(plan_root.glob("*/trading_plan_final.json")) if plan_root.exists() else []
+        current_plan = max(current_candidates, key=lambda p: p.stat().st_mtime, default=None)
+        self._append_existing_file(files, seen, current_plan, group_entries=groups["current_plan"])
+
+        events_path = accounting_dir / "account_events.jsonl"
+        referenced: dict[str, str] = {}
+        if events_path.exists():
+            try:
+                for line in events_path.read_text(encoding="utf-8").splitlines():
+                    try:
+                        event = json.loads(line)
+                    except (json.JSONDecodeError, TypeError):
+                        self.plan_parse_errors += 1
+                        continue
+                    payload = event.get("payload", {}) if isinstance(event, dict) else {}
+                    if not isinstance(payload, dict):
+                        continue
+                    raw_path = str(payload.get("source_plan_path") or "").strip()
+                    if raw_path:
+                        referenced[raw_path] = str(payload.get("source_plan_sha256") or "").strip()
+            except (OSError, UnicodeDecodeError):
+                pass
+        for raw_path, expected_sha256 in sorted(referenced.items()):
+            path = self._resolve_project_path(raw_path)
+            rel = self._project_path_key(raw_path)
+            if path is None or not path.exists() or path.is_dir():
+                groups["missing_referenced_plans"].append({"path": rel or raw_path, "sha256": expected_sha256})
+                continue
+            self._append_existing_file(files, seen, path, group_entries=groups["referenced_plans"])
+            if expected_sha256:
+                actual_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+                if actual_sha256 != expected_sha256:
+                    self.plan_hash_mismatches.append(
+                        {"path": rel, "expected": expected_sha256, "actual": actual_sha256}
+                    )
+        groups["referenced_plan_sha256"] = referenced
+        groups["plan_hash_mismatches"] = list(self.plan_hash_mismatches)
+        groups["plan_parse_errors"] = self.plan_parse_errors
+        return files, groups
 
     def _collect_rl_incumbent_files(self) -> tuple[list[Path], dict[str, Any]]:
         registry_path = self.project_root / "runtime_data" / "trader_rl_incumbent_registry.json"
@@ -233,9 +300,17 @@ class ProjectBackupV2:
         seen: set[Path] = set()
         groups: dict[str, Any] = {"paths": []}
         self._append_existing_file(files, seen, pointer_path, group_entries=groups["paths"])
+        self._append_existing_file(
+            files,
+            seen,
+            self.project_root / "models" / "registry" / "versions.json",
+            group_entries=groups["paths"],
+        )
 
         pointer = self._read_json_if_exists(pointer_path)
         model_version_id = str(pointer.get("model_version_id") or "").strip()
+        model_version_ids_by_trader: dict[str, str] = {}
+        model_version_id_mismatches: dict[str, dict[str, str]] = {}
         if model_version_id:
             self._append_existing_file(
                 files,
@@ -244,8 +319,39 @@ class ProjectBackupV2:
                 group_entries=groups["paths"],
             )
 
+        registry = self._read_json_if_exists(self.project_root / "runtime_data" / "stock_selector_registry__global.json")
+        current = registry.get("current") if isinstance(registry.get("current"), dict) else {}
+        metadata = current.get("metadata") if isinstance(current, dict) else {}
+        config = current.get("config") if isinstance(current, dict) else {}
+        config_ids = config.get("lgbm_ranker_market_env_model_version_ids") if isinstance(config, dict) else {}
+        metadata_ids = metadata.get("market_env_model_version_id_by_trader") if isinstance(metadata, dict) else {}
+        raw_ids = config_ids if isinstance(config_ids, dict) and config_ids else metadata_ids
+        if isinstance(config_ids, dict) and isinstance(metadata_ids, dict):
+            for trader_type in sorted(set(config_ids) | set(metadata_ids)):
+                config_id = str(config_ids.get(trader_type) or "").strip()
+                metadata_id = str(metadata_ids.get(trader_type) or "").strip()
+                if config_id and metadata_id and config_id != metadata_id:
+                    model_version_id_mismatches[str(trader_type)] = {
+                        "config": config_id,
+                        "metadata": metadata_id,
+                    }
+        if isinstance(raw_ids, dict):
+            for trader_type, raw_id in sorted(raw_ids.items()):
+                version_id = str(raw_id or "").strip()
+                if not version_id:
+                    continue
+                model_version_ids_by_trader[str(trader_type)] = version_id
+                self._append_existing_file(
+                    files,
+                    seen,
+                    self._resolve_project_path(f"models/registry/models/{version_id}.pkl"),
+                    group_entries=groups["paths"],
+                )
+
         return files, {
             "model_version_id": model_version_id,
+            "model_version_id_by_trader": model_version_ids_by_trader,
+            "model_version_id_mismatches": model_version_id_mismatches,
             "paths": groups["paths"],
         }
 
@@ -267,8 +373,6 @@ class ProjectBackupV2:
         }
 
     def _collect_lgbm_ranker_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
-        model_dir = self.project_root / "models" / "stock_selection_lgbm_ranker"
-        manifest_dir = self.project_root / "runtime_data" / "stock_selection_lgbm_ranker"
         registry_path = self.project_root / "runtime_data" / "stock_selector_registry__global.json"
         auto_promotion_last_path = self.project_root / "runtime_data" / "stock_selector_auto_promotion_last.json"
         files: list[Path] = []
@@ -279,6 +383,7 @@ class ProjectBackupV2:
             "history": [],
             "registry": [],
             "auto_promotion": [],
+            "style_fit": {"status": "shadow_research_only", "manifest": [], "models": []},
         }
 
         self._append_existing_file(files, seen, registry_path, group_entries=groups["registry"])
@@ -289,47 +394,43 @@ class ProjectBackupV2:
             group_entries=groups["auto_promotion"],
         )
 
-        manifest_payloads: list[tuple[Path, dict[str, Any]]] = []
-        if manifest_dir.exists() and manifest_dir.is_dir():
-            for path in sorted(
-                manifest_dir.glob("*_lgbm_ranker_manifest__*.json"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            ):
-                payload = self._read_json_if_exists(path)
-                manifest_payloads.append((path, payload))
-
-        manifest_by_model_path: dict[str, Path] = {}
-        for manifest_path, payload in manifest_payloads:
-            models = payload.get("models")
-            if not isinstance(models, list):
-                continue
-            for node in models:
-                if not isinstance(node, dict):
-                    continue
-                model_key = self._project_path_key(node.get("model_path"))
-                if not model_key:
-                    continue
-                manifest_by_model_path.setdefault(model_key, manifest_path)
-
+        current = self._read_json_if_exists(registry_path)
+        current_node = current.get("current") if isinstance(current.get("current"), dict) else {}
+        metadata = current_node.get("metadata") if isinstance(current_node, dict) else {}
+        matrix = metadata.get("selector_model_matrix_by_trader") if isinstance(metadata, dict) else {}
+        if not isinstance(matrix, dict):
+            matrix = {}
         for trader_type in ("stable", "trend", "opportunistic", "explorer"):
             trader_group: list[str] = []
-            model_path: Path | None = None
-            if model_dir.exists() and model_dir.is_dir():
-                candidates = sorted(model_dir.glob(f"{trader_type}__*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
-                if candidates:
-                    model_path = candidates[0]
+            node = matrix.get(trader_type) if isinstance(matrix.get(trader_type), dict) else {}
+            model_path = self._resolve_project_path(node.get("model_path"))
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
-            selected_manifest_path = (
-                manifest_by_model_path.get(self._project_path_key(model_path))
-                if model_path is not None
-                else None
-            )
+            selected_manifest_path = self._resolve_project_path(node.get("manifest_path"))
             self._append_existing_file(files, seen, selected_manifest_path, group_entries=groups["manifests"])
             groups["traders"][trader_type] = {
-                "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
+                "model_path": (
+                    model_path.relative_to(self.project_root).as_posix()
+                    if model_path is not None and model_path.exists()
+                    else ""
+                ),
                 "paths": trader_group,
             }
+
+        style_manifest_path = self._resolve_project_path(
+            metadata.get("style_fit_shadow_artifact_path") if isinstance(metadata, dict) else None
+        )
+        style_payload = self._read_json_if_exists(style_manifest_path) if style_manifest_path else {}
+        self._append_existing_file(files, seen, style_manifest_path, group_entries=groups["style_fit"]["manifest"])
+        style_models = style_payload.get("models") if isinstance(style_payload, dict) else []
+        if isinstance(style_models, list):
+            for node in style_models:
+                if isinstance(node, dict):
+                    self._append_existing_file(
+                        files,
+                        seen,
+                        self._resolve_project_path(node.get("model_path")),
+                        group_entries=groups["style_fit"]["models"],
+                    )
 
         return files, groups
 
@@ -337,6 +438,11 @@ class ProjectBackupV2:
         files: list[Path] = []
         seen: set[Path] = set()
         groups: dict[str, Any] = {}
+
+        formal_files, formal_group = self._collect_formal_state_files()
+        for item in formal_files:
+            self._append_existing_file(files, seen, item)
+        groups["formal_state"] = formal_group
 
         rl_files, rl_group = self._collect_rl_incumbent_files()
         for item in rl_files:
@@ -390,6 +496,31 @@ class ProjectBackupV2:
                 sum(f.stat().st_size for f in key_model_files if f.exists()) / 1024 / 1024 if key_model_files else 0.0
             ),
             "key_model_groups": dict(key_model_groups or {}),
+            "backup_status": (
+                "incomplete"
+                if (key_model_groups or {}).get("formal_state", {}).get("missing_referenced_plans")
+                or (key_model_groups or {}).get("formal_state", {}).get("plan_hash_mismatches")
+                or (key_model_groups or {}).get("formal_state", {}).get("missing_required_files")
+                or (key_model_groups or {}).get("formal_state", {}).get("plan_parse_errors")
+                else "complete"
+            ),
+            "layer_file_counts": {
+                "code_rebuild": max(
+                    0,
+                    len(files)
+                    - len(key_model_files)
+                    - (1 if self.include_dotenv and any(fp.name == ".env" for fp in files) else 0),
+                ),
+                "formal_state": len((key_model_groups or {}).get("formal_state", {}).get("accounting", []))
+                + len((key_model_groups or {}).get("formal_state", {}).get("current_plan", []))
+                + len((key_model_groups or {}).get("formal_state", {}).get("referenced_plans", [])),
+                "key_models_and_manifests": len(key_model_files),
+                "secrets": 1 if self.include_dotenv and any(fp.name == ".env" for fp in files) else 0,
+            },
+            "file_checksums": {
+                str(fp.relative_to(self.project_root)).replace("\\", "/"): hashlib.sha256(fp.read_bytes()).hexdigest()
+                for fp in files
+            },
         }
 
     def create_backup(self) -> str:
@@ -431,6 +562,14 @@ class ProjectBackupV2:
                 for file_path in files_to_backup:
                     archive.write(file_path, file_path.relative_to(self.project_root))
                 archive.writestr("BACKUP_MANIFEST.json", json.dumps(manifest, indent=2))
+                archive.writestr(
+                    "RESTORE.md",
+                    "# Restore\n\n"
+                    "1. Extract this ZIP into the project root.\n"
+                    "2. Review BACKUP_MANIFEST.json and verify file_checksums.\n"
+                    "3. Rebuild with `docker compose build` and start with `docker compose up -d`.\n"
+                    "4. Re-download market data through the project collector; it is intentionally not in this archive.\n",
+                )
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             print(f"❌ 备份失败: {exc}")
             return ""
@@ -453,8 +592,8 @@ class ProjectBackupV2:
    pip install -r requirements.txt
 
 3. 配置环境变量:
-   cp .env.example .env
-   # 手动编辑 .env 填充敏感信息
+   # 本包已包含 .env；已有 .env 时保留并先按清单校验，不要覆盖。
+   # 仅当备份没有 .env 时，才从 .env.example 复制并补齐密钥。
 
 4. 启动系统:
    docker compose build
@@ -464,7 +603,7 @@ class ProjectBackupV2:
 """
         )
         if self.include_key_models:
-            print("- 本次已附带关键模型：正式冠军 RL + 当前 market_env + 当前 sector_env + 当前正式 LGBM 选股模型")
+            print("- 本次已附带四层恢复材料：代码重建材料 + 正式账户/计划 + registry current 绑定模型 + .env")
         if self.include_dotenv:
             print("- 本次已附带本地 .env：恢复时可按需直接使用，但请注意其中可能包含敏感密钥")
 

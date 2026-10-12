@@ -32,6 +32,8 @@ READONLY_SERVING_OBSERVATION_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 
+_RESEARCH_ONLY_OVERRIDE_REGISTRY_FILENAME = "trader_rl_serving_registry_override.json"
+
 
 class _LiveStateSeatEnv(Protocol):
     def apply_live_runtime_state(
@@ -135,6 +137,96 @@ def _extract_named_seat_state(portfolio_context: Mapping[str, object] | None, se
     return _as_dict(seats.get(str(seat_id)))
 
 
+def _apply_research_candidate_budget_filter(
+    *,
+    ranked_symbols: list[str],
+    held_symbols: list[str],
+    available_symbols: set[str],
+    last_prices: Mapping[str, float],
+    approved_buying_power: float,
+    deployable_cash: float,
+    research_filter: Mapping[str, object] | None,
+) -> tuple[list[str], JsonDict]:
+    """Filter only explicit research candidates that cannot afford one A-share lot.
+
+    The formal incumbent path passes ``None`` and is byte-for-byte unchanged.  The
+    research path must carry an explicit override registry identity and release
+    lane; missing budget or price facts fail closed instead of silently retaining
+    unaffordable candidates.
+    """
+    config = _as_dict(research_filter)
+    if not config.get("enabled"):
+        return list(ranked_symbols), {"status": "disabled", "facts_only": True}
+    if (
+        str(config.get("training_release_lane") or "").strip().lower() != "research_only"
+        or config.get("registry_write_enabled") is not False
+        or str(config.get("registry_path_name") or "").strip()
+        != _RESEARCH_ONLY_OVERRIDE_REGISTRY_FILENAME
+    ):
+        return [], {
+            "status": "error",
+            "reason": "research_candidate_budget_filter_identity_invalid",
+            "facts_only": True,
+        }
+    buying_power = float(max(0.0, min(float(approved_buying_power), float(deployable_cash))))
+    if buying_power <= 0.0:
+        return [], {
+            "status": "error",
+            "reason": "research_candidate_budget_missing",
+            "approved_buying_power": float(max(0.0, float(approved_buying_power))),
+            "deployable_cash": float(max(0.0, float(deployable_cash))),
+            "facts_only": True,
+        }
+
+    lot_size = 100
+    try:
+        from zcore.signal_to_order import SignalConverter
+
+        lot_size = int(getattr(SignalConverter, "A_SHARE_LOT_SIZE", 100) or 100)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        lot_size = 100
+    if lot_size <= 0:
+        lot_size = 100
+
+    held = {str(symbol) for symbol in held_symbols if str(symbol)}
+    kept: list[str] = []
+    excluded: list[JsonDict] = []
+    for raw_symbol in ranked_symbols:
+        symbol = str(raw_symbol)
+        if not symbol or symbol not in available_symbols or symbol in held:
+            kept.append(symbol)
+            continue
+        price = float(last_prices.get(symbol, 0.0) or 0.0)
+        if not math.isfinite(price) or price <= 0.0:
+            excluded.append({"symbol": symbol, "reason": "candidate_price_missing"})
+            continue
+        one_lot_notional = float(price * float(lot_size))
+        if one_lot_notional > buying_power + 1e-9:
+            excluded.append(
+                {
+                    "symbol": symbol,
+                    "reason": "candidate_one_lot_exceeds_budget",
+                    "price": float(price),
+                    "one_lot_notional": float(one_lot_notional),
+                    "budget": float(buying_power),
+                }
+            )
+            continue
+        kept.append(symbol)
+    return kept, {
+        "status": "ready",
+        "price_source": "symbol_to_df:last_close",
+        "lot_size": int(lot_size),
+        "budget_source": "min(approved_buying_power,deployable_cash)",
+        "budget": float(buying_power),
+        "input_ranked_count": int(len(ranked_symbols)),
+        "kept_ranked_count": int(len(kept)),
+        "excluded_count": int(len(excluded)),
+        "excluded_preview": list(excluded[:20]),
+        "facts_only": True,
+    }
+
+
 def build_live_seat_runtime_state(
     *,
     trader_type: str,
@@ -144,6 +236,7 @@ def build_live_seat_runtime_state(
     owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     portfolio_context: Mapping[str, object] | None,
     seat_symbol_count: int | None,
+    research_candidate_budget_filter: Mapping[str, object] | None = None,
 ) -> JsonDict:
     frames = dict(symbol_to_df or {})
     seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
@@ -232,24 +325,47 @@ def build_live_seat_runtime_state(
             for sym, result in normalized_purchase_lot_results.items()
         },
     )
-    active_symbols, projection_diag = _project_active_symbols(
+    ranked_symbols_for_projection, budget_filter_diag = _apply_research_candidate_budget_filter(
         ranked_symbols=[str(sym) for sym in list(ranked_symbols or [])],
+        held_symbols=list(held_symbols),
+        available_symbols=set(available_symbols),
+        last_prices=dict(last_prices),
+        approved_buying_power=float(approved_buying_power),
+        deployable_cash=float(deployable_cash),
+        research_filter=research_candidate_budget_filter,
+    )
+    if str(budget_filter_diag.get("status") or "") == "error":
+        result: JsonDict = {
+            "status": "error",
+            "reason": str(budget_filter_diag.get("reason") or "research_candidate_budget_filter_failed"),
+        }
+        if research_candidate_budget_filter is not None:
+            result["research_candidate_budget_filter"] = dict(budget_filter_diag)
+        return result
+    active_symbols, projection_diag = _project_active_symbols(
+        ranked_symbols=list(ranked_symbols_for_projection),
         held_symbols=list(held_symbols),
         available_symbols=set(available_symbols),
         seat_symbol_count=int(seat_slots),
     )
     if str(projection_diag.get("status") or "") != "ready":
-        return {
+        result = {
             "status": "error",
             "reason": str(projection_diag.get("reason") or "projection_failed"),
             "projection": dict(projection_diag),
         }
+        if research_candidate_budget_filter is not None:
+            result["research_candidate_budget_filter"] = dict(budget_filter_diag)
+        return result
     if not active_symbols:
-        return {
+        result = {
             "status": "error",
             "reason": "no_active_symbols_for_rl_serving",
             "projection": dict(projection_diag),
         }
+        if research_candidate_budget_filter is not None:
+            result["research_candidate_budget_filter"] = dict(budget_filter_diag)
+        return result
 
     balance_cash = float(max(0.0, deployable_cash + reserved_cash))
     purchase_lot_results = {
@@ -270,7 +386,7 @@ def build_live_seat_runtime_state(
         str(sym): bool(result[1])
         for sym, result in purchase_lot_results.items()
     }
-    return {
+    result = {
         "status": "ready",
         "seat_state": dict(seat_state or {}),
         "deployable_cash": float(deployable_cash),
@@ -293,6 +409,9 @@ def build_live_seat_runtime_state(
         "purchase_date_evidence": dict(purchase_date_evidence),
         "position_rows": {str(sym): dict(normalized_positions.get(str(sym)) or {}) for sym in active_symbols},
     }
+    if research_candidate_budget_filter is not None:
+        result["research_candidate_budget_filter"] = dict(budget_filter_diag)
+    return result
 
 
 def _as_dict(value: object) -> JsonDict:

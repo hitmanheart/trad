@@ -125,6 +125,62 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     assert str(diag.get("model_version_id") or "") == "market_env_v_active_01"
 
 
+def test_build_market_env_feature_frame_uses_date_column_with_range_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    dates = pd.date_range("2026-01-10", periods=3, freq="D")
+    cached_frame = pd.DataFrame(
+        {
+            "market_env_model_version_id": ["market_env_v_bound"] * len(dates),
+            "market_env_confidence": [0.8] * len(dates),
+            "market_trend_direction": ["upward"] * len(dates),
+            "market_volatility_state": ["low"] * len(dates),
+            "market_env_probability_distribution_json": ["{}"] * len(dates),
+        },
+        index=dates,
+    )
+    symbol_frame = pd.DataFrame(
+        {"date": dates, "close": [1.0, 2.0, 3.0]},
+    )
+
+    monkeypatch.setattr(
+        mod,
+        "load_bound_market_env_daily_facts_frame",
+        lambda **kwargs: (cached_frame, {"status": "ready", "path": "bound.csv"}),
+    )
+
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map={"000001": symbol_frame},
+        data_manager=_NoLoadDataManager({"count": 0}),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id="market_env_v_bound",
+    )
+
+    assert not frame.empty
+    assert str(diag["range_start"]) == "2025-05-15"
+    assert str(diag["range_end"]) == "2026-01-12"
+
+
+def test_build_market_env_feature_frame_rejects_numeric_index_without_date() -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map={"000001": pd.DataFrame({"close": [1.0, 2.0]})},
+        data_manager=_NoLoadDataManager({"count": 0}),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id="market_env_v_bound",
+    )
+
+    assert frame.empty
+    assert str(diag["reason"]) == "symbol_map_trade_date_missing"
+
+
 def test_build_market_env_feature_frame_for_symbol_map_uses_explicit_bound_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

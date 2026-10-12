@@ -9,23 +9,29 @@
 不包含任务管理、断点续传等高级功能.
 """
 
+import logging
 import os
 import re
 import tempfile
+from collections.abc import Callable, Sequence
 from datetime import datetime
-import logging
 from pathlib import Path
-from typing import Callable, NotRequired, Sequence, SupportsFloat, SupportsIndex, TypedDict
+from typing import NotRequired, SupportsFloat, SupportsIndex, TypedDict
 
 import pandas as pd
 
-from share.types import DataType
 from config.path_manager import PathManager
+from share.types import DataType
 from trad_data.data_validation_utils import filter_valid_index_daily_ohlcv_rows
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
+from zservices.data.core.cyq_perf_completeness import (
+    assess_cyq_perf_frame,
+    cyq_perf_completeness_error,
+)
 from zservices.data.core.download_types import (
     DownloadResult,
     DownloadStatus,
@@ -36,20 +42,13 @@ from zservices.data.core.download_types import (
     JsonRows,
     ValidationReport,
 )
-from zservices.data.gap_analysis_service import GapAnalysisService
-
-# 新架构组件
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.core.ths_daily_completeness import (
     is_ths_daily_complete,
     validate_ths_daily_frame,
 )
-from zservices.data.core.cyq_perf_completeness import (
-    assess_cyq_perf_frame,
-    cyq_perf_completeness_error,
-)
-from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
+from zservices.data.gap_analysis_service import GapAnalysisService
 
 DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
     RuntimeError,
@@ -106,6 +105,32 @@ def _int_or_zero(value: object) -> int:
 
 def _dict_or_empty(value: object) -> dict[str, object]:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _deduplicate_symbol_store_dates(
+    frame: pd.DataFrame,
+    *,
+    date_col: str,
+) -> pd.DataFrame:
+    """Keep the last row for each normalized symbol-store date.
+
+    Date snapshots are the source of truth for one row per symbol/date.  A
+    stale symbol store or a repeated snapshot conversion must therefore be
+    repaired at the conversion boundary instead of being passed downstream.
+    """
+    if frame.empty or date_col not in frame.columns:
+        return frame
+    out = frame.copy()
+    raw_dates = out[date_col].astype(str).str.strip()
+    parsed_dates = pd.to_datetime(raw_dates, format="mixed", errors="coerce")
+    normalized_dates = parsed_dates.dt.strftime("%Y-%m-%d")
+    dedupe_keys = normalized_dates.where(
+        parsed_dates.notna(),
+        "__raw_date__" + raw_dates,
+    )
+    keep_mask = ~dedupe_keys.duplicated(keep="last")
+    out[date_col] = parsed_dates.dt.strftime("%Y%m%d").where(parsed_dates.notna(), raw_dates)
+    return out.loc[keep_mask].reset_index(drop=True)
 
 
 class UnifiedDataDownloadCore(UnifiedManager):
@@ -1504,8 +1529,30 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         ~formatted_dates.isna(),
                         raw_dates.str.replace("-", "", regex=False),
                     )
+            if data_type == DataType.CYQ_PERF:
+                grp = _deduplicate_symbol_store_dates(grp, date_col=date_col)
 
             existing_meta = metadata_index.get(str(sym)) if isinstance(metadata_index, dict) else None
+
+            existing_store_end = ""
+            existing_store_start = ""
+            existing_store_count = 0
+            existing_store_append_safe = False
+            if data_type == DataType.CYQ_PERF and target_path.exists() and date_col in grp.columns:
+                try:
+                    existing_dates = pd.read_csv(target_path, usecols=[date_col], dtype=str)[date_col]
+                    parsed_existing_dates = pd.to_datetime(existing_dates, format="mixed", errors="coerce")
+                    if not parsed_existing_dates.dropna().empty:
+                        existing_store_end = parsed_existing_dates.max().strftime("%Y%m%d")
+                        existing_store_start = parsed_existing_dates.min().strftime("%Y%m%d")
+                        existing_store_count = len(existing_dates)
+                        existing_store_append_safe = (
+                            bool(parsed_existing_dates.notna().all())
+                            and not bool(parsed_existing_dates.dt.normalize().duplicated().any())
+                            and bool(existing_dates.eq(parsed_existing_dates.dt.strftime("%Y%m%d")).all())
+                        )
+                except (OSError, TypeError, ValueError, KeyError, pd.errors.EmptyDataError, pd.errors.ParserError):
+                    existing_store_end = ""
 
             if (
                 data_type == DataType.CYQ_PERF
@@ -1520,7 +1567,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     if str(x).strip()
                 ]
                 existing_end = str(existing_meta.get("end_date") or "").strip()
-                if len(grp_dates) == 1 and existing_end and existing_end < grp_dates[0]:
+                if (
+                    len(grp_dates) == 1
+                    and existing_end
+                    and existing_end < grp_dates[0]
+                    and existing_store_append_safe
+                    and existing_store_end < grp_dates[0]
+                ):
                     try:
                         with target_path.open("r", encoding="utf-8") as fh:
                             header_line = fh.readline().strip()
@@ -1530,12 +1583,6 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     if existing_cols and set(existing_cols) == set(grp.columns) and len(existing_cols) == len(grp.columns):
                         grp_out = grp.reindex(columns=existing_cols)
                         grp_out.to_csv(target_path, mode="a", header=False, index=False, encoding="utf-8")
-                        existing_start = str(existing_meta.get("start_date") or "").strip() or grp_dates[0]
-                        existing_count_raw = existing_meta.get("record_count")
-                        try:
-                            existing_count = int(existing_count_raw or 0)
-                        except (TypeError, ValueError):
-                            existing_count = 0
                         file_size_kb = round(target_path.stat().st_size / 1024.0, 2) if target_path.exists() else 0.0
                         if active_metadata_manager is None:
                             continue
@@ -1543,9 +1590,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                             data_type=data_type,
                             key=str(sym),
                             file_path=target_rel_path,
-                            start_date=existing_start,
+                            start_date=existing_store_start,
                             end_date=grp_dates[0],
-                            record_count=existing_count + int(len(grp_out)),
+                            record_count=existing_store_count + int(len(grp_out)),
                             file_size_kb=file_size_kb,
                             downloaded=True,
                         )
@@ -1571,6 +1618,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     existing = existing[s != dv]
 
             combined = pd.concat([existing, grp], ignore_index=True)
+            if data_type == DataType.CYQ_PERF:
+                combined = _deduplicate_symbol_store_dates(combined, date_col=date_col)
 
             # 列顺序：existing 优先，追加新列
             cols: list[str] = list(existing.columns)
@@ -1737,6 +1786,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         )
                     else:
                         grp[date_col] = parsed_dates.dt.strftime("%Y-%m-%d")
+                if data_type == DataType.CYQ_PERF:
+                    grp = _deduplicate_symbol_store_dates(grp, date_col=date_col)
 
                 target_rel_path = spec["symbol_rel_path"](sym)
                 target_path = self.data_root / target_rel_path
@@ -1765,6 +1816,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         cols.append(c)
                 if cols:
                     combined = combined.reindex(columns=cols)
+                if data_type == DataType.CYQ_PERF:
+                    combined = _deduplicate_symbol_store_dates(combined, date_col=date_col)
 
                 # 排序：按 date_col（可转 datetime 则按时间排序）
                 try:

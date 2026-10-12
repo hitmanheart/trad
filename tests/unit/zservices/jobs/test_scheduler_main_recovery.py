@@ -279,6 +279,92 @@ def test_scheduler_heartbeat_marks_source_drift_as_reload_required(
     assert payload["loaded_source_fingerprint"] != payload["current_source_fingerprint"]
 
 
+def test_scheduler_heartbeat_fingerprints_complete_release_tree(
+    tmp_path: Path,
+) -> None:
+    formal_root = tmp_path / "formal_release"
+    workspace_root = tmp_path / "workspace"
+    (formal_root / "zservices" / "jobs").mkdir(parents=True)
+    (formal_root / "zservices" / "data").mkdir(parents=True)
+    (workspace_root / "zservices" / "jobs").mkdir(parents=True)
+    (workspace_root / "zservices" / "data").mkdir(parents=True)
+    for root in (formal_root, workspace_root):
+        (root / "zservices" / "jobs" / "worker.py").write_text(
+            "VALUE = 1\n",
+            encoding="utf-8",
+        )
+        (root / "zservices" / "data" / "worker.py").write_text(
+            "VALUE = 1\n",
+            encoding="utf-8",
+        )
+
+    loaded_fingerprint, loaded_count = _scheduler_source_fingerprint(source_root=formal_root)
+    assert loaded_count == 2
+
+    (workspace_root / "zservices" / "data" / "worker.py").write_text(
+        "VALUE = 2\n",
+        encoding="utf-8",
+    )
+    runtime_root = tmp_path / "runtime_data" / "background_services"
+    _write_scheduler_heartbeat(
+        started_at_utc="2026-10-12T00:00:00+00:00",
+        boot_id="boot-tree-test",
+        loaded_source_fingerprint=loaded_fingerprint,
+        source_root=workspace_root,
+        heartbeat_root=runtime_root,
+    )
+
+    payload = json.loads((runtime_root / "scheduler.json").read_text(encoding="utf-8"))
+    assert payload["status"] == "reload_required"
+    assert payload["reload_required"] is True
+    assert payload["source_file_count"] == 2
+    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v3"
+
+
+@pytest.mark.parametrize("change", ["add", "modify", "delete"])
+def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
+    tmp_path: Path, change: str,
+) -> None:
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    source_file = source_root / "worker.py"
+    source_file.write_text("VALUE = 1\n", encoding="utf-8")
+    loaded_fingerprint, _ = _scheduler_source_fingerprint(source_root=source_root)
+    for relative in ("runtime_data/research", "ai_trading/runtime/inbox", "tmp", "temp", "__pycache__"):
+        artifact_root = source_root / relative
+        artifact_root.mkdir(parents=True)
+        (artifact_root / "runner.py").write_text("VALUE = 2\n", encoding="utf-8")
+    assert _scheduler_source_fingerprint(source_root=source_root) == (loaded_fingerprint, 1)
+    runtime_root = tmp_path / "heartbeat"
+    for _ in range(2):
+        _write_scheduler_heartbeat(
+            started_at_utc="2026-10-12T02:10:01+00:00",
+            boot_id="boot-generated-state-test",
+            loaded_source_fingerprint=loaded_fingerprint,
+            source_root=source_root,
+            heartbeat_root=runtime_root,
+        )
+        payload = json.loads((runtime_root / "scheduler.json").read_text(encoding="utf-8"))
+        assert payload["status"] == "running"
+        assert payload["reload_required"] is False
+
+    if change == "add":
+        (source_root / "new_worker.py").write_text("VALUE = 2\n", encoding="utf-8")
+    elif change == "modify":
+        source_file.write_text("VALUE = 2\n", encoding="utf-8")
+    else:
+        source_file.unlink()
+    _write_scheduler_heartbeat(
+        started_at_utc="2026-10-12T02:10:01+00:00",
+        boot_id="boot-generated-state-test",
+        loaded_source_fingerprint=loaded_fingerprint,
+        source_root=source_root,
+        heartbeat_root=runtime_root,
+    )
+    payload = json.loads((runtime_root / "scheduler.json").read_text(encoding="utf-8"))
+    assert payload["reload_required"] is True
+
+
 def test_scheduler_import_contract_accepts_required_symbols(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Module:
         def __getattr__(self, name: str) -> object:

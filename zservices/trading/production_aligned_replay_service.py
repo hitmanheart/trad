@@ -86,7 +86,10 @@ SUPPORTED_REPLAY_MODES = {
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
 DEFAULT_RUNTIME_CHANNEL = "official"
 _REGISTERED_RESEARCH_EXPERIMENT_FLAGS = frozenset(
-    {"preserve_selector_candidate_order_v1"}
+    {
+        "preserve_selector_candidate_order_v1",
+        "research_candidate_budget_prelimit_v1",
+    }
 )
 FORMAL_TRADING_PLAN_ROOT = Path("reports/trader_plans")
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")

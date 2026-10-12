@@ -282,6 +282,88 @@ def test_live_seat_runtime_state_orders_holdings_by_earliest_open_lot() -> None:
     ]
 
 
+def test_live_seat_runtime_research_budget_filter_preserves_holdings_and_selector_order() -> None:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    out = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        symbol_to_df={
+            "HELD.SZ": _build_price_df([30.0] * 80),
+            "EXPENSIVE.SZ": _build_price_df([600.0] * 80),
+            "AFFORDABLE.SZ": _build_price_df([20.0] * 80),
+        },
+        ranked_symbols=["EXPENSIVE.SZ", "AFFORDABLE.SZ"],
+        owned_symbol_positions={
+            "HELD.SZ": {
+                "shares_total": 100.0,
+                "sellable_shares": 100.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 25.0,
+            }
+        },
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "stable": {
+                        "deployable_cash": 5_000.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 5_000.0,
+                        "committed_capital": 3_000.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=2,
+        research_candidate_budget_filter={
+            "enabled": True,
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "registry_path_name": "trader_rl_serving_registry_override.json",
+        },
+    )
+
+    assert out["status"] == "ready"
+    assert out["active_symbols"] == ["HELD.SZ", "AFFORDABLE.SZ"]
+    filter_diag = _require_json_dict(out["research_candidate_budget_filter"])
+    assert filter_diag["status"] == "ready"
+    assert filter_diag["budget"] == 5_000.0
+    excluded = _require_object_list(filter_diag["excluded_preview"])
+    assert _require_json_dict(excluded[0])["reason"] == "candidate_one_lot_exceeds_budget"
+
+
+def test_live_seat_runtime_research_budget_filter_fails_closed_without_budget() -> None:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    out = build_live_seat_runtime_state(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        ranked_symbols=["AAA.SZ"],
+        owned_symbol_positions={},
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "stable": {
+                        "deployable_cash": 0.0,
+                        "approved_buying_power": 0.0,
+                    }
+                }
+            }
+        },
+        seat_symbol_count=1,
+        research_candidate_budget_filter={
+            "enabled": True,
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "registry_path_name": "trader_rl_serving_registry_override.json",
+        },
+    )
+
+    assert out["status"] == "error"
+    assert out["reason"] == "research_candidate_budget_missing"
+
+
 def test_rl_serving_runtime_fail_closed_when_held_symbols_exceed_seat_capacity(monkeypatch) -> None:
     from zservices.training import rl_serving_runtime as mod
 

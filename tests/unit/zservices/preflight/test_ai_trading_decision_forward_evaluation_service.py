@@ -482,6 +482,9 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     assert evidence == {
         "status": "local_only",
         "external_evidence_count": 0,
+        "capture_time": None,
+        "capture_time_scope": None,
+        "exact_tool_capture_time": None,
         "tool_activity_status": "none_observed",
         "tool_event_count": 0,
         "tool_call_count": 0,
@@ -516,6 +519,9 @@ def test_research_evidence_attribution_keeps_legacy_missing_call_summary_readabl
     )
 
     assert result["tool_event_count"] == 2
+    assert result["capture_time"] is None
+    assert result["capture_time_scope"] is None
+    assert result["exact_tool_capture_time"] is None
     assert result["tool_call_count"] is None
     assert result["tool_completed_count"] is None
     assert result["tool_failed_count"] is None

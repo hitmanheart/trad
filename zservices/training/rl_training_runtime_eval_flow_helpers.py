@@ -34,6 +34,7 @@ from zservices.training.rl_training_runtime_data import (
     _validate_stage2_daily_selector_projection,
 )
 from zservices.training.rl_training_runtime_eval import (
+    RESEARCH_EXECUTION_TRACE_MAX_ROWS,
     _build_eval_diagnostics_contexts,
     _build_eval_result_payload_from_context,
     _build_eval_summary_payload,
@@ -3778,6 +3779,13 @@ def run_eval_once(
     symbols_touched = eval_diagnostics_contexts["symbols_touched"]
     symbols_traded = eval_diagnostics_contexts["symbols_traded"]
     episodes_with_executed_trade = int(eval_diagnostics_contexts["episodes_with_executed_trade"])
+    research_execution_trace_enabled = (
+        str(meta.get("training_release_lane") or "").strip().lower() == "research_only"
+    )
+    research_execution_trace: list[JsonDict] | None = [] if research_execution_trace_enabled else None
+    research_execution_trace_state: JsonDict | None = (
+        {"truncated": False} if research_execution_trace_enabled else None
+    )
 
     for i in range(int(eval_episodes)):
         obs, info0 = env_eval.reset(seed=seed0 + i)
@@ -3788,6 +3796,7 @@ def run_eval_once(
         done = False
         ep_non_hold = False
         ep_executed_trade = False
+        step_index = 0
         while not done:
             action, _ = model.predict(cast(np.ndarray, obs), deterministic=True)
             action_ids = normalize_action_ids_fn(
@@ -3819,6 +3828,10 @@ def run_eval_once(
                     order_cls=step_info_diagnostics_context["order_cls"],
                     trade_cls=step_info_diagnostics_context["trade_cls"],
                     dt_module=step_info_diagnostics_context["dt_module"],
+                    execution_trace=research_execution_trace,
+                    execution_trace_state=research_execution_trace_state,
+                    execution_trace_episode=int(i),
+                    execution_trace_step=int(step_index),
                 )
                 ep_non_hold, ep_executed_trade = _merge_eval_step_diagnostics_outcome(
                     episode_non_hold=bool(ep_non_hold),
@@ -3829,6 +3842,7 @@ def run_eval_once(
                     step_traded_symbols=list(step_traded_symbols),
                 )
             done = bool(terminated) or bool(truncated)
+            step_index += 1
             if done:
                 non_hold_inc, executed_trade_inc = _record_eval_episode_completion(
                     metrics_list=metrics_list,
@@ -3862,6 +3876,21 @@ def run_eval_once(
     result["eval_episodes_effective"] = int(effective_eval_episodes)
     result["eval_episodes_effective_reason"] = str(effective_eval_reason)
     result["prepared_training_data_identity"] = prepared_data_identity
+    if research_execution_trace is not None:
+        action_diagnostics = result.get("action_diagnostics")
+        if isinstance(action_diagnostics, dict):
+            action_diagnostics["research_execution_trace"] = {
+                "schema_version": 2,
+                "status": (
+                    "truncated"
+                    if bool((research_execution_trace_state or {}).get("truncated"))
+                    else "ready"
+                ),
+                "max_rows": int(RESEARCH_EXECUTION_TRACE_MAX_ROWS),
+                "row_count": int(len(research_execution_trace)),
+                "rows": list(research_execution_trace),
+                "limits": "research_only eval diagnostics; no reward, execution, registry, account, or order effect",
+            }
     return result
 
 

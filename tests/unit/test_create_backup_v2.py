@@ -74,6 +74,22 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
             ]
         },
     )
+    _write_json(
+        tmp_path / "runtime_data/stock_selector_registry__global.json",
+        {
+            "current": {
+                "metadata": {
+                    "selector_model_matrix_by_trader": {
+                        trader_type: {
+                            "model_path": f"/app/models/stock_selection_lgbm_ranker/{trader_type}__demo.pkl",
+                            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
+                        }
+                        for trader_type in ("stable", "trend", "opportunistic", "explorer")
+                    }
+                }
+            }
+        },
+    )
 
     tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
 
@@ -99,6 +115,38 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
     assert groups["stock_selection_lgbm_ranker"]["traders"]["stable"]["model_path"] == (
         "models/stock_selection_lgbm_ranker/stable__demo.pkl"
     )
+
+
+def test_collect_formal_state_includes_accounting_current_and_referenced_plans(tmp_path: Path) -> None:
+    accounting = tmp_path / "runtime_data/accounting"
+    accounting.mkdir(parents=True)
+    plan = tmp_path / "reports/trader_plans/2026-03-22/trading_plan_final.json"
+    _write_json(plan, {"plan": "current"})
+    import hashlib
+
+    digest = hashlib.sha256(plan.read_bytes()).hexdigest()
+    (accounting / "account_events.jsonl").write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "source_plan_path": "reports/trader_plans/2026-03-22/trading_plan_final.json",
+                    "source_plan_sha256": digest,
+                }
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (accounting / "account_epoch.json").write_text("{}\n", encoding="utf-8")
+
+    tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
+    files, groups = tool._collect_formal_state_files()
+    rels = {str(p.relative_to(tmp_path)).replace("\\", "/") for p in files}
+
+    assert "runtime_data/accounting/account_events.jsonl" in rels
+    assert "runtime_data/accounting/account_epoch.json" in rels
+    assert "reports/trader_plans/2026-03-22/trading_plan_final.json" in rels
+    assert groups["missing_referenced_plans"] == []
 
 
 def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeypatch) -> None:
@@ -140,6 +188,21 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
             ]
         },
     )
+    _write_json(
+        tmp_path / "runtime_data/stock_selector_registry__global.json",
+        {
+            "current": {
+                "metadata": {
+                    "selector_model_matrix_by_trader": {
+                        "stable": {
+                            "model_path": "/app/models/stock_selection_lgbm_ranker/stable__demo.pkl",
+                            "manifest_path": "/app/runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
+                        }
+                    }
+                }
+            }
+        },
+    )
     tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
     monkeypatch.setattr(tool, "_get_git_tracked_files", lambda: [tracked])
 
@@ -160,6 +223,7 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
     assert manifest["include_key_models"] is True
     assert manifest["include_dotenv"] is True
     assert manifest["key_model_files_count"] >= 5
+    assert "file_checksums" in manifest
 
 
 def test_include_key_models_enables_dotenv_implicitly(tmp_path: Path) -> None:

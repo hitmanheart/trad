@@ -132,6 +132,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="仅 research + policy RAW：保留 selector snapshot 顺序进入 RL active slots",
     )
     parser.add_argument(
+        "--research-candidate-budget-prelimit",
+        action="store_true",
+        help="仅 research + policy RAW：按席位一手预算过滤候选并保持 selector 顺序补位",
+    )
+    parser.add_argument(
         "--trajectory-output-dir",
         default="",
         help="可选：仅研究通道写入逐日账户轨迹；official 通道会拒绝该请求",
@@ -146,11 +151,11 @@ def main() -> int:
     args = parser.parse_args()
 
     _bootstrap_cli_services()
-    research_experiment_flags = (
-        {"preserve_selector_candidate_order_v1": True}
-        if bool(args.preserve_selector_candidate_order)
-        else None
-    )
+    research_experiment_flags: dict[str, object] = {}
+    if bool(args.preserve_selector_candidate_order):
+        research_experiment_flags["preserve_selector_candidate_order_v1"] = True
+    if bool(args.research_candidate_budget_prelimit):
+        research_experiment_flags["research_candidate_budget_prelimit_v1"] = True
     report = generate_production_aligned_replay_report(
         start_date=str(args.start_date),
         end_date=str(args.end_date),
@@ -180,7 +185,7 @@ def main() -> int:
         alignment_mode=str(args.alignment_mode),
         evaluation_seat_allocation_mode=str(args.evaluation_seat_allocation_mode),
         evaluation_target_source=str(args.evaluation_target_source),
-        research_experiment_flags=research_experiment_flags,
+        research_experiment_flags=(research_experiment_flags or None),
         trajectory_output_dir=str(args.trajectory_output_dir or ""),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),

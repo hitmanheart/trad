@@ -1232,6 +1232,22 @@ def _build_trader_plan_context(
         meta["training_release_lane"] = "research_only"
         meta["registry_write_enabled"] = False
         meta["disable_incumbent_continue"] = True
+    buy_execution_projection_mode = str(
+        getattr(args, "buy_execution_projection_mode", "") or ""
+    ).strip().lower()
+    if buy_execution_projection_mode:
+        if buy_execution_projection_mode != "training_cash_only_v1" and not (
+            smoke_schedule or diagnostic_schedule or research_schedule
+        ):
+            raise ValueError(
+                "buy_execution_projection_mode_requires_research_only_schedule"
+            )
+        meta["buy_execution_projection_mode"] = buy_execution_projection_mode
+        meta["buy_execution_projection_mode_source"] = "cli_research_override"
+        if buy_execution_projection_mode != "training_cash_only_v1":
+            meta["training_release_lane"] = "research_only"
+            meta["registry_write_enabled"] = False
+            meta["disable_incumbent_continue"] = True
     research_continuous_action_mean_init = getattr(
         args,
         "research_continuous_action_mean_init",
@@ -1433,6 +1449,13 @@ def _build_parallel_child_command(
         command.extend(["--formal-reference-selector-snapshot-root", explicit_candidate_snapshot_root])
     if str(getattr(args, "research_action_space_family", "") or "").strip():
         command.extend(["--research-action-space-family", str(args.research_action_space_family).strip()])
+    if str(getattr(args, "buy_execution_projection_mode", "") or "").strip():
+        command.extend(
+            [
+                "--buy-execution-projection-mode",
+                str(args.buy_execution_projection_mode).strip(),
+            ]
+        )
     research_continuous_action_mean_init = getattr(
         args,
         "research_continuous_action_mean_init",
@@ -1875,6 +1898,19 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
             "仅 research-only：覆盖本轮动作空间为 continuous_target_position 或 "
             "bucketed_target_position。仅 smoke 或 diagnostic_only schedule 可用；"
             "formal 默认入口会拒绝，且覆盖值会写入 manifest。"
+        ),
+    )
+    ap.add_argument(
+        "--buy-execution-projection-mode",
+        type=str,
+        default="",
+        choices=[
+            "training_cash_only_v1",
+            "research_lot_floor_projection_candidate_v1",
+        ],
+        help=(
+            "仅 research-only smoke/diagnostic：选择买入执行投影。"
+            "候选模式只把现金足够的低于一手请求投影到一手；formal 入口拒绝。"
         ),
     )
     ap.add_argument(
