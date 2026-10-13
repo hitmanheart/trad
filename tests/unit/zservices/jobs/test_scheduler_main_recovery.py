@@ -318,7 +318,7 @@ def test_scheduler_heartbeat_fingerprints_complete_release_tree(
     assert payload["status"] == "reload_required"
     assert payload["reload_required"] is True
     assert payload["source_file_count"] == 2
-    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v3"
+    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v4"
 
 
 @pytest.mark.parametrize("change", ["add", "modify", "delete"])
@@ -330,7 +330,14 @@ def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
     source_file = source_root / "worker.py"
     source_file.write_text("VALUE = 1\n", encoding="utf-8")
     loaded_fingerprint, _ = _scheduler_source_fingerprint(source_root=source_root)
-    for relative in ("runtime_data/research", "ai_trading/runtime/inbox", "tmp", "temp", "__pycache__"):
+    for relative in (
+        "runtime_data/research",
+        "ai_trading/runtime/inbox",
+        "ai_trading/test/provider-probe/codex_home/skills/scripts",
+        "tmp",
+        "temp",
+        "__pycache__",
+    ):
         artifact_root = source_root / relative
         artifact_root.mkdir(parents=True)
         (artifact_root / "runner.py").write_text("VALUE = 2\n", encoding="utf-8")
@@ -349,7 +356,7 @@ def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
         assert payload["reload_required"] is False
 
     if change == "add":
-        (source_root / "new_worker.py").write_text("VALUE = 2\n", encoding="utf-8")
+        (source_root / "ai_trading" / "new_worker.py").write_text("VALUE = 2\n", encoding="utf-8")
     elif change == "modify":
         source_file.write_text("VALUE = 2\n", encoding="utf-8")
     else:

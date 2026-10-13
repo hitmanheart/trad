@@ -22,6 +22,9 @@ from zservices.jobs.data_update_scheduler import (
 )
 from zservices.jobs.data_update_scheduler.research_iofast_runner import ResearchJobStore, run_research_job_once
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import SchedulerTaskStateService
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+    scheduler_training_mixin_trading_plan_offline_eval as offline_eval_module,
+)
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
@@ -305,11 +308,17 @@ class _RunnerScheduler:
 
 
 class _Fair25dRunnerScheduler(_RunnerScheduler):
-    def __init__(self, result: dict[str, object]) -> None:
+    def __init__(self, result: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
         super().__init__([])
 
-        def _handle(task: DataUpdateTask, _context: object) -> None:
+        def _refresh(*, task: DataUpdateTask, trace_id: str) -> dict[str, object]:
             task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(result)
+            return dict(result)
+
+        monkeypatch.setattr(offline_eval_module, "_execute_trading_plan_fair25d_baseline_refresh", _refresh)
+
+        def _handle(task: DataUpdateTask, _context: object) -> None:
+            offline_eval_module._execute_trading_plan_offline_eval(self, task, "test-research-runner")  # type: ignore[arg-type]
 
         self._handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = _handle
 
@@ -356,25 +365,40 @@ def test_explicit_runner_uses_composition_root_by_default(tmp_path: Path, monkey
     assert handled == ["research-task"]
 
 
+@pytest.mark.parametrize(
+    "business_result,expected_reason",
+    [
+        ({"generated": False, "status": "error", "reason": "rebuild_all_plan_generation_errors"}, "rebuild_all_plan_generation_errors"),
+        ({}, "missing_result"),
+        ({"generated": False, "skipped": True, "reason": "current_selector_registry_activation_unavailable"}, "current_selector_registry_activation_unavailable"),
+    ],
+)
 def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    business_result: dict[str, object],
+    expected_reason: str,
 ) -> None:
     store = ResearchJobStore(root=tmp_path / "jobs")
     store.submit(_fair25d_research_task())
     monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(scheduler_runner, "write_alert_fact", lambda **_kwargs: None)
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    state = SchedulerTaskStateService(host=_StateHost(history_dir))  # type: ignore[arg-type]
+    scheduler = _Fair25dRunnerScheduler(business_result, monkeypatch)
+    monkeypatch.setattr(scheduler, "persist_task_history", state.persist_task_history)
+    callbacks: list[str] = []
+    scheduler.task_callbacks["on_task_complete"].append(lambda *_args: callbacks.append("completed"))
+    scheduler.task_callbacks["on_task_fail"].append(lambda *_args: callbacks.append("failed"))
+    downstream: list[str] = []
+    monkeypatch.setattr(scheduler_runner, "_process_dependent_tasks", lambda *_args: downstream.append("advanced"))
 
     result = run_research_job_once(
         job_id="fair25d-research-task",
         runner_id="runner-test",
         store=store,
-        scheduler_factory=lambda: _Fair25dRunnerScheduler(
-            {
-                "generated": False,
-                "status": "error",
-                "reason": "rebuild_all_plan_generation_errors",
-            }
-        ),
+        scheduler_factory=lambda: scheduler,
     )
 
     assert result == {"status": "failed", "job_id": "fair25d-research-task"}
@@ -382,7 +406,13 @@ def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
     assert persisted is not None
     persisted_task = persisted.get("task")
     assert isinstance(persisted_task, dict)
-    assert persisted_task["error_message"] == ("fair25d_business_result_failed:rebuild_all_plan_generation_errors")
+    expected_error = f"fair25d_business_result_failed:{expected_reason}"
+    assert persisted_task["error_message"] == expected_error
+    history = json.loads((history_dir / "fair25d-research-task.json").read_text(encoding="utf-8"))
+    assert history["status"] == "failed"
+    assert history["error_message"] == expected_error
+    assert callbacks == ["failed"]
+    assert downstream == []
 
 
 @pytest.mark.parametrize(
@@ -409,12 +439,20 @@ def test_explicit_runner_accepts_valid_or_expected_wait_fair25d_business_result(
     store = ResearchJobStore(root=tmp_path / "jobs")
     store.submit(_fair25d_research_task())
     monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    state = SchedulerTaskStateService(host=_StateHost(history_dir))  # type: ignore[arg-type]
+    scheduler = _Fair25dRunnerScheduler(business_result, monkeypatch)
+    monkeypatch.setattr(scheduler, "persist_task_history", state.persist_task_history)
 
     result = run_research_job_once(
         job_id="fair25d-research-task",
         runner_id="runner-test",
         store=store,
-        scheduler_factory=lambda: _Fair25dRunnerScheduler(business_result),
+        scheduler_factory=lambda: scheduler,
     )
 
     assert result == {"status": "succeeded", "job_id": "fair25d-research-task"}
+    history = json.loads((history_dir / "fair25d-research-task.json").read_text(encoding="utf-8"))
+    assert history["status"] == "completed"
+    assert history["error_message"] is None

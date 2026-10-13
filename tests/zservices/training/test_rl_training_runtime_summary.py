@@ -299,7 +299,7 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert abs(_require_float(out.get("buy_fill_ratio_total_mean")) - 0.625) < 1e-6
     assert abs(_require_float(out.get("buy_reallocation_fill_count_mean")) - 1.0) < 1e-6
     assert abs(_require_float(out.get("buy_reallocated_value_total_mean")) - 100.0) < 1e-6
-    assert "买入满足率=62.5%" in str(out.get("buy_execution_summary_line") or "")
+    assert "买入金额满足比例(上限100%)=62.5%" in str(out.get("buy_execution_summary_line") or "")
     assert "二次回填=1.0次" in str(out.get("buy_execution_summary_line") or "")
     assert bool(out.get("cash_reserve_observed")) is True
     assert abs(_require_float(out.get("cash_reserve_ratio_mean")) - 0.2) < 1e-6

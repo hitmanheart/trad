@@ -123,9 +123,9 @@ def _build_buy_execution_note(buy_execution: JsonDict | None) -> str:
         return ""
     bits: list[str] = []
     if fill_ratio is not None:
-        bits.append(f"买入满足率={float(fill_ratio) * 100.0:.1f}%")
+        bits.append(f"买入金额满足比例(上限100%)={float(fill_ratio) * 100.0:.1f}%")
     if trade_count is not None and request_count is not None and request_count > 0.0:
-        bits.append(f"成交请求={float(trade_count):.1f}/{float(request_count):.1f}")
+        bits.append(f"分配内成交请求={float(trade_count):.1f}/{float(request_count):.1f}")
     if partial_fill_count is not None and partial_fill_count > 0.0:
         bits.append(f"部分成交均值={float(partial_fill_count):.1f}")
     if (reallocation_fill_count or 0.0) > 0.0 and (reallocated_value_total or 0.0) > 0.0:

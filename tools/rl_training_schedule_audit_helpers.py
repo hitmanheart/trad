@@ -1148,7 +1148,7 @@ def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[st
         if lot_blocked is not None:
             parts.append(f"lot_blocked_mean={lot_blocked:.2f}")
         if fill_ratio is not None:
-            parts.append(f"fill_ratio_mean={fill_ratio:.3f}")
+            parts.append(f"buy_value_fill_ratio_mean(capped_at_1)={fill_ratio:.3f}")
         if top_reasons:
             parts.append("top_reasons=" + ",".join(top_reasons[:3]))
         summary_line = "执行摩擦可见：" + "｜".join(parts)

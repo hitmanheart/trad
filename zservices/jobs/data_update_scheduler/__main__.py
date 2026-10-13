@@ -83,7 +83,7 @@ def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT)
     file_count = 0
     # These generated-state roots are excluded by the Docker build and must
     # never be interpreted as unpublished code (for example runner skills).
-    generated_roots = {"runtime_data", "ai_trading/runtime", "tmp", "temp"}
+    generated_roots = {"runtime_data", "ai_trading/runtime", "ai_trading/test", "tmp", "temp"}
     source_paths: list[Path] = []
     for directory, subdirectories, filenames in os.walk(source_root):
         directory_path = Path(directory)
@@ -295,7 +295,7 @@ def _write_scheduler_heartbeat(
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
-        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v3",
+        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v4",
         "loaded_source_root": str(_SCHEDULER_SOURCE_ROOT),
         "observed_source_root": str(observed_source_root),
         "loaded_source_fingerprint": str(loaded_source_fingerprint),

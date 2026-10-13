@@ -326,7 +326,7 @@ def _render_ai_plan_orders(
     if status != "ready":
         st.markdown(f"#### A轨计划状态 {execution_date_label}")
         if status == "no_ai_plan":
-            st.info("本日未生成有效 AI 计划；不执行交易，账户无订单结转。")
+            st.info("本日盘前未生成有效 AI 计划；不执行交易，账户无订单结转。")
         return
     execution_allowed = research_view.get("execution_allowed") is True
     heading = (
@@ -382,14 +382,17 @@ def render_ai_trading_decision_comparison_panel(
     if status == "no_ai_plan":
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")
+        late_reference = _dict_or_empty(research_view.get("late_reference"))
+        report = str(late_reference.get("report_markdown") or "").strip()
+        has_late_reference = bool(report and late_reference.get("finished_at_beijing"))
         st.markdown(
             "<p style='color:#b00020;font-weight:700'>"
-            "本日未生成有效 AI 计划。"
-            "</p>",
+            + ("本日盘前未生成有效 AI 计划。" if has_late_reference else "本日未生成有效 AI 计划。")
+            + "</p>",
             unsafe_allow_html=True,
         )
         st.warning(
-            f"A 轨计划日={plan_date}、执行日={execution_date} 未形成可验证 AI 计划；"
+            f"A 轨计划日={plan_date}、执行日={execution_date} 盘前未形成可验证 AI 计划；"
             "不执行买卖，现金、持股和成本沿用连续账户，持仓市值按当日有效行情更新；"
             "这不能解释为 AI 主动选择持有。"
         )
@@ -409,6 +412,15 @@ def render_ai_trading_decision_comparison_panel(
                 f"校验状态={audit.get('validator_status')}"
                 + (f"；校验原因={errors}" if errors else "")
             )
+        if has_late_reference:
+            st.info(
+                f"迟到补跑已完成：北京时间 {late_reference.get('finished_at_beijing')}。"
+                "AI 已返回参考结果，仅供查看和复盘；不替代盘前正式计划，"
+                "不执行交易，不补记开盘成交，也不计入无偏前瞻评价。"
+            )
+            with st.expander("查看迟到补跑参考结果", expanded=False):
+                st.markdown(report, unsafe_allow_html=False)
+                st.caption(f"参考报告来源：{late_reference.get('source_path')}")
     elif status == "prepared_unsealed":
         plan_date = str(research_view.get("as_of_date") or "-")
         execution_date = str(research_view.get("execution_date") or "-")

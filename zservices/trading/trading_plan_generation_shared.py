@@ -390,9 +390,9 @@ def summarize_buy_execution_diagnostics(buy_execution: Mapping[str, object] | No
     if buy_execution_observed:
         bits: list[str] = []
         if fill_ratio_total_mean is not None:
-            bits.append(f"买入满足率={float(fill_ratio_total_mean) * 100.0:.1f}%")
+            bits.append(f"买入金额满足比例(上限100%)={float(fill_ratio_total_mean) * 100.0:.1f}%")
         if trade_count_mean is not None and request_count_mean is not None and request_count_mean > 0.0:
-            bits.append(f"成交请求={float(trade_count_mean):.1f}/{float(request_count_mean):.1f}")
+            bits.append(f"分配内成交请求={float(trade_count_mean):.1f}/{float(request_count_mean):.1f}")
         if partial_fill_count_mean is not None and partial_fill_count_mean > 0.0:
             bits.append(f"部分成交均值={float(partial_fill_count_mean):.1f}")
         if buy_reallocation_observed:

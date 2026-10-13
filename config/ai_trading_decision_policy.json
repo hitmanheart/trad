@@ -4,7 +4,7 @@
   "policy_version": "ai_trading_decision_p1_20260928_v29_evidence_gap_pointer_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
-  "provider_base_url": "https://www.tokenbook.cc/v1",
+  "provider_base_url": "https://www.cc366.cc/v1",
   "provider_wire_api": "responses",
   "provider_env_key": "BOOK_API_KEY",
   "provider_requires_openai_auth": false,

@@ -131,6 +131,31 @@ def _order_rows() -> list[dict[str, object]]:
     ]
 
 
+def test_no_plan_shows_late_reference_without_plan_orders() -> None:
+    mock_st = _streamlit_mock()
+    view = {
+        "status": "no_ai_plan", "as_of_date": "2026-10-09", "execution_date": "2026-10-12",
+        "late_reference": {
+            "finished_at_beijing": "2026-10-12 13:12:24",
+            "report_markdown": "参考目标：18 个标的均为零，未执行清仓。",
+            "source_path": "ai_trading/test/late-decision-test/今日A轨补跑参考结果.md",
+        },
+    }
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st), research_view=view,
+        account_readout=_account_readout(), order_rows=_order_rows(), humanize_trader=str,
+    )
+    markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
+    infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
+    assert any("本日盘前未生成有效 AI 计划" in text for text in markdowns)
+    assert any("迟到补跑已完成" in text and "2026-10-12 13:12:24" in text for text in infos)
+    assert any("不执行交易，不补记开盘成交" in text for text in infos)
+    mock_st.expander.assert_called_once_with("查看迟到补跑参考结果", expanded=False)
+    mock_st.markdown.assert_any_call(view["late_reference"]["report_markdown"], unsafe_allow_html=False)
+    assert not any("A轨计划订单" in text for text in markdowns)
+    assert mock_st.dataframe.call_count == 1  # Holdings only, never the supplied orders.
+
+
 def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
     mock_st = _streamlit_mock()
 

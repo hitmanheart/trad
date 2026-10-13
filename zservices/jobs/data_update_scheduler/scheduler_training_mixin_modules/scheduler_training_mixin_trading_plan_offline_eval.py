@@ -1351,18 +1351,42 @@ def _refresh_generated_offline_eval_evidence(
     )
 
 
+def _validate_research_fair25d_business_result(task: DataUpdateTask) -> None:
+    if (
+        task.task_type != DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL
+        or str(task.metadata.get("schedule_job_id") or "")
+        != "trading_plan_fair25d_baseline_refresh"
+    ):
+        return
+
+    result = _dict_or_empty(task.metadata.get("trading_plan_fair25d_baseline_refresh"))
+    status = str(result.get("status") or "").strip().lower()
+    reason = str(result.get("reason") or "").strip()
+    generated = bool(result.get("generated"))
+    skipped = bool(result.get("skipped"))
+    accepted_skip_reasons = {
+        "current_selector_prospective_window_insufficient",
+        "research_current_incumbents_policy_raw_fair25d_current_enough",
+    }
+    if (generated and status in {"ok", "success"}) or (
+        skipped and reason in accepted_skip_reasons
+    ):
+        return
+
+    raise RuntimeError(f"fair25d_business_result_failed:{reason or status or 'missing_result'}")
+
+
 def _execute_trading_plan_offline_eval(self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str) -> bool:
     """只承载 current-incumbents fair25d 研究基线补洞，不执行历史生产计划回放。"""
     try:
         if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh":
             _execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id=trace_id)
-            return True
-        task.metadata["retired_legacy_offline_eval"] = {
-            "skipped": True,
-            "reason": "historical_production_plan_replay_retired",
-        }
-        logger.info("[%s] 跳过已退役的历史生产计划回放", trace_id)
-        return True
+        else:
+            task.metadata["retired_legacy_offline_eval"] = {
+                "skipped": True,
+                "reason": "historical_production_plan_replay_retired",
+            }
+            logger.info("[%s] 跳过已退役的历史生产计划回放", trace_id)
 
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata["trading_plan_offline_eval"] = {
@@ -1375,7 +1399,9 @@ def _execute_trading_plan_offline_eval(self: _TradingPlanOfflineEvalHost, task: 
             exc,
             exc_info=True,
         )
-        return True
+    if str(task.metadata.get("execution_lane") or "") == "research_iofast":
+        _validate_research_fair25d_business_result(task)
+    return True
 
 
 def _execute_weekly_governance_review(self: object, task: DataUpdateTask, trace_id: str) -> bool:

@@ -184,34 +184,6 @@ def _scheduled_fair25d_stale_info(
     }
 
 
-def _apply_research_business_result_status(task: DataUpdateTask) -> None:
-    if (
-        task.task_type != DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL
-        or str(task.metadata.get("schedule_job_id") or "")
-        != "trading_plan_fair25d_baseline_refresh"
-    ):
-        return
-
-    result = _json_dict(task.metadata.get("trading_plan_fair25d_baseline_refresh"))
-    status = str(result.get("status") or "").strip().lower()
-    reason = str(result.get("reason") or "").strip()
-    generated = bool(result.get("generated"))
-    skipped = bool(result.get("skipped"))
-    accepted_skip_reasons = {
-        "current_selector_prospective_window_insufficient",
-        "research_current_incumbents_policy_raw_fair25d_current_enough",
-    }
-    if (generated and status in {"ok", "success"}) or (
-        skipped and reason in accepted_skip_reasons
-    ):
-        return
-
-    task.status = TaskStatus.FAILED
-    task.error_message = (
-        f"fair25d_business_result_failed:{reason or status or 'missing_result'}"
-    )
-
-
 def build_research_idempotency_key(task: DataUpdateTask) -> str:
     payload = {
         "task_type": str(task.task_type.value),
@@ -554,7 +526,6 @@ def run_research_job_once(
         from .runner import _LegacySchedulerRunnerHost, execute_task
 
         execute_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
-        _apply_research_business_result_status(task)
         result = active_store.finish(job_id=job_id, task=task)
         return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
     finally:

@@ -11,7 +11,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -31,6 +31,11 @@ JsonRows = list[JsonDict]
 
 DEFAULT_AI_POLICY_PATH = Path("config/ai_trading_decision_policy.json")
 DEFAULT_AI_RESEARCH_ROOT = Path("ai_trading/runtime")
+
+# Explicit historical reference registration; never discover arbitrary test outputs.
+_LATE_REFERENCE_SAMPLES = {
+    ("2026-10-09", "2026-10-12"): "late-decision-20261012-1305",
+}
 
 _TRADERS = tuple(str(value) for value in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _REQUEST_ID_PATTERN = re.compile(r"^atd_[0-9a-f]{32}$")
@@ -472,6 +477,80 @@ def _build_no_ai_plan_failure_audit(
     return rows
 
 
+def _read_late_reference(
+    *, research_root: Path, plan_date: str, execution_date: str
+) -> JsonDict:
+    """Read one registered diagnostic without upgrading the daily selection."""
+    sample_name = _LATE_REFERENCE_SAMPLES.get((plan_date, execution_date))
+    if sample_name is None:
+        return {}
+    sample_root = research_root.parent / "test" / sample_name
+    provenance = _dict_or_empty(_read_json_dict(sample_root / "sample_provenance.json"))
+    receipt = _dict_or_empty(_read_json_dict(sample_root / "sample_receipt.json"))
+    validation = _dict_or_empty(_read_json_dict(sample_root / "sample_validation.json"))
+    response = _dict_or_empty(_read_json_dict(sample_root / "response.raw.json"))
+    original_id = str(provenance.get("original_request_id") or "")
+    request_id = str(provenance.get("new_request_id") or "")
+    if not _REQUEST_ID_PATTERN.fullmatch(original_id) or not _REQUEST_ID_PATTERN.fullmatch(request_id):
+        return {}
+    original_path = research_root / "outbox" / f"{original_id}.json"
+    original = _dict_or_empty(_read_json_dict(original_path))
+    original_clock = _dict_or_empty(_dict_or_empty(original.get("compact_request")).get("decision_clock"))
+    hashes = _dict_or_empty(provenance.get("runtime_hashes_before"))
+    original_hash = hashes.get(f"ai_trading/runtime/outbox/{original_id}.json")
+    if (
+        provenance.get("original_input_date") != plan_date
+        or provenance.get("original_execution_date") != execution_date
+        or original.get("request_id") != original_id
+        or original.get("as_of_date") != plan_date
+        or original_clock.get("as_of_date") != plan_date
+        or original_clock.get("execution_date") != execution_date
+        or not original_hash
+        or original_hash != _file_digest(original_path)
+        or not _SHA256_PATTERN.fullmatch(str(response.get("ai_input_fingerprint") or ""))
+        or response.get("ai_input_fingerprint") != original.get("ai_input_fingerprint")
+        or receipt.get("original_request_id") != original_id
+        or receipt.get("request_id") != request_id
+        or receipt.get("completed") is not True
+        or receipt.get("exit_code") != 0
+        or response.get("status") != "ready"
+        or validation.get("schema_and_business_valid") is not True
+        or validation.get("errors") != []
+        or validation.get("response_status") != "ready"
+        or any(
+            item.get("sample_kind") != "late_frozen_input_reference"
+            or item.get("research_only") is not True
+            or item.get("execution_allowed") is not False
+            or item.get("alpha_eligible") is not False
+            for item in (provenance, receipt, validation)
+        )
+    ):
+        return {}
+    try:
+        started = datetime.fromisoformat(str(receipt.get("started_at") or ""))
+        finished = datetime.fromisoformat(str(receipt.get("finished_at") or ""))
+        if started.utcoffset() is None or finished.utcoffset() is None or started > finished:
+            return {}
+        finished_beijing = finished.astimezone(timezone(timedelta(hours=8)))
+        if finished_beijing.date().isoformat() != execution_date or (finished_beijing.hour, finished_beijing.minute) < (9, 30):
+            return {}
+        if validation.get("generated_at") != receipt.get("finished_at"):
+            return {}
+        report_path = sample_root / "今日A轨补跑参考结果.md"
+        report = report_path.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return {}
+    if not report:
+        return {}
+    return {
+        "finished_at_beijing": finished_beijing.strftime("%Y-%m-%d %H:%M:%S"),
+        "request_id": request_id,
+        "original_request_id": original_id,
+        "report_markdown": report,
+        "source_path": report_path.as_posix(),
+    }
+
+
 def _resolve_fallback_selection_status(
     *,
     as_of_date: str,
@@ -527,6 +606,11 @@ def _resolve_fallback_selection_status(
         "fallback_used": False,
         "blockers": ["ai_plan_not_generated"],
         "failure_audit": _build_no_ai_plan_failure_audit(
+            research_root=research_root,
+            plan_date=as_of_date,
+            execution_date=str(payload.get("execution_date") or ""),
+        ),
+        "late_reference": _read_late_reference(
             research_root=research_root,
             plan_date=as_of_date,
             execution_date=str(payload.get("execution_date") or ""),

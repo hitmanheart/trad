@@ -1218,6 +1218,87 @@ def test_sealed_fallback_is_explicitly_non_ai(tmp_path: Path) -> None:
     assert "selected_plan" not in result
 
 
+@pytest.mark.parametrize("fault", [
+    "", "empty", "missing_report", "old_date", "wrong_request", "wrong_input",
+    "changed_outbox", "failed", "executable", "naive_time", "before_open", "not_registered",
+])
+def test_late_reference_never_promotes_daily_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    _, root = _seed_valid_bundle(tmp_path)
+    _write_selected_plan(
+        research_root=root, selection_source="fallback", execution_date="2026-08-27",
+        request_id=REQUEST_ID, fingerprint=FINGERPRINT, policy_version="policy-v1",
+    )
+    monkeypatch.setattr(data_service, "_LATE_REFERENCE_SAMPLES", {
+        (AS_OF_DATE, "2026-08-27"): "late-decision-test",
+    } if fault != "not_registered" else {})
+    sample = root.parent / "test" / "late-decision-test"
+    original = root / "outbox" / f"{REQUEST_ID}.json"
+    new_id = "atd_" + "c" * 32
+    flags: dict[str, object] = {
+        "sample_kind": "late_frozen_input_reference", "research_only": True,
+        "execution_allowed": False, "alpha_eligible": False,
+    }
+    provenance = {
+        **flags, "original_request_id": REQUEST_ID, "new_request_id": new_id,
+        "original_input_date": AS_OF_DATE, "original_execution_date": "2026-08-27",
+        "runtime_hashes_before": {
+            f"ai_trading/runtime/outbox/{REQUEST_ID}.json": hashlib.sha256(original.read_bytes()).hexdigest(),
+        },
+    }
+    receipt = {
+        **flags, "original_request_id": REQUEST_ID, "request_id": new_id,
+        "started_at": "2026-08-27T05:07:24+00:00",
+        "finished_at": "2026-08-27T05:12:24+00:00", "completed": True, "exit_code": 0,
+    }
+    validation = {
+        **flags, "schema_and_business_valid": True, "errors": [], "response_status": "ready",
+        "generated_at": receipt["finished_at"],
+    }
+    response = {"status": "ready", "ai_input_fingerprint": FINGERPRINT}
+    if fault == "old_date":
+        provenance["original_execution_date"] = "2026-08-26"
+    if fault == "wrong_request":
+        receipt["request_id"] = REQUEST_ID
+    if fault == "wrong_input":
+        response["ai_input_fingerprint"] = "0" * 64
+    if fault == "failed":
+        receipt["completed"] = False
+    if fault == "executable":
+        validation["execution_allowed"] = True
+    if fault == "naive_time":
+        receipt["finished_at"] = "2026-08-27T13:12:24"
+    if fault == "before_open":
+        receipt["started_at"] = "2026-08-27T01:00:00+00:00"
+        receipt["finished_at"] = "2026-08-27T01:12:24+00:00"
+        validation["generated_at"] = receipt["finished_at"]
+    for filename, payload in [
+        ("sample_provenance.json", provenance), ("sample_receipt.json", receipt),
+        ("sample_validation.json", validation), ("response.raw.json", response),
+    ]:
+        _write_json(sample / filename, {} if fault == "empty" else payload)
+    if fault != "missing_report":
+        (sample / "今日A轨补跑参考结果.md").write_text("参考目标，不执行。", encoding="utf-8")
+    if fault == "changed_outbox":
+        original.write_text(original.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    result = _resolve(tmp_path)
+    assert result["status"] == "no_ai_plan"
+    assert result["enabled"] is False
+    assert result["execution_allowed"] is False
+    assert result["alpha_eligible"] is False
+    assert result["target_rows"] == []
+    reference = _dict(result["late_reference"])
+    if fault:
+        assert reference == {}
+    else:
+        assert reference["finished_at_beijing"] == "2026-08-27 13:12:24"
+        assert reference["report_markdown"] == "参考目标，不执行。"
+        assert _resolve(tmp_path) == result
+    assert {path: path.read_bytes() for path in before} == before
+
+
 @pytest.mark.parametrize("receipt_change", [{}, {"request_id": "wrong"}, {"outbox_sha256": "0" * 64}])
 def test_no_plan_audit_binds_runner_and_keeps_all_same_clock_requests(
     tmp_path: Path, receipt_change: dict[str, object]
