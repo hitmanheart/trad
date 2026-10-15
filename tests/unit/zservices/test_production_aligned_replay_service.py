@@ -426,6 +426,74 @@ def test_build_policy_raw_signals_uses_requested_seat_target(
     assert shares == {"000001.SZ": 300.0}
 
 
+@pytest.mark.parametrize("identity_available", [True, False])
+@pytest.mark.parametrize("identity_fields", ["canonical", "legacy_alias"])
+def test_policy_raw_signals_close_artifact_identity_without_inventing_missing_evidence(
+    identity_available: bool, identity_fields: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+    from zservices.trading.contracts.trading_plan_contracts import TradingPlanArtifact
+
+    serving_identity: dict[str, object] = {}
+    if identity_available:
+        prefix = "rl_" if identity_fields == "canonical" else ""
+        serving_identity = {
+            f"{prefix}manifest_path": "runtime_data/research/run/manifest.json",
+            f"{prefix}artifact_id": "artifact-trend-001",
+            f"{prefix}signature_summary": {"observation_schema_version": "v1"},
+        }
+    payload: dict[str, object] = {
+            "plan_metadata": {
+                "as_of_date": "2026-10-09", "trader_type": "trend", "generator_id": "test",
+            },
+            "trading_plan": {"status": "no_orders", "orders": []},
+            "diagnostics": {
+                "trader": {
+                    "rl_serving_summary": {
+                        **serving_identity,
+                        "active_symbols": ["000001.SZ"],
+                        "policy_raw_target_rows": [
+                            {
+                                "symbol": "000001.SZ",
+                                "decision_source": "trader_rl_incumbent_serving",
+                                "seat_budget_ok": True,
+                                "local_urgency_before_rebalance_scheduler": 0.3,
+                                "local_urgency_source": "rl_target_gap_v1",
+                                "training_run_id": "research-run",
+                                "rl_target_position_seat_local": 0.20,
+                                "rl_current_position_seat_local": 0.10,
+                                "seat_to_account_position_scale": 0.25,
+                            }
+                        ],
+                    }
+                }
+            }
+    }
+    before = json.dumps(payload, sort_keys=True)
+    signals, shares = svc._build_policy_raw_signals(plan_payload=payload, trader_type="trend")
+    repeated, repeated_shares = svc._build_policy_raw_signals(plan_payload=payload, trader_type="trend")
+    assert (signals, shares) == (repeated, repeated_shares)
+    assert json.dumps(payload, sort_keys=True) == before
+
+    signal = signals["000001.SZ"]
+    assert signal["target_position"] == pytest.approx(0.05)
+    assert signal["delta_target_position"] == pytest.approx(0.025)
+    assert "policy_entry_score" not in signal
+    assert signal["policy_entry_score_source"] == "policy_raw_target_not_entry_scored_v1"
+    artifact_payload = dict(payload)
+    artifact_payload["signals"] = list(signals.values())
+    issues = TradingPlanArtifact.from_dict(artifact_payload).validate_minimal()
+    if identity_available:
+        assert issues == []
+        assert signal["rl_manifest_path"] == "runtime_data/research/run/manifest.json"
+        assert signal["rl_artifact_id"] == "artifact-trend-001"
+        assert signal["rl_signature_summary"] == {"observation_schema_version": "v1"}
+    else:
+        assert "signals_missing:rl_manifest_path:0" in issues
+        assert "signals_missing:rl_artifact_id:0" in issues
+        assert "signals_missing:rl_signature_summary:0" in issues
+
+
 def test_build_policy_raw_signals_requires_same_source_current_position() -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -749,6 +817,7 @@ def test_build_policy_raw_signals_rebuilds_clear_position_delta() -> None:
     assert signals["000001.SZ"]["current_position"] == pytest.approx(0.05)
     assert signals["000001.SZ"]["delta_target_position"] == pytest.approx(-0.05)
     assert shares == {"000001.SZ": 300.0}
+    assert signals["000001.SZ"]["local_intended_target_position_before_position_sizing"] == pytest.approx(0.0)
 
 
 def test_policy_raw_owned_position_mismatch_fails_closed() -> None:
@@ -774,6 +843,66 @@ def test_policy_raw_owned_position_mismatch_fails_closed() -> None:
             },
             trader_type="trend",
         )
+
+
+@pytest.mark.parametrize("raw_intent", [None, "invalid", float("nan"), float("inf")])
+def test_policy_raw_after_budget_cannot_invent_missing_learning_intent(raw_intent: object) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(ValueError, match="policy_raw_target_rows_incomplete:trend"):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "active_symbols": ["000001.SZ"],
+                            "policy_raw_target_rows": [{
+                                "symbol": "000001.SZ",
+                                "rl_target_position_seat_local": raw_intent,
+                                "rl_target_position_seat_local_after_budget": 0.1,
+                                "rl_current_position_seat_local": 0.0,
+                                "seat_to_account_position_scale": 0.25,
+                            }],
+                        }
+                    }
+                }
+            },
+            trader_type="trend",
+            evaluation_target_source="policy_raw_seat_local_after_budget",
+        )
+
+
+def test_policy_raw_owned_position_restores_contract_identity_fields() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    signals: dict[str, dict[str, object]] = {
+        "000001.SZ": {"current_symbol_position": {"shares_total": 100}}
+    }
+    shares: dict[str, float] = {"000001.SZ": 100.0}
+    svc._attach_policy_raw_owned_positions(
+        signals=signals,
+        shares_by_symbol=shares,
+        account_config={
+            "seats": {
+                "trend": {
+                    "positions": {
+                        "000001.SZ": {
+                            "shares_total": 100,
+                            "sellable_shares": 0,
+                            "locked_shares_today": 100,
+                            "avg_cost": 10.0,
+                        }
+                    }
+                }
+            }
+        },
+        trader_type="trend",
+    )
+    position = _require_json_dict(signals["000001.SZ"]["current_symbol_position"])
+    assert position["symbol"] == "000001.SZ"
+    assert position["owner_trader"] == "trend"
+    assert position["seat_id"] == "trend"
+    assert position["has_position"] is True
 
 
 @pytest.mark.parametrize(
@@ -876,6 +1005,9 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert _require_json_dict(raw_signals["000001.SZ"])["target_position"] == pytest.approx(
         expected_target
     )
+    assert _require_json_dict(raw_signals["000001.SZ"])[
+        "local_intended_target_position_before_position_sizing"
+    ] == pytest.approx(0.05)
     written = json.loads(plan_path.read_text(encoding="utf-8"))
     assert written["plan_metadata"]["evaluation_target_source"] == evaluation_target_source
     assert written["trading_plan"]["source"] == "policy_raw_signal_converter_v1"
@@ -3542,7 +3674,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         ),
         encoding="utf-8",
     )
-    rolling_root = tmp_path / "rolling"
+    rolling_root = tmp_path / "plans" / "research_accounting"
     prepare_rolling_research_account(
         seed_account_root=seed_root,
         output_root=rolling_root,
@@ -3571,6 +3703,9 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
     plan_day_root.joinpath("trading_plan_stable.json").write_text(
         json.dumps(
             {
+                "plan_metadata": {
+                    "cost_model": {"commission": 0.00012, "slippage": 0.0002}
+                },
                 "trading_plan": {
                     "orders": [
                         {
@@ -3645,7 +3780,7 @@ def test_rolling_research_account_carries_canonical_fill_into_next_day_snapshot(
         lane_id="R",
     )
 
-    assert resumed_summary["appended_fill_count"] == 1
+    assert resumed_summary["appended_fill_count"] == 0
     assert _require_json_number(resumed_config["cash"]) == pytest.approx(188996.4797)
     resumed_positions = _require_json_dict(resumed_config["positions"])
     assert _require_json_number(_require_json_dict(resumed_positions["000001.SZ"])["shares"]) == 1000.0
@@ -3713,7 +3848,7 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
         ),
         encoding="utf-8",
     )
-    rolling_root = tmp_path / "rolling"
+    rolling_root = tmp_path / "plans" / "research_accounting"
     prepare_rolling_research_account(
         seed_account_root=seed_root,
         output_root=rolling_root,
@@ -3724,14 +3859,20 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
     buy_root.mkdir(parents=True, exist_ok=True)
     buy_root.joinpath("trading_plan_stable.json").write_text(
         json.dumps(
-            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 200, "price": 10.0, "seat_id": "stable"}]}},
+            {
+                "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+                "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 200, "price": 10.0, "seat_id": "stable"}]},
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
     buy_root.joinpath("trading_plan_trend.json").write_text(
         json.dumps(
-            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 800, "price": 10.0, "seat_id": "trend"}]}},
+            {
+                "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+                "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "buy", "quantity": 800, "price": 10.0, "seat_id": "trend"}]},
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",
@@ -3748,7 +3889,10 @@ def test_rolling_research_account_cannot_sell_another_seat_position(
     sell_root.mkdir(parents=True, exist_ok=True)
     sell_root.joinpath("trading_plan_stable.json").write_text(
         json.dumps(
-            {"trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "sell", "quantity": 1000, "price": 10.0, "seat_id": "stable"}]}},
+            {
+                "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+                "trading_plan": {"orders": [{"symbol": "000001.SZ", "action": "sell", "quantity": 1000, "price": 10.0, "seat_id": "stable"}]},
+            },
             ensure_ascii=False,
         ),
         encoding="utf-8",

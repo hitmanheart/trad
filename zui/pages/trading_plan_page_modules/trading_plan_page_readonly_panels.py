@@ -192,7 +192,7 @@ def _humanize_portfolio_proposal_status(value: object) -> str:
 def _humanize_ai_account_status(value: object) -> str:
     return {
         "missing": "未找到账户快照",
-        "history_missing": "未找到同计划日账户快照",
+        "history_missing": "未找到所选日期的账户快照",
         "invalid": "账户快照格式无效",
         "unavailable": "账户快照暂不可读",
         "unknown": "账户状态未知",
@@ -255,7 +255,7 @@ def _render_ai_holdings(
     if status != "ok":
         st.warning(
             f"A 轨账户当前不可用：{_humanize_ai_account_status(status)}；"
-            "请检查 shadow runner 是否形成同计划日账户快照。"
+            "请确认所选日期的账户估值是否已就绪。"
         )
         return
     if not rows:
@@ -450,10 +450,10 @@ def render_ai_trading_decision_comparison_panel(
             technical.get("account_portfolio_rows")
         )
         buy_order_count = sum(
-            1 for row in order_rows if str(row.get("action") or "").lower() == "buy"
+            1 for row in order_rows if str(row.get("action") or "") in {"买入", "新建仓", "增仓"}
         )
         sell_order_count = sum(
-            1 for row in order_rows if str(row.get("action") or "").lower() == "sell"
+            1 for row in order_rows if str(row.get("action") or "") in {"卖出", "减仓", "清仓"}
         )
         zero_target_count = sum(
             1
@@ -499,7 +499,7 @@ def render_ai_trading_decision_comparison_panel(
             st.caption("事件风险扫描状态：未知（历史请求未提供）。")
 
     historical_reference = (
-        status == "no_ai_plan"
+        status in {"no_ai_plan", "ready"}
         and account_readout.get("status") == "history_missing"
         and continuity_readout is not None
         and continuity_readout.get("status") == "ok"

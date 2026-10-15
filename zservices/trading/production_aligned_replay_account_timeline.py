@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -275,14 +276,32 @@ def _resolve_research_plan_reference(
     if not raw:
         return None, "account_fill_research_plan_missing"
     try:
+        account_root_resolved = account_root.resolve()
+    except (OSError, RuntimeError):
+        return None, "account_fill_research_plan_path_invalid"
+    canonical_replay_root: Path | None = None
+    if account_root_resolved.name == "research_accounting":
+        # production_aligned_replay_service keeps the rolling ledger beside
+        # the dated plan directories: <plan_root>/research_accounting and
+        # <plan_root>/<date>/trading_plan_<seat>.json.  This layout is only
+        # valid for the F/R research lanes; A uses the business-track layout
+        # below and must not fall through to this broader root.
+        if str(lane_id) not in {"F", "R"}:
+            return None, "account_fill_research_plan_path_invalid"
+        canonical_replay_root = account_root_resolved.parent
+
+    try:
         candidate = Path(raw)
         if not candidate.is_absolute():
             project_candidate = (Path.cwd() / candidate).resolve()
-            research_root = account_root.resolve().parents[1]
             candidate = (
                 project_candidate
                 if project_candidate.is_file()
-                else (research_root / candidate).resolve()
+                else (
+                    (canonical_replay_root / candidate).resolve()
+                    if canonical_replay_root is not None
+                    else (account_root_resolved.parents[1] / candidate).resolve()
+                )
             )
         else:
             candidate = candidate.resolve()
@@ -291,8 +310,23 @@ def _resolve_research_plan_reference(
     if not candidate.is_file():
         return None, "account_fill_research_plan_missing"
     try:
-        expected_root = (account_root.resolve().parents[1] / "plans" / str(lane_id)).resolve()
-        candidate.relative_to(expected_root)
+        expected_root = (
+            canonical_replay_root
+            if canonical_replay_root is not None
+            else (account_root_resolved.parents[1] / "plans" / str(lane_id)).resolve()
+        )
+        relative = candidate.relative_to(expected_root)
+        if canonical_replay_root is not None:
+            # Keep the canonical replay root narrow: only one dated directory
+            # and one canonical per-seat plan file are valid.  In particular,
+            # do not accept sibling lane roots or arbitrary files below the
+            # replay root merely because they share a parent directory.
+            if (
+                len(relative.parts) != 2
+                or date.fromisoformat(relative.parts[0]).isoformat() != relative.parts[0]
+                or not re.fullmatch(r"trading_plan_[A-Za-z0-9_-]+\.json", relative.parts[1])
+            ):
+                return None, "account_fill_research_plan_path_invalid"
     except (OSError, RuntimeError, ValueError):
         return None, "account_fill_research_plan_path_invalid"
     return candidate, None
@@ -660,22 +694,37 @@ def build_replay_account_seats(snapshot: Mapping[str, object]) -> JsonDict:
 
 
 def _resolve_plan_cost_model(plan_payloads: Sequence[Mapping[str, object]]) -> tuple[float, float]:
+    if not plan_payloads:
+        raise ValueError("rolling_research_account_plan_cost_model_missing")
     observed: set[tuple[float, float]] = set()
     for payload in plan_payloads:
         metadata = _dict_or_empty(payload.get("plan_metadata"))
         cost_model = _dict_or_empty(metadata.get("cost_model"))
-        commission = _float_or_zero(cost_model.get("commission"))
-        slippage = _float_or_zero(cost_model.get("slippage"))
-        if commission >= 0.0 and slippage >= 0.0 and cost_model:
-            observed.add((float(commission), float(slippage)))
+        commission_raw = cost_model.get("commission")
+        slippage_raw = cost_model.get("slippage")
+        if (
+            isinstance(commission_raw, bool)
+            or isinstance(slippage_raw, bool)
+            or not isinstance(commission_raw, (str, int, float))
+            or not isinstance(slippage_raw, (str, int, float))
+        ):
+            raise ValueError("rolling_research_account_plan_cost_model_values_invalid")
+        try:
+            commission = float(commission_raw)
+            slippage = float(slippage_raw)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("rolling_research_account_plan_cost_model_values_invalid") from exc
+        if (
+            not math.isfinite(commission)
+            or not math.isfinite(slippage)
+            or commission < 0.0
+            or slippage < 0.0
+        ):
+            raise ValueError("rolling_research_account_plan_cost_model_values_invalid")
+        observed.add((commission, slippage))
     if len(observed) > 1:
         raise ValueError("rolling_research_account_plan_cost_model_mismatch")
-    if observed:
-        return next(iter(observed))
-    from config.unified_config_v2 import get_backtest_config
-
-    config = get_backtest_config()
-    return float(config.commission), float(config.slippage)
+    return next(iter(observed))
 
 
 def _validate_research_fill_provenance(
@@ -684,6 +733,8 @@ def _validate_research_fill_provenance(
     research_identity: Mapping[str, object],
     prior_snapshot_date: str,
     execution_date: str,
+    account_root: Path | None = None,
+    lane_id: str | None = None,
 ) -> None:
     """Reject a research fill before it can become an untraceable ledger fact."""
     required = (
@@ -706,6 +757,23 @@ def _validate_research_fill_provenance(
         raise ValueError("rolling_research_account_fill_execution_date_mismatch")
     if len(str(fill.get("source_plan_sha256") or "")) != 64:
         raise ValueError("rolling_research_account_fill_plan_hash_invalid")
+    if account_root is not None and lane_id is not None:
+        plan_path, plan_error = _resolve_research_plan_reference(
+            account_root=account_root,
+            lane_id=str(lane_id),
+            source_plan_path=str(fill.get("source_plan_path") or ""),
+        )
+        if plan_error is not None or plan_path is None:
+            raise ValueError(
+                "rolling_research_account_fill_plan_"
+                + ("missing" if plan_error == "account_fill_research_plan_missing" else "path_invalid")
+            )
+        try:
+            actual_hash = _file_sha256(plan_path)
+        except OSError as exc:
+            raise ValueError("rolling_research_account_fill_plan_missing") from exc
+        if actual_hash != str(fill.get("source_plan_sha256") or ""):
+            raise ValueError("rolling_research_account_fill_plan_hash_mismatch")
 
 
 def _snapshot_history_dir(account_root: Path) -> Path:
@@ -1226,14 +1294,20 @@ def append_prior_plan_fills_and_build_next_account_config(
         if isinstance(raw_order_results, list)
         else []
     )
+    appended_fill_count = 0
     for fill in fills:
         _validate_research_fill_provenance(
             fill=fill,
             research_identity=research_identity,
             prior_snapshot_date=str(prior_snapshot_date),
             execution_date=str(execution_date),
+            account_root=account_root,
+            lane_id=str(lane_id),
         )
-        ledger.append_event(
+    # Validate the complete batch before appending any event, so a later
+    # invalid source reference cannot leave an earlier fill persisted.
+    for fill in fills:
+        appended_fill_count += ledger.append_event(
             {
                 "event_id": str(fill.get("event_id") or ""),
                 "event_time": f"{execution_date}T09:30:00+08:00",
@@ -1326,7 +1400,7 @@ def append_prior_plan_fills_and_build_next_account_config(
         "execution_input_identity": _dict_or_empty(
             execution.get("execution_input_identity")
         ),
-        "appended_fill_count": int(len(fills)),
+        "appended_fill_count": appended_fill_count,
         "blocked_buy_count": int(
             sum(
                 1

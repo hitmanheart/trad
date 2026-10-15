@@ -140,6 +140,13 @@ def _load_ai_account_readout(*, requested_as_of_date: str = "") -> JsonDict:
     snapshot = _load_ai_account_snapshot_cached(snapshot_path.as_posix(), stat.st_mtime_ns, stat.st_size)
     if not snapshot:
         return {"status": "invalid", "rows": [], "source_path": snapshot_path.as_posix()}
+    if requested and snapshot.get("as_of_date") != requested:
+        return {
+            "status": "invalid",
+            "rows": [],
+            "requested_as_of_date": requested,
+            "source_path": snapshot_path.as_posix(),
+        }
 
     rows: JsonRows = []
     positions = _as_dict(snapshot.get("positions"))
@@ -3355,7 +3362,8 @@ class TradingPlanPage(ZBasePage):
         )
         continuity_readout = None
         if (
-            research_view.get("status") == "no_ai_plan"
+            str(research_view.get("status") or "").strip().lower()
+            in {"no_ai_plan", "ready"}
             and account_readout.get("status") == "history_missing"
         ):
             plan_date = str(research_view.get("as_of_date") or "").strip()

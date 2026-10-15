@@ -22,7 +22,10 @@ import pandas as pd
 
 from config.path_manager import PathManager
 from share.types import DataType
-from trad_data.data_validation_utils import filter_valid_index_daily_ohlcv_rows
+from trad_data.data_validation_utils import (
+    filter_valid_index_daily_ohlcv_rows,
+    sanitize_index_daily_ohlcv_frame,
+)
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.persistence.data_validation_framework import DataValidationFramework, ValidationLevel
@@ -1606,7 +1609,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 existing = pd.DataFrame()
 
             # 删除同日期旧行（覆盖语义）
-            if not existing.empty and date_col in existing.columns:
+            if data_type != DataType.INDEX_DAILY and not existing.empty and date_col in existing.columns:
                 # Historical symbol store may contain timestamp-like values (e.g. "2026-01-23 00:00:00")
                 # while date snapshots use date-only ("YYYY-MM-DD"). Normalize to date-only when possible
                 # to keep overwrite semantics idempotent and avoid accidental duplicates.
@@ -1620,6 +1623,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
             combined = pd.concat([existing, grp], ignore_index=True)
             if data_type == DataType.CYQ_PERF:
                 combined = _deduplicate_symbol_store_dates(combined, date_col=date_col)
+            elif data_type == DataType.INDEX_DAILY:
+                combined = sanitize_index_daily_ohlcv_frame(combined, date_column=date_col)
+                combined[date_col] = combined[date_col].dt.strftime("%Y-%m-%d")
 
             # 列顺序：existing 优先，追加新列
             cols: list[str] = list(existing.columns)
@@ -1798,7 +1804,12 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 else:
                     existing = pd.DataFrame()
 
-                if not existing.empty and date_col in existing.columns and batch_date_values:
+                if (
+                    data_type != DataType.INDEX_DAILY
+                    and not existing.empty
+                    and date_col in existing.columns
+                    and batch_date_values
+                ):
                     s = existing[date_col].astype(str)
                     # See note in convert_date_snapshot_to_symbol_store: normalize timestamp-like values.
                     if all(("-" in str(x) and len(str(x)) == 10) for x in batch_date_values):
@@ -1818,6 +1829,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     combined = combined.reindex(columns=cols)
                 if data_type == DataType.CYQ_PERF:
                     combined = _deduplicate_symbol_store_dates(combined, date_col=date_col)
+                elif data_type == DataType.INDEX_DAILY:
+                    combined = sanitize_index_daily_ohlcv_frame(combined, date_column=date_col)
+                    combined[date_col] = combined[date_col].dt.strftime("%Y-%m-%d")
 
                 # 排序：按 date_col（可转 datetime 则按时间排序）
                 try:
@@ -2487,8 +2501,6 @@ class UnifiedDataDownloadCore(UnifiedManager):
         # - Some provider paths may return `date` instead of `trade_date`; unify to `trade_date`.
         if data_type == DataType.STOCK:
             try:
-                import pandas as pd
-
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     if "trade_date" not in df.columns and "date" in df.columns:
                         df = df.rename(columns={"date": "trade_date"})
@@ -2528,7 +2540,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
         full_path = self.data_root / rel_path
         full_path.parent.mkdir(parents=True, exist_ok=True)
 
-        if storage_mode == "symbol_based" and full_path.exists():
+        if data_type == DataType.INDEX_DAILY and storage_mode == "symbol_based":
+            existing = pd.read_csv(full_path) if full_path.exists() and full_path.stat().st_size > 0 else pd.DataFrame()
+            combined = pd.concat([existing, df], ignore_index=True)
+            combined = sanitize_index_daily_ohlcv_frame(combined)
+            combined["date"] = combined["date"].dt.strftime("%Y-%m-%d")
+            self._write_dataframe_csv(df=combined, full_path=full_path)
+        elif storage_mode == "symbol_based" and full_path.exists():
             self._write_symbol_based_file(full_path=full_path, rel_path=rel_path, df=df)
         else:
             self._write_dataframe_csv(df=df, full_path=full_path)
@@ -2665,11 +2683,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
         return out[leading + [c for c in out.columns if c not in leading]]
 
     def _load_saved_data_for_metadata(self, *, data_type: DataType, file_path: str, fallback_df):
+        if data_type == DataType.INDEX_DAILY:
+            return pd.read_csv(self.data_root / file_path)
         if data_type != DataType.INDEX_MINUTE_30M:
             return fallback_df
         try:
-            import pandas as pd
-
             full_path = self.data_root / file_path
             if full_path.exists():
                 return pd.read_csv(full_path)

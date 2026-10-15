@@ -522,8 +522,8 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
         current_local_day = datetime.now().astimezone().strftime("%Y%m%d")
         # Margin detail is published with a one-session lag.  A daily health
         # run after the evening workflow must not enqueue a repair for the
-        # still-unpublished current session; the next session's request uses
-        # the same existing effective-date rule and will fetch it.
+        # still-unpublished current session. The daily scheduler's explicit
+        # margin retry requests own the next-session publish-window attempts.
         deferred_margin_days = (
             _deferred_margin_days(
                 resolved_end_day=resolved_end_day,

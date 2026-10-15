@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from zui.pages.trading_plan_page import (
     TradingPlanPage,
@@ -450,6 +453,27 @@ def test_page_no_plan_loads_only_selection_bound_reference_date() -> None:
     assert renderer.call_args.kwargs["continuity_readout"] == _account_readout()
 
 
+def test_page_ready_plan_keeps_holdings_visible_before_execution_snapshot() -> None:
+    view = _research_view()
+    view.update({"status": "ready", "as_of_date": "2026-08-26", "execution_date": "2026-08-27"})
+    prior = _account_readout()
+    with (
+        patch("zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view", return_value=view),
+        patch(
+            "zui.pages.trading_plan_page._load_ai_account_readout",
+            side_effect=[{"status": "history_missing", "rows": []}, prior],
+        ) as loader,
+        patch(
+            "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_ai_trading_decision_comparison_panel"
+        ) as renderer,
+    ):
+        TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
+
+    assert [call.kwargs["requested_as_of_date"] for call in loader.call_args_list] == ["2026-08-27", "2026-08-26"]
+    assert renderer.call_args.kwargs["account_readout"]["status"] == "history_missing"
+    assert renderer.call_args.kwargs["continuity_readout"] == prior
+
+
 def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
     mock_st = _streamlit_mock()
     render_ai_trading_decision_comparison_panel(
@@ -459,6 +483,31 @@ def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
     infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
     assert any("不买、不卖、不调仓" in item for item in infos)
     assert all("未生成" not in item for item in infos)
+
+
+def test_ready_plan_uses_dated_continuity_holdings_when_execution_snapshot_missing() -> None:
+    mock_st = _streamlit_mock()
+    reference = _account_readout()
+    render_ai_trading_decision_comparison_panel(
+        st=as_streamlit_like(mock_st),
+        research_view={
+            "status": "ready",
+            "as_of_date": "2026-08-26",
+            "execution_date": "2026-08-27",
+            "execution_allowed": True,
+        },
+        account_readout={"status": "history_missing", "rows": []},
+        continuity_readout=reference,
+        order_rows=[],
+        humanize_trader=str,
+    )
+    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    assert any("执行日 2026-08-27 的账户估值尚未就绪" in item for item in warnings)
+    assert any("快照日 2026-08-26" in item for item in warnings)
+    assert any("#### A轨快照持仓-1只" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    rows = mock_st.dataframe.call_args_list[0].args[0]
+    assert rows[0]["股票"] == "000001.SZ"
+    assert rows[0]["可卖(股)"] == "-"
 
 
 def test_no_plan_does_not_use_unrelated_reference_snapshot() -> None:
@@ -701,6 +750,48 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
     assert len(renderer.call_args.kwargs["order_rows"]) == 2
 
 
+@pytest.mark.parametrize(
+    ("actions", "expected_summary"),
+    [
+        (["sell", "sell"], "2笔卖出、0笔买入"),
+        (["buy", "new", "add", "sell", "reduce", "clear", "hold", "", "unknown"], "3笔卖出、3笔买入"),
+        ([], "0笔卖出、0笔买入"),
+    ],
+)
+def test_page_summary_counts_real_converted_order_actions(
+    actions: list[str], expected_summary: str
+) -> None:
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    selected_plan = {
+        "trading_plan": {
+            "orders": [
+                {"symbol": f"{index:06d}.SZ", "action_type": action, "quantity": 100}
+                for index, action in enumerate(actions, start=1)
+            ]
+        }
+    }
+    original_plan = json.dumps(selected_plan, sort_keys=True)
+    view["selected_plan"] = selected_plan
+    with (
+        patch("zui.pages.trading_plan_page.st", mock_st),
+        patch("zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view", return_value=view),
+        patch("zui.pages.trading_plan_page._load_ai_account_readout", return_value={"status": "history_missing", "rows": []}),
+        patch("zui.pages.trading_plan_page._style_action_order_rows", side_effect=lambda rows: rows),
+    ):
+        TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
+
+    summaries = [str(call.args[0]) for call in mock_st.info.call_args_list]
+    assert any(expected_summary in summary for summary in summaries)
+    order_tables = [
+        call.args[0]
+        for call in mock_st.dataframe.call_args_list
+        if isinstance(call.args[0], list) and call.args[0] and "计划动作" in call.args[0][0]
+    ]
+    assert sum(len(rows) for rows in order_tables) == len(actions)
+    assert json.dumps(selected_plan, sort_keys=True) == original_plan
+
+
 def test_page_renders_unavailable_reason_when_policy_or_exact_date_view_is_unavailable() -> None:
     page = TradingPlanPage()
     with (
@@ -739,6 +830,57 @@ def test_ai_account_readout_uses_exact_date_without_history_aggregation(tmp_path
     assert "history_path" not in result
     assert "history_end" not in result
     assert "drawdown_from_recent_peak" not in result
+
+
+@pytest.mark.parametrize("stored_date", ["2026-08-26", "2026-08-28", "", None, 20260827, "missing"])
+def test_page_rejects_wrong_snapshot_date_and_recovers_after_valid_retry(
+    tmp_path, monkeypatch, stored_date: object
+) -> None:
+    history = tmp_path / "ai_trading/runtime/accounts/A/account_snapshot_history"
+    history.mkdir(parents=True)
+    snapshot_path = history / "2026-08-27_account_snapshot.json"
+    payload = {
+        "status": "ok", "as_of_date": stored_date, "cash": 90000,
+        "current_portfolio_value": 100000, "positions": {},
+    }
+    if stored_date == "missing":
+        payload.pop("as_of_date")
+    snapshot_path.write_text(json.dumps(payload), encoding="utf-8")
+    original = snapshot_path.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    mock_st = _streamlit_mock()
+    view = _research_view()
+    view["selected_plan"] = {
+        "trading_plan": {"orders": [{"symbol": "000001.SZ", "action_type": "sell", "quantity": 100}]}
+    }
+    with (
+        patch("zui.pages.trading_plan_page.st", mock_st),
+        patch("zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view", return_value=view),
+        patch("zui.pages.trading_plan_page._load_stock_name_map_for_ui", return_value={}),
+        patch("zui.pages.trading_plan_page._style_action_order_rows", side_effect=lambda rows: rows),
+    ):
+        readout = _load_ai_account_readout(requested_as_of_date="2026-08-27")
+        assert readout["status"] == "invalid"
+        assert readout["rows"] == []
+        assert "cash" not in readout
+        TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
+        assert all(call.args[1] == "-" for call in mock_st.metric.call_args_list)
+        assert any("账户快照格式无效" in str(call.args[0]) for call in mock_st.warning.call_args_list)
+        assert any("预计执行日" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+        assert snapshot_path.read_bytes() == original
+
+        previous_stat = snapshot_path.stat()
+        payload["as_of_date"] = "2026-08-27"
+        replacement = snapshot_path.with_suffix(".json.tmp")
+        replacement.write_text(json.dumps(payload), encoding="utf-8")
+        replacement.replace(snapshot_path)
+        os.utime(snapshot_path, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns + 1_000_000_000))
+        repaired = snapshot_path.read_bytes()
+        mock_st.reset_mock()
+        TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
+        assert _load_ai_account_readout(requested_as_of_date="2026-08-27")["status"] == "ok"
+        assert any(call.args[1] != "-" for call in mock_st.metric.call_args_list)
+        assert snapshot_path.read_bytes() == repaired
 
 
 def test_ai_account_readout_preserves_position_seat_owners(tmp_path, monkeypatch) -> None:

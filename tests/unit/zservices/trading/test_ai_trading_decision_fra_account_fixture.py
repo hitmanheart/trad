@@ -24,6 +24,7 @@ from zservices.preflight.ai_trading_decision_request_service import (
     build_ai_trading_decision_account_input,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
+    _resolve_research_plan_reference,
     _validate_research_fill_provenance,
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
@@ -212,24 +213,32 @@ def test_research_snapshot_provenance_accepts_project_relative_ledger_source(
     [
         ("missing", "account_fill_research_plan_missing"),
         ("mismatch", "account_fill_research_plan_hash_mismatch"),
+        ("cross_lane", "account_fill_research_plan_path_invalid"),
     ],
 )
+@pytest.mark.parametrize("canonical_replay", [False, True])
 def test_research_snapshot_provenance_rejects_unverifiable_plan_reference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     plan_state: str,
     expected_reason: str,
+    canonical_replay: bool,
 ) -> None:
     seed_root = tmp_path / "seed"
     _write_seed(seed_root)
-    account_root = tmp_path / "accounts" / "A"
+    lane_id = "R" if canonical_replay else "A"
+    account_root = (
+        tmp_path / "generated" / "run" / "research_accounting"
+        if canonical_replay else tmp_path / "accounts" / "A"
+    )
     prepare_rolling_research_account(
         seed_account_root=seed_root,
         output_root=account_root,
         first_day="2026-01-05",
-        lane_id="A",
+        lane_id=lane_id,
     )
-    plan_path = tmp_path / "plans" / "A" / "2026-01-01" / "trading_plan_stable.json"
+    plan_root = account_root.parent if canonical_replay else tmp_path / "plans" / "A"
+    plan_path = plan_root / "2026-01-01" / "trading_plan_stable.json"
     plan_path.parent.mkdir(parents=True)
     plan_path.write_text('{"plan": "stable"}\n', encoding="utf-8")
     payload = {
@@ -247,7 +256,13 @@ def test_research_snapshot_provenance_rejects_unverifiable_plan_reference(
         "source_plan_sha256": "a" * 64,
     }
     if plan_state == "missing":
-        payload["source_plan_path"] = (tmp_path / "plans" / "A" / "gone.json").as_posix()
+        payload["source_plan_path"] = (plan_root / "2026-01-01" / "gone.json").as_posix()
+    elif plan_state == "cross_lane":
+        foreign_root = tmp_path / "generated" / "other-run" if canonical_replay else tmp_path / "plans" / "R"
+        foreign = foreign_root / "2026-01-01" / plan_path.name
+        foreign.parent.mkdir(parents=True)
+        foreign.write_bytes(plan_path.read_bytes())
+        payload["source_plan_path"] = foreign.as_posix()
     AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).append_event(
         {
             "event_id": "research-fill",
@@ -273,8 +288,80 @@ def test_research_snapshot_provenance_rejects_unverifiable_plan_reference(
         account_root=account_root,
         snapshot=snapshot,
         as_of_date="2026-01-06",
-        lane_id="A",
+        lane_id=lane_id,
     ) == expected_reason
+
+
+def test_canonical_replay_account_accepts_only_its_dated_plan_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan_root = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "run"
+    account_root = plan_root / "research_accounting"
+    plan_path = plan_root / "2026-01-05" / "trading_plan_stable.json"
+    plan_path.parent.mkdir(parents=True)
+    plan_path.write_text("{}\n", encoding="utf-8")
+
+    resolved, error = _resolve_research_plan_reference(
+        account_root=account_root,
+        lane_id="R",
+        source_plan_path=plan_path.as_posix(),
+    )
+    assert error is None
+    assert resolved == plan_path.resolve()
+    monkeypatch.chdir(tmp_path)
+    for reference in (
+        plan_path.relative_to(tmp_path).as_posix(),
+        plan_path.relative_to(plan_root).as_posix(),
+    ):
+        assert _resolve_research_plan_reference(
+            account_root=account_root, lane_id="F", source_plan_path=reference,
+        ) == (plan_path.resolve(), None)
+
+    sibling_path = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_generated_plans"
+        / "other-run"
+        / "2026-01-05"
+        / "trading_plan_stable.json"
+    )
+    sibling_path.parent.mkdir(parents=True)
+    sibling_path.write_text("{}\n", encoding="utf-8")
+    resolved, error = _resolve_research_plan_reference(
+        account_root=account_root,
+        lane_id="R",
+        source_plan_path=sibling_path.as_posix(),
+    )
+    assert resolved is None
+    assert error == "account_fill_research_plan_path_invalid"
+
+    linked = plan_root / "2026-01-06" / plan_path.name
+    linked.parent.mkdir()
+    linked.symlink_to(sibling_path)
+    assert _resolve_research_plan_reference(
+        account_root=account_root, lane_id="R", source_plan_path=linked.as_posix(),
+    ) == (None, "account_fill_research_plan_path_invalid")
+    for relative in (
+        "plans/R/2026-01-05/trading_plan_stable.json",
+        "research_accounting/trading_plan_stable.json",
+        "2026-01-05/account_snapshot_last.json",
+        "2026-02-31/trading_plan_stable.json",
+    ):
+        invalid = plan_root / relative
+        invalid.parent.mkdir(parents=True, exist_ok=True)
+        invalid.write_text("{}\n", encoding="utf-8")
+        assert _resolve_research_plan_reference(
+            account_root=account_root, lane_id="R", source_plan_path=invalid.as_posix(),
+        ) == (None, "account_fill_research_plan_path_invalid")
+
+    resolved, error = _resolve_research_plan_reference(
+        account_root=account_root,
+        lane_id="A",
+        source_plan_path=plan_path.as_posix(),
+    )
+    assert resolved is None
+    assert error == "account_fill_research_plan_path_invalid"
 
 
 def _dict(value: object) -> dict[str, object]:
@@ -314,6 +401,7 @@ def test_architecture_migration_requires_formal_snapshot_provenance(tmp_path: Pa
 
 def _snapshot_seed_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    *, account_root: Path | None = None,
 ) -> tuple[Path, AccountSnapshotService]:
     class Prices:
         def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
@@ -346,7 +434,7 @@ def _snapshot_seed_fixture(
         ledger=ledger, snapshot_paths=AccountSnapshotPaths(base_dir=formal),
     )
     assert formal_service.try_build_account_config(as_of_date="2026-01-05") is not None
-    root = tmp_path / "research/accounts/A"
+    root = account_root if account_root is not None else tmp_path / "research/accounts/A"
     prepare_rolling_research_account(
         seed_account_root=formal, output_root=root, first_day="2026-01-05",
         lane_id="A", copy_event_prefix=False,
@@ -514,8 +602,12 @@ def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
     from zservices.trading.named_seat_order_execution import (
         build_named_seat_execution_market_snapshot,
     )
+    from zui.pages.trading_plan_page import _load_ai_account_readout
 
-    root, _ = _snapshot_seed_fixture(tmp_path, monkeypatch)
+    root, _ = _snapshot_seed_fixture(
+        tmp_path, monkeypatch, account_root=tmp_path / "ai_trading/runtime/accounts/A",
+    )
+    monkeypatch.chdir(tmp_path)
     ledger_path = root / "account_events.jsonl"
     ledger_bytes = ledger_path.read_bytes()
     current_path = root / "account_snapshot_history/2026-01-06_account_snapshot.json"
@@ -554,7 +646,7 @@ def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
         symbols=["000002.SZ"], plan_date="2026-01-05", execution_date="2026-01-06",
     )
     frozen_market_bytes = json.dumps(frozen_market, sort_keys=True)
-    plan_root = tmp_path / "plans/A/validated/2026-01-05/request"
+    plan_root = root.parents[1] / "plans/A/validated/2026-01-05/request"
     plan_root.mkdir(parents=True)
     (plan_root / "trading_plan_final.json").write_text(
         json.dumps({
@@ -577,6 +669,10 @@ def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
         advance()
     assert ledger_path.read_bytes() == ledger_bytes
     assert not current_path.exists()
+    pending = _load_ai_account_readout(requested_as_of_date="2026-01-06")
+    assert pending["status"] == "history_missing"
+    assert pending["rows"] == []
+    assert "cash" not in pending
 
     holding_ready = True
     config, execution = advance()
@@ -593,6 +689,29 @@ def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
     assert config["cash"] == pytest.approx(198999.0 - 1000.0 - _number(fill["fees_total"]))
     assert config["total_value"] == pytest.approx(_number(config["cash"]) + 2200.0)
     assert json.dumps(frozen_market, sort_keys=True) == frozen_market_bytes
+
+    snapshot = json.loads(current_path.read_text(encoding="utf-8"))
+    readout = _load_ai_account_readout(requested_as_of_date="2026-01-06")
+    assert readout["status"] == "ok"
+    assert readout["as_of_date"] == "2026-01-06"
+    assert readout["epoch_id"] == snapshot["epoch_id"]
+    assert readout["cash"] == pytest.approx(_number(config["cash"]))
+    assert readout["current_portfolio_value"] == pytest.approx(_number(config["total_value"]))
+    raw_rows = readout["rows"]
+    assert isinstance(raw_rows, list)
+    rows = {row["symbol"]: row for item in raw_rows if (row := _dict(item))}
+    assert rows["000001.SZ"]["sellable_shares"] == 100.0
+    assert rows["000002.SZ"]["shares"] == 100.0
+    assert rows["000002.SZ"]["sellable_shares"] == 0.0
+
+    completed_ledger = ledger_path.read_bytes()
+    retried_config, retried_execution = advance()
+    assert retried_execution["appended_fill_count"] == 0
+    assert ledger_path.read_bytes() == completed_ledger
+    assert len(AccountLedger(paths=AccountLedgerPaths(base_dir=root)).load_events()) == 1
+    assert retried_config["cash"] == config["cash"]
+    assert retried_config["total_value"] == config["total_value"]
+    assert _load_ai_account_readout(requested_as_of_date="2026-01-06")["rows"] == readout["rows"]
 
 
 def test_a_carry_forward_accepts_prior_close_only_for_confirmed_suspension(
@@ -782,9 +901,29 @@ def _write_track_plan(*, root: Path, track: str) -> Path:
     return plan_day_root
 
 
+@pytest.mark.parametrize(
+    "invalid_cost_model",
+    [
+        None,
+        {},
+        {"slippage": 0.0002},
+        {"commission": 0.0001},
+        {"commission": "bad", "slippage": 0.0002},
+        {"commission": -1.0, "slippage": 0.0002},
+        {"commission": float("nan"), "slippage": 0.0002},
+        {"commission": float("inf"), "slippage": 0.0002},
+        {"commission": True, "slippage": 0.0002},
+        {"commission": 0.0001, "slippage": "bad"},
+        {"commission": 0.0001, "slippage": -1.0},
+        {"commission": 0.0001, "slippage": float("nan")},
+        {"commission": 0.0001, "slippage": float("inf")},
+        {"commission": 0.0001, "slippage": False},
+    ],
+)
 def test_a_execution_uses_unified_final_when_seat_views_have_no_orders(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_cost_model: object,
 ) -> None:
     class _DataManager:
         def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
@@ -852,6 +991,37 @@ def test_a_execution_uses_unified_final_when_seat_views_have_no_orders(
         encoding="utf-8",
     )
 
+    valid_plan_bytes = final_path.read_bytes()
+    invalid_plan = json.loads(valid_plan_bytes)
+    invalid_plan["plan_metadata"]["cost_model"] = invalid_cost_model
+    final_path.write_text(json.dumps(invalid_plan), encoding="utf-8")
+    account_before = {
+        path.relative_to(account_root): path.read_bytes()
+        for path in account_root.rglob("*")
+        if path.is_file()
+    }
+
+    def _unexpected_execution(**kwargs: object) -> dict[str, object]:
+        pytest.fail("Invalid plan costs reached the executor")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(account_timeline, "execute_named_seat_orders_at_open", _unexpected_execution)
+        with pytest.raises(ValueError, match="rolling_research_account_plan_cost_model"):
+            append_prior_plan_fills_and_build_next_account_config(
+                account_root=account_root,
+                prior_plan_day_root=plan_root,
+                prior_snapshot_date="2026-01-05",
+                execution_date="2026-01-06",
+                trader_types=["stable", "trend", "opportunistic", "explorer"],
+                lane_id="A",
+            )
+    assert {
+        path.relative_to(account_root): path.read_bytes()
+        for path in account_root.rglob("*")
+        if path.is_file()
+    } == account_before
+    final_path.write_bytes(valid_plan_bytes)
+
     _, execution = append_prior_plan_fills_and_build_next_account_config(
         account_root=account_root,
         prior_plan_day_root=plan_root,
@@ -896,9 +1066,32 @@ def test_a_execution_uses_unified_final_when_seat_views_have_no_orders(
     assert payload["source_plan_path"] == final_path.as_posix()
 
 
+@pytest.mark.parametrize("invalid_payload", [{}, {"plan_metadata": {}}, {"plan_metadata": {"cost_model": {"commission": -1, "slippage": 0.0002}}}])
+def test_plan_cost_model_rejects_invalid_member_even_with_valid_plan(
+    invalid_payload: dict[str, object],
+) -> None:
+    valid: dict[str, object] = {"plan_metadata": {"cost_model": {"commission": 0.0001, "slippage": 0.0002}}}
+    for payloads in ([valid, invalid_payload], [invalid_payload, valid]):
+        with pytest.raises(ValueError, match="rolling_research_account_plan_cost_model"):
+            account_timeline._resolve_plan_cost_model(payloads)
+
+
+def test_plan_cost_model_requires_explicit_consistent_costs() -> None:
+    with pytest.raises(ValueError, match="rolling_research_account_plan_cost_model"):
+        account_timeline._resolve_plan_cost_model([])
+    zero = {"plan_metadata": {"cost_model": {"commission": 0, "slippage": 0}}}
+    assert account_timeline._resolve_plan_cost_model([zero, zero]) == (0.0, 0.0)
+    numeric_strings = {"plan_metadata": {"cost_model": {"commission": "0.0001", "slippage": "0.0002"}}}
+    assert account_timeline._resolve_plan_cost_model([numeric_strings]) == (0.0001, 0.0002)
+    with pytest.raises(ValueError, match="rolling_research_account_plan_cost_model_mismatch"):
+        account_timeline._resolve_plan_cost_model([zero, numeric_strings])
+
+
+@pytest.mark.parametrize("canonical_replay", [False, True])
 def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
     tmp_path: Path,
     monkeypatch,
+    canonical_replay: bool,
 ) -> None:
     class _DataManager:
         def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
@@ -938,15 +1131,45 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
     _write_seed(seed_root)
     account_configs: dict[str, dict[str, object]] = {}
     execution_summaries: dict[str, dict[str, object]] = {}
+    account_roots: dict[str, Path] = {}
+    plan_roots: dict[str, Path] = {}
     for track in TRACKS:
-        account_root = tmp_path / "accounts" / track
+        use_flat_layout = canonical_replay and track in {"F", "R"}
+        account_root = (
+            tmp_path / "generated" / track / "research_accounting"
+            if use_flat_layout
+            else tmp_path / "accounts" / track
+        )
+        account_roots[track] = account_root
         prepare_rolling_research_account(
             seed_account_root=seed_root,
             output_root=account_root,
             first_day="2026-01-05",
             lane_id=track,
         )
-        plan_day_root = _write_track_plan(root=tmp_path / "plans", track=track)
+        plan_day_root = _write_track_plan(
+            root=tmp_path / ("generated" if use_flat_layout else "plans"),
+            track=track,
+        )
+        plan_roots[track] = plan_day_root
+        foreign_plan_root = tmp_path / "foreign" / track / "2026-01-05"
+        foreign_plan_root.mkdir(parents=True)
+        for plan_file in plan_day_root.glob("*.json"):
+            (foreign_plan_root / plan_file.name).write_bytes(plan_file.read_bytes())
+        account_before = {
+            path.relative_to(account_root): path.read_bytes()
+            for path in account_root.rglob("*") if path.is_file()
+        }
+        with pytest.raises(ValueError, match="fill_plan_path_invalid"):
+            append_prior_plan_fills_and_build_next_account_config(
+                account_root=account_root, prior_plan_day_root=foreign_plan_root,
+                prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+                trader_types=["stable"], lane_id=track,
+            )
+        assert {
+            path.relative_to(account_root): path.read_bytes()
+            for path in account_root.rglob("*") if path.is_file()
+        } == account_before
         account_config, summary = append_prior_plan_fills_and_build_next_account_config(
             account_root=account_root,
             prior_plan_day_root=plan_day_root,
@@ -957,11 +1180,31 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         )
         account_configs[track] = account_config
         execution_summaries[track] = summary
+        # The writer's result must be consumable through the public reader,
+        # not just through its own in-memory return value.
+        ledger_path = account_root / "account_events.jsonl"
+        ledger_before = ledger_path.read_bytes()
+        first_read = build_account_config_from_rolling_snapshot(
+            account_root=account_root, as_of_date="2026-01-06", lane_id=track,
+        )
+        second_read = build_account_config_from_rolling_snapshot(
+            account_root=account_root, as_of_date="2026-01-06", lane_id=track,
+        )
+        assert first_read == second_read
+        assert first_read["cash"] == account_config["cash"]
+        assert first_read["positions"] == account_config["positions"]
+        _, retried = append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root, prior_plan_day_root=plan_day_root,
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+            trader_types=["stable"], lane_id=track,
+        )
+        assert retried["appended_fill_count"] == 0
+        assert ledger_path.read_bytes() == ledger_before
 
     assert all(summary["appended_fill_count"] == 1 for summary in execution_summaries.values())
     for track in TRACKS:
         events = AccountLedger(
-            paths=AccountLedgerPaths(base_dir=tmp_path / "accounts" / track)
+            paths=AccountLedgerPaths(base_dir=account_roots[track])
         ).load_events()
         fills = [event for event in events if event.get("type") == "fill"]
         assert len(fills) == 1
@@ -970,9 +1213,9 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         assert payload["source_epoch_id"]
         assert payload["source_plan_date"] == "2026-01-05"
         assert payload["source_execution_date"] == "2026-01-06"
-        assert str(payload["source_plan_path"]).endswith(
-            f"plans/{track}/2026-01-05/trading_plan_stable.json"
-        )
+        assert payload["source_plan_path"] == (
+            plan_roots[track] / "trading_plan_stable.json"
+        ).as_posix()
         assert len(str(payload["source_plan_sha256"])) == 64
     observed_positions: dict[str, set[str]] = {}
     for track, account_config in account_configs.items():
@@ -981,9 +1224,9 @@ def test_two_day_fra_fixture_reads_each_tracks_own_account_for_second_day_raw(
         stable = _dict(seats[seat_id])
         positions = _dict(stable["positions"])
         observed_positions[track] = set(positions)
-        assert account_config["source"] == f"ssot({(tmp_path / 'accounts' / track).as_posix()})"
+        assert account_config["source"] == f"ssot({account_roots[track].as_posix()})"
         assert str(account_config["research_root"]).replace("\\", "/") == (
-            tmp_path / "accounts" / track
+            account_roots[track]
         ).as_posix()
     assert observed_positions == {
         "F": {TRACK_SYMBOLS["F"]},
@@ -1207,6 +1450,24 @@ def test_nonempty_formal_seed_keeps_holdings_and_uses_research_provenance(
 
     empty_plan_root = tmp_path / "plans" / "2026-01-05"
     empty_plan_root.mkdir(parents=True)
+    with pytest.raises(ValueError, match="rolling_research_account_plan_cost_model_missing"):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root,
+            prior_plan_day_root=empty_plan_root,
+            prior_snapshot_date="2026-01-05",
+            execution_date="2026-01-06",
+            trader_types=[],
+            lane_id="A",
+        )
+    # An explicit no-order plan still freezes costs; a missing plan cannot
+    # substitute current defaults when exercising the execution writer.
+    empty_plan_root.joinpath("trading_plan_final.json").write_text(
+        json.dumps({
+            "plan_metadata": {"cost_model": {"commission": 0.00012, "slippage": 0.0002}},
+            "trading_plan": {"orders": []},
+        }),
+        encoding="utf-8",
+    )
     next_config, execution = append_prior_plan_fills_and_build_next_account_config(
         account_root=account_root,
         prior_plan_day_root=empty_plan_root,

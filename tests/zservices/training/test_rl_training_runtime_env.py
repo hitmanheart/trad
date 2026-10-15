@@ -3904,6 +3904,11 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     assert float(buy_trades[0].get("buy_lot_value") or 0.0) == pytest.approx(1_000.0)
     assert float(buy_trades[0].get("requested_buy_value") or 0.0) == pytest.approx(8_000.0)
     assert float(buy_trades[0].get("requested_buy_shares") or 0.0) == pytest.approx(800.0)
+    buy_summary = _as_dict(info.get("buy_execution_summary") or {})
+    # 前置 tradability 拒单未进入资金分配器；execution summary 的分母只包含已入队请求。
+    assert _as_int(buy_summary.get("buy_request_count") or 0) == 0
+    assert _as_int(buy_summary.get("buy_zero_fill_count") or 0) == 0
+    assert _as_int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 0
     assert abs(float(env._positions.get("000001.SZ") or 0.0)) < 1e-6
     assert int(info.get("invalid_action_count") or 0) == 1
     assert float(info.get("invalid_action_reward_penalty") or 0.0) > 0.0

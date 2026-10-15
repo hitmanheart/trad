@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import multiprocessing
+from multiprocessing.connection import Connection
 from pathlib import Path
 
 import pytest
@@ -23,15 +24,16 @@ def _deposit_event(*, event_id: str, amount: float = 100.0) -> dict[str, object]
     }
 
 
-def _append_deposit(base_dir: str, event_id: str) -> None:
+def _append_deposit(base_dir: str, event_id: str, result_pipe: Connection) -> None:
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=Path(base_dir)))
-    ledger.append_event(_deposit_event(event_id=event_id))
+    result_pipe.send(ledger.append_event(_deposit_event(event_id=event_id)))
+    result_pipe.close()
 
 
 def test_append_event_is_idempotent_and_rejects_conflicting_event_id(tmp_path: Path) -> None:
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "accounting"))
-    ledger.append_event(_deposit_event(event_id="deposit-1"))
-    ledger.append_event(_deposit_event(event_id="deposit-1"))
+    assert ledger.append_event(_deposit_event(event_id="deposit-1")) == 1
+    assert ledger.append_event(_deposit_event(event_id="deposit-1")) == 0
 
     assert [event["event_id"] for event in ledger.load_events()] == ["deposit-1"]
 
@@ -39,22 +41,51 @@ def test_append_event_is_idempotent_and_rejects_conflicting_event_id(tmp_path: P
         ledger.append_event(_deposit_event(event_id="deposit-1", amount=200.0))
 
 
-def test_append_event_serializes_concurrent_process_writes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("shared_event_id", [False, True])
+def test_append_event_serializes_concurrent_process_writes(tmp_path: Path, shared_event_id: bool) -> None:
     base_dir = tmp_path / "accounting"
     context = multiprocessing.get_context()
+    pipes = [context.Pipe(duplex=False) for _ in range(8)]
+    event_ids = ["deposit-shared" if shared_event_id else f"deposit-{index}" for index in range(8)]
     processes = [
-        context.Process(target=_append_deposit, args=(str(base_dir), f"deposit-{index}"))
+        context.Process(target=_append_deposit, args=(str(base_dir), event_ids[index], pipes[index][1]))
         for index in range(8)
     ]
 
-    for process in processes:
+    for process, (_receiver, sender) in zip(processes, pipes, strict=True):
         process.start()
+        sender.close()
     for process in processes:
         process.join(timeout=10)
 
     assert [process.exitcode for process in processes] == [0] * len(processes)
+    counts = []
+    for receiver, _sender in pipes:
+        assert receiver.poll(1.0)
+        counts.append(receiver.recv())
+        receiver.close()
+    assert sorted(counts) == ([0] * 7 + [1] if shared_event_id else [1] * 8)
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
-    assert {str(event["event_id"]) for event in ledger.load_events()} == {f"deposit-{index}" for index in range(8)}
+    assert {str(event["event_id"]) for event in ledger.load_events()} == set(event_ids)
+
+
+def test_append_batch_counts_only_new_unique_events_and_rejects_conflicts(tmp_path: Path) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "accounting"))
+    existing = _deposit_event(event_id="existing")
+    first = _deposit_event(event_id="first")
+    second = _deposit_event(event_id="second")
+    assert ledger.append_events_atomically([]) == 0
+    assert ledger.append_event(existing) == 1
+    assert ledger.append_events_atomically([existing, first, first, second]) == 2
+    completed = ledger.paths.events_path.read_bytes()
+    assert ledger.append_events_atomically([existing, first, second]) == 0
+    assert ledger.paths.events_path.read_bytes() == completed
+    with pytest.raises(ValueError, match="event_id collision"):
+        ledger.append_events_atomically([
+            _deposit_event(event_id="must-not-append"),
+            _deposit_event(event_id="first", amount=200.0),
+        ])
+    assert ledger.paths.events_path.read_bytes() == completed
 
 
 @pytest.mark.parametrize("amount", [float("nan"), float("inf"), 0.0, -1.0])

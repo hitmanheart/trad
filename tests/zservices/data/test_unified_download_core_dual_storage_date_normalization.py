@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
@@ -456,3 +459,226 @@ def test_convert_index_daily_snapshots_to_symbol_store_batch_normalizes_date_onl
     assert out["updated_symbols"] == 1
     csi300 = pd.read_csv(tmp_path / "index/daily/000300.SH_daily.csv")
     assert csi300["date"].astype(str).tolist() == ["2026-04-29", "2026-04-30"]
+
+
+@pytest.mark.parametrize("entry", ["daily", "batch", "symbol"])
+@pytest.mark.parametrize("store_state", ["missing", "empty", "mixed_history"])
+def test_index_producer_normalizes_history_before_real_loader_reads(
+    tmp_path: Path, entry: str, store_state: str
+) -> None:
+    from trad_data.sources.local.local_loader import LocalLoader
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_index_producer_date_contract")
+    symbol = "000300.SH"
+    target = core.data_root / f"index/daily/{symbol}_daily.csv"
+    snapshot = core.data_root / "index/daily/20260508_index_daily.csv"
+    row = {
+        "symbol": symbol, "date": "2026-05-08", "open": 4000.0,
+        "high": 4100.0, "low": 3900.0, "close": 4005.0, "volume": 100.0,
+        "pre_close": 3990.0, "change": 15.0,
+    }
+    if store_state == "empty":
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"")
+    elif store_state == "mixed_history":
+        _write_csv(target, [
+            {**row, "date": "2026-04-30", "close": 3980.0},
+            {**row, "date": "2026-04-30 00:00:00", "close": 3981.0},
+            {**row, "date": "2026-05-06 00:00:00", "close": 3990.0},
+            {**row, "date": "2026-05-07 00:00:00", "close": 3995.0},
+            {**row, "close": 4000.0},
+        ])
+    _write_csv(snapshot, [{key: value for key, value in row.items() if key != "date"} | {"trade_date": row["date"]}])
+
+    for _ in range(2):
+        if entry == "daily":
+            result = core.convert_date_snapshot_to_symbol_store(DataType.INDEX_DAILY, trade_date="20260508")
+            assert result["updated_symbols"] == 1
+        elif entry == "batch":
+            result = core.convert_date_snapshots_to_symbol_store(
+                DataType.INDEX_DAILY, start_date="2026-05-08", end_date="2026-05-08"
+            )
+            assert result["updated_symbols"] == 1
+        else:
+            core._save_data(DataType.INDEX_DAILY, symbol, pd.DataFrame([row]), trade_date=None)
+        generated = pd.read_csv(target)
+        expected_dates = ["2026-05-08"]
+        if store_state == "mixed_history":
+            expected_dates = ["2026-04-30", "2026-05-06", "2026-05-07", "2026-05-08"]
+            assert generated.iloc[0]["close"] == 3981.0
+        assert generated["date"].tolist() == expected_dates
+        assert generated.iloc[-1]["close"] == 4005.0
+        assert generated.iloc[-1]["pre_close"] == 3990.0
+        assert generated.iloc[-1]["change"] == 15.0
+        if entry != "symbol":
+            meta = core.metadata_manager.get_index_mapping(DataType.INDEX_DAILY)[symbol]
+            assert meta["record_count"] == len(expected_dates)
+            assert meta["start_date"] == expected_dates[0].replace("-", "")
+            assert meta["end_date"] == "20260508"
+
+        before_read = target.read_bytes()
+        loaded = LocalLoader(data_root=core.data_root).load_index_data(
+            symbol, start_date="2026-04-30", end_date="2026-05-08"
+        )
+        assert isinstance(loaded, pd.DataFrame)
+        assert loaded["date"].dt.strftime("%Y-%m-%d").tolist() == expected_dates
+        assert target.read_bytes() == before_read
+
+
+@pytest.mark.parametrize("entry", ["daily", "batch", "symbol"])
+def test_index_producer_keeps_valid_history_when_same_day_new_row_is_invalid(
+    tmp_path: Path, entry: str
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_index_producer_invalid_row")
+    row = {"symbol": "000300.SH", "date": "2026-05-08", "open": 4000.0,
+           "high": 4100.0, "low": 3900.0, "close": 4005.0, "volume": 100.0}
+    target = core.data_root / "index/daily/000300.SH_daily.csv"
+    _write_csv(target, [row])
+    before = target.read_bytes()
+    invalid = {**row, "open": None, "close": 10.5}
+    _write_csv(core.data_root / "index/daily/20260508_index_daily.csv", [
+        {key: value for key, value in invalid.items() if key != "date"} | {"trade_date": "2026-05-08"}
+    ])
+    if entry == "daily":
+        result = core.convert_date_snapshot_to_symbol_store(DataType.INDEX_DAILY, trade_date="20260508")
+        assert result["updated_symbols"] == 0
+    elif entry == "batch":
+        result = core.convert_date_snapshots_to_symbol_store(
+            DataType.INDEX_DAILY, start_date="2026-05-08", end_date="2026-05-08"
+        )
+        assert result["updated_symbols"] == 0
+    else:
+        core._save_data(DataType.INDEX_DAILY, "000300.SH", pd.DataFrame([invalid]), trade_date=None)
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("entry", ["daily", "batch"])
+@pytest.mark.parametrize("snapshot_state", ["missing", "empty", "missing_date", "missing_symbol"])
+def test_index_snapshot_unavailable_preserves_existing_store(
+    tmp_path: Path, entry: str, snapshot_state: str
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    row = {"symbol": "000300.SH", "date": "2026-05-07", "open": 4000.0,
+           "high": 4100.0, "low": 3900.0, "close": 4005.0, "volume": 100.0}
+    target = tmp_path / "index/daily/000300.SH_daily.csv"
+    _write_csv(target, [row])
+    before = target.read_bytes()
+    snapshot = tmp_path / "index/daily/20260508_index_daily.csv"
+    if snapshot_state == "empty":
+        snapshot.write_bytes(b"")
+    elif snapshot_state != "missing":
+        fields = {key: value for key, value in row.items() if key != "date"} | {"trade_date": "2026-05-08"}
+        fields.pop("trade_date" if snapshot_state == "missing_date" else "symbol")
+        _write_csv(snapshot, [fields])
+    if entry == "daily":
+        with pytest.raises((FileNotFoundError, ValueError)):
+            core.convert_date_snapshot_to_symbol_store(DataType.INDEX_DAILY, trade_date="20260508")
+    elif snapshot_state == "missing":
+        result = core.convert_date_snapshots_to_symbol_store(
+            DataType.INDEX_DAILY, start_date="2026-05-08", end_date="2026-05-08"
+        )
+        assert result["updated_symbols"] == 0
+    else:
+        with pytest.raises((RuntimeError, ValueError)):
+            core.convert_date_snapshots_to_symbol_store(
+                DataType.INDEX_DAILY, start_date="2026-05-08", end_date="2026-05-08"
+            )
+    assert target.read_bytes() == before
+
+
+def test_index_symbol_write_failure_preserves_history_and_retry_uses_same_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_index_producer_retry")
+    row = {"symbol": "000300.SH", "date": "2026-05-07 00:00:00", "open": 4000.0,
+           "high": 4100.0, "low": 3900.0, "close": 4005.0, "volume": 100.0}
+    target = core.data_root / "index/daily/000300.SH_daily.csv"
+    _write_csv(target, [row])
+    before = target.read_bytes()
+    writer = core._write_dataframe_csv
+    attempts = 0
+
+    def fail_once(*, df: pd.DataFrame, full_path: Path) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("isolated write failure before persistence")
+        writer(df=df, full_path=full_path)
+
+    monkeypatch.setattr(core, "_write_dataframe_csv", fail_once)
+    new = pd.DataFrame([{**row, "date": "2026-05-08"}])
+    with pytest.raises(OSError, match="isolated write failure"):
+        core._save_data(DataType.INDEX_DAILY, "000300.SH", new, trade_date=None)
+    assert target.read_bytes() == before
+    core._save_data(DataType.INDEX_DAILY, "000300.SH", new, trade_date=None)
+    assert pd.read_csv(target)["date"].tolist() == ["2026-05-07", "2026-05-08"]
+
+
+@pytest.mark.parametrize("missing_row", ["absent", "invalid"])
+def test_index_batch_only_replaces_dates_with_valid_rows_for_each_symbol(
+    tmp_path: Path, missing_row: str
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    row = {"symbol": "000300.SH", "open": 4000.0, "high": 4100.0,
+           "low": 3900.0, "close": 4005.0, "volume": 100.0}
+    target = tmp_path / "index/daily/000300.SH_daily.csv"
+    _write_csv(target, [{**row, "date": "2026-05-06"}, {**row, "date": "2026-05-07"}])
+    early_rows = [{**row, "symbol": "000905.SH", "trade_date": "2026-05-06"}]
+    if missing_row == "invalid":
+        early_rows.append({**row, "trade_date": "2026-05-06", "open": None})
+    _write_csv(tmp_path / "index/daily/20260506_index_daily.csv", early_rows)
+    _write_csv(tmp_path / "index/daily/20260507_index_daily.csv", [
+        {**row, "trade_date": "2026-05-07", "close": 4010.0}
+    ])
+    core.convert_date_snapshots_to_symbol_store(
+        DataType.INDEX_DAILY, start_date="2026-05-06", end_date="2026-05-07"
+    )
+    generated = pd.read_csv(target)
+    assert generated["date"].tolist() == ["2026-05-06", "2026-05-07"]
+    assert generated["close"].tolist() == [4005.0, 4010.0]
+
+
+def test_index_download_metadata_describes_actual_merged_symbol_store(tmp_path: Path) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_index_producer_metadata")
+    row = {"symbol": "000300.SH", "date": "2026-05-07 00:00:00", "open": 4000.0,
+           "high": 4100.0, "low": 3900.0, "close": 4005.0, "volume": 100.0}
+    target = core.data_root / "index/daily/000300.SH_daily.csv"
+    _write_csv(target, [row])
+    new = pd.DataFrame([{**row, "date": "2026-05-08"}])
+    core.tushare_handler = SimpleNamespace(download=lambda **kwargs: new.copy())
+    core._download_single_symbol(
+        DataType.INDEX_DAILY, "000300.SH", (datetime(2026, 5, 8), datetime(2026, 5, 8))
+    )
+    meta = core.metadata_manager.get_index_mapping(DataType.INDEX_DAILY)["000300.SH"]
+    assert meta["record_count"] == len(pd.read_csv(target)) == 2
+    assert meta["start_date"] == "20260507"
+    assert meta["end_date"] == "20260508"

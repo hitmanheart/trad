@@ -52,12 +52,12 @@ class AccountLedger:
     def __init__(self, *, paths: AccountLedgerPaths | None = None) -> None:
         self.paths = paths or AccountLedgerPaths.default()
 
-    def append_event(self, event: Mapping[str, object]) -> None:
-        """Durably append one idempotent event as a JSON line (UTF-8, no BOM)."""
-        self.append_events_atomically([event])
+    def append_event(self, event: Mapping[str, object]) -> int:
+        """Durably append one idempotent event and return the actual append count."""
+        return self.append_events_atomically([event])
 
-    def append_events_atomically(self, events: Sequence[Mapping[str, object]]) -> None:
-        """Validate and append a related event batch under one ledger lock."""
+    def append_events_atomically(self, events: Sequence[Mapping[str, object]]) -> int:
+        """Append a validated batch under one lock and return new durable events."""
         normalized = [self._normalize_event(event) for event in events]
         batch_by_id: dict[str, JsonDict] = {}
         for event in normalized:
@@ -87,6 +87,7 @@ class AccountLedger:
                 f.write("\n")
             f.flush()
             os.fsync(f.fileno())
+            return len(pending)
 
     @contextmanager
     def _locked_events_file(self) -> Iterator[TextIO]:

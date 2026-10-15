@@ -339,6 +339,24 @@ def _build_policy_raw_signals(
         for symbol in raw_active_symbols
         if str(symbol).strip()
     } if isinstance(raw_active_symbols, list) else set()
+    # The policy-RAW adapter replaces the executable plan's top-level signals
+    # with the frozen serving rows. Carry the serving identity onto each row so
+    # the resulting research artifact remains consumable by the shared plan
+    # contract; this is metadata only and does not alter target positions.
+    serving_manifest_path = str(
+        serving_summary.get("rl_manifest_path")
+        or serving_summary.get("manifest_path")
+        or ""
+    ).strip()
+    serving_artifact_id = str(
+        serving_summary.get("rl_artifact_id")
+        or serving_summary.get("artifact_id")
+        or ""
+    ).strip()
+    serving_signature_summary = _dict_or_empty(
+        serving_summary.get("rl_signature_summary")
+        or serving_summary.get("signature_summary")
+    )
     if not signal_rows or not active_symbols:
         raise ValueError(f"policy_raw_target_rows_missing:{trader_type}")
     signals: dict[str, JsonDict] = {}
@@ -349,14 +367,17 @@ def _build_policy_raw_signals(
         row = dict(item)
         symbol = str(row.get("symbol") or "").strip()
         raw_target = _float_or_none(row.get(target_field))
+        raw_local_intent = _float_or_none(row.get("rl_target_position_seat_local"))
         raw_current = _float_or_none(row.get("rl_current_position_seat_local"))
         account_scale = _float_or_none(row.get("seat_to_account_position_scale"))
         if (
             not symbol
             or raw_target is None
+            or raw_local_intent is None
             or raw_current is None
             or account_scale is None
             or not math.isfinite(raw_target)
+            or not math.isfinite(raw_local_intent)
             or not math.isfinite(raw_current)
             or not math.isfinite(account_scale)
             or not 0.0 < account_scale <= 1.0
@@ -371,6 +392,11 @@ def _build_policy_raw_signals(
         row["target_position"] = float(target_position)
         row["current_position"] = float(current_position)
         row["delta_target_position"] = float(target_position - current_position)
+        # Learning intent stays before budget sizing in account coordinates,
+        # even when the requested execution target is the after-budget target.
+        row["local_intended_target_position_before_position_sizing"] = float(
+            max(0.0, min(1.0, raw_local_intent)) * account_scale
+        )
         row["target_position_semantic"] = (
             "policy_raw_seat_local_scaled_to_account_for_execution_v1"
             if target_field == "rl_target_position_seat_local"
@@ -384,6 +410,14 @@ def _build_policy_raw_signals(
         row["owner_trader"] = str(row.get("owner_trader") or trader_type)
         row["seat_id"] = str(row.get("seat_id") or trader_type)
         row["policy_scope"] = "seat"
+        if not str(row.get("policy_entry_score_source") or "").strip():
+            row["policy_entry_score_source"] = "policy_raw_target_not_entry_scored_v1"
+        if serving_manifest_path and not str(row.get("rl_manifest_path") or "").strip():
+            row["rl_manifest_path"] = serving_manifest_path
+        if serving_artifact_id and not str(row.get("rl_artifact_id") or "").strip():
+            row["rl_artifact_id"] = serving_artifact_id
+        if serving_signature_summary and not isinstance(row.get("rl_signature_summary"), Mapping):
+            row["rl_signature_summary"] = dict(serving_signature_summary)
         signals[symbol] = row
     if set(signals) != active_symbols or len(signals) != len(signal_rows):
         raise ValueError(
@@ -422,6 +456,10 @@ def _attach_policy_raw_owned_positions(
             raise ValueError(
                 f"policy_raw_serving_ledger_current_position_mismatch:{trader_type}:{symbol}"
             )
+        row["symbol"] = str(row.get("symbol") or symbol)
+        row["owner_trader"] = str(row.get("owner_trader") or trader_type)
+        row["seat_id"] = str(row.get("seat_id") or trader_type)
+        row["has_position"] = True
         signals[str(symbol)]["current_symbol_position"] = dict(row)
         shares_by_symbol[str(symbol)] = float(shares)
 
