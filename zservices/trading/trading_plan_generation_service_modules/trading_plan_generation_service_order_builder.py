@@ -127,6 +127,8 @@ class ExecutableOrdersSummary(TypedDict, total=False):
     cash_before: float | None
     cash_after: float | None
     decision_value: float | None
+    buy_qty_blocked_count: int
+    buy_lot_size_blocked_count: int
     buy_order_count: int
     sell_order_count: int
     buy_value_total: float
@@ -170,6 +172,8 @@ class ExecutableOrdersDiagnostics(TypedDict, total=False):
     decision_value: float
     decision_value_source: str
     decision_value_seat_id: str
+    buy_qty_blocked_count: int
+    buy_lot_size_blocked_count: int
     buy_order_count: int
     sell_order_count: int
     buy_value_total: float
@@ -366,6 +370,8 @@ def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOr
 
     order_count = _as_int(diag.get("order_count"))
     missing_price_count = _as_int(diag.get("missing_price_count"))
+    buy_qty_blocked_count = _as_int(diag.get("buy_qty_blocked_count"))
+    buy_lot_size_blocked_count = _as_int(diag.get("buy_lot_size_blocked_count"))
 
     cash_before = _as_float(diag.get("cash_before"))
     cash_after = _as_float(diag.get("cash_after"))
@@ -386,6 +392,10 @@ def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOr
             reason_code = "no_orders_missing_price"
         elif (cash_before or 0.0) <= 0.0 and sell_value_total <= 0.0:
             reason_code = "no_orders_no_cash"
+        elif buy_lot_size_blocked_count > 0:
+            reason_code = "no_orders_lot_size_blocked"
+        elif buy_qty_blocked_count > 0:
+            reason_code = "no_orders_buy_qty_blocked"
         else:
             reason_code = "no_orders"
     else:
@@ -413,6 +423,8 @@ def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOr
         "cash_before": cash_before,
         "cash_after": cash_after,
         "decision_value": decision_value,
+        "buy_qty_blocked_count": int(buy_qty_blocked_count),
+        "buy_lot_size_blocked_count": int(buy_lot_size_blocked_count),
         "buy_order_count": int(buy_order_count),
         "sell_order_count": int(sell_order_count),
         "buy_value_total": float(buy_value_total),
@@ -898,6 +910,7 @@ def _build_executable_orders_from_signals(
         lot_size = 100
     diag.setdefault("buy_qty_adjusted_count", 0)
     diag.setdefault("buy_qty_blocked_count", 0)
+    diag.setdefault("buy_lot_size_blocked_count", 0)
     diag.setdefault("risk_permission_buy_blocked_count", 0)
     diag.setdefault("risk_permission_sell_blocked_count", 0)
     diag.setdefault("buy_qty_adjusted_preview", [])
@@ -932,6 +945,45 @@ def _build_executable_orders_from_signals(
         }
 
     for signal_obj in sorted_signals:
+        # SignalConverter intentionally returns None for a positive target whose
+        # share delta is below one A-share lot.  Count that known execution fact
+        # here so the existing facts-only diagnostic does not report a silent
+        # zero-order plan when one-lot cash was available.
+        if bool(risk_trade_permissions.get("allow_new_buy")):
+            try:
+                symbol = str(getattr(signal_obj, "symbol", "") or "")
+                signal_price = converter._get_latest_price(symbol, latest_market_data)  # noqa: SLF001
+                target_position = float(getattr(signal_obj, "target_position", 0.0) or 0.0)
+                target_qty = (
+                    int(float(decision_value) * target_position / float(signal_price))
+                    if signal_price and signal_price > 0
+                    else 0
+                )
+                current_qty = int(converter._get_current_position(pt, symbol))  # noqa: SLF001
+                buy_delta = int(target_qty - current_qty)
+                if 0 < buy_delta < int(lot_size):
+                    cash_now = float(getattr(pt, "get_cash", lambda: 0.0)() or 0.0)
+                    max_cash = float(cash_now) * 0.99
+                    signal_meta = _dict_or_empty(signals_for_orders.get(symbol))
+                    signal_seat_id = _resolve_signal_seat_id(
+                        signal_meta=signal_meta,
+                        seat_budget_remaining=seat_budget_remaining,
+                        seat_owner_alias=seat_owner_alias,
+                    )
+                    if signal_seat_id and signal_seat_id in seat_budget_remaining:
+                        max_cash = min(max_cash, float(seat_budget_remaining.get(signal_seat_id) or 0.0))
+                    one_lot_value = float(signal_price or 0.0) * float(lot_size)
+                    one_lot_cost = one_lot_value * (1.0 + float(cost_rate))
+                    min_trade_value = float(getattr(converter, "min_trade_value", 200.0) or 0.0)
+                    if max_cash + 1e-9 >= one_lot_cost and one_lot_value >= min_trade_value:
+                        diag["buy_qty_blocked_count"] = (
+                            _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
+                        )
+                        diag["buy_lot_size_blocked_count"] = (
+                            _safe_int_default(diag.get("buy_lot_size_blocked_count")) + 1
+                        )
+            except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
+                pass
         req_obj = converter._create_order_request_for_signal(  # noqa: SLF001
             signal_obj,
             pt,

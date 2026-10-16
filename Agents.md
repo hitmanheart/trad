@@ -732,6 +732,12 @@ AI 在写代码或改文档前，必须先判断任务级别。
   - 若用户已明确开启 `/goal` 模式或授权持续推进目标，AI 可直接生成 scout brief 并调用 MoA-X，但仍必须遵守只读、验证、回滚和最终执行前确认纪律；
   - 当前默认工作任务模型口径为 `gpt-5.5 high` 与 `deepseek/deepseek-v4-pro high`；默认最终汇总决策模型口径为 `claude:claude-sonnet-5`；
   - MoA-X 输出仅作为方案建议或反方评审信号，不得直接接入正式交易主链、训练产物、latest / history / manifest 或资金 / 订单 / 仓位决策。
+- 外网访问与本地代理规则：
+  - 本机对 `github.com`、`raw.githubusercontent.com` 等外网目标直连失败属常态，不得据此判定资源不存在、仓库不可用或数据缺失；
+  - 外网请求失败时，先探测本机代理端口（默认 `127.0.0.1:7890`，Clash 类客户端常见端口，端口可能随代理软件配置变化），可用则用该代理重试；
+  - 代理重试形式：`Invoke-WebRequest -Proxy http://127.0.0.1:7890 <url>`；`git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 <cmd>`；`pnpm --proxy http://127.0.0.1:7890`；或仅对当前进程设置 `HTTPS_PROXY` / `HTTP_PROXY`；
+  - 代理不可用时，再退回本机可用通道（如 npm 镜像 `registry.npmmirror.com`、可直连的 `api.github.com`）或通用 GitHub 代理前缀；
+  - 不得把 `HTTP_PROXY` / `HTTPS_PROXY` 写入长期配置或 `~/.dsh/.env`；代理软件关闭时会把模型调用等全部外网请求一起打断。
 
 ## 17. 禁止事项总表
 

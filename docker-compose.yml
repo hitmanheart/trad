@@ -207,7 +207,10 @@ services:
       - SCHEDULER_EXECUTION_LANE=research_iofast
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
-      - PYTHONPATH=/app
+      # Research code must come from the immutable image release.  /app remains
+      # the runtime-data and artifact surface, while the snapshot and tmpfs
+      # mounts keep the iofast read path unchanged.
+      - PYTHONPATH=/opt/trad_release
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8

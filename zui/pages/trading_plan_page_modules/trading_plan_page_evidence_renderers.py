@@ -1233,6 +1233,10 @@ def _humanize_executable_orders_reason(reason_code: str | None) -> str | None:
         return "缺少价格，今天无法生成订单"
     if code == "no_orders_no_cash":
         return "没有可用现金且也没有可卖持仓，今天未形成订单"
+    if code == "no_orders_lot_size_blocked":
+        return "买入目标低于一手，今天未形成订单"
+    if code == "no_orders_buy_qty_blocked":
+        return "买入数量受到执行约束，今天未形成订单"
     if code == "no_orders":
         return "今天未形成可执行订单"
     if code == "orders_unknown_mix":

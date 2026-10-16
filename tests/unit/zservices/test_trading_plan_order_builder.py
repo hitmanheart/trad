@@ -702,3 +702,27 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     assert _int_or_zero(diag.get("seat_budget_buy_qty_blocked_count")) == 1
     assert "seat_budget_signal_fallback_count" not in diag
     assert "seat_budget_signal_fallback_preview" not in diag
+
+
+def test_order_builder_records_cash_feasible_sub_lot_buy_as_blocked_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "try_get_last_close_price", lambda data_manager, symbol, as_of_date: 100.0)
+
+    orders, diag = m.build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=m.TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol={},
+        signals={"000001.SZ": {"target_position": 0.05}},
+        enable_rebalance=False,
+    )
+
+    assert orders == []
+    assert _int_or_zero(diag.get("buy_qty_blocked_count")) == 1
+    assert _int_or_zero(diag.get("buy_lot_size_blocked_count")) == 1
+    summary = _mapping_or_empty(diag.get("summary"))
+    assert summary.get("reason_code") == "no_orders_lot_size_blocked"

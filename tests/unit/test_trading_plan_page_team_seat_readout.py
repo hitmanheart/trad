@@ -108,6 +108,7 @@ def test_humanize_explicit_sell_execution_reason_prefers_human_readout_for_parti
 def test_humanize_executable_orders_reason_prefers_human_readout() -> None:
     assert _humanize_executable_orders_reason("sell_only") == "当天只生成了卖单"
     assert _humanize_executable_orders_reason("no_orders") == "今天未形成可执行订单"
+    assert _humanize_executable_orders_reason("no_orders_lot_size_blocked") == "买入目标低于一手，今天未形成订单"
     assert _humanize_executable_orders_reason("mystery_code") == "执行摘要=mystery_code"
 
 

@@ -946,7 +946,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - 非 official / research / compare 路径允许继续使用 `signals` 作为回放输入，但产物必须停留在 evidence-only，禁止写官方 `runtime_data/accounting/*`。
         - 可执行性证据（facts-only，便于解释"为何无订单/订单金额偏小/为何资金利用率低"）：计划生成会在 `diagnostics.executable_orders` 写入
           `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
-          以及 `buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
+          以及 `buy_qty_blocked_count/buy_lot_size_blocked_count/buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
+          `buy_lot_size_blocked_count` 只记录现金和费用足够、但正向目标差额低于一手的买入事实；它不改变订单、资金或 reward 语义。
         - 另外会写入 `diagnostics.executable_orders.summary`（稳定分桶摘要；即使 skipped/error 也应存在）：`reason_code` + 关键比率（例如 `buy_value_ratio_of_decision_value`），用于 UI 快速展示与排障（facts-only）。
         - policy-RAW research adapter 在重建 `trading_plan.orders` 后，必须同时用同一次 order builder 的结果覆盖 `diagnostics.executable_orders`；`diagnostics.policy_raw_order_adapter.order_builder` 是同一结果的适配器留痕，不得继续保留重建前的旧订单计数或资金摘要。
         - 默认计划订单层（2026-04-07 起，强约束）还允许消费 `plan_inputs.default.portfolio_context.seat_state_snapshot` 的只读席位预算事实：当 `approved_buying_power / deployable_cash` 明显不足时，订单层必须先裁小或阻断对应买单，避免把注定会触发 `Insufficient cash` 的买单继续下发到 paper/backtest 执行层。

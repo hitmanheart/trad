@@ -101,6 +101,8 @@ def shrink_executable_orders(v: object) -> JsonDict | None:
         "cash_before",
         "cash_after",
         "decision_value",
+        "buy_qty_blocked_count",
+        "buy_lot_size_blocked_count",
         "buy_order_count",
         "sell_order_count",
         "buy_value_total",
