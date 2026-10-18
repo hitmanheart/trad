@@ -4,8 +4,10 @@
 文件职责：验证正式 RL schedule CLI 的 batch 执行、子进程协调与状态写入边界。
 """
 
+import hashlib
 import json
 from argparse import Namespace
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ import pytest
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_SERVING_DATE_SEMANTICS,
 )
 from tools.rl_training_schedule_audit_helpers import _latest_snapshot_trade_date_ymd_from_receipts
 from tools.run_rl_training_from_schedule import (
@@ -21,6 +24,213 @@ from tools.run_rl_training_from_schedule import (
     _build_trader_plan_context,
     _prepare_trader_plan_contexts,
 )
+
+
+def _training_policy_snapshot():
+    config = {"schema_version": 1, "stop_loss_policy": {"enabled": True}}
+    encoded = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    return {"schema_version": 1, "config": config, "config_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _snapshot_input_receipt(*, start="2026-06-10", end="2026-07-16", generation="fixture-generation"):
+    marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+              "generation_id": generation, "required_end_ymd": end.replace("-", "")}
+    marker_bytes = json.dumps(marker, sort_keys=True).encode()
+    body = {
+        "schema_version": "trad_data_snapshot_input_receipt_v1",
+        "coverage_start_date": start, "coverage_end_date": end,
+        "files": [{"family": "snapshot_generation", "trade_date": "",
+                   "relative_path": ".trad_snapshot_generation.json", "required_columns": [],
+                   "expected_json_values": {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"},
+                   "status": "ready", "size_bytes": len(marker_bytes),
+                   "sha256": hashlib.sha256(marker_bytes).hexdigest(),
+                   "observed_json_schema": {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"}}],
+    }
+    return {**body, "status": "ready", "file_count": 1, "issues": [], "facts_only": True,
+            "content_digest": hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True,
+                                                        separators=(",", ":")).encode()).hexdigest()}
+
+
+def _shared_execution_identity():
+    from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+    days = [(date(2026, 8, 16) + timedelta(days=index)).isoformat() for index in range(26)]
+    from dataclasses import asdict
+
+    from config.unified_schema import RiskManagementConfig
+    risk_config = asdict(RiskManagementConfig())
+    body = {
+        "identity_version": "production_aligned_shared_execution_conditions_v1",
+        "evaluation_risk_config_snapshot": {"schema_version": 1, "config": risk_config, "config_sha256": digest(risk_config)},
+        "evaluation_policy_config_snapshot": _training_policy_snapshot(),
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
+        "calendar_digest": digest(days), "expected_transition_count": 25,
+        "transition_market_identities": [{
+            "plan_date": days[index], "execution_date": days[index + 1], "universe_count": 1,
+            "universe_digest": digest(["000001.SZ"]),
+            "daily_digest": digest({"000001.SZ": {"open": 10.0 + index / 10}}),
+            "limit_digest": digest({"000001.SZ": {"up_limit": 11.0}}),
+            "suspend_digest": digest([]), "calendar_digest": digest(days[index:index + 2]),
+        } for index in range(25)],
+    }
+    return {**body, "status": "ok", "reasons": [], "facts_only": True, "content_digest": digest(body)}
+
+
+def _bound_market_env_identity(trader: str = "trend"):
+    return {"challenger": {trader: {"status": "disabled"}}, "incumbent": {trader: {"status": "disabled"}}}
+
+
+def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
+    from zservices.training.rl_training_runtime_schedule import _apply_temporal_oos_qualification
+
+    fairness = _apply_temporal_oos_qualification(
+        fairness_window_qualification={"required_for_replace_decision": True, "can_be_used_for_replace_decision": True},
+        challenger_training_as_of_date=cutoff,
+        compare_window_start=compare["compare_window_start"], compare_window_end=compare["compare_window_end"],
+    )
+    compare["compare_summary"] = {"policy_raw_execution_evidence": {"fairness_window_qualification": fairness}}
+
+
+def _bind_temporal_result_fixture(result, tmp_path: Path, *, cutoff="2026-06-10") -> None:
+    _bind_temporal_compare_fixture(result["promotion_decision"]["policy_raw_compare"], cutoff=cutoff)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"as_of_date": cutoff, "metadata": {"as_of_date": cutoff}}), encoding="utf-8")
+    result["manifest_path"] = str(manifest)
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "scope_only", "missing_manifest", "invalid_manifest", "manifest_date_conflict",
+    "missing_cutoff", "training_after_window", "wrong_start", "wrong_end", "conflicting_qualification", "string_permission",
+])
+def test_seed1_preliminary_binds_actual_oos_dates(case: str, tmp_path: Path) -> None:
+    from copy import deepcopy
+
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+    from zservices.training.rl_training_runtime_schedule import primary_policy_raw_repeat_preliminary_passed
+
+    result = {"success": True, "promotion_decision": {"policy_raw_compare": _policy_raw_compare()}}
+    _bind_temporal_result_fixture(result, tmp_path)
+    valid = deepcopy(result)
+    manifest = Path(result["manifest_path"])
+    original = manifest.read_bytes()
+    compare = result["promotion_decision"]["policy_raw_compare"]
+    qualification = compare["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
+    if case == "scope_only":
+        compare.pop("compare_summary")
+    elif case == "missing_manifest":
+        result["manifest_path"] = str(tmp_path / "missing.json")
+    elif case == "invalid_manifest":
+        manifest.write_text("{", encoding="utf-8")
+    elif case == "manifest_date_conflict":
+        manifest.write_text(json.dumps({"as_of_date": "2026-06-09", "metadata": {"as_of_date": "2026-06-10"}}), encoding="utf-8")
+    elif case == "missing_cutoff":
+        manifest.write_text(json.dumps({"metadata": {}}), encoding="utf-8")
+    elif case == "training_after_window":
+        manifest.write_text(json.dumps({"as_of_date": "2026-07-17", "metadata": {"as_of_date": "2026-07-17"}}), encoding="utf-8")
+    elif case == "wrong_start":
+        qualification["compare_window_start"] = "2026-06-12"
+    elif case == "wrong_end":
+        qualification["compare_window_end"] = "2026-07-15"
+    elif case == "conflicting_qualification":
+        compare["compare_summary"]["temporal_oos_qualification"] = {**qualification, "status": "unavailable"}
+    elif case == "string_permission":
+        qualification["can_be_used_for_replace_decision"] = "true"
+    before = manifest.read_bytes()
+    for _attempt in range(2):
+        assert primary_policy_raw_repeat_preliminary_passed(result=result) is (case == "valid")
+    assert manifest.read_bytes() == before
+    manifest.write_bytes(original)
+    assert primary_policy_raw_repeat_preliminary_passed(result=valid) is True
+
+
+@pytest.mark.parametrize("change", ["same", "missing", "bad_hash", "wrong_window", "same_day_start", "not_ready"])
+def test_seed1_preliminary_requires_valid_evaluation_snapshot(change, tmp_path: Path):
+    from tools import rl_training_schedule_batch_helpers as helpers
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_snapshot_input_digest
+
+    compare = {
+        "status": "ready", "winner": "challenger", "promotion_metric_scope": "post_training_oos",
+        "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+        "shared_execution_condition_identity": _shared_execution_identity(),
+        "bound_market_env": _bound_market_env_identity(),
+        "evaluation_snapshot_input_receipt": _snapshot_input_receipt(),
+        "incumbent_artifact_id": "incumbent", "compare_window_start": "2026-06-11",
+        "compare_window_end": "2026-07-16", "account_seed_content_digest": "account-seed",
+        "selector_snapshot_content_digest": "selector",
+        "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        "rolling_research_account_evidence": {"status": "ok", "semantics_version": "account_epoch_events_continuous_t1_v1",
+                                             "effective_execution_day_count": 25, "continuity_contract_digest": "continuity"},
+    }
+    result = {"success": True, "promotion_decision": {"policy_raw_compare": compare}}
+    _bind_temporal_result_fixture(result, tmp_path)
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
+    if change == "missing":
+        compare.pop("evaluation_snapshot_input_receipt")
+    elif change == "bad_hash":
+        compare["evaluation_snapshot_input_receipt"]["files"][0]["sha256"] = "0" * 64
+    elif change == "wrong_window":
+        compare["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(end="2026-07-15")
+    elif change == "same_day_start":
+        compare["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(start="2026-06-11")
+    elif change == "not_ready":
+        compare["evaluation_snapshot_input_receipt"]["status"] = "not_ready"
+    digest = resolve_policy_raw_snapshot_input_digest(compare)
+    assert bool(digest) is (change == "same")
+    assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is (change == "same")
+
+
+@pytest.mark.parametrize("change", ["same", "schema", "status", "family", "path", "duplicate", "issues", "wrong_end", "bool_count"])
+def test_evaluation_snapshot_digest_consumes_real_producer_receipt(tmp_path: Path, change: str):
+    from zservices.data.trad_data_snapshot_runtime import (
+        SNAPSHOT_GENERATION_MARKER_NAME,
+        SnapshotInputFileRequirement,
+        build_snapshot_input_receipt,
+    )
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_snapshot_input_digest
+
+    (tmp_path / SNAPSHOT_GENERATION_MARKER_NAME).write_text(json.dumps({
+        "schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+        "generation_id": "actual-producer-fixture", "required_end_ymd": "20260716",
+    }), encoding="utf-8")
+    receipt = build_snapshot_input_receipt(
+        unified_root=tmp_path, coverage_start_date="2026-06-10", coverage_end_date="2026-07-16",
+        requirements=[SnapshotInputFileRequirement(
+            family="snapshot_generation", relative_path=SNAPSHOT_GENERATION_MARKER_NAME,
+            expected_json_values=(("schema_version", "trad_data_snapshot_generation_v1"), ("status", "ready")),
+        )],
+    )
+    compare = {"compare_window_start": "2026-06-11", "compare_window_end": "2026-07-16",
+               "evaluation_snapshot_input_receipt": receipt}
+    if change == "schema":
+        receipt["schema_version"] = "legacy"
+    elif change == "status":
+        receipt["files"][0]["status"] = "missing"
+    elif change == "family":
+        receipt["files"][0]["family"] = "other-data"
+    elif change == "path":
+        receipt["files"][0]["relative_path"] = "../.trad_snapshot_generation.json"
+    elif change == "duplicate":
+        receipt["files"] *= 2
+        receipt["file_count"] = 2
+    elif change == "issues":
+        receipt["issues"] = [{"reason": "missing_input"}]
+    elif change == "wrong_end":
+        receipt["coverage_end_date"] = "2026-07-15"
+    elif change == "bool_count":
+        receipt["file_count"] = True
+    if change != "same":
+        stable = {key: receipt[key] for key in ("schema_version", "coverage_start_date", "coverage_end_date", "files")}
+        receipt["content_digest"] = hashlib.sha256(json.dumps(stable, ensure_ascii=False, sort_keys=True,
+                                                             separators=(",", ":")).encode()).hexdigest()
+    digest = resolve_policy_raw_snapshot_input_digest(compare)
+    assert bool(digest) is (change == "same")
+    if change == "same":
+        assert digest == receipt["content_digest"]
 
 
 def _as_str_object_dict(value: object) -> dict[str, object]:
@@ -362,6 +572,8 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                     "seed": 101,
                     "repeat_group_id": "batch:explorer:formal",
                     "repeat_index": 1,
+                    "training_policy_config_snapshot": {**_training_policy_snapshot(), "source": "seed1/policy.json"},
+                    "training_risk_config_snapshot": {**_shared_execution_identity()["evaluation_risk_config_snapshot"], "source": "initial", "paper_active_override": {"path": "seed1/risk.json"}},
                 },
                 "selection": {
                     "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
@@ -383,6 +595,10 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                 "policy_raw_compare": {
                     "status": "ready",
                     "winner": "challenger",
+                    "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+                    "shared_execution_condition_identity": _shared_execution_identity(),
+                    "bound_market_env": _bound_market_env_identity("explorer"),
+                    "evaluation_snapshot_input_receipt": _snapshot_input_receipt(),
                     "promotion_metric_scope": "post_training_oos",
                     "account_seed_contract_version": (
                         POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
@@ -401,10 +617,23 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
     identity = _as_str_object_dict(prior.get("identity"))
     assert identity["candidate_snapshot_path"] == "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json"
     assert identity["candidate_snapshot_as_of_date"] == "2026-07-16"
+    assert prior["policy_raw_compare"]["evaluation_snapshot_input_receipt"] == _snapshot_input_receipt()
+    restored = json.loads(json.dumps(prior))
+    assert restored["identity"]["selection_identity"]["training_risk_config_snapshot"] == _shared_execution_identity()["evaluation_risk_config_snapshot"]
+    assert restored["identity"]["selection_identity"]["training_policy_config_snapshot"] == _training_policy_snapshot()
 
 
-def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch) -> None:
-    from tools import rl_training_schedule_batch_helpers as helpers
+@pytest.mark.parametrize("tamper", ["", "cutoff", "end", "overlap", "digest",
+    "cli:observation_schema_version", "cli:observation_profile", "cli:force_disable_fundamental",
+    "cli:buy_execution_projection_mode", "cli:new_standard_precheck", "cli:formal_candidate_snapshot_path",
+    "cli:formal_candidate_selector_version_id", "cli:formal_reference_selector_snapshot_root",
+    "cli:frozen_optuna_summary_path", "cli:max_broad_symbols", "cli:research_algorithm_seed",
+    "lane", "schedule:research_only", "schedule:diagnostic_only", "date_semantics_missing", "date_semantics_old", "date_semantics_v1",
+    "execution_missing", "execution_unstamped", "execution_bad_hash"])
+def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch, tamper: str) -> None:
+    from datetime import date, timedelta
+
+    from tools import rl_training_schedule_batch_helpers as helpers, run_rl_training_from_schedule as cli
 
     monkeypatch.chdir(tmp_path)
     run_id = "rl_trend_seed1"
@@ -433,24 +662,38 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         ),
         encoding="utf-8",
     )
+    days = [str(date(2026, 8, 17) + timedelta(days=i)) for i in range(33)
+            if (date(2026, 8, 17) + timedelta(days=i)).weekday() < 5]
+    monkeypatch.setattr(cli, "_resolve_formal_reference_trading_days", lambda **kwargs: days)
     request = {
         "run_id": run_id,
         "trader_type": "trend",
         "artifact_id": "trend-seed1",
-        "as_of_date": "2026-08-14",
+        "as_of_date": days[-1],
+        "artifact_as_of_date": "2026-08-14",
+        "training_as_of_date": "2026-08-14",
+        "evaluation_end_date": days[-1],
+        "evaluation_window_start": days[0],
+        "evaluation_window_end": days[-1],
+        "evaluation_trading_days": days,
+        "promotion_metric_scope": "post_training_oos",
     }
     request_path = compare_dir / "policy_raw_compare_request.json"
     request_path.write_text(json.dumps(request), encoding="utf-8")
     result = {
         "status": "ready",
         "winner": "challenger",
+        "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+        "shared_execution_condition_identity": _shared_execution_identity(),
+        "bound_market_env": _bound_market_env_identity(),
         "promotion_metric_scope": "post_training_oos",
         "request_path": str(request_path.as_posix()),
         "request_sha256": helpers._json_sha256(request),
         "challenger_artifact_id": "trend-seed1",
         "incumbent_artifact_id": "trend-incumbent",
-        "compare_window_start": "2026-07-13",
-        "compare_window_end": "2026-08-14",
+        "compare_window_start": days[0],
+        "compare_window_end": days[-1],
+        "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start="2026-07-10", end=days[-1]),
         "account_seed_content_digest": "account-seed-v1",
         "selector_snapshot_content_digest": "selector-snapshot-v1",
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
@@ -461,10 +704,28 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
             "continuity_contract_digest": "continuity-v1",
         },
     }
+    _bind_temporal_compare_fixture(result, cutoff="2026-08-14")
     result_path = compare_dir / "policy_raw_compare_result.json"
+    if tamper == "date_semantics_missing":
+        result.pop("rl_serving_date_semantics")
+    elif tamper == "date_semantics_old":
+        result["rl_serving_date_semantics"] = "first_window_v0"
+    elif tamper == "date_semantics_v1":
+        result["rl_serving_date_semantics"] = "as_of_aligned_latest_window_v1"
+    elif tamper == "execution_missing":
+        result.pop("shared_execution_condition_identity")
+    elif tamper == "execution_unstamped":
+        result["shared_execution_condition_identity"].pop("content_digest")
+    elif tamper == "execution_bad_hash":
+        result["shared_execution_condition_identity"]["content_digest"] = "0" * 64
     result_path.write_text(json.dumps(result), encoding="utf-8")
     metadata = {
         "schedule_mode": "formal",
+        "as_of_date": "2026-08-14",
+        "candidate_snapshot_as_of_date": "2026-08-14",
+        "training_release_lane": "research_only" if tamper == "lane" else "formal_challenger",
+        "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "repeat_group_id": "old-batch:trend:formal",
         "repeat_index": 1,
         "repeat_total": 2,
@@ -475,6 +736,13 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "selection_artifact_path": selection_path.as_posix(),
         "training_symbol_holdout_scope": "all_training_stages_v1",
         "promotion_decision": {"incumbent_artifact_id": "trend-incumbent"},
+        "repeat_seed_stride": 1,
+        "stage1_timesteps": 1234,
+        "training_policy_config_snapshot": _training_policy_snapshot(),
+        "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+        "formal_candidate_snapshot_binding": {"status": "required", "candidate_snapshot_path": "frozen-candidate.json", "expected_stock_selector_version_id": "frozen-selector", "source_snapshot_root": "frozen-history"},
+        "candidate_snapshot_path": "frozen-candidate.json",
+        "expected_candidate_stock_selector_version_id": "frozen-selector",
     }
     (run_dir / "manifest.json").write_text(
         json.dumps(
@@ -491,11 +759,35 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         encoding="utf-8",
     )
 
-    out = helpers._load_formal_repeat_resume_context(
-        args=Namespace(
+    if tamper in {"cutoff", "end", "overlap", "digest"}:
+        if tamper == "cutoff":
+            request["training_as_of_date"] = "2026-08-15"
+        elif tamper == "end":
+            request["as_of_date"] = "2026-09-21"
+        elif tamper == "overlap":
+            days[0] = "2026-08-14"
+        if tamper != "digest":
+            result["request_sha256"] = helpers._json_sha256(request)
+        else:
+            result["request_sha256"] = "wrong"
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        result_path.write_text(json.dumps(result), encoding="utf-8")
+    args = _build_args(
             resume_formal_repeat_run_id=run_id,
             resume_formal_repeat_policy_raw_result_path=result_path.as_posix(),
-        ),
+            mode="formal", max_parallel_traders=1,
+        )
+    if tamper.startswith("cli:"):
+        field = tamper.removeprefix("cli:")
+        setattr(args, field, True if field in {"force_disable_fundamental", "new_standard_precheck"} else "changed")
+    before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+    if tamper in {"cutoff", "end", "overlap", "digest", "lane", "date_semantics_missing", "date_semantics_old", "date_semantics_v1", "execution_missing", "execution_unstamped", "execution_bad_hash"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    out = helpers._load_formal_repeat_resume_context(
+        args=args,
         mode="formal",
         traders=["trend"],
     )
@@ -503,7 +795,71 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     assert out["run_id"] == run_id
     assert out["repeat_group_id"] == "old-batch:trend:formal"
     assert out["primary_result"]["policy_raw_compare"]["winner"] == "challenger"
+    assert out["primary_result"]["policy_raw_compare"]["rl_serving_date_semantics"] == RL_SERVING_DATE_SEMANTICS
     assert out["policy_raw_request_sha256"] == result["request_sha256"]
+    results = {"results_by_trader_type": {}}
+    if tamper.startswith(("cli:", "schedule:")):
+        with pytest.raises(ValueError, match="formal_repeat_resume_"):
+            _prepare_trader_plan_contexts(
+                sched={"trend": {}, "__schedule_meta__": {tamper.removeprefix("schedule:"): True}
+                       if tamper.startswith("schedule:") else {}},
+                args=args, mode="formal", bid="new-resume",
+                as_of_date="2026-08-14", traders=["trend"], reuse_selection_map={},
+                compare_baseline_map={}, results=results,
+            )
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    preflight_inputs = {}
+    def capture_preflight(**kwargs):
+        preflight_inputs.update(kwargs)
+        return {}, None
+    monkeypatch.setattr(helpers, "_build_training_preflight_or_blocked", capture_preflight)
+    args.as_of_date = ""
+    helpers._resolve_batch_input_context(
+        args=args, sched={"trend": {"stage1_timesteps": 9999}}, sched_path=Path("schedule.json"),
+        traders=["trend"], batch_id="new-resume",
+    )
+    assert preflight_inputs["sched"]["trend"]["stage1_timesteps"] == 1234
+    assert preflight_inputs["as_of_date"] == "2026-08-14"
+    contexts = _prepare_trader_plan_contexts(
+        sched={"trend": {"formal_repeat_runs": 2, "stage1_timesteps": 9999}}, args=args,
+        mode="formal", bid="new-resume", as_of_date="2026-08-14",
+        traders=["trend"], reuse_selection_map={}, compare_baseline_map={}, results=results,
+    )
+    calls = []
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: object())
+    monkeypatch.setattr(helpers, "build_repeat_candidate_report_from_training_result", lambda **kwargs: {"selection_artifact_path": str(selection_path), "selection_reuse_run_id": run_id})
+    monkeypatch.setattr(helpers, "_write_style_divergence_for_batch", lambda **kwargs: None)
+    def fake_runtime(**kwargs):
+        from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_risk_config_snapshot
+        config, snapshot = _resolve_training_risk_config_snapshot(meta=kwargs["extra_metadata"])
+        assert config == metadata["training_risk_config_snapshot"]["config"]
+        assert snapshot == metadata["training_risk_config_snapshot"]
+        from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_policy_config_snapshot
+        policy, policy_snapshot = _resolve_training_policy_config_snapshot(meta=kwargs["extra_metadata"])
+        assert policy == metadata["training_policy_config_snapshot"]["config"]
+        assert policy_snapshot == metadata["training_policy_config_snapshot"]
+        calls.append(kwargs["extra_metadata"])
+        return {"success": True, "run_id": "seed2", "promotion_decision": {"promoted": False}}
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", fake_runtime)
+    helpers._run_serial_trader_training_batches(
+        traders=["trend"], trader_plan_contexts=contexts, args=args,
+        results=results, write_results=lambda: None,
+    )
+    assert len(calls) == 1
+    seed2 = calls[0]
+    assert seed2["as_of_date"] == "2026-08-14"
+    assert seed2["seed"] == 43
+    assert seed2["evaluation_end_date"] == days[-1]
+    assert seed2["evaluation_trading_days"] == days
+    assert seed2["formal_candidate_snapshot_binding"] == metadata["formal_candidate_snapshot_binding"]
+    assert seed2["frozen_incumbent_registry_path"] == str(frozen_path)
+    assert seed2["repeat_group_id"] == "old-batch:trend:formal"
+    assert seed2["selection_artifact_path"] == str(selection_path)
+    assert seed2["stage1_timesteps"] == 1234
+    assert contexts["trend"]["meta"]["formal_candidate_snapshot_binding"] == metadata["formal_candidate_snapshot_binding"]
+    assert contexts["trend"]["planned"]["meta"]["candidate_snapshot_path"] == "frozen-candidate.json"
+    assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
 
 
 def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> None:
@@ -1258,6 +1614,7 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
 def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result(monkeypatch) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: object())
     run_ids = ["rl_stable_repeat_1", "rl_stable_repeat_2"]
 
     call_log: list[dict[str, object]] = []
@@ -1357,6 +1714,7 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
 def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_verified_selection_source(monkeypatch) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: object())
     call_log: list[dict[str, object]] = []
 
     def _fake_run_scheduled_trader_rl_training_job(**kwargs):
@@ -1525,7 +1883,12 @@ def test_run_serial_trader_training_batches_skips_confirmation_seed_when_primary
     assert skipped.get("skip_reason") == "primary_paired_policy_raw_compare_not_passed"
 
 
-def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account_contract() -> None:
+@pytest.mark.parametrize("date_semantics, execution_change", [
+    (RL_SERVING_DATE_SEMANTICS, "same"), (None, "same"), ("first_window_v0", "same"),
+    ("as_of_aligned_latest_window_v1", "same"),
+    *[(RL_SERVING_DATE_SEMANTICS, change) for change in ("missing", "unstamped", "bad_hash", "short_rows", "incomplete", "missing_version", "missing_semantics", "resigned_fee")],
+])
+def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account_contract(date_semantics, execution_change, tmp_path: Path) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
     result = {
@@ -1534,10 +1897,14 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
             "policy_raw_compare": {
                 "status": "ready",
                 "winner": "challenger",
+                "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+                "shared_execution_condition_identity": _shared_execution_identity(),
+                "bound_market_env": _bound_market_env_identity(),
                 "promotion_metric_scope": "post_training_oos",
                 "incumbent_artifact_id": "incumbent-artifact",
                 "compare_window_start": "2026-07-13",
                 "compare_window_end": "2026-08-14",
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start="2026-07-10", end="2026-08-14"),
                 "account_seed_content_digest": "account-seed-v1",
                 "selector_snapshot_content_digest": "selector-snapshot-v1",
                 "account_seed_contract_version": (
@@ -1553,6 +1920,42 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
         },
     }
 
+    _bind_temporal_result_fixture(result, tmp_path, cutoff="2026-07-10")
+    if date_semantics is None:
+        result["promotion_decision"]["policy_raw_compare"].pop("rl_serving_date_semantics")
+    else:
+        result["promotion_decision"]["policy_raw_compare"]["rl_serving_date_semantics"] = date_semantics
+    if date_semantics != RL_SERVING_DATE_SEMANTICS:
+        assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
+        return
+    compare = result["promotion_decision"]["policy_raw_compare"]
+    shared = compare["shared_execution_condition_identity"]
+    if execution_change == "missing":
+        compare.pop("shared_execution_condition_identity")
+    elif execution_change == "unstamped":
+        shared.pop("content_digest")
+    elif execution_change == "bad_hash":
+        shared["content_digest"] = "0" * 64
+    elif execution_change == "short_rows":
+        shared["transition_market_identities"] = shared["transition_market_identities"][:-1]
+    elif execution_change == "incomplete":
+        shared["status"] = "incomplete"
+    elif execution_change == "missing_version":
+        shared.pop("identity_version")
+    elif execution_change == "missing_semantics":
+        shared.pop("execution_semantics")
+    elif execution_change == "resigned_fee":
+        shared["commission"] = 0.0005
+        body = {key: value for key, value in shared.items() if key not in {"status", "reasons", "content_digest", "facts_only"}}
+        shared["content_digest"] = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+    from zservices.training.rl_training_runtime_schedule import extract_policy_raw_consensus_identity
+
+    identity = extract_policy_raw_consensus_identity(compare)
+    if execution_change not in {"same", "resigned_fee"}:
+        assert identity["shared_execution_condition_content_digest"] == ""
+        assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is False
+        return
+    assert identity["shared_execution_condition_content_digest"] == shared["content_digest"]
     assert helpers._primary_policy_raw_repeat_preliminary_passed(result=result) is True
     for field in (
         "incumbent_artifact_id",
@@ -1782,7 +2185,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
         call_log.append(dict(kwargs))
         trader_type = str(kwargs["trader_type"])
         repeat_index = int((kwargs.get("extra_metadata") or {}).get("repeat_index") or len(call_log))
-        return {
+        result = {
             "success": True,
             "run_id": f"rl_{trader_type}_repeat_{repeat_index}",
             "manifest_path": f"runtime_data/training_runs/rl_{trader_type}_repeat_{repeat_index}/manifest.json",
@@ -1796,8 +2199,12 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                     "winner": "challenger",
                     "promotion_metric_scope": "post_training_oos",
                     "incumbent_artifact_id": "incumbent-artifact",
-                    "compare_window_start": "2026-03-01",
-                    "compare_window_end": "2026-03-22",
+                    "compare_window_start": "2026-03-23",
+                    "compare_window_end": "2026-04-24",
+                    "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start="2026-03-20", end="2026-04-24"),
+                    "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+                    "shared_execution_condition_identity": _shared_execution_identity(),
+                    "bound_market_env": _bound_market_env_identity(trader_type),
                     "account_seed_content_digest": "account-seed-v1",
                     "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
@@ -1812,6 +2219,9 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                 },
             },
         }
+
+        _bind_temporal_result_fixture(result, tmp_path / f"temporal_repeat_{repeat_index}", cutoff="2026-03-22")
+        return result
 
     _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
     monkeypatch.setattr(
@@ -1950,7 +2360,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
         repeat_meta = _as_str_object_dict(kwargs.get("extra_metadata"))
         repeat_index = int(repeat_meta.get("repeat_index") or len(call_log))
         trader_type = str(kwargs["trader_type"])
-        return {
+        result = {
             "success": True,
             "run_id": f"rl_{trader_type}_repeat_{repeat_index}",
             "artifact_id": f"artifact_{repeat_index}",
@@ -1966,8 +2376,12 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                     "winner": "challenger",
                     "promotion_metric_scope": "post_training_oos",
                     "incumbent_artifact_id": "incumbent-artifact",
-                    "compare_window_start": "2026-06-01",
-                    "compare_window_end": "2026-06-20",
+                    "compare_window_start": "2026-06-22",
+                    "compare_window_end": "2026-07-24",
+                    "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start="2026-06-19", end="2026-07-24"),
+                    "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+                    "shared_execution_condition_identity": _shared_execution_identity(),
+                    "bound_market_env": _bound_market_env_identity(trader_type),
                     "account_seed_content_digest": "account-seed-v1",
                     "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
@@ -1982,6 +2396,9 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                 },
             },
         }
+
+        _bind_temporal_result_fixture(result, tmp_path / f"temporal_repeat_{repeat_index}", cutoff="2026-06-20")
+        return result
 
     _patch_scheduled_training_job(monkeypatch, mod, _fake_run_scheduled_trader_rl_training_job)
     monkeypatch.setattr(

@@ -18,7 +18,12 @@ from zoneinfo import ZoneInfo
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
 from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE,
+    NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
+    NAMED_SEAT_EXECUTION_SEMANTICS,
     NamedSeatExecutionMarketSnapshotProvider,
+    _build_execution_input_identity,
+    _normalise_execution_market_snapshot,
     build_named_seat_execution_market_snapshot,
     execute_named_seat_orders_at_open,
 )
@@ -37,6 +42,7 @@ STATIC_RESEARCH_SEED_SOURCES = frozenset(
     }
 )
 ROLLING_RESEARCH_SEED_SOURCE = "production_aligned_replay.rolling_research_initial_seed_v2"
+FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS = "execution_snapshot_close_source_versioned_v3"
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 _LANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _RESEARCH_EPOCH_SEED_DAY_PATTERN = re.compile(r"^research_[a-z0-9_-]+?_(\d{8})_")
@@ -609,8 +615,12 @@ def validate_rolling_research_account_snapshot_provenance(
             # this guard to fills would let a foreign formal execution receipt
             # enter the lane ledger without being detected.
             return "account_event_research_scope_invalid"
-        if str(event.get("type") or "") != "fill":
+        if str(event.get("type") or "") not in {"fill", "execution_receipt"}:
             continue
+        if event.get("type") == "execution_receipt" and (
+            str(lane_id) != "A" or payload.get("execution_scope") != "unified_a_account"
+        ):
+            return "account_event_research_scope_invalid"
         required = (
             "source_scope",
             "source_epoch_id",
@@ -782,6 +792,162 @@ def _snapshot_history_dir(account_root: Path) -> Path:
         if account_root.name == "account_snapshot_history"
         else account_root / "account_snapshot_history"
     )
+
+
+def _read_frozen_unified_a_final(path: Path) -> tuple[JsonDict, str]:
+    raw = path.read_bytes()
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("unified_a_execution_final_plan_invalid")
+    return dict(payload), hashlib.sha256(raw).hexdigest()
+
+
+def _unified_a_plan_set_digest(plan: Mapping[str, object]) -> str:
+    orders = _dict_or_empty(plan.get("trading_plan")).get("orders")
+    if not isinstance(orders, list):
+        raise ValueError("unified_a_execution_receipt_plan_not_executable")
+    parsed_orders: list[JsonDict] = []
+    for index, row in enumerate(orders):
+        if not isinstance(row, dict):
+            raise ValueError("unified_a_execution_plan_order_invalid")
+        symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
+        side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
+        quantity = _float_or_zero(row.get("quantity"))
+        if not symbol or side not in {"buy", "sell"} or not math.isfinite(quantity) or quantity <= 0.0:
+            raise ValueError("unified_a_execution_plan_order_invalid")
+        parsed_orders.append({
+            **dict(row), "symbol": symbol, "side": side, "quantity": quantity,
+            "owner_trader": "A", "seat_id": "A", "source_index": index,
+        })
+    # Reuse the executor's canonical identity projection without acquiring or
+    # recomputing market data; only its order-set component is needed here.
+    identity = _build_execution_input_identity(
+        market_snapshot={}, parsed_orders=parsed_orders,
+        plan_date="", execution_date="", commission=0.0, slippage=0.0,
+    )
+    return str(identity["plan_set_digest"])
+
+
+def _unified_a_execution_receipt_from_events(
+    *, account_root: Path, plan_root: Path, plan_date: str, execution_date: str,
+    events: Sequence[Mapping[str, object]],
+) -> JsonDict | None:
+    """Validate a persisted or prospective completed A execution batch."""
+    receipts = [event for event in events if event.get("type") == "execution_receipt"
+                and str(_dict_or_empty(event.get("payload")).get("source_scope") or "") == "research_track_plan"
+                and (str(_dict_or_empty(event.get("payload")).get("source_execution_date") or "") == execution_date
+                     or str(event.get("event_time") or "")[:10] == execution_date)]
+    if not receipts:
+        return None
+    if len(receipts) != 1:
+        raise ValueError("unified_a_execution_receipt_conflict")
+    event = receipts[0]
+    payload = _dict_or_empty(event.get("payload"))
+    identity = _load_research_account_identity(account_root=account_root, lane_id="A")
+    _validate_research_fill_provenance(
+        fill=payload, research_identity=identity, prior_snapshot_date=plan_date,
+        execution_date=execution_date, account_root=account_root, lane_id="A",
+    )
+    final_path = plan_root / "trading_plan_final.json"
+    actual_plan, error = _resolve_research_plan_reference(
+        account_root=account_root, lane_id="A", source_plan_path=str(payload.get("source_plan_path") or ""),
+    )
+    receipt_id = "unified_a_execution_receipt:" + hashlib.sha256(
+        "|".join([str(identity["epoch_id"]), plan_date, execution_date]).encode()
+    ).hexdigest()[:32]
+    if (error is not None or actual_plan != final_path.resolve()
+            or payload.get("execution_scope") != "unified_a_account"
+            or payload.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS
+            or event.get("event_id") != receipt_id
+            or str(event.get("event_time") or "") != f"{execution_date}T09:30:00+08:00"):
+        raise ValueError("unified_a_execution_receipt_identity_invalid")
+    plan, final_sha256 = _read_frozen_unified_a_final(final_path)
+    if payload.get("source_plan_sha256") != final_sha256:
+        raise ValueError("unified_a_execution_receipt_final_hash_mismatch")
+    orders = _dict_or_empty(plan.get("trading_plan")).get("orders")
+    if plan.get("execution_allowed") is not True or not isinstance(orders, list):
+        raise ValueError("unified_a_execution_receipt_plan_not_executable")
+    counts: dict[str, int] = {}
+    for key in ("order_count", "fill_count", "rejected_count", "blocked_buy_count", "skipped_sell_count", "partial_fill_count"):
+        value = payload.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("unified_a_execution_receipt_counts_invalid")
+        counts[key] = value
+    if (counts["order_count"] != len(orders)
+            or counts["fill_count"] + counts["rejected_count"] != counts["order_count"]
+            or counts["blocked_buy_count"] + counts["skipped_sell_count"] != counts["rejected_count"]
+            or counts["partial_fill_count"] > counts["fill_count"]):
+        raise ValueError("unified_a_execution_receipt_counts_invalid")
+    execution_identity = _dict_or_empty(payload.get("execution_input_identity"))
+    digest = execution_identity.pop("digest", None)
+    commission, slippage = _resolve_plan_cost_model([plan])
+    required_digests = (
+        "daily_digest", "limit_digest", "suspend_digest", "calendar_digest",
+        "market_snapshot_digest", "plan_set_digest",
+    )
+    if any(
+        not isinstance(execution_identity.get(key), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", str(execution_identity.get(key)))
+        for key in required_digests
+    ):
+        raise ValueError("unified_a_execution_receipt_input_invalid")
+    if (not isinstance(digest, str) or _digest_payload(execution_identity) != digest
+            or execution_identity.get("identity_scope") != NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE
+            or execution_identity.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS
+            or execution_identity.get("plan_date") != plan_date
+            or execution_identity.get("execution_date") != execution_date
+            or execution_identity.get("market_snapshot_schema_version") != NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION
+            or execution_identity.get("plan_set_digest") != _unified_a_plan_set_digest(plan)
+            or execution_identity.get("commission") != commission
+            or execution_identity.get("slippage") != slippage):
+        raise ValueError("unified_a_execution_receipt_input_invalid")
+    matching_fills = []
+    for candidate in events:
+        row = _dict_or_empty(candidate.get("payload"))
+        if candidate.get("type") != "fill" or (
+            row.get("source_execution_date") != execution_date
+            and str(candidate.get("event_time") or "")[:10] != execution_date
+        ):
+            continue
+        if (row.get("execution_scope") != "unified_a_account"
+                or row.get("owner_trader") != "A" or row.get("seat_id") != "A"
+                or str(candidate.get("event_time") or "") != f"{execution_date}T09:30:00+08:00"):
+            raise ValueError("unified_a_execution_receipt_fill_scope_invalid")
+        _validate_research_fill_provenance(
+            fill=row, research_identity=identity, prior_snapshot_date=plan_date,
+            execution_date=execution_date, account_root=account_root, lane_id="A",
+        )
+        if row.get("source_plan_sha256") != payload.get("source_plan_sha256") or row.get("execution_input_digest") != digest:
+            raise ValueError("unified_a_execution_receipt_fill_identity_invalid")
+        matching_fills.append(candidate)
+    if len(matching_fills) != counts["fill_count"]:
+        raise ValueError("unified_a_execution_receipt_fill_count_mismatch")
+    return payload
+
+
+def load_unified_a_execution_receipt(
+    *, account_root: Path, plan_root: Path, plan_date: str, execution_date: str,
+) -> JsonDict | None:
+    """Read a completed A slot without reconstructing or executing its orders."""
+    events = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).load_events()
+    return _unified_a_execution_receipt_from_events(
+        account_root=account_root, plan_root=plan_root, plan_date=plan_date,
+        execution_date=execution_date, events=events,
+    )
+
+
+def _unified_a_receipt_summary(payload: Mapping[str, object], *, appended_fill_count: int) -> JsonDict:
+    return {
+        "execution_date": payload.get("source_execution_date"),
+        "execution_semantics": payload.get("execution_semantics"),
+        "execution_input_identity": _dict_or_empty(payload.get("execution_input_identity")),
+        "appended_fill_count": appended_fill_count,
+        "blocked_buy_count": payload.get("blocked_buy_count"),
+        "skipped_sell_count": payload.get("skipped_sell_count"),
+        "partial_fill_count": payload.get("partial_fill_count"),
+        "rejected_order_count": payload.get("rejected_count"),
+        "facts_only": True,
+    }
 
 
 def inspect_static_research_seed_account_root(*, account_root: Path) -> JsonDict:
@@ -1134,44 +1300,47 @@ def append_prior_plan_fills_and_build_next_account_config(
     )
     if str(prior_snapshot.get("status") or "").strip().lower() != "ok":
         raise ValueError("rolling_research_account_prior_snapshot_missing")
-    if str(lane_id) == "A":
-        _require_holding_market_for_day(
-            prior_snapshot=prior_snapshot,
-            prior_snapshot_date=prior_snapshot_date,
-            execution_date=execution_date,
-        )
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
     plan_payloads: list[JsonDict] = []
     canonical_orders: list[JsonDict] = []
     unified_a_execution = str(lane_id) == "A"
+    frozen_a_final_payload: JsonDict = {}
+    frozen_a_final_sha256 = ""
+
+    def append_plan_orders(orders: list[object], plan_path: Path, plan_sha256: str,
+                           default_owner: str) -> None:
+        for row in orders:
+            if not isinstance(row, dict):
+                continue
+            canonical_orders.append(
+                {
+                    **dict(row),
+                    "owner_trader": "A" if unified_a_execution else str(row.get("owner_trader") or default_owner),
+                    "seat_id": "A" if unified_a_execution else str(row.get("seat_id") or row.get("owner_trader") or default_owner),
+                    "source_scope": "research_track_plan",
+                    "source_epoch_id": str(research_identity.get("epoch_id") or ""),
+                    "source_plan_date": str(prior_snapshot_date),
+                    "source_execution_date": str(execution_date),
+                    "source_plan_path": str(plan_path).replace("\\", "/"),
+                    "source_plan_sha256": plan_sha256,
+                }
+            )
+
     if str(lane_id) == "A":
         # A is one portfolio.  Consume the immutable final plan once; the
         # per-trader files remain source/attribution views and must not create
         # four independent cash boxes or duplicate orders.
         plan_path = prior_plan_day_root / "trading_plan_final.json"
-        plan_payload = _read_json_dict(plan_path)
+        if plan_path.exists():
+            frozen_a_final_payload, frozen_a_final_sha256 = _read_frozen_unified_a_final(plan_path)
+        plan_payload = frozen_a_final_payload
         if plan_payload:
             plan_payloads.append(plan_payload)
             trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
             orders = trading_plan.get("orders")
             if isinstance(orders, list):
-                plan_sha256 = _file_sha256(plan_path)
-                for row in orders:
-                    if not isinstance(row, dict):
-                        continue
-                    canonical_orders.append(
-                        {
-                            **dict(row),
-                            "owner_trader": "A",
-                            "seat_id": "A",
-                            "source_scope": "research_track_plan",
-                            "source_epoch_id": str(research_identity.get("epoch_id") or ""),
-                            "source_plan_date": str(prior_snapshot_date),
-                            "source_execution_date": str(execution_date),
-                            "source_plan_path": str(plan_path).replace("\\", "/"),
-                            "source_plan_sha256": plan_sha256,
-                        }
-                    )
+                plan_sha256 = frozen_a_final_sha256
+                append_plan_orders(orders, plan_path, plan_sha256, "A")
         else:
             # Bootstrap compatibility for an empty pre-cutover seed: older
             # fixtures may only contain per-seat plan files.  Once an A epoch
@@ -1188,26 +1357,10 @@ def append_prior_plan_fills_and_build_next_account_config(
                     continue
                 plan_sha256 = _file_sha256(legacy_path)
                 plan_payloads.append(legacy_payload)
-                for row in legacy_orders:
-                    if not isinstance(row, dict):
-                        continue
-                    canonical_orders.append(
-                        {
-                            **dict(row),
-                            "owner_trader": "A",
-                            "seat_id": "A",
-                            "source_scope": "research_track_plan",
-                            "source_epoch_id": str(research_identity.get("epoch_id") or ""),
-                            "source_plan_date": str(prior_snapshot_date),
-                            "source_execution_date": str(execution_date),
-                            "source_plan_path": str(legacy_path).replace("\\", "/"),
-                            "source_plan_sha256": plan_sha256,
-                        }
-                    )
+                append_plan_orders(legacy_orders, legacy_path, plan_sha256, "A")
         # Legacy four-seat A snapshots are read-only inputs.  The account
         # snapshot reducer aggregates their events/lots into A below; no
         # history is rewritten or duplicated.
-        unified_a_execution = True
     else:
         for trader_type in trader_types:
             if str(trader_type) == "default":
@@ -1222,26 +1375,45 @@ def append_prior_plan_fills_and_build_next_account_config(
             orders = trading_plan.get("orders")
             if not isinstance(orders, list):
                 continue
-            for row in orders:
-                if not isinstance(row, dict):
-                    continue
-                canonical_orders.append(
-                    {
-                        **dict(row),
-                        "owner_trader": str(row.get("owner_trader") or trader_type),
-                        "seat_id": str(row.get("seat_id") or row.get("owner_trader") or trader_type),
-                        "source_scope": "research_track_plan",
-                        "source_epoch_id": str(research_identity.get("epoch_id") or ""),
-                        "source_plan_date": str(prior_snapshot_date),
-                        "source_execution_date": str(execution_date),
-                        "source_plan_path": str(plan_path).replace("\\", "/"),
-                        "source_plan_sha256": plan_sha256,
-                    }
-                )
+            append_plan_orders(orders, plan_path, plan_sha256, str(trader_type))
 
     commission, slippage = _resolve_plan_cost_model(plan_payloads)
+    final_payload = frozen_a_final_payload
+    receipt_enabled = unified_a_execution and final_payload.get("execution_allowed") is True
+    if receipt_enabled:
+        _unified_a_plan_set_digest(final_payload)
+    receipt = load_unified_a_execution_receipt(
+        account_root=account_root, plan_root=prior_plan_day_root,
+        plan_date=prior_snapshot_date, execution_date=execution_date,
+    ) if receipt_enabled else None
+    if receipt_enabled:
+        completed = _read_json_dict(_snapshot_history_dir(account_root) / f"{execution_date}_account_snapshot.json")
+        if completed:
+            if receipt is None:
+                raise ValueError("unified_a_execution_completed_without_receipt")
+            evidence = _dict_or_empty(completed.get("evidence"))
+            if evidence.get("lane_id") == "A" and completed.get("seats"):
+                return (
+                    build_account_config_from_rolling_snapshot(account_root=account_root, as_of_date=execution_date, lane_id="A"),
+                    _unified_a_receipt_summary(receipt, appended_fill_count=0),
+                )
+        if receipt is None:
+            for event in ledger.load_events():
+                payload = _dict_or_empty(event.get("payload"))
+                if (event.get("type") == "fill"
+                        and (payload.get("source_execution_date") == execution_date
+                             or str(event.get("event_time") or "")[:10] == execution_date)):
+                    raise ValueError("unified_a_execution_incomplete_slot")
+    if unified_a_execution and receipt is not None and execution_market_snapshot is None:
+        raise ValueError("unified_a_execution_receipt_market_snapshot_missing")
     execution_snapshot: Mapping[str, object] = prior_snapshot
     if unified_a_execution:
+        if execution_market_snapshot is None:
+            _require_holding_market_for_day(
+                prior_snapshot=prior_snapshot,
+                prior_snapshot_date=prior_snapshot_date,
+                execution_date=execution_date,
+            )
         # Reuse the canonical executor with one synthetic account seat.  The
         # resulting fills still carry source trader evidence from the final
         # plan, but cash/positions are evaluated once against the A total.
@@ -1285,7 +1457,11 @@ def append_prior_plan_fills_and_build_next_account_config(
         execution_market_snapshot=execution_market_snapshot,
         execution_market_snapshot_provider=execution_market_snapshot_provider,
         require_research_provenance=True,
-    )
+    ) if receipt is None else {
+        "execution_semantics": receipt.get("execution_semantics"),
+        "execution_input_identity": receipt.get("execution_input_identity"),
+        "fills": [], "orders": [],
+    }
     raw_fills = execution.get("fills")
     raw_order_results = execution.get("orders")
     fills = [dict(row) for row in raw_fills if isinstance(row, dict)] if isinstance(raw_fills, list) else []
@@ -1295,6 +1471,29 @@ def append_prior_plan_fills_and_build_next_account_config(
         else []
     )
     appended_fill_count = 0
+    valuation_prices: dict[str, float] | None = None
+    if execution_market_snapshot is not None and str(lane_id) in {"R", "A"}:
+        required_symbols = {
+            str(symbol) for symbol, row in _dict_or_empty(prior_snapshot.get("positions")).items()
+            if _float_or_zero(_dict_or_empty(row).get("shares")) > 0.0
+        }
+        required_symbols.update(str(row.get("symbol") or "") for row in fills)
+        frozen = _normalise_execution_market_snapshot(
+            execution_market_snapshot, required_symbols=sorted(required_symbols),
+            plan_date=prior_snapshot_date, execution_date=execution_date,
+        )
+        if unified_a_execution and receipt is not None:
+            receipt_input = _dict_or_empty(receipt.get("execution_input_identity"))
+            if _digest_payload(frozen) != receipt_input.get("market_snapshot_digest"):
+                raise ValueError("unified_a_execution_receipt_market_snapshot_mismatch")
+        valuation_prices = {}
+        for symbol, raw in _dict_or_empty(frozen.get("daily_by_symbol")).items():
+            row = _dict_or_empty(raw)
+            if row.get("suspended_without_bar"):
+                if symbol in required_symbols:
+                    raise ValueError(f"rolling_research_frozen_valuation_price_unavailable:{symbol}")
+                continue
+            valuation_prices[symbol] = _float_or_zero(row.get("close"))
     for fill in fills:
         _validate_research_fill_provenance(
             fill=fill,
@@ -1306,8 +1505,9 @@ def append_prior_plan_fills_and_build_next_account_config(
         )
     # Validate the complete batch before appending any event, so a later
     # invalid source reference cannot leave an earlier fill persisted.
+    ledger_events: list[JsonDict] = []
     for fill in fills:
-        appended_fill_count += ledger.append_event(
+        ledger_events.append(
             {
                 "event_id": str(fill.get("event_id") or ""),
                 "event_time": f"{execution_date}T09:30:00+08:00",
@@ -1342,6 +1542,56 @@ def append_prior_plan_fills_and_build_next_account_config(
                 },
             }
         )
+    rejected_orders = [row for row in order_results if str(row.get("status") or "").upper() == "REJECTED"]
+    if receipt_enabled and receipt is None:
+        receipt_payload: JsonDict = {
+            "source_scope": "research_track_plan",
+            "execution_scope": "unified_a_account",
+            "source_epoch_id": research_identity["epoch_id"],
+            "source_plan_date": prior_snapshot_date,
+            "source_execution_date": execution_date,
+            "source_plan_path": (prior_plan_day_root / "trading_plan_final.json").as_posix(),
+            "source_plan_sha256": frozen_a_final_sha256,
+            "execution_semantics": execution.get("execution_semantics"),
+            "execution_input_identity": _dict_or_empty(execution.get("execution_input_identity")),
+            "order_count": len(order_results), "fill_count": len(fills),
+            "rejected_count": len(rejected_orders),
+            "blocked_buy_count": sum(1 for row in rejected_orders if row.get("side") == "buy"),
+            "skipped_sell_count": sum(1 for row in rejected_orders if row.get("side") == "sell"),
+            "partial_fill_count": sum(1 for row in order_results if row.get("status") == "PARTIALLY_FILLED"),
+        }
+        receipt_id = "unified_a_execution_receipt:" + hashlib.sha256(
+            "|".join([str(research_identity["epoch_id"]), prior_snapshot_date, execution_date]).encode()
+        ).hexdigest()[:32]
+        ledger_events.append({
+            "event_id": receipt_id, "event_time": f"{execution_date}T09:30:00+08:00",
+            "type": "execution_receipt", "payload": receipt_payload,
+        })
+        if _file_sha256(prior_plan_day_root / "trading_plan_final.json") != frozen_a_final_sha256:
+            raise ValueError("unified_a_execution_final_plan_changed")
+        prospective_by_id = {str(event["event_id"]): event for event in ledger.load_events()}
+        for event in ledger_events:
+            event_id = str(event["event_id"])
+            existing_event = prospective_by_id.get(event_id)
+            if existing_event is not None and existing_event != event:
+                raise ValueError(f"unified_a_execution_event_collision:{event_id}")
+            prospective_by_id[event_id] = event
+        validated_receipt = _unified_a_execution_receipt_from_events(
+            account_root=account_root, plan_root=prior_plan_day_root,
+            plan_date=prior_snapshot_date, execution_date=execution_date,
+            events=list(prospective_by_id.values()),
+        )
+        if validated_receipt is None:
+            raise ValueError("unified_a_execution_receipt_missing_before_append")
+        appended_events = ledger.append_events_atomically(ledger_events)
+        appended_fill_count = max(0, appended_events - 1)
+        receipt = load_unified_a_execution_receipt(
+            account_root=account_root, plan_root=prior_plan_day_root,
+            plan_date=prior_snapshot_date, execution_date=execution_date,
+        )
+    elif not receipt_enabled:
+        for event in ledger_events:
+            appended_fill_count += ledger.append_event(event)
 
     snapshot_service = _build_account_snapshot_service(
         account_root=account_root,
@@ -1349,7 +1599,12 @@ def append_prior_plan_fills_and_build_next_account_config(
         seat_ids=("A",) if unified_a_execution else None,
         aggregate_to_seat_id="A" if unified_a_execution else None,
     )
-    account_config = snapshot_service.try_build_account_config(as_of_date=str(execution_date))
+    if valuation_prices is None:
+        account_config = snapshot_service.try_build_account_config(as_of_date=str(execution_date))
+    else:
+        account_config = snapshot_service.try_build_account_config(
+            as_of_date=str(execution_date), valuation_prices_by_symbol=valuation_prices,
+        )
     if not isinstance(account_config, dict):
         raise ValueError("rolling_research_account_next_snapshot_not_ready")
     next_account_config = dict(account_config)
@@ -1394,6 +1649,11 @@ def append_prior_plan_fills_and_build_next_account_config(
     next_account_config["account_recovery_evidence_history_dir"] = str(
         _snapshot_history_dir(account_root)
     ).replace("\\", "/")
+    if receipt is not None:
+        return next_account_config, _unified_a_receipt_summary(receipt, appended_fill_count=appended_fill_count)
+    rejected_orders = [
+        row for row in order_results if str(row.get("status") or "").upper() == "REJECTED"
+    ]
     return next_account_config, {
         "execution_date": str(execution_date),
         "execution_semantics": str(execution.get("execution_semantics") or ""),
@@ -1402,27 +1662,15 @@ def append_prior_plan_fills_and_build_next_account_config(
         ),
         "appended_fill_count": appended_fill_count,
         "blocked_buy_count": int(
-            sum(
-                1
-                for row in order_results
-                if str(row.get("side") or "").lower() == "buy"
-                and str(row.get("status") or "").upper() == "REJECTED"
-            )
+            sum(1 for row in rejected_orders if str(row.get("side") or "").lower() == "buy")
         ),
         "skipped_sell_count": int(
-            sum(
-                1
-                for row in order_results
-                if str(row.get("side") or "").lower() == "sell"
-                and str(row.get("status") or "").upper() == "REJECTED"
-            )
+            sum(1 for row in rejected_orders if str(row.get("side") or "").lower() == "sell")
         ),
         "partial_fill_count": int(
             sum(1 for row in order_results if str(row.get("status") or "").upper() == "PARTIALLY_FILLED")
         ),
-        "rejected_order_count": int(
-            sum(1 for row in order_results if str(row.get("status") or "").upper() == "REJECTED")
-        ),
+        "rejected_order_count": len(rejected_orders),
         "facts_only": True,
     }
 

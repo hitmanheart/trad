@@ -23,6 +23,7 @@ Higher priority means stronger factual authority, not an automatic buy or sell d
 - Compare every A-account exposure increase with retaining cash, cite both the account fact and the decision evidence, and use `beats_cash` only when the frozen facts support that conclusion.
 - Put material adverse market, stock structure, funding, or event facts in `opposing_evidence_refs`; a RED or deteriorating market cannot be omitted from the opposition review.
 - Missing news, sector, or funding detail is not negative evidence. Record `evidence_gap` when it could change the target.
+- A frozen `price_position.last_close` proves only the exact-date price and supports quantity conversion. When historical metrics are missing, keep them unknown; the price alone does not prove a trend, multi-period price position, or a reason to buy.
 - When recording `evidence_gap`, cite the corresponding item from the frozen `model_input.evidence_gaps` array as `/model_input/evidence_gaps/<index>`; do not substitute a data category path for the gap pointer.
 - `secondary` evidence must not be the sole basis for a material RAW override.
 - Abstain when account, eligible universe, complete RAW rows, or decision-time identity is missing or inconsistent.

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+import zservices.preflight.ai_trading_decision_forward_evaluation_service as forward_evaluation
+import zservices.preflight.ai_trading_decision_shadow_service as shadow_service
 import zservices.trading.production_aligned_replay_account_timeline as account_timeline
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import (
@@ -675,6 +677,11 @@ def test_a_partial_adjustment_waits_for_unchanged_holding_price_before_any_fill(
     assert "cash" not in pending
 
     holding_ready = True
+    assert json.dumps(frozen_market, sort_keys=True) == frozen_market_bytes
+    frozen_market = build_named_seat_execution_market_snapshot(
+        symbols=["000001.SZ", "000002.SZ"], plan_date="2026-01-05", execution_date="2026-01-06",
+    )
+    frozen_market_bytes = json.dumps(frozen_market, sort_keys=True)
     config, execution = advance()
     positions = _dict(config["positions"])
     assert _dict(positions["000001.SZ"])["shares"] == 100.0
@@ -866,6 +873,59 @@ def _write_seed(seed_root: Path) -> None:
         ),
         encoding="utf-8",
     )
+
+
+@pytest.mark.parametrize("case", ["a_final_without_orders", "a_legacy_without_orders", "f_without_orders"])
+def test_plan_order_adaptation_preserves_fallback_and_cost_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    lane = "F" if case == "f_without_orders" else "A"
+    seed_root = tmp_path / "seed"
+    account_root = tmp_path / "account" / lane
+    _write_seed(seed_root)
+    prepare_rolling_research_account(
+        seed_account_root=seed_root, output_root=account_root,
+        first_day="2026-01-05", lane_id=lane,
+    )
+    before = {p.relative_to(account_root): p.read_bytes() for p in account_root.rglob("*") if p.is_file()}
+    plan_root = tmp_path / "plans"
+    plan_root.mkdir()
+    cost = {"commission": 0.0001, "slippage": 0.0002}
+    legacy = {
+        "plan_metadata": {"cost_model": cost},
+        "trading_plan": {"orders": [None, {"symbol": "000003.SZ", "owner_trader": "trend", "seat_id": "stable"}]},
+    }
+    (plan_root / "trading_plan_stable.json").write_text(json.dumps(legacy), encoding="utf-8")
+    (plan_root / "trading_plan_trend.json").write_text(json.dumps({"trading_plan": {}}), encoding="utf-8")
+    final = {"plan_metadata": {"cost_model": cost}, "trading_plan": {}} if case == "a_final_without_orders" else {}
+    (plan_root / "trading_plan_final.json").write_text(json.dumps(final), encoding="utf-8")
+    observed: list[dict[str, object]] = []
+
+    class ExecutionObserved(RuntimeError):
+        pass
+
+    def capture_execution(**kwargs: object) -> dict[str, object]:
+        rows = kwargs["orders"]
+        assert isinstance(rows, list)
+        observed.extend(_dict(row) for row in rows)
+        raise ExecutionObserved()
+
+    monkeypatch.setattr(account_timeline, "execute_named_seat_orders_at_open", capture_execution)
+    expected = ValueError if lane == "F" else ExecutionObserved
+    with pytest.raises(expected):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root, prior_plan_day_root=plan_root,
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+            trader_types=["default", "stable", "trend"], lane_id=lane,
+        )
+    if case == "a_legacy_without_orders":
+        assert len(observed) == 1
+        assert observed[0]["owner_trader"] == observed[0]["seat_id"] == "A"
+        assert observed[0]["source_plan_path"] == (plan_root / "trading_plan_stable.json").as_posix()
+        assert len(str(observed[0]["source_plan_sha256"])) == 64
+    else:
+        assert observed == []
+    assert before == {p.relative_to(account_root): p.read_bytes() for p in account_root.rglob("*") if p.is_file()}
 
 
 def _write_track_plan(*, root: Path, track: str) -> Path:
@@ -1645,3 +1705,498 @@ def test_research_account_rejects_symlink_into_formal_accounting_tree(
             first_day="2026-01-05",
             lane_id="A",
         )
+
+
+def _prepare_a_receipt_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, quantities: tuple[int, ...],
+    suspended: tuple[str, ...] = (),
+) -> tuple[Path, Path, dict[str, object]]:
+    class _DataManager:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"open": [10.0, 10.0], "high": [10.2, 10.2], "low": [9.8, 9.8],
+                 "close": [10.0, 10.0], "volume": [100000.0, 100000.0],
+                 "pre_close": [10.0, 10.0]},
+                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
+            )
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: _DataManager(),
+    )
+    seed_root = tmp_path / "seed"
+    account_root = tmp_path / "accounts" / "A"
+    plan_root = tmp_path / "plans" / "A" / "2026-01-05"
+    _write_seed(seed_root)
+    prepare_rolling_research_account(
+        seed_account_root=seed_root, output_root=account_root,
+        first_day="2026-01-05", lane_id="A",
+    )
+    symbols = [f"00000{index + 1}.SZ" for index in range(len(quantities))]
+    plan_root.mkdir(parents=True)
+    (plan_root / "trading_plan_final.json").write_text(json.dumps({
+        "execution_allowed": True,
+        "plan_metadata": {"as_of_date": "2026-01-05", "cost_model": {
+            "model_id": "cn_a_stock_v0", "commission": 0.0001, "slippage": 0.0002,
+        }},
+        "trading_plan": {"orders": [
+            {"symbol": symbol, "action": "buy", "quantity": quantity,
+             "price": 10.0, "owner_trader": "A", "seat_id": "A"}
+            for symbol, quantity in zip(symbols, quantities, strict=True)
+        ]},
+    }), encoding="utf-8")
+    market: dict[str, object] = {
+        "schema_version": "named_seat_execution_market_snapshot_v1",
+        "plan_date": "2026-01-05", "execution_date": "2026-01-06",
+        "daily_by_symbol": {
+            symbol: {"symbol": symbol, "open": 10.0, "high": 10.2, "low": 9.8,
+                     "close": 10.0, "volume": 100000.0, "previous_close": 10.0}
+            for symbol in symbols
+        },
+        "limits": {symbol: {"up_limit": 11.0, "down_limit": 9.0} for symbol in symbols},
+        "suspended_symbols": list(suspended),
+        "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+    }
+    return account_root, plan_root, market
+
+
+def _advance_a_receipt_case(
+    account_root: Path, plan_root: Path, market: Mapping[str, object],
+) -> tuple[dict[str, object], dict[str, object]]:
+    return append_prior_plan_fills_and_build_next_account_config(
+        account_root=account_root, prior_plan_day_root=plan_root,
+        prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+        trader_types=[], lane_id="A", execution_market_snapshot=market,
+    )
+
+
+@pytest.mark.parametrize("snapshot_failure", [False, True])
+def test_unified_a_frozen_close_drives_snapshot_and_receipt_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot_failure: bool,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    daily = _dict(market["daily_by_symbol"])
+    daily["000001.SZ"] = {**_dict(daily["000001.SZ"]), "close": 11.0, "high": 11.0}
+    market["daily_by_symbol"] = daily
+
+    class ForbiddenLiveMarket:
+        def get_stock_data(self, *args: object, **kwargs: object) -> pd.DataFrame:
+            pytest.fail("Explicit frozen A valuation must not reread mutable prices")
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: ForbiddenLiveMarket(),
+    )
+    if snapshot_failure:
+        with monkeypatch.context() as patch:
+            patch.setattr(AccountSnapshotService, "try_build_account_config", lambda *args, **kwargs: None)
+            with pytest.raises(ValueError, match="next_snapshot_not_ready"):
+                _advance_a_receipt_case(account_root, plan_root, market)
+        monkeypatch.setattr(account_timeline, "execute_named_seat_orders_at_open",
+                            lambda **kwargs: pytest.fail("Receipt recovery must not reexecute"))
+    config, summary = _advance_a_receipt_case(account_root, plan_root, market)
+    snapshot = json.loads((account_root / "account_snapshot_history/2026-01-06_account_snapshot.json").read_text(encoding="utf-8"))
+    assert snapshot["evidence"]["prices_used"] == {"000001.SZ": 11.0}
+    assert snapshot["positions"]["000001.SZ"]["market_price"] == 11.0
+    assert snapshot["current_portfolio_value"] == pytest.approx(snapshot["cash"] + 1100.0)
+    assert config["total_value"] == pytest.approx(200099.7)
+    assert summary["appended_fill_count"] == (0 if snapshot_failure else 1)
+    before = _account_file_bytes(account_root)
+    monkeypatch.setattr(account_timeline, "execute_named_seat_orders_at_open",
+                        lambda **kwargs: pytest.fail("Completed receipt must not reexecute"))
+    _, repeated = _advance_a_receipt_case(account_root, plan_root, market)
+    assert repeated["appended_fill_count"] == 0
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("invalid_input", ["changed", "missing"])
+def test_unified_a_receipt_recovery_requires_original_frozen_market(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_input: str,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(AccountSnapshotService, "try_build_account_config", lambda *args, **kwargs: None)
+        with pytest.raises(ValueError, match="next_snapshot_not_ready"):
+            _advance_a_receipt_case(account_root, plan_root, market)
+    before = _account_file_bytes(account_root)
+    monkeypatch.setattr(account_timeline, "execute_named_seat_orders_at_open",
+                        lambda **kwargs: pytest.fail("Mismatched receipt input must not execute"))
+    monkeypatch.setattr(account_timeline, "_require_holding_market_for_day",
+                        lambda **kwargs: pytest.fail("Mismatched receipt input must not read live"))
+    if invalid_input == "changed":
+        daily = _dict(market["daily_by_symbol"])
+        daily["000001.SZ"] = {**_dict(daily["000001.SZ"]), "close": 11.0, "high": 11.0}
+        market["daily_by_symbol"] = daily
+    with pytest.raises(ValueError, match="(snapshot|market|identity)"):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root, prior_plan_day_root=plan_root,
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06",
+            trader_types=[], lane_id="A",
+            execution_market_snapshot=None if invalid_input == "missing" else market,
+        )
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("invalid_holding", ["missing", "suspended_without_bar"])
+def test_unified_a_frozen_holding_coverage_fails_before_any_append(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_holding: str,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    _advance_a_receipt_case(account_root, plan_root, market)
+    next_plan_root = plan_root.parent / "2026-01-06"
+    next_plan_root.mkdir()
+    plan = json.loads((plan_root / "trading_plan_final.json").read_text(encoding="utf-8"))
+    plan["plan_metadata"]["as_of_date"] = "2026-01-06"
+    plan["trading_plan"]["orders"][0]["symbol"] = "000002.SZ"
+    (next_plan_root / "trading_plan_final.json").write_text(json.dumps(plan), encoding="utf-8")
+    row = {**_dict(_dict(market["daily_by_symbol"])["000001.SZ"]), "symbol": "000002.SZ"}
+    next_market = {**market, "plan_date": "2026-01-06", "execution_date": "2026-01-07",
+                   "calendar": {"trading_days": ["2026-01-06", "2026-01-07"]},
+                   "daily_by_symbol": {"000002.SZ": row},
+                   "limits": {"000002.SZ": {"up_limit": 11.0, "down_limit": 9.0}}}
+    if invalid_holding == "suspended_without_bar":
+        next_market["daily_by_symbol"]["000001.SZ"] = {
+            "symbol": "000001.SZ", "open": 1.0, "high": 1.0, "low": 1.0,
+            "close": 1.0, "previous_close": 1.0, "volume": 0.0, "suspended_without_bar": True,
+        }
+        next_market["suspended_symbols"] = ["000001.SZ"]
+    before = _account_file_bytes(account_root)
+    with pytest.raises(ValueError, match="(coverage_missing|frozen_valuation_price_unavailable)"):
+        append_prior_plan_fills_and_build_next_account_config(
+            account_root=account_root, prior_plan_day_root=next_plan_root,
+            prior_snapshot_date="2026-01-06", execution_date="2026-01-07",
+            trader_types=[], lane_id="A", execution_market_snapshot=next_market,
+        )
+    assert _account_file_bytes(account_root) == before
+    assert not (account_root / "account_snapshot_history/2026-01-07_account_snapshot.json").exists()
+
+
+def _account_file_bytes(account_root: Path) -> dict[Path, bytes]:
+    return {path.relative_to(account_root): path.read_bytes()
+            for path in account_root.rglob("*") if path.is_file()}
+
+
+def _a_receipt_forward_evidence(
+    account_root: Path, plan_root: Path, monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict[str, object], bool]:
+    monkeypatch.setattr(
+        forward_evaluation, "validate_ai_execution_selection_open_timing", lambda **kwargs: None,
+    )
+    return forward_evaluation._a_execution_evidence(
+        account_root=account_root, selected_root=plan_root,
+        plan_day="2026-01-05", outcome_day="2026-01-06",
+        research_root=account_root.parent.parent,
+        selection={"selection_source": "validated", "execution_allowed": True},
+    )
+
+
+@pytest.mark.parametrize(
+    ("quantities", "suspended", "fill_count", "rejected_count", "partial_count"),
+    [
+        ((), (), 0, 0, 0),
+        ((100,), ("000001.SZ",), 0, 1, 0),
+        ((100,), (), 1, 0, 0),
+        ((30000,), (), 1, 0, 1),
+        ((100, 100), ("000002.SZ",), 1, 1, 0),
+    ],
+)
+def test_unified_a_receipt_real_execution_is_durable_and_repeatable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quantities: tuple[int, ...],
+    suspended: tuple[str, ...], fill_count: int, rejected_count: int, partial_count: int,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=quantities, suspended=suspended,
+    )
+    config, summary = _advance_a_receipt_case(account_root, plan_root, market)
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=account_root))
+    events = ledger.load_events()
+    receipts = [event for event in events if event["type"] == "execution_receipt"]
+    fills = [event for event in events if event["type"] == "fill"]
+    assert len(receipts) == 1
+    assert len(fills) == fill_count
+    receipt = _dict(receipts[0]["payload"])
+    assert receipt["order_count"] == len(quantities)
+    assert receipt["fill_count"] == fill_count
+    assert receipt["rejected_count"] == rejected_count
+    assert receipt["partial_fill_count"] == partial_count
+    assert receipt["source_scope"] == "research_track_plan"
+    assert receipt["execution_scope"] == "unified_a_account"
+    assert summary["appended_fill_count"] == fill_count
+    assert summary["rejected_order_count"] == rejected_count
+    assert summary["partial_fill_count"] == partial_count
+    evidence, allowed = _a_receipt_forward_evidence(account_root, plan_root, monkeypatch)
+    assert allowed is True
+    assert evidence["status"] == "execution_receipt_observed"
+    assert evidence["valid"] is True
+    if partial_count:
+        filled_quantity = _number(_dict(fills[0]["payload"])["quantity"])
+        assert 0 < filled_quantity < quantities[0]
+        assert filled_quantity % 100 == 0
+        assert _number(config["cash"]) >= 0
+    snapshot = json.loads((account_root / "account_snapshot_history"
+                           / "2026-01-06_account_snapshot.json").read_text(encoding="utf-8"))
+    assert account_timeline.validate_rolling_research_account_snapshot_provenance(
+        account_root=account_root, snapshot=snapshot, as_of_date="2026-01-06", lane_id="A",
+    ) is None
+    before = _account_file_bytes(account_root)
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("Completed A receipt must not execute again"),
+    )
+    monkeypatch.setattr(
+        account_timeline, "_require_holding_market_for_day",
+        lambda **kwargs: pytest.fail("Completed A receipt must not reread holding prices"),
+    )
+    _, repeated = _advance_a_receipt_case(account_root, plan_root, market)
+    assert repeated["appended_fill_count"] == 0
+    assert repeated["rejected_order_count"] == rejected_count
+    assert repeated["partial_fill_count"] == partial_count
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("suspended", [(), ("000001.SZ",)])
+def test_unified_a_receipt_recovers_snapshot_failure_without_reexecution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suspended: tuple[str, ...],
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,), suspended=suspended,
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(AccountSnapshotService, "try_build_account_config", lambda *args, **kwargs: None)
+        with pytest.raises(ValueError, match="next_snapshot_not_ready"):
+            _advance_a_receipt_case(account_root, plan_root, market)
+    events_path = account_root / "account_events.jsonl"
+    ledger_bytes = events_path.read_bytes()
+    assert sum(event["type"] == "execution_receipt" for event in
+               AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).load_events()) == 1
+    assert not (account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("Durable A receipt must restore snapshot without execution"),
+    )
+    _, summary = _advance_a_receipt_case(account_root, plan_root, market)
+    assert summary["appended_fill_count"] == 0
+    assert summary["rejected_order_count"] == len(suspended)
+    assert events_path.read_bytes() == ledger_bytes
+    assert (account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
+
+
+def test_unified_a_fill_prefix_without_receipt_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    original_append = AccountLedger.append_events_atomically
+
+    def persist_only_first_fill(self: AccountLedger, events: object) -> int:
+        assert isinstance(events, list)
+        assert events[0]["type"] == "fill"
+        original_append(self, [events[0]])
+        raise RuntimeError("injected_after_fill_prefix")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AccountLedger, "append_events_atomically", persist_only_first_fill)
+        with pytest.raises(RuntimeError, match="injected_after_fill_prefix"):
+            _advance_a_receipt_case(account_root, plan_root, market)
+    before = _account_file_bytes(account_root)
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("Incomplete A slot must not execute again"),
+    )
+    with pytest.raises(ValueError, match="incomplete_slot"):
+        _advance_a_receipt_case(account_root, plan_root, market)
+    assert _account_file_bytes(account_root) == before
+
+
+def test_unified_a_final_drift_during_execution_does_not_write_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    original_execute = account_timeline.execute_named_seat_orders_at_open
+    before = _account_file_bytes(account_root)
+
+    def execute_then_change_final(**kwargs: object) -> dict[str, object]:
+        result = original_execute(**kwargs)
+        final_path = plan_root / "trading_plan_final.json"
+        plan = json.loads(final_path.read_text(encoding="utf-8"))
+        plan["trading_plan"]["orders"] = []
+        final_path.write_text(json.dumps(plan), encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(account_timeline, "execute_named_seat_orders_at_open", execute_then_change_final)
+    with pytest.raises(ValueError, match="(hash|changed|drift|identity)"):
+        _advance_a_receipt_case(account_root, plan_root, market)
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("invalid_field", [
+    "epoch", "hash", "count", "input_digest", "missing", "date", "path",
+    "schema", "required_digest", "plan_set",
+])
+def test_unified_a_generated_receipt_forward_evidence_rejects_tampering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_field: str,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,), suspended=("000001.SZ",),
+    )
+    _advance_a_receipt_case(account_root, plan_root, market)
+    events_path = account_root / "account_events.jsonl"
+    events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
+    receipt = next(event for event in events if event["type"] == "execution_receipt")
+    if invalid_field == "epoch":
+        receipt["payload"]["source_epoch_id"] = "foreign-epoch"
+    elif invalid_field == "hash":
+        receipt["payload"]["source_plan_sha256"] = "b" * 64
+    elif invalid_field == "count":
+        receipt["payload"]["rejected_count"] = 0
+    elif invalid_field == "input_digest":
+        receipt["payload"]["execution_input_identity"]["digest"] = "c" * 64
+    elif invalid_field == "date":
+        receipt["payload"]["source_execution_date"] = "2026-01-07"
+    elif invalid_field == "path":
+        receipt["payload"]["source_plan_path"] = (plan_root / "trading_plan_stable.json").as_posix()
+    elif invalid_field in {"schema", "required_digest", "plan_set"}:
+        identity = receipt["payload"]["execution_input_identity"]
+        identity.pop("digest")
+        if invalid_field == "schema":
+            identity["market_snapshot_schema_version"] = "old_schema"
+        elif invalid_field == "required_digest":
+            identity.pop("daily_digest")
+        else:
+            identity["plan_set_digest"] = "d" * 64
+        identity["digest"] = account_timeline._digest_payload(identity)
+    else:
+        events.remove(receipt)
+    events_path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    before = _account_file_bytes(account_root)
+    evidence, allowed = _a_receipt_forward_evidence(account_root, plan_root, monkeypatch)
+    assert allowed is True
+    assert evidence["valid"] is False
+    assert evidence["status"] == (
+        "missing_corresponding_fill" if invalid_field == "missing" else "invalid_execution_receipt"
+    )
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("malformed_order", [None, {"quantity": 0}, {"action": "invalid"}])
+def test_unified_a_malformed_final_order_does_not_write_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, malformed_order: object,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    final_path = plan_root / "trading_plan_final.json"
+    plan = json.loads(final_path.read_text(encoding="utf-8"))
+    if isinstance(malformed_order, dict):
+        plan["trading_plan"]["orders"][0].update(malformed_order)
+    else:
+        plan["trading_plan"]["orders"] = [malformed_order]
+    final_path.write_text(json.dumps(plan), encoding="utf-8")
+    before = _account_file_bytes(account_root)
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("Malformed final must fail before execution"),
+    )
+    with pytest.raises(ValueError, match="order"):
+        _advance_a_receipt_case(account_root, plan_root, market)
+    assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("execution_allowed", [False, None])
+def test_unified_a_receipt_does_not_override_nonexecutable_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execution_allowed: object,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,), suspended=("000001.SZ",),
+    )
+    _advance_a_receipt_case(account_root, plan_root, market)
+    selection: dict[str, object] = {"selection_source": "validated"}
+    if execution_allowed is not None:
+        selection["execution_allowed"] = execution_allowed
+    monkeypatch.setattr(
+        forward_evaluation, "validate_ai_execution_selection_open_timing", lambda **kwargs: None,
+    )
+    before = _account_file_bytes(account_root)
+    evidence, allowed = forward_evaluation._a_execution_evidence(
+        account_root=account_root, selected_root=plan_root,
+        plan_day="2026-01-05", outcome_day="2026-01-06",
+        research_root=tmp_path, selection=selection,
+    )
+    assert allowed is False
+    assert evidence["status"] == "not_required_execution_not_allowed"
+    assert _account_file_bytes(account_root) == before
+
+
+def test_unified_a_matched_fill_cannot_mask_invalid_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,),
+    )
+    _advance_a_receipt_case(account_root, plan_root, market)
+    events_path = account_root / "account_events.jsonl"
+    events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
+    next(event for event in events if event["type"] == "execution_receipt")["payload"]["fill_count"] = 0
+    events_path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    before = _account_file_bytes(account_root)
+    evidence, allowed = _a_receipt_forward_evidence(account_root, plan_root, monkeypatch)
+    assert allowed is True
+    assert evidence["matched_fill_count"] == 1
+    assert evidence["status"] == "invalid_execution_receipt"
+    assert evidence["valid"] is False
+    assert _account_file_bytes(account_root) == before
+
+
+def test_unified_a_shadow_recovers_snapshot_written_before_enrichment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    account_root, plan_root, market = _prepare_a_receipt_case(
+        tmp_path, monkeypatch, quantities=(100,), suspended=("000001.SZ",),
+    )
+    selection_path = tmp_path / "execution_selections" / "A" / "2026-01-06.json"
+    selection_path.parent.mkdir(parents=True)
+    selection_path.write_text(json.dumps({
+        "selection_source": "validated", "execution_allowed": True,
+    }), encoding="utf-8")
+    monkeypatch.setattr(shadow_service, "_load_sealed_selection_plan_root", lambda **kwargs: plan_root)
+    monkeypatch.setattr(shadow_service, "_ensure_selection_for_account_advance", lambda **kwargs: None)
+
+    def advance_shadow() -> tuple[dict[str, object], dict[str, object]]:
+        return shadow_service._ensure_lane_account_for_day(
+            project_root=tmp_path, research_root=tmp_path, seed_account_root=tmp_path / "seed",
+            lane_id="A", as_of_date="2026-01-06", previous_as_of_date="2026-01-05",
+            execution_market_snapshot=market,
+        )
+
+    def fail_enrichment(**kwargs: object) -> None:
+        raise RuntimeError("injected_before_snapshot_enrichment")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(account_timeline, "_write_research_snapshot_once", fail_enrichment)
+        with pytest.raises(RuntimeError, match="injected_before_snapshot_enrichment"):
+            advance_shadow()
+    snapshot_path = account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
+    assert snapshot_path.is_file()
+    ledger_bytes = (account_root / "account_events.jsonl").read_bytes()
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("A shadow retry must recover persisted receipt"),
+    )
+    _, recovered = advance_shadow()
+    assert _dict(recovered["execution"])["appended_fill_count"] == 0
+    assert _dict(recovered["execution"])["rejected_order_count"] == 1
+    assert (account_root / "account_events.jsonl").read_bytes() == ledger_bytes
+    before = _account_file_bytes(account_root)
+    _, repeated = advance_shadow()
+    assert repeated["status"] == "already_advanced"
+    assert _dict(repeated["execution"])["rejected_order_count"] == 1
+    assert _account_file_bytes(account_root) == before

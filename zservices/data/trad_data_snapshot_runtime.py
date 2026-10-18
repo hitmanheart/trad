@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
-
 import csv
 import hashlib
 import json
@@ -21,11 +19,11 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date as _date
-from datetime import datetime, timezone
+from datetime import date as _date, datetime, timezone
 from pathlib import Path
 from typing import SupportsIndex, SupportsInt
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 
@@ -323,9 +321,9 @@ def _collect_trading_calendar_diag(*, unified_root: Path) -> JsonDict:
             return out
         normalized = sorted(
             {
-                str((row.get(col) or "")).replace("-", "").strip()
+                str(row.get(col) or "").replace("-", "").strip()
                 for row in rows
-                if str((row.get(col) or "")).replace("-", "").strip()
+                if str(row.get(col) or "").replace("-", "").strip()
             }
         )
         if not normalized:
@@ -654,11 +652,15 @@ def refresh_unified_snapshot(
     )
 
     started = time.time()
-    wipe_diag = _wipe_dir_contents(snapshot_root)
-    subprocess.run(["sh", "-lc", f"cp -a {source_root.as_posix()}/. {snapshot_root.as_posix()}/"], check=True)
-    # The source is a live SSOT and must never be able to carry a stale ready
-    # marker into a new snapshot generation.
-    (snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME).unlink(missing_ok=True)
+    generation_marker = snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME
+    # Revoke the old identity before the first mutation, including a partial wipe.
+    generation_marker.unlink(missing_ok=True)
+    try:
+        wipe_diag = _wipe_dir_contents(snapshot_root)
+        subprocess.run(["sh", "-lc", f"cp -a {source_root.as_posix()}/. {snapshot_root.as_posix()}/"], check=True)
+    finally:
+        # A failed copy must not publish a ready marker carried by the live source.
+        generation_marker.unlink(missing_ok=True)
     elapsed = float(time.time() - started)
     post_status = build_snapshot_status(
         host_root=source_root,
@@ -668,7 +670,7 @@ def refresh_unified_snapshot(
     )
     if bool(post_status.get("snapshot_ready")):
         _write_json(
-            snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME,
+            generation_marker,
             {
                 "schema_version": "trad_data_snapshot_generation_v1",
                 "status": "ready",
@@ -750,6 +752,10 @@ def ensure_snapshot_ready(
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
+    generation_marker = snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME
+    if bool(status.get("snapshot_ready")) and not generation_marker.is_file():
+        # Coverage can survive a failed partial wipe; only a published generation is ready.
+        status = {**dict(status), "snapshot_ready": False, "status": "stale"}
     if bool(status.get("snapshot_ready")) and not force_refresh:
         out = {**dict(status), "status": "ready"}
         _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
@@ -782,7 +788,7 @@ def ensure_snapshot_ready(
                 required_end_date=required_end_date,
                 refresh_reason=refresh_reason,
             )
-            if bool(polled.get("snapshot_ready")):
+            if bool(polled.get("snapshot_ready")) and generation_marker.is_file():
                 out = {**dict(polled), "status": "ready_after_wait"}
                 _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
                 return out

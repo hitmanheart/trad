@@ -451,7 +451,7 @@ def _build_curriculum_window_plan(
     min_rows_required: int,
 ) -> JsonDict:
     total_window = max(int(min_rows_required), int(window_days))
-    recent_default = min(int(total_window), 30)
+    recent_default = min(int(total_window), 45)
     current_default = min(int(total_window), 30)
     recent_days = max(
         int(min_rows_required),
@@ -539,14 +539,7 @@ def _load_candidate_pool(
         sym = str(s).strip()
         if sym:
             out.append(sym)
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for s in out:
-        if s in seen:
-            continue
-        seen.add(s)
-        uniq.append(s)
-    return uniq
+    return list(dict.fromkeys(out))
 
 
 def _load_candidate_snapshot_facts(
@@ -1189,14 +1182,7 @@ def _load_universe_symbols_from_stock_pool(
         else:
             syms = [str(s) for s in list(df.index)]
         out = [s.strip() for s in syms if isinstance(s, str) and s.strip()]
-        seen: set[str] = set()
-        uniq: list[str] = []
-        for s in out:
-            if s in seen:
-                continue
-            seen.add(s)
-            uniq.append(s)
-        return uniq
+        return list(dict.fromkeys(out))
     except READONLY_TRAINING_DATA_EXCEPTIONS:
         return []
 
@@ -1243,14 +1229,7 @@ def _load_universe_symbols_from_local_daily_dir(*, data_root: Path) -> list[str]
             sym = name[: -len("_daily.csv")].strip()
         if sym:
             symbols.append(sym)
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for s in symbols:
-        if s in seen:
-            continue
-        seen.add(s)
-        uniq.append(s)
-    return uniq
+    return list(dict.fromkeys(symbols))
 
 
 def _filter_symbols_for_local_d1_features(

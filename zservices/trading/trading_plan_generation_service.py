@@ -22,7 +22,9 @@ from __future__ import annotations
 # - Team diagnostics：trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -183,20 +185,33 @@ class TradingPlanGenerationConfig:
         return float(commission) + float(slippage)
 
 
-_SECTOR_FEATURE_PROVIDER_SHARED_CACHE: weakref.WeakKeyDictionary[object, _SectorFeatureProviderLike] = (
-    weakref.WeakKeyDictionary()
+_SECTOR_FEATURE_PROVIDER_SHARED_CACHE: ContextVar[weakref.WeakKeyDictionary[object, _SectorFeatureProviderLike] | None] = (
+    ContextVar("plan_sector_provider_cache", default=None)
 )
-_LOCAL_OHLCV_SHARED_CACHE: weakref.WeakKeyDictionary[object, dict[tuple[str, str, str], pd.DataFrame]] = (
-    weakref.WeakKeyDictionary()
+_LOCAL_OHLCV_SHARED_CACHE: ContextVar[weakref.WeakKeyDictionary[object, dict[tuple[str, str, str], pd.DataFrame]] | None] = (
+    ContextVar("plan_local_ohlcv_cache", default=None)
 )
+
+
+@contextmanager
+def local_ohlcv_cache_scope() -> Iterator[None]:
+    """Keep local feature reuse inside one plan invocation, restoring nested callers."""
+    provider_token = _SECTOR_FEATURE_PROVIDER_SHARED_CACHE.set(weakref.WeakKeyDictionary())
+    ohlcv_token = _LOCAL_OHLCV_SHARED_CACHE.set(weakref.WeakKeyDictionary())
+    try:
+        yield
+    finally:
+        _LOCAL_OHLCV_SHARED_CACHE.reset(ohlcv_token)
+        _SECTOR_FEATURE_PROVIDER_SHARED_CACHE.reset(provider_token)
 
 
 def _get_shared_sector_feature_provider(*, data_manager: object) -> _SectorFeatureProviderLike | None:
-    """复用同一 data_manager 的 SectorFeatureProvider，放大其内部内存缓存收益。"""
+    """复用本次计划内同一 data_manager 的 provider。"""
     if data_manager is None:
         return None
+    shared_cache = _SECTOR_FEATURE_PROVIDER_SHARED_CACHE.get()
     try:
-        cached = _SECTOR_FEATURE_PROVIDER_SHARED_CACHE.get(data_manager)
+        cached = shared_cache.get(data_manager) if shared_cache is not None else None
         if cached is not None:
             return cached
     except TypeError:
@@ -210,7 +225,8 @@ def _get_shared_sector_feature_provider(*, data_manager: object) -> _SectorFeatu
 
     provider = SectorFeatureProvider(cast(SectorFeatureDataManagerLike, data_manager))
     try:
-        _SECTOR_FEATURE_PROVIDER_SHARED_CACHE[data_manager] = provider
+        if shared_cache is not None:
+            shared_cache[data_manager] = provider
     except TypeError:
         return provider
     return provider
@@ -223,11 +239,12 @@ def _get_cached_local_ohlcv(
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame | None:
-    if data_manager is None:
+    shared_cache = _LOCAL_OHLCV_SHARED_CACHE.get()
+    if data_manager is None or shared_cache is None:
         return None
     key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
     try:
-        bucket = _LOCAL_OHLCV_SHARED_CACHE.get(data_manager)
+        bucket = shared_cache.get(data_manager)
         if not isinstance(bucket, dict):
             return None
         cached = bucket.get(key)
@@ -244,14 +261,15 @@ def _set_cached_local_ohlcv(
     end_date: str,
     df: pd.DataFrame,
 ) -> None:
-    if data_manager is None or df is None or getattr(df, "empty", True):
+    shared_cache = _LOCAL_OHLCV_SHARED_CACHE.get()
+    if data_manager is None or shared_cache is None or df is None or getattr(df, "empty", True):
         return
     key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
     try:
-        bucket = _LOCAL_OHLCV_SHARED_CACHE.get(data_manager)
+        bucket = shared_cache.get(data_manager)
         if not isinstance(bucket, dict):
             bucket = {}
-            _LOCAL_OHLCV_SHARED_CACHE[data_manager] = bucket
+            shared_cache[data_manager] = bucket
         bucket[key] = df.copy()
     except TypeError:
         return
@@ -1614,6 +1632,7 @@ def build_team_signals_from_trader_models(
     )
 
 
+@local_ohlcv_cache_scope()
 def generate_trading_plan_for_date(
     *,
     as_of_date: str,

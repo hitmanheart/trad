@@ -5,7 +5,7 @@
 文件职责：
 - 只读汇总运行中或已完成的 RL Optuna batch 进度；
 - 把 batch 顶层、per-study sqlite 与 trial progress JSON 收口成统一读法；
-- 缺少显式 pointer 时仅接受有活动任务的 running batch，否则优先已完成 batch；
+- 缺少显式 pointer 时仅接受有活动任务的 running batch；没有活动任务时返回 unavailable，避免把历史 batch 当作当前状态；
 - 可选把最新进度摘要写入 runtime_data/tmp，供新人、新 AI 与 UI/交接读取。
 """
 
@@ -84,7 +84,6 @@ def _resolve_latest_batch_id(runtime_root: Path) -> str:
         for p in batch_root.iterdir()
         if p.is_dir() and p.name.startswith("optuna_batch_") and p.name != "history"
     ] if batch_root.exists() else []
-    latest_dir = max(dirs, key=lambda p: p.stat().st_mtime) if dirs else None
     if last_path.exists():
         payload = _read_json_if_exists(last_path)
         batch_id = str(payload.get("batch_id") or "").strip()
@@ -93,8 +92,8 @@ def _resolve_latest_batch_id(runtime_root: Path) -> str:
     if not dirs:
         return ""
 
-    # 当显式 pointer 缺失或损坏时，不能仅按 mtime 把旧 running 残留当作当前任务。
-    # 活动任务事实是唯一允许选择 running batch 的证据；否则优先最新 completed。
+    # 当显式 pointer 缺失或损坏时，活动任务事实是唯一允许选择 running batch 的证据。
+    # 没有活动任务时不从历史目录猜测当前 batch，避免把旧研究结果继续展示成当前进度。
     active_tasks = _list_active_rl_training_tasks()
     active_task_text = [
         json.dumps(item, ensure_ascii=False, sort_keys=True)
@@ -112,15 +111,7 @@ def _resolve_latest_batch_id(runtime_root: Path) -> str:
     if live_running_dirs:
         return max(live_running_dirs, key=lambda path: path.stat().st_mtime).name
 
-    completed_dirs = [
-        path
-        for path in dirs
-        if str(_read_json_if_exists(path / "summary.json").get("status") or "").strip().lower()
-        in {"completed", "success"}
-    ]
-    if completed_dirs:
-        return max(completed_dirs, key=lambda path: path.stat().st_mtime).name
-    return latest_dir.name if latest_dir is not None else ""
+    return ""
 
 
 def _resolve_runtime_artifact_path(*, repo_root: Path, path_text: str) -> Path:
@@ -790,7 +781,7 @@ def build_rl_optuna_batch_progress(
             "study_tag": resolved_study_tag,
             "batch_root": _normalize_path(batch_root) if resolved_batch_id else "",
             "summary_path": _normalize_path(summary_path) if resolved_batch_id else "",
-            "summary_exists": bool(summary_path and summary_path.exists()),
+            "summary_exists": bool(resolved_batch_id and summary_path.is_file()),
             "summary_status": batch_status,
         },
         "curriculum_alignment": dict(curriculum_alignment),

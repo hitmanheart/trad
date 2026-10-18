@@ -509,6 +509,41 @@ def test_market_calendar_alignment_drops_leading_dates_instead_of_backfilling() 
     assert int(diag["synthetic_rows"]) == 0
 
 
+def test_training_calendar_preserves_old_history_without_backfilling_late_listing() -> None:
+    from share.contracts.model_version_contracts import RL_TRAINING_CALENDAR_VERSION
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    days = pd.bdate_range("2026-01-01", periods=53)
+    old = pd.DataFrame({"close": [float(i + 10) for i in range(53)], "volume": 100.0}, index=days)
+    late = pd.DataFrame(
+        {"date": days[20:], "close": [float(i + 20) for i in range(33)], "volume": 100.0},
+        index=days[20:],
+    ).drop(days[25])
+    inputs = {"old": old, "late": late}
+    actual, diag = mod._align_symbol_map_to_market_calendar(
+        symbol_map=inputs, market_env_frame=pd.DataFrame(index=days), preserve_symbol_history=True,
+    )
+    assert actual["old"].index.equals(days)
+    assert actual["late"].index.equals(days)
+    assert actual["late"]["close"].iloc[:20].isna().all()
+    assert not actual["late"]["rl_real_trading_bar"].iloc[:20].any()
+    assert float(actual["late"].loc[days[25], "close"]) == 24.0
+    assert float(actual["late"].loc[days[25], "volume"]) == 0.0
+    assert actual["late"].loc[days[25], "date"] == days[25]
+    assert diag["alignment_version"] == RL_TRAINING_CALENDAR_VERSION
+    again, _ = mod._align_symbol_map_to_market_calendar(
+        symbol_map=inputs, market_env_frame=pd.DataFrame(index=days), preserve_symbol_history=True,
+    )
+    for symbol in actual:
+        pd.testing.assert_frame_equal(actual[symbol], again[symbol])
+    pd.testing.assert_frame_equal(inputs["late"], late)
+    serving, serving_diag = mod._align_symbol_map_to_market_calendar(
+        symbol_map=inputs, market_env_frame=pd.DataFrame(index=days),
+    )
+    assert len(serving["old"]) == 33
+    assert serving_diag["alignment_version"] == "market_calendar_ffill_no_backfill_v1"
+
+
 def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_with_breadth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

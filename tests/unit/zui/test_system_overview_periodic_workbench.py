@@ -2,6 +2,9 @@ import ast
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex, TypeGuard
 
+import pytest
+from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
+
 import zui.pages.system_overview_page as page
 from tests.fixtures.common import JsonFileWriter
 from zui.pages.system_overview_page_sections import (
@@ -269,7 +272,8 @@ def test_cognitive_review_summary_section_renders_metrics_and_display_blocks() -
     )
 
     assert seen_cognitive == cognitive
-    assert ("活跃经验提醒", "2") in fake_st.metrics
+    assert ("快照经验提醒", "2") in fake_st.metrics
+    assert ("快照首要修复点", "trade_gate_blocked") in fake_st.metrics
     assert ("案卷样本数", "5") in fake_st.metrics
     assert "- 经验优先级：正式真实(real)" in fake_st.writes
     assert "来源：rl=`runtime_data/rl_attribution_last.json`" in fake_st.captions
@@ -1362,6 +1366,42 @@ def test_load_trad_data_asset_index_readout_uses_redis_cache(monkeypatch) -> Non
     )
 
     assert page._load_trad_data_asset_index_readout()["asset_count"] == 5
+
+
+@pytest.mark.parametrize("failure_phase", ["connect", "query"])
+@pytest.mark.parametrize("mongo_error", [ServerSelectionTimeoutError, OperationFailure])
+def test_trad_data_asset_index_mongo_failure_falls_back_to_files(
+    monkeypatch, failure_phase: str, mongo_error: type[Exception],
+) -> None:
+    from zui.services import system_overview_operations as operations
+
+    monkeypatch.setattr(page, "_redis_readout_cache_service", None)
+    closed: list[bool] = []
+
+    class Client:
+        def close(self) -> None:
+            closed.append(True)
+
+    def connect(**kwargs: object) -> tuple[Client, object]:
+        if failure_phase == "connect":
+            raise mongo_error("isolated_mongo_failure")
+        return Client(), object()
+
+    def query(**kwargs: object) -> dict[str, object]:
+        raise mongo_error("isolated_mongo_failure")
+
+    monkeypatch.setattr(operations, "get_trad_data_asset_index_collection", connect)
+    monkeypatch.setattr(operations, "summarize_trad_data_asset_index", query)
+    monkeypatch.setattr(operations, "build_trad_data_asset_documents", lambda **kwargs: [
+        {"trade_date": "20261016", "dataset": "stock_behavior"},
+    ])
+    for _ in range(2):
+        readout = page._load_trad_data_asset_index_readout()
+        assert readout == {
+            "source": "file", "status": "ok", "asset_count": 1,
+            "dataset_count": 1, "latest_trade_date": "20261016",
+        }
+    assert len(closed) == (2 if failure_phase == "query" else 0)
 
 
 def test_system_overview_trad_data_asset_index_readout_consumes_canonical_entry() -> None:

@@ -292,6 +292,8 @@ def _build_review_cognitive_summary(
             if isinstance(item, dict) and str(item.get("code") or "").strip()
         ],
         "warning_count": int(len(warnings)),
+        "review_memory_as_of_date": str(review_memory.get("as_of_date") or "") if review_memory else "",
+        "strategy_quality_as_of_date": str(strategy_quality.get("as_of_date") or "") if strategy_quality else "",
         "warnings": warnings,
         "case_count": _int_or_zero(quality_summary.get("case_count")),
         "issue_type_count": _int_or_zero(quality_summary.get("issue_type_count")),
@@ -547,20 +549,20 @@ def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonD
             [str(item) for item in _list_field(cognitive_summary, "source_lane_priority_order")]
         ),
         "hypothesis_line": "- 本地候选原因：" + "、".join([str(x) for x in hypothesis_codes if str(x)]) if any(str(x) for x in hypothesis_codes) else "",
-        "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
-        "warning_header": "- 活跃经验提醒：" if warnings else "",
+        "primary_focus_line": f"- 快照首要修复点（日期={str(cognitive_summary.get('strategy_quality_as_of_date') or 'unavailable')}）： {primary_focus_summary}" if primary_focus_summary else "",
+        "warning_header": f"- 快照经验提醒（日期={str(cognitive_summary.get('review_memory_as_of_date') or 'unavailable')}）：" if warnings else "",
         "warning_lines": [
             _format_review_warning_line(item)
             for item in warnings[:3]
             if isinstance(item, dict)
         ],
-        "governance_market_env_header": "- 当前治理市场环境（只读）："
+        "governance_market_env_header": "- 案卷治理市场环境（只读）："
         if governance_market_env_bits or governance_metric_bits or governance_market_env_boundary
         else "",
-        "governance_market_env_summary_line": "- 当前治理市场环境：" + "；".join(governance_market_env_bits)
+        "governance_market_env_summary_line": "- 案卷治理市场环境：" + "；".join(governance_market_env_bits)
         if governance_market_env_bits
         else "",
-        "governance_market_env_metric_line": "- 当前治理关键指标：" + "；".join(governance_metric_bits)
+        "governance_market_env_metric_line": "- 案卷治理关键指标：" + "；".join(governance_metric_bits)
         if governance_metric_bits
         else "",
         "governance_market_env_boundary_line": f"- 边界说明：{governance_market_env_boundary}"
@@ -587,7 +589,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonD
             or phase5_track_lines
         )
         else "",
-        "distribution_phase5_summary_line": "- Phase 5 当前结论："
+        "distribution_phase5_summary_line": "- Phase 5 案卷结论："
         + "；".join(
             [
                 f"状态={phase5_status}" if phase5_status else "",
@@ -658,7 +660,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonD
         "rl_attribution_header": "- RL 归因摘要（只读）："
         if rl_headline or rl_claim_boundary or rl_next_focus or rl_priority_lines or rl_trader_lines
         else "",
-        "rl_attribution_headline_line": f"  - 当前判断：{rl_headline}" if rl_headline else "",
+        "rl_attribution_headline_line": f"  - 快照判断：{rl_headline}" if rl_headline else "",
         "rl_attribution_claim_boundary_line": f"  - 结论边界：{rl_claim_boundary}" if rl_claim_boundary else "",
         "rl_attribution_next_focus_line": f"  - 下一步：{rl_next_focus}" if rl_next_focus else "",
         "rl_attribution_priority_header": "- RL 根因优先级：" if rl_priority_lines else "",
@@ -672,9 +674,9 @@ def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonD
     if str(cognitive_summary.get("review_case_pack_path") or "").strip():
         path_bits.append(f"案卷=`{str(cognitive_summary.get('review_case_pack_path') or '')}`")
     if str(cognitive_summary.get("review_memory_path") or "").strip():
-        path_bits.append(f"长期记忆=`{str(cognitive_summary.get('review_memory_path') or '')}`")
+        path_bits.append(f"长期记忆=`{str(cognitive_summary.get('review_memory_path') or '')}`（日期={str(cognitive_summary.get('review_memory_as_of_date') or 'unavailable')}）")
     if str(cognitive_summary.get("strategy_quality_path") or "").strip():
-        path_bits.append(f"策略质量=`{str(cognitive_summary.get('strategy_quality_path') or '')}`")
+        path_bits.append(f"策略质量=`{str(cognitive_summary.get('strategy_quality_path') or '')}`（日期={str(cognitive_summary.get('strategy_quality_as_of_date') or 'unavailable')}）")
     if str(cognitive_summary.get("rl_attribution_path") or "").strip():
         path_bits.append(f"RL归因=`{str(cognitive_summary.get('rl_attribution_path') or '')}`")
     if path_bits:
@@ -1103,7 +1105,7 @@ class PromotionReviewPage(ZBasePage):
             if team_review.get("window_end"):
                 st.caption(f"评估窗口终点：`{team_review.get('window_end')}`")
 
-        review_as_of_date = str(payload.get("window_end") or "").strip() or None
+        review_as_of_date = evidence_window_end or None
         review_case_pack = _load_review_case_pack_snapshot(as_of_date=review_as_of_date)
         review_memory = _load_review_memory_snapshot(as_of_date=review_as_of_date)
         strategy_quality = _load_strategy_quality_snapshot(as_of_date=review_as_of_date)
@@ -1116,7 +1118,7 @@ class PromotionReviewPage(ZBasePage):
         )
 
         st.subheader("🧠 复盘案卷与长期记忆（只读）")
-        st.info("这里集中回答：这次为什么没赚钱、是不是在重复犯同一种错、下一步先查哪一层；只读展示，不自动改策略。")
+        st.info("这里展示各日期的复盘快照，不代表当前或同窗结论；只读展示，不自动改策略。")
         if not review_case_pack and not review_memory and not strategy_quality and not rl_attribution:
             st.info("暂无复盘案卷/长期记忆摘要。")
             st.caption(
@@ -1129,9 +1131,9 @@ class PromotionReviewPage(ZBasePage):
             with cc1:
                 st.metric("案卷ID", _text_or_dash(cognitive_summary.get("case_id")))
             with cc2:
-                st.metric("活跃经验提醒", _int_or_zero(cognitive_summary.get("warning_count")))
+                st.metric("快照经验提醒", _int_or_zero(cognitive_summary.get("warning_count")))
             with cc3:
-                st.metric("当前首要修复点", _text_or_dash(cognitive_summary.get("primary_focus_code")))
+                st.metric("快照首要修复点", _text_or_dash(cognitive_summary.get("primary_focus_code")))
             with cc4:
                 st.metric("RL归因状态", _text_or_dash(cognitive_summary.get("rl_attribution_status")))
             display_blocks = _build_review_cognitive_display_blocks(cognitive_summary)

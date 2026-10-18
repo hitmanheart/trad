@@ -20,7 +20,13 @@ from zservices.accounting.account_snapshot_service import (
     get_account_snapshot_service,
 )
 from zservices.trading.calendar_service import get_calendar_service
-from zservices.trading.named_seat_order_execution import execute_named_seat_orders_at_open
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+    _build_execution_input_identity,
+    _normalise_execution_market_snapshot,
+    build_named_seat_execution_market_snapshot,
+    execute_named_seat_orders_at_open,
+)
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 JsonDict = dict[str, object]
@@ -184,17 +190,17 @@ def _assert_plan_identity_is_unchanged(
         )
 
 
-def _has_completed_execution_receipt(
+def _load_completed_execution_receipt(
     *,
     ledger: AccountLedger,
     epoch_id: str,
     plan_date: str,
     execution_date: str,
     plan_sha256: str,
-) -> bool:
+) -> JsonDict | None:
+    found: JsonDict | None = None
+    slot_fills: JsonRows = []
     for event in ledger.load_events():
-        if str(event.get("type") or "") != "execution_receipt":
-            continue
         payload = _dict_or_empty(event.get("payload"))
         if (
             str(payload.get("source_scope") or "") == "official_team_plan"
@@ -203,8 +209,54 @@ def _has_completed_execution_receipt(
             and str(payload.get("source_execution_date") or "") == execution_date
             and str(payload.get("source_plan_sha256") or "") == plan_sha256
         ):
-            return True
-    return False
+            if event.get("type") == "fill":
+                slot_fills.append(payload)
+            elif event.get("type") == "execution_receipt":
+                if found is not None:
+                    raise RuntimeError("formal_daily_execution_receipt_ambiguous")
+                found = payload
+    if found is None and slot_fills:
+        raise RuntimeError("formal_daily_execution_incomplete_slot")
+    if found is not None:
+        if found.get("fill_count") != len(slot_fills):
+            raise RuntimeError("formal_daily_execution_receipt_fill_count_mismatch")
+        if "execution_market_snapshot" in found:
+            identity = _dict_or_empty(found.get("execution_input_identity"))
+            digest = identity.get("digest")
+            if not isinstance(digest, str) or not digest or any(
+                row.get("execution_input_digest") != digest for row in slot_fills
+            ):
+                raise RuntimeError("formal_daily_execution_receipt_fill_identity_mismatch")
+    return found
+
+
+def _has_completed_execution_receipt(
+    *, ledger: AccountLedger, epoch_id: str, plan_date: str,
+    execution_date: str, plan_sha256: str,
+) -> bool:
+    return _load_completed_execution_receipt(
+        ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
+        execution_date=execution_date, plan_sha256=plan_sha256,
+    ) is not None
+
+
+def _frozen_valuation_prices(
+    *, market: Mapping[str, object], required_symbols: set[str],
+) -> dict[str, float]:
+    prices: dict[str, float] = {}
+    for symbol, raw in _dict_or_empty(market.get("daily_by_symbol")).items():
+        row = _dict_or_empty(raw)
+        price = _float_or_zero(row.get("close"))
+        if row.get("suspended_without_bar"):
+            price = _float_or_zero(row.get("previous_close"))
+        if not math.isfinite(price) or price <= 0.0:
+            if symbol in required_symbols:
+                raise ValueError(f"formal_daily_execution_frozen_valuation_price_missing:{symbol}")
+            continue
+        prices[symbol] = price
+    if required_symbols - prices.keys():
+        raise ValueError("formal_daily_execution_frozen_valuation_coverage_missing")
+    return prices
 
 
 def _assert_no_earlier_unexecuted_formal_plan(
@@ -213,7 +265,8 @@ def _assert_no_earlier_unexecuted_formal_plan(
     completed_plan_dates = {
         str(payload.get("source_plan_date") or "")
         for event in ledger.load_events()
-        if isinstance((payload := event.get("payload")), dict)
+        if event.get("type") == "execution_receipt"
+        and isinstance((payload := event.get("payload")), dict)
         and str(payload.get("source_scope") or "") == "official_team_plan"
         and str(payload.get("source_epoch_id") or "") == epoch_id
     }
@@ -260,7 +313,13 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         raise RuntimeError(f"formal_daily_execution_final_plan_missing:{plan_date}")
     plan_bytes = plan_path.read_bytes()
     plan_sha256 = hashlib.sha256(plan_bytes).hexdigest()
-    plan = _read_json(plan_path)
+    try:
+        plan_raw = json.loads(plan_bytes)
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError(f"formal_daily_execution_json_invalid:{plan_path.as_posix()}") from exc
+    if not isinstance(plan_raw, dict):
+        raise ValueError(f"formal_daily_execution_json_not_object:{plan_path.as_posix()}")
+    plan: JsonDict = plan_raw
     orders = _validate_formal_orders(plan=plan, plan_date=plan_date)
 
     ledger = AccountLedger()
@@ -291,7 +350,35 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                 f"execution_date={execution_date}:latest_account_date={latest_date}"
             )
 
+    _assert_ledger_ready_for_incremental_execution(ledger=ledger)
+    _assert_plan_identity_is_unchanged(
+        ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
+        execution_date=str(execution_date), plan_sha256=plan_sha256,
+    )
+    receipt = _load_completed_execution_receipt(
+        ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
+        execution_date=str(execution_date), plan_sha256=plan_sha256,
+    )
     snapshot_service = get_account_snapshot_service()
+    if receipt is not None:
+        complete_path = snapshot_paths.snapshot_history_path(as_of_date=str(execution_date))
+        completed = _read_json(complete_path) if complete_path.is_file() else {}
+        if (completed.get("status") == "ok" and snapshot_service.validate_snapshot_provenance(
+            snapshot=completed, as_of_date=str(execution_date), require_provenance=True,
+        ) is None):
+            return {
+                "status": "ok", "plan_date": plan_date,
+                "execution_date": str(execution_date), "plan_path": plan_path.as_posix(),
+                "plan_sha256": plan_sha256,
+                "order_count": receipt["order_count"], "fill_count": receipt["fill_count"],
+                "rejected_count": receipt["rejected_count"],
+                "account_config": snapshot_service.build_account_config_from_snapshot(
+                    snapshot=completed, as_of_date=str(execution_date),
+                ),
+                "facts_only": True,
+            }
+        if not isinstance(receipt.get("execution_market_snapshot"), dict):
+            raise RuntimeError("formal_daily_execution_receipt_market_snapshot_missing")
     prior_snapshot = snapshot_service.ensure_history_snapshot_current(as_of_date=plan_date)
     if str(prior_snapshot.get("status") or "").lower() != "ok":
         raise RuntimeError(f"formal_daily_execution_prior_snapshot_not_ready:{plan_date}")
@@ -305,7 +392,6 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     if provenance_failure:
         raise RuntimeError(f"formal_daily_execution_prior_snapshot_{provenance_failure}:{plan_date}")
 
-    _assert_ledger_ready_for_incremental_execution(ledger=ledger)
     _assert_no_earlier_unexecuted_formal_plan(
         ledger=ledger,
         epoch_id=epoch_id,
@@ -313,6 +399,41 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         current_plan_date=plan_date,
     )
     commission, slippage = _resolve_cost_model(plan)
+    holding_symbols = {
+        symbol for symbol, raw in _dict_or_empty(prior_snapshot.get("positions")).items()
+        if _float_or_zero(_dict_or_empty(raw).get("shares")) > 0.0
+    }
+    execution_symbols = sorted(holding_symbols | {str(row["symbol"]) for row in orders})
+    market = _normalise_execution_market_snapshot(
+        _dict_or_empty(receipt.get("execution_market_snapshot")) if receipt is not None
+        else build_named_seat_execution_market_snapshot(
+            symbols=execution_symbols, plan_date=plan_date, execution_date=str(execution_date),
+        ),
+        required_symbols=execution_symbols, plan_date=plan_date, execution_date=str(execution_date),
+    )
+    input_identity = _build_execution_input_identity(
+        market_snapshot=market,
+        parsed_orders=[{**row, "source_index": index} for index, row in enumerate(orders)],
+        plan_date=plan_date, execution_date=str(execution_date),
+        commission=commission, slippage=slippage,
+    )
+    if receipt is not None:
+        if (receipt.get("execution_input_identity") != input_identity
+                or receipt.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS):
+            raise RuntimeError("formal_daily_execution_receipt_market_identity_mismatch")
+        prices = _frozen_valuation_prices(market=market, required_symbols=holding_symbols)
+        restored = snapshot_service.try_build_account_config(
+            as_of_date=str(execution_date), valuation_prices_by_symbol=prices,
+        )
+        if restored is None:
+            raise RuntimeError(f"formal_daily_execution_snapshot_materialization_failed:{execution_date}")
+        return {
+            "status": "ok", "plan_date": plan_date, "execution_date": str(execution_date),
+            "plan_path": plan_path.as_posix(), "plan_sha256": plan_sha256,
+            "order_count": receipt["order_count"], "fill_count": receipt["fill_count"],
+            "rejected_count": receipt["rejected_count"], "account_config": restored,
+            "facts_only": True,
+        }
     execution = execute_named_seat_orders_at_open(
         prior_snapshot=prior_snapshot,
         orders=orders,
@@ -320,10 +441,14 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         execution_date=str(execution_date),
         commission=commission,
         slippage=slippage,
+        execution_market_snapshot=market,
     )
     fills_raw = execution.get("fills")
     order_results_raw = execution.get("orders")
     fills = [dict(row) for row in fills_raw if isinstance(row, dict)] if isinstance(fills_raw, list) else []
+    valuation_prices = _frozen_valuation_prices(
+        market=market, required_symbols=holding_symbols | {str(row["symbol"]) for row in fills},
+    )
     order_results = (
         [dict(row) for row in order_results_raw if isinstance(row, dict)]
         if isinstance(order_results_raw, list)
@@ -365,6 +490,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                     "source_execution_date": str(execution_date),
                     "source_plan_path": plan_path.as_posix(),
                     "source_plan_sha256": plan_sha256,
+                    "execution_input_digest": input_identity["digest"],
                 },
             }
         )
@@ -389,16 +515,21 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                 "source_plan_path": plan_path.as_posix(),
                 "source_plan_sha256": plan_sha256,
                 "execution_semantics": str(execution.get("execution_semantics") or ""),
+                "execution_input_identity": input_identity,
+                "execution_market_snapshot": market,
                 "order_count": len(order_results),
                 "fill_count": len(fills),
                 "rejected_count": rejected_count,
             },
         }
     )
+    if hashlib.sha256(plan_path.read_bytes()).hexdigest() != plan_sha256:
+        raise RuntimeError("formal_daily_execution_final_plan_changed")
     ledger.append_events_atomically(ledger_events)
 
     account_config = get_account_snapshot_service().try_build_account_config(
-        as_of_date=str(execution_date)
+        as_of_date=str(execution_date),
+        valuation_prices_by_symbol=valuation_prices,
     )
     if not isinstance(account_config, dict):
         raise RuntimeError(f"formal_daily_execution_snapshot_materialization_failed:{execution_date}")

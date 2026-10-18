@@ -419,7 +419,7 @@ def _build_cyq_perf_schema() -> object | None:
             "cost_15pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
             "cost_50pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
             "cost_85pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
-            "winner_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+            "winner_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(100.0)], nullable=False, coerce=True),
         },
         checks=[
             _pa.Check(lambda df: df["cost_15pct"] <= df["cost_50pct"]),

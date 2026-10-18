@@ -129,12 +129,21 @@ class AccountLedger:
 
     @staticmethod
     def _assert_execution_slot_compatible(events: list[JsonDict]) -> None:
-        hashes_by_slot: dict[tuple[str, str, str], set[str]] = {}
+        hashes_by_slot: dict[tuple[str, str, str, str], set[str]] = {}
         for event in events:
             payload = event.get("payload")
-            if not isinstance(payload, dict) or str(payload.get("source_scope") or "") != "official_team_plan":
+            if not isinstance(payload, dict):
+                continue
+            source_scope = str(payload.get("source_scope") or "")
+            unified_a = (
+                source_scope == "research_track_plan"
+                and str(payload.get("execution_scope") or "") == "unified_a_account"
+                and str(event.get("type") or "") in {"fill", "execution_receipt"}
+            )
+            if source_scope != "official_team_plan" and not unified_a:
                 continue
             slot = (
+                source_scope,
                 str(payload.get("source_epoch_id") or ""),
                 str(payload.get("source_plan_date") or ""),
                 str(payload.get("source_execution_date") or ""),
@@ -144,9 +153,14 @@ class AccountLedger:
                 hashes_by_slot.setdefault(slot, set()).add(plan_hash)
         conflicts = [slot for slot, hashes in hashes_by_slot.items() if len(hashes) > 1]
         if conflicts:
-            epoch_id, plan_date, execution_date = conflicts[0]
+            source_scope, epoch_id, plan_date, execution_date = conflicts[0]
+            reason = (
+                "unified_a_execution_plan_hash_conflict"
+                if source_scope == "research_track_plan"
+                else "formal_daily_execution_plan_hash_conflict"
+            )
             raise RuntimeError(
-                "formal_daily_execution_plan_hash_conflict:"
+                f"{reason}:"
                 f"epoch={epoch_id}:plan_date={plan_date}:execution_date={execution_date}"
             )
 
@@ -276,13 +290,25 @@ class AccountLedger:
                 if not value:
                     raise ValueError(f"payload.{key} is required for execution_receipt")
                 payload_out[key] = value
-            if payload_out["source_scope"] != "official_team_plan":
-                raise ValueError("execution_receipt source_scope must be official_team_plan")
+            research_receipt = payload_out["source_scope"] == "research_track_plan"
+            if research_receipt:
+                if str(payload.get("execution_scope") or "").strip() != "unified_a_account":
+                    raise ValueError("research execution_receipt requires execution_scope=unified_a_account")
+                payload_out["execution_scope"] = "unified_a_account"
+                formal_root = AccountLedgerPaths.default().base_dir.resolve()
+                if self.paths.base_dir.resolve().is_relative_to(formal_root):
+                    raise ValueError("research execution_receipt cannot enter the formal account root")
+            elif payload_out["source_scope"] != "official_team_plan":
+                raise ValueError("execution_receipt source_scope must be official_team_plan/research_track_plan")
+            counts: dict[str, int] = {}
             for key in ("order_count", "fill_count", "rejected_count"):
                 count_value = payload.get(key)
                 if isinstance(count_value, bool) or not isinstance(count_value, int) or count_value < 0:
                     raise ValueError(f"payload.{key} must be a non-negative integer")
                 payload_out[key] = count_value
+                counts[key] = count_value
+            if research_receipt and counts["fill_count"] + counts["rejected_count"] != counts["order_count"]:
+                raise ValueError("research execution_receipt counts must satisfy fill_count+rejected_count=order_count")
 
         return normalized
 

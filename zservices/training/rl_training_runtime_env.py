@@ -28,6 +28,7 @@ from zservices.training.rl_training_runtime_observation import (
     _SEAT_ENV_FAMILY_ID,
     _normalize_env_family_id,
 )
+from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
 
 _VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
 _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
@@ -152,6 +153,7 @@ def _build_training_env_common_kwargs(
     enable_market_env_raw_breadth: bool,
     enable_market_env_global_once: bool,
     enable_holding_age_context: bool,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
@@ -192,6 +194,7 @@ def _build_training_env_common_kwargs(
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_market_env_global_once": bool(enable_market_env_global_once),
         "enable_holding_age_context": bool(enable_holding_age_context),
+        "enable_execution_lot_context": bool(enable_execution_lot_context),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
         "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
         "fundamental_analyzer": fundamental_analyzer,
@@ -372,6 +375,8 @@ def _build_training_env_kwargs(
     policy_config_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
+    risk_config_override: Mapping[str, object] | None = None,
+    training_tradability_snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot] | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
@@ -383,6 +388,7 @@ def _build_training_env_kwargs(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -418,6 +424,8 @@ def _build_training_env_kwargs(
         policy_config_override=dict(policy_config_override or {}),
         disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
         risk_manager=risk_manager,
+        risk_config_override=risk_config_override,
+        training_tradability_snapshots=training_tradability_snapshots,
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
@@ -429,6 +437,7 @@ def _build_training_env_kwargs(
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
         enable_holding_age_context=bool(enable_holding_age_context),
+        enable_execution_lot_context=bool(enable_execution_lot_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,

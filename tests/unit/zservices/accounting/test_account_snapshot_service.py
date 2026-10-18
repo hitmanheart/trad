@@ -396,6 +396,38 @@ def test_historical_snapshot_valuation_excludes_next_day_close(
     assert not paths.snapshot_last_path.exists()
 
 
+@pytest.mark.parametrize("prices", [{"AAA": 10.2}, {}, {"OTHER": 10.2}, {"AAA": float("nan")}, {"AAA": float("inf")}, {"AAA": 0.0}, {"AAA": -1.0}, {"AAA": True}])
+def test_explicit_valuation_prices_never_fall_back_to_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prices: dict[str, float],
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path))
+    paths = AccountSnapshotPaths(base_dir=tmp_path)
+    ledger.append_event({"event_id": "deposit", "event_time": "2026-01-05T09:00:00",
+        "type": "deposit", "payload": {"amount": 10000.0}})
+    ledger.append_event({"event_id": "buy", "event_time": "2026-01-06T09:30:00",
+        "type": "fill", "payload": {"symbol": "AAA", "side": "buy", "quantity": 100.0,
+            "price": 10.0, "fees_total": 1.0, "owner_trader": "stable", "seat_id": "stable"}})
+
+    def forbidden_live_read() -> object:
+        raise AssertionError("explicit prices must never fall back to live")
+
+    monkeypatch.setattr("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", forbidden_live_read)
+    service = AccountSnapshotService(ledger=ledger, snapshot_paths=paths)
+    before = (tmp_path / "account_events.jsonl").read_bytes()
+    config = service.try_build_account_config(as_of_date="2026-01-06", valuation_prices_by_symbol=prices)
+    if prices == {"AAA": 10.2}:
+        assert config is not None
+        persisted = json.loads(paths.snapshot_history_path(as_of_date="2026-01-06").read_text(encoding="utf-8"))
+        assert persisted["evidence"]["prices_used"] == prices
+        assert persisted["current_portfolio_value"] == pytest.approx(10019.0)
+        assert service.try_build_account_config(as_of_date="2026-01-06", valuation_prices_by_symbol=prices) == config
+    else:
+        assert config is None
+        assert not paths.snapshot_last_path.exists()
+        assert not paths.snapshot_history_path(as_of_date="2026-01-06").exists()
+    assert (tmp_path / "account_events.jsonl").read_bytes() == before
+
+
 def test_missing_fees_is_fail_fast_no_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base_dir = tmp_path / "accounting"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))

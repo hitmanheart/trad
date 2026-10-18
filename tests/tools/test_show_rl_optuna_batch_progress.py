@@ -644,7 +644,7 @@ def test_resolve_latest_batch_id_keeps_explicit_pointer_over_unpointed_running_b
     assert resolved == old_batch.name
 
 
-def test_resolve_latest_batch_id_uses_newest_batch_when_pointer_missing(
+def test_resolve_latest_batch_id_returns_unavailable_when_pointer_missing(
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
@@ -659,10 +659,26 @@ def test_resolve_latest_batch_id_uses_newest_batch_when_pointer_missing(
 
     resolved = m._resolve_latest_batch_id(runtime_root)
 
-    assert resolved == new_batch.name
+    assert resolved == ""
 
 
-def test_resolve_latest_batch_id_ignores_untracked_running_batch_when_pointer_missing(
+def test_build_progress_marks_unpointed_history_as_unavailable(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    (runtime_root / "experiments" / "optuna_batch" / "optuna_batch_old").mkdir(parents=True)
+
+    payload = m.build_rl_optuna_batch_progress(
+        repo_root=tmp_path,
+        runtime_root=runtime_root,
+    )
+
+    assert payload["status"] == "missing"
+    assert payload["batch"]["batch_id"] == ""
+    assert payload["batch"]["summary_exists"] is False
+
+
+def test_resolve_latest_batch_id_does_not_fallback_to_completed_batch(
     tmp_path: Path,
     json_file_writer: JsonFileWriter,
     monkeypatch,
@@ -682,7 +698,7 @@ def test_resolve_latest_batch_id_ignores_untracked_running_batch_when_pointer_mi
 
     monkeypatch.setattr(m, "_list_active_rl_training_tasks", lambda: [])
 
-    assert m._resolve_latest_batch_id(runtime_root) == completed_batch.name
+    assert m._resolve_latest_batch_id(runtime_root) == ""
 
 
 def test_resolve_latest_batch_id_accepts_running_batch_with_matching_active_task(

@@ -1008,8 +1008,19 @@ class TushareDownloadHandler:
                     wait=wait,
                     log_label=f"ths_member {code}",
                 )
-                if isinstance(df_one, pd.DataFrame) and not df_one.empty:
-                    parts.append(df_one)
+                if not isinstance(df_one, pd.DataFrame):
+                    raise ValueError("member response must be a DataFrame")
+                if len(df_one.index) == 0:
+                    continue
+                if not {"ts_code", "con_code"}.issubset(df_one.columns):
+                    raise ValueError("member response missing ts_code/con_code")
+                if df_one[["ts_code", "con_code"]].isna().any().any():
+                    raise ValueError("member response has null identity")
+                if not df_one["ts_code"].eq(code).all():
+                    raise ValueError("member response sector identity differs from request")
+                if df_one["con_code"].astype(str).str.strip().eq("").any():
+                    raise ValueError("member response has empty stock identity")
+                parts.append(df_one)
             except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
                 raise RuntimeError(f"ths_member failed for ts_code={code}: {e}") from e
 

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+from pymongo.errors import PyMongoError
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zinfra.logging import get_logger
@@ -364,7 +365,7 @@ def _load_trad_data_asset_index_readout() -> JsonDict:
             if cache_service is not None:
                 cache_service.readout_cache_set_json(trad_data_key, payload)
             return payload
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, PyMongoError):
         pass
 
     try:

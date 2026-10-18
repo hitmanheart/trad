@@ -933,14 +933,16 @@ class AccountSnapshotService:
             raise RuntimeError(f"account_snapshot_history_provenance_invalid:{failure}:{as_of_date}")
         return rebuilt
 
-    def try_build_account_config(self, *, as_of_date: str) -> JsonDict | None:
+    def try_build_account_config(
+        self, *, as_of_date: str, valuation_prices_by_symbol: Mapping[str, float] | None = None,
+    ) -> JsonDict | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
         reset_day = self._resolve_epoch_reset_day()
         if target_day is not None and reset_day is not None and target_day < reset_day:
             return None
 
-        snap = self._try_build_snapshot(as_of_date=str(as_of_date))
+        snap = self._try_build_snapshot(as_of_date=str(as_of_date), valuation_prices_by_symbol=valuation_prices_by_symbol)
         if not isinstance(snap, dict):
             return None
         checked_snap = self._fail_closed_when_formal_seat_cash_negative(snapshot=snap)
@@ -959,6 +961,13 @@ class AccountSnapshotService:
         if self._should_update_snapshot_last(candidate_snapshot=snap):
             _write_json_atomic(self.paths.snapshot_last_path, snap)
 
+        return self.build_account_config_from_snapshot(snapshot=snap, as_of_date=str(as_of_date))
+
+    def build_account_config_from_snapshot(
+        self, *, snapshot: Mapping[str, object], as_of_date: str,
+    ) -> JsonDict:
+        """Project an already validated snapshot without reading prices or writing files."""
+        snap = dict(snapshot)
         cash = _to_float(snap.get("cash"), 0.0)
         total_value = _to_float(snap.get("current_portfolio_value"), 0.0)
         positions = _dict_or_empty(snap.get("positions"))
@@ -976,7 +985,7 @@ class AccountSnapshotService:
             "seats": dict(seats),
             "account_snapshot": {
                 "schema_version": snap.get("schema_version"),
-                "path": self.paths.snapshot_last_path.as_posix(),
+                "path": self.paths.snapshot_history_path(as_of_date=str(as_of_date)).as_posix(),
                 "epoch_id": snap.get("epoch_id"),
                 "source_event_count": snap.get("source_event_count"),
                 "source_events_sha256": snap.get("source_events_sha256"),
@@ -1006,7 +1015,9 @@ class AccountSnapshotService:
         }
         return account_config
 
-    def _try_build_snapshot(self, *, as_of_date: str) -> JsonDict:
+    def _try_build_snapshot(
+        self, *, as_of_date: str, valuation_prices_by_symbol: Mapping[str, float] | None = None,
+    ) -> JsonDict:
         reasons: list[str] = []
         evidence: JsonDict = {
             "source": self._ssot_source(self.paths.base_dir / "account_events.jsonl"),
@@ -1254,7 +1265,7 @@ class AccountSnapshotService:
             # manager may fall back to remote providers when local bars are
             # missing; that would make a snapshot depend on network state and
             # violate the local-only PIT contract.
-            dm = get_local_unified_data_manager()
+            dm = get_local_unified_data_manager() if valuation_prices_by_symbol is None else None
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             dm = None
             out["status"] = "no_data"
@@ -1262,6 +1273,11 @@ class AccountSnapshotService:
             return out
 
         def try_last_close(symbol: str) -> float | None:
+            if valuation_prices_by_symbol is not None:
+                value = valuation_prices_by_symbol.get(symbol)
+                if isinstance(value, bool):
+                    return None
+                return _to_optional_positive_float(value)
             if dm is None:
                 return None
             start = (d - timedelta(days=30)).isoformat()

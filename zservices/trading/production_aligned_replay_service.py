@@ -17,13 +17,14 @@ import time
 import uuid
 from collections.abc import Mapping, MutableMapping, Sequence
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL,
+    RL_SERVING_DATE_SEMANTICS as REPLAY_RL_SERVING_DATE_SEMANTICS,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
 )
 from zinfra.utils.process_lock import try_acquire_process_lock
@@ -42,6 +43,7 @@ from zservices.trading.offline_eval_history_source_policy import (
     stamp_offline_eval_artifact_identity,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
+    FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS,
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
     build_replay_account_seats,
@@ -63,6 +65,7 @@ from zservices.trading.trading_plan_generation_service import (
     try_build_trading_plan_generation_config_from_ssot,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
+    ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS,
     generate_trading_plan_offline_evaluation_report,
 )
 
@@ -876,6 +879,7 @@ def _freeze_shared_execution_conditions(
     snapshot_root: Path,
     trading_days: Sequence[str],
     base_config: TradingPlanGenerationConfig,
+    bind_serving_risk: bool = False,
 ) -> tuple[JsonDict, dict[str, JsonDict]]:
     """Freeze execution facts before plan generation without binding lane decisions or accounts."""
     normalised_days = [str(day).strip() for day in trading_days if str(day).strip()]
@@ -965,6 +969,14 @@ def _freeze_shared_execution_conditions(
         "expected_transition_count": int(expected_transition_count),
         "transition_market_identities": transition_market_identities,
     }
+    if bind_serving_risk:
+        from zservices.training import rl_serving_runtime_observation as serving_inputs
+
+        for kind, snapshot in (("risk", serving_inputs.get_bound_serving_risk_snapshot()),
+                               ("policy", serving_inputs.get_bound_serving_policy_snapshot())):
+            if snapshot is None:
+                raise ValueError(f"policy_raw_serving_{kind}_snapshot_not_bound")
+            body[f"evaluation_{kind}_config_snapshot"] = snapshot
     return (
         {
             **body,
@@ -1275,7 +1287,7 @@ def _refresh_derived_reports() -> JsonDict:
 
 
 def _build_stock_selector_snapshot() -> JsonDict:
-    registry = get_stock_selector_config_registry(bootstrap=True)
+    registry = get_stock_selector_config_registry(bootstrap=False)
     current = _dict_or_empty(registry.get_current("global"))
     activation = registry.resolve_current_activation(env_tag="global")
     config = _dict_value_or_empty(current, "config")
@@ -1901,6 +1913,24 @@ def _resolve_trader_rl_serving_registry_path(
 
 def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     issues: list[str] = []
+
+    def _check_content(identity: Mapping[str, object], *, location: str, expected_path: str = "") -> None:
+        if str(identity.get("status") or "") != "ok" or not str(identity.get("content_digest") or ""):
+            return  # The existing contract checks below report missing evidence.
+        path_text = str(identity.get("path") or "").strip()
+        if not path_text:
+            issues.append(f"{location}:path_missing")
+            return
+        if expected_path and Path(path_text).resolve() != Path(expected_path).resolve():
+            issues.append(f"{location}:path_mismatch")
+            return
+        actual = _file_content_identity(Path(path_text))
+        if actual.get("status") != "ok":
+            issues.append(f"{location}:file_unavailable")
+        elif (actual.get("content_digest") != identity.get("content_digest")
+              or actual.get("size_bytes") != identity.get("size_bytes")):
+            issues.append(f"{location}:content_changed")
+
     stock_selector = _dict_value_or_empty(snapshot, "stock_selector")
     rl_incumbents = _dict_value_or_empty(snapshot, "rl_incumbents")
     if str(stock_selector.get("status") or "") != "ok":
@@ -1918,6 +1948,8 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
         selector_manifest_identity.get("content_digest") or ""
     ):
         issues.append("stock_selector_manifest_content_identity_missing")
+    _check_content(selector_manifest_identity, location="stock_selector_manifest_content_identity",
+                   expected_path=str(stock_selector.get("manifest_path") or ""))
     selector_model_identities = _dict_value_or_empty(
         stock_selector,
         "model_content_identities_by_trader",
@@ -1930,6 +1962,8 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
             issues.append(
                 f"stock_selector_model_content_identity_missing:{trader_type}"
             )
+        _check_content(model_identity, location=f"stock_selector_model_content_identity:{trader_type}",
+                       expected_path=str(_dict_or_empty(stock_selector.get("model_paths")).get(trader_type) or ""))
     if str(rl_incumbents.get("status") or "") != "ok":
         for missing_trader in _list_or_empty(rl_incumbents.get("missing_traders")):
             issues.append(f"rl_incumbent_missing:{str(missing_trader)}")
@@ -1954,6 +1988,8 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
                 issues.append(
                     f"rl_incumbent_content_identity_missing:{trader_type}:{field}"
                 )
+            _check_content(content_identity, location=f"rl_incumbent_content_identity:{trader_type}:{field}",
+                           expected_path=str(identity_row.get("manifest_path") or "") if field == "manifest_content_identity" else "")
     return issues
 
 
@@ -1963,9 +1999,7 @@ def build_request_fingerprint(
     current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> str:
     compact_request = {
-        # Valuation changes affect subsequent account inputs and model actions;
-        # old rolling plans cannot be resumed or read as current evidence.
-        "account_valuation_semantics": ACCOUNT_VALUATION_SEMANTICS,
+        "account_valuation_semantics": f"{ACCOUNT_VALUATION_SEMANTICS}:{ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS}",
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(request_payload.get("end_date") or ""),
         "evaluation_trading_days": _list_or_empty(request_payload.get("evaluation_trading_days")),
@@ -2021,15 +2055,16 @@ def build_request_fingerprint(
         ),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
     }
-    # Only formal-target reconstruction changed: old plans may contain future
-    # active-pointer evidence. Keep existing RAW and historical-only identities
-    # stable, but give rebuilt formal plans a new root before resume can occur.
     if (
         str(request_payload.get("evaluation_target_source") or "formal_current") == "formal_current"
         and str(request_payload.get("replay_mode") or "") == "rebuild_all_with_current_incumbents"
     ):
         compact_request["market_env_evidence_semantics"] = REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS
     incumbents_digest = None
+    if str(request_payload.get("replay_mode") or "") in {"rebuild_missing_artifacts", "rebuild_all_with_current_incumbents"}:
+        compact_request["rl_serving_date_semantics"] = REPLAY_RL_SERVING_DATE_SEMANTICS
+        if str(request_payload.get("evaluation_target_source") or "") == "policy_raw_seat_local":
+            compact_request["frozen_account_valuation_input_semantics"] = FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS
     if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
         selector = _dict_value_or_empty(current_incumbents_snapshot, "stock_selector")
         rl = _dict_value_or_empty(current_incumbents_snapshot, "rl_incumbents")
@@ -2851,6 +2886,7 @@ def _rebuild_all_plans_with_current_incumbents(
     evaluation_target_source: str = "formal_current",
     resume_execution_days: Sequence[Mapping[str, object]] | None = None,
     replay_generation_base_config: TradingPlanGenerationConfig | None = None,
+    frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
     research_lane_id = (
         "R" if _is_policy_raw_evaluation_target_source(evaluation_target_source) else "F"
@@ -2898,6 +2934,33 @@ def _rebuild_all_plans_with_current_incumbents(
             lane_id=research_lane_id,
         )
 
+    def advance_account(prior_day: str, execution_day: str) -> tuple[JsonDict, JsonDict]:
+        if rolling_account_root is None:
+            raise ValueError("rolling_research_account_root_missing")
+        market_snapshot = None
+        if frozen_execution_market_snapshots is not None:
+            market_snapshot = frozen_execution_market_snapshots.get(execution_day)
+            if not isinstance(market_snapshot, Mapping):
+                raise ValueError(f"frozen_execution_market_snapshot_missing:{execution_day}")
+        return append_prior_plan_fills_and_build_next_account_config(
+            account_root=rolling_account_root, prior_plan_day_root=plan_root / prior_day,
+            prior_snapshot_date=prior_day, execution_date=execution_day,
+            trader_types=trader_types, lane_id=research_lane_id, execution_market_snapshot=market_snapshot,
+        )
+
+    def write_day_progress(completed: int, day: str, **extra: object) -> None:
+        runtime_state["phase"] = "rebuild_all_with_current_incumbents"
+        runtime_state["progress"] = {
+            "completed_days": int(completed),
+            "total_days": total_days,
+            "current_day": str(day),
+            "generated_days": int(generated_days),
+            "skipped_complete_days": int(skipped_complete_days),
+            **extra,
+            "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=completed, total=total_days),
+        }
+        _write_runtime_state(runtime_state)
+
     for index, trading_day in enumerate(trading_days, start=1):
         day = date.fromisoformat(str(trading_day))
         day_dir = plan_root / day.isoformat()
@@ -2918,26 +2981,10 @@ def _rebuild_all_plans_with_current_incumbents(
                     )
                 except ValueError:
                     prior_day = str(trading_days[index - 2])
-                    _, execution_summary = append_prior_plan_fills_and_build_next_account_config(
-                        account_root=rolling_account_root,
-                        prior_plan_day_root=plan_root / prior_day,
-                        prior_snapshot_date=prior_day,
-                        execution_date=day.isoformat(),
-                        trader_types=trader_types,
-                        lane_id=research_lane_id,
-                    )
+                    _, execution_summary = advance_account(prior_day, day.isoformat())
                     rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
             skipped_complete_days += 1
-            runtime_state["phase"] = "rebuild_all_with_current_incumbents"
-            runtime_state["progress"] = {
-                "completed_days": int(index),
-                "total_days": total_days,
-                "current_day": str(trading_day),
-                "generated_days": int(generated_days),
-                "skipped_complete_days": int(skipped_complete_days),
-                "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
-            }
-            _write_runtime_state(runtime_state)
+            write_day_progress(index, str(trading_day))
             continue
 
         snapshot_path = snapshot_path_for(snapshot_root=snapshot_root, as_of=day)
@@ -2945,17 +2992,7 @@ def _rebuild_all_plans_with_current_incumbents(
             days_with_missing_snapshot += 1
             for trader_type in trader_types:
                 missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
-            runtime_state["phase"] = "rebuild_all_with_current_incumbents"
-            runtime_state["progress"] = {
-                "completed_days": int(index),
-                "total_days": total_days,
-                "current_day": str(trading_day),
-                "generated_days": int(generated_days),
-                "skipped_complete_days": int(skipped_complete_days),
-                "days_with_missing_snapshot": int(days_with_missing_snapshot),
-                "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
-            }
-            _write_runtime_state(runtime_state)
+            write_day_progress(index, str(trading_day), days_with_missing_snapshot=int(days_with_missing_snapshot))
             continue
 
         try:
@@ -2969,16 +3006,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     )
                 else:
                     prior_day = str(trading_days[index - 2])
-                    account_config, execution_summary = (
-                        append_prior_plan_fills_and_build_next_account_config(
-                            account_root=rolling_account_root,
-                            prior_plan_day_root=plan_root / prior_day,
-                            prior_snapshot_date=prior_day,
-                            execution_date=day.isoformat(),
-                            trader_types=trader_types,
-                            lane_id=research_lane_id,
-                        )
-                    )
+                    account_config, execution_summary = advance_account(prior_day, day.isoformat())
                     rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
             else:
                 account_config = build_historical_account_config_for_replay_day(
@@ -2994,19 +3022,10 @@ def _rebuild_all_plans_with_current_incumbents(
                 days_with_missing_account_snapshot += 1
                 for trader_type in trader_types:
                     missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
-                runtime_state["phase"] = "rebuild_all_with_current_incumbents"
-                runtime_state["progress"] = {
-                    "completed_days": int(index),
-                    "total_days": total_days,
-                    "current_day": str(trading_day),
-                    "generated_days": int(generated_days),
-                    "skipped_complete_days": int(skipped_complete_days),
-                    "days_with_missing_snapshot": int(days_with_missing_snapshot),
-                    "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
-                    "errors": int(errors),
-                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
-                }
-                _write_runtime_state(runtime_state)
+                write_day_progress(
+                    index, str(trading_day), days_with_missing_snapshot=int(days_with_missing_snapshot),
+                    days_with_missing_account_snapshot=int(days_with_missing_account_snapshot), errors=int(errors),
+                )
                 continue
             generate_trading_plan_for_date(
                 as_of_date=day.isoformat(),
@@ -3076,21 +3095,11 @@ def _rebuild_all_plans_with_current_incumbents(
             for trader_type in trader_types:
                 missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
 
-        runtime_state["phase"] = "rebuild_all_with_current_incumbents"
-        runtime_state["progress"] = {
-            "completed_days": int(index),
-            "total_days": total_days,
-            "current_day": str(trading_day),
-            "generated_days": int(generated_days),
-            "skipped_complete_days": int(skipped_complete_days),
-            "days_with_missing_snapshot": int(days_with_missing_snapshot),
-            "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
-            "errors": int(errors),
-            "error_samples": list(error_samples[-3:]),
-            "error_type_counts": dict(error_type_counts),
-            "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
-        }
-        _write_runtime_state(runtime_state)
+        write_day_progress(
+            index, str(trading_day), days_with_missing_snapshot=int(days_with_missing_snapshot),
+            days_with_missing_account_snapshot=int(days_with_missing_account_snapshot), errors=int(errors),
+            error_samples=list(error_samples[-3:]), error_type_counts=dict(error_type_counts),
+        )
 
     return {
         "status": "ok",
@@ -3180,6 +3189,23 @@ class ProductionAlignedReplayRequest:
 
 
 def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> JsonDict:
+    if (_is_policy_raw_evaluation_target_source(str(request.evaluation_target_source).strip().lower())
+        and str(request.replay_mode).strip().lower() == "rebuild_all_with_current_incumbents"
+        and str(request.alignment_mode).strip().lower() == "formal-current"):
+        from zservices.training import rl_serving_runtime_observation as serving_inputs
+
+        snapshot = serving_inputs.get_bound_serving_risk_snapshot()
+        if snapshot is None:
+            _, snapshot = serving_inputs.capture_initial_risk_config_snapshot()
+        policy_snapshot = serving_inputs.get_bound_serving_policy_snapshot()
+        if policy_snapshot is None:
+            _, policy_snapshot = serving_inputs.capture_initial_policy_config_snapshot()
+        with serving_inputs.use_bound_serving_risk_snapshot(snapshot), serving_inputs.use_bound_serving_policy_snapshot(policy_snapshot):
+            return _run_production_aligned_replay_impl(request)
+    return _run_production_aligned_replay_impl(request)
+
+
+def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest) -> JsonDict:
     started_monotonic = time.monotonic()
     trader_types = _normalize_trader_types(request.trader_types)
     horizons = _normalize_horizons(request.horizons)
@@ -3200,6 +3226,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     base_plan_root = Path(str(request.plan_root))
     snapshot_root = Path(str(request.snapshot_root))
     trajectory_output_dir = str(request.trajectory_output_dir or "").strip()
+    artifacts_payload: JsonDict = {
+        "runtime_status": str(runtime_status_path).replace("\\", "/"),
+        "lock_path": str(lock_path).replace("\\", "/"),
+        "last": str(out_last_path).replace("\\", "/"),
+        "history_dir": str(out_hist_dir).replace("\\", "/"),
+    }
     try:
         if trajectory_output_dir and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
             raise ValueError("official_runtime_channel_cannot_write_research_trajectory")
@@ -3281,27 +3313,19 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 "alignment_mode": alignment_mode,
                 "offline_eval_horizon_override": request.offline_eval_horizon_override,
             },
-            "artifacts": {
-                "runtime_status": str(runtime_status_path).replace("\\", "/"),
-                "lock_path": str(lock_path).replace("\\", "/"),
-                "last": str(out_last_path).replace("\\", "/"),
-                "history_dir": str(out_hist_dir).replace("\\", "/"),
-            },
+            "artifacts": artifacts_payload,
             "results": {
-                "trading_policy_override": {
+                name: {
                     "status": "error",
                     "runtime_channel": runtime_channel,
-                    "path": str(request.trading_policy_override_path or ""),
-                    "reason": str(exc),
-                    "facts_only": True,
-                },
-                "offline_eval_report_override": {
-                    "status": "error",
-                    "runtime_channel": runtime_channel,
-                    "path": str(request.offline_eval_report_override_path or ""),
+                    "path": str(path or ""),
                     "reason": str(exc),
                     "facts_only": True,
                 }
+                for name, path in (
+                    ("trading_policy_override", request.trading_policy_override_path),
+                    ("offline_eval_report_override", request.offline_eval_report_override_path),
+                )
             },
         }
     trading_policy_override_digest = str(trading_policy_override_diag.get("content_digest") or "")
@@ -3315,6 +3339,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         trader_rl_serving_registry_diag.get("content_digest") or ""
     )
     current_incumbents_snapshot: JsonDict | None = None
+    serving_registry_path = Path(trader_rl_serving_registry_path)
+    serving_registry_identity = _file_content_identity(serving_registry_path)
+    frozen_serving_entries = _dict_value_or_empty(_read_json_dict(serving_registry_path), "incumbents")
     run_id = f"production_aligned_replay_{uuid.uuid4().hex[:12]}"
     trace_id = str(request.trace_id or "").strip() or run_id
 
@@ -3330,12 +3357,6 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "evaluation_target_source": evaluation_target_source,
         "account_event_ordering_semantics": ACCOUNT_EVENT_ORDERING_SEMANTICS,
         "seat_position_ordering_semantics": SEAT_POSITION_ORDERING_SEMANTICS,
-    }
-    artifacts_payload: JsonDict = {
-        "runtime_status": str(runtime_status_path).replace("\\", "/"),
-        "lock_path": str(lock_path).replace("\\", "/"),
-        "last": str(out_last_path).replace("\\", "/"),
-        "history_dir": str(out_hist_dir).replace("\\", "/"),
     }
     results_payload: JsonDict = {}
     out: JsonDict = {
@@ -3518,6 +3539,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             snapshot_root=snapshot_root,
             trading_days=trading_days,
             base_config=replay_generation_base_config,
+            bind_serving_risk=_is_policy_raw_evaluation_target_source(evaluation_target_source),
         )
     request_payload["shared_execution_condition_identity"] = dict(
         shared_execution_condition_identity
@@ -3597,6 +3619,67 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     }
     _write_runtime_state(runtime_state)
 
+    def _incumbents_invalid() -> bool:
+        if current_incumbents_snapshot is None:
+            return False
+        results_payload["current_incumbents_snapshot"] = current_incumbents_snapshot
+        incumbent_issues = _validate_current_incumbents(current_incumbents_snapshot)
+        current_registry_identity = _file_content_identity(serving_registry_path)
+        if (serving_registry_identity.get("status") != "ok"
+            or current_registry_identity.get("status") != "ok"
+            or current_registry_identity.get("content_digest") != serving_registry_identity.get("content_digest")):
+            incumbent_issues.append("rl_serving_registry_content_changed_or_unavailable")
+        for trader, raw_row in _dict_value_or_empty(
+            _dict_value_or_empty(current_incumbents_snapshot, "rl_incumbents"), "by_trader",
+        ).items():
+            row = _dict_or_empty(raw_row)
+            model_identity = _dict_value_or_empty(row, "model_content_identity")
+            if not model_identity.get("path"):
+                continue  # Missing identity is reported by the contract validator.
+            entry = _dict_value_or_empty(frozen_serving_entries, str(trader))
+            artifact = str(entry.get("artifact_id") or "")
+            base_text = str(os.getenv("MODEL_BASE_DIR") or entry.get("model_artifact_store_base_dir") or "").strip()
+            if base_text:
+                base = Path(base_text)
+            else:
+                from config.path_manager import get_path_manager
+
+                base = get_path_manager().get_model_dir()
+            compressed = str(os.getenv("MODEL_COMPRESS") or "true").lower() in {"true", "1", "yes"}
+            for field, expected in (
+                ("model_content_identity", base / "models" / f"{artifact}{'.zip' if compressed else '.pkl'}"),
+                ("metadata_content_identity", base / "metadata" / f"{artifact}.json"),
+            ):
+                recorded = str(_dict_value_or_empty(row, field).get("path") or "")
+                if not recorded or Path(recorded).resolve() != expected.resolve():
+                    incumbent_issues.append(f"rl_serving_identity_path_mismatch:{trader}:{field}")
+            if (artifact != str(row.get("artifact_id") or "")
+                or Path(str(entry.get("manifest_path") or "")).resolve() != Path(str(row.get("manifest_path") or "")).resolve()):
+                incumbent_issues.append(f"rl_serving_registry_identity_mismatch:{trader}")
+            signature = _dict_value_or_empty(entry, "signature")
+            if signature:
+                expected_signature = hashlib.sha256(json.dumps(signature, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+                if expected_signature != str(row.get("signature_digest") or ""):
+                    incumbent_issues.append(f"rl_serving_signature_mismatch:{trader}")
+            if entry.get("run_id") and str(entry["run_id"]) != str(row.get("run_id") or ""):
+                incumbent_issues.append(f"rl_serving_run_id_mismatch:{trader}")
+        results_payload["current_incumbents_validation"] = {
+            "status": "ok" if not incumbent_issues else "error",
+            "issues": incumbent_issues,
+            "facts_only": True,
+        }
+        if incumbent_issues:
+            out["status"] = "error"
+            out["reason"] = "current_incumbents_invalid"
+            fairness = _dict_value_or_empty(results_payload, "fairness_window_qualification")
+            if fairness:
+                results_payload["fairness_window_qualification"] = {
+                    **fairness, "status": "incumbent_identity_mismatch",
+                    "can_be_used_for_replace_decision": False,
+                    "reason": "current_incumbents_invalid",
+                }
+        return bool(incumbent_issues)
+
     try:
         if (
             replay_mode == "rebuild_all_with_current_incumbents"
@@ -3618,19 +3701,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             _write_report_artifacts(report=out, request=request)
             return out
 
-        if current_incumbents_snapshot is not None:
-            results_payload["current_incumbents_snapshot"] = current_incumbents_snapshot
-            incumbent_issues = _validate_current_incumbents(current_incumbents_snapshot)
-            results_payload["current_incumbents_validation"] = {
-                "status": "ok" if not incumbent_issues else "error",
-                "issues": incumbent_issues,
-                "facts_only": True,
-            }
-            if incumbent_issues:
-                out["status"] = "error"
-                out["reason"] = "current_incumbents_invalid"
-                _write_report_artifacts(report=out, request=request)
-                return out
+        if _incumbents_invalid():
+            _write_report_artifacts(report=out, request=request)
+            return out
 
         if (
             replay_mode == "rebuild_all_with_current_incumbents"
@@ -3762,6 +3835,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     evaluation_target_source=evaluation_target_source,
                     resume_execution_days=resume_execution_days,
                     replay_generation_base_config=replay_generation_base_config,
+                    frozen_execution_market_snapshots=(frozen_execution_market_snapshots
+                        if alignment_mode == "formal-current" and evaluation_target_source == "policy_raw_seat_local" else None),
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -3770,6 +3845,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                 dry_run=bool(request.dry_run),
             )
         results_payload["backfill"] = backfill_summary
+        if _incumbents_invalid():
+            _write_report_artifacts(report=out, request=request)
+            return out
         if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
             lane_id = (
                 "R"
@@ -3914,17 +3992,20 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             )
             resume_hits = 0
             total_windows = int(len(selected_window_ends))
-            for index, window_end in enumerate(selected_window_ends, start=1):
+
+            def write_window_progress(completed: int, window_end: str) -> None:
                 runtime_state["phase"] = "offline_eval_replay"
                 runtime_state["progress"] = {
-                    "completed_windows": int(index - 1),
+                    "completed_windows": int(completed),
                     "total_windows": total_windows,
                     "current_window_end": str(window_end),
                     "resume_hits": int(resume_hits),
-                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index - 1, total=total_windows),
+                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=completed, total=total_windows),
                 }
                 _write_runtime_state(runtime_state)
 
+            for index, window_end in enumerate(selected_window_ends, start=1):
+                write_window_progress(index - 1, str(window_end))
                 resumed = resumed_items.get(str(window_end))
                 if isinstance(resumed, dict):
                     resume_hits += 1
@@ -3940,15 +4021,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         trader_types=trader_types,
                     )
                     replay_items.append(resumed_item)
-                    runtime_state["phase"] = "offline_eval_replay"
-                    runtime_state["progress"] = {
-                        "completed_windows": int(index),
-                        "total_windows": total_windows,
-                        "current_window_end": str(window_end),
-                        "resume_hits": int(resume_hits),
-                        "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_windows),
-                    }
-                    _write_runtime_state(runtime_state)
+                    write_window_progress(index, str(window_end))
                     continue
 
                 try:
@@ -3969,6 +4042,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         alignment_mode=str(alignment_mode),
                         evaluation_target_source=str(evaluation_target_source),
                         trajectory_output_dir=trajectory_output_dir or None,
+                        frozen_execution_market_snapshots=(frozen_execution_market_snapshots if replay_mode == "rebuild_all_with_current_incumbents"
+                            and alignment_mode == "formal-current" and evaluation_target_source == "policy_raw_seat_local" else None),
                     )
                     report = stamp_offline_eval_artifact_identity(
                         report,
@@ -4011,15 +4086,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         }
                     )
 
-                runtime_state["phase"] = "offline_eval_replay"
-                runtime_state["progress"] = {
-                    "completed_windows": int(index),
-                    "total_windows": total_windows,
-                    "current_window_end": str(window_end),
-                    "resume_hits": int(resume_hits),
-                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_windows),
-                }
-                _write_runtime_state(runtime_state)
+                write_window_progress(index, str(window_end))
 
             results_payload["offline_eval_replay"] = {
                 "mode": window_sampling,
@@ -4058,6 +4125,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         "facts_only": True,
                     }
 
+        if _incumbents_invalid():
+            _write_report_artifacts(report=out, request=request)
+            return out
         out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
         _write_report_artifacts(report=out, request=request)
         if request.write_reports and not bool(request.prepare_only):
@@ -4172,39 +4242,7 @@ def _kwargs_optional_dict(kwargs: dict[str, object], key: str) -> JsonDict | Non
 
 
 def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
-    allowed_keys = {
-        "start_date",
-        "end_date",
-        "trader_types",
-        "horizons",
-        "replay_mode",
-        "window_sampling",
-        "plan_root",
-        "snapshot_root",
-        "generated_plan_root_base",
-        "account_snapshot_root",
-        "write_reports",
-        "retention_days",
-        "refresh_derived",
-        "dry_run",
-        "prepare_only",
-        "use_resume",
-        "request_source",
-        "runtime_channel",
-        "alignment_mode",
-        "research_experiment_flags",
-        "selection_identity",
-        "trading_policy_override_path",
-        "offline_eval_report_override_path",
-        "offline_eval_horizon_override",
-        "evaluation_seat_allocation_mode",
-        "evaluation_target_source",
-        "current_incumbents_snapshot_override_path",
-        "trader_rl_serving_registry_override_path",
-        "trajectory_output_dir",
-        "trace_id",
-        "parent_trace_id",
-    }
+    allowed_keys = {field.name for field in fields(ProductionAlignedReplayRequest)}
     unexpected_keys = sorted(set(kwargs) - allowed_keys)
     if unexpected_keys:
         raise TypeError(f"unexpected replay request argument: {unexpected_keys[0]}")

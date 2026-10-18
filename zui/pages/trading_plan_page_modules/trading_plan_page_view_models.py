@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import math
+from datetime import date
 from typing import SupportsFloat, SupportsIndex
 
 JsonDict = dict[str, object]
@@ -137,6 +138,15 @@ def _build_portfolio_view_from_raw_plan(raw_plan: JsonDict) -> JsonDict:
     }
 
 
+def _is_current_review_snapshot(snapshot: JsonDict | None, *, as_of_date: str) -> bool:
+    if snapshot is None or snapshot.get("status") != "ok" or snapshot.get("as_of_date") != as_of_date:
+        return False
+    try:
+        return date.fromisoformat(as_of_date).isoformat() == as_of_date
+    except ValueError:
+        return False
+
+
 def _build_view_plan_from_raw_plan(
     *,
     as_of_date: str,
@@ -151,6 +161,8 @@ def _build_view_plan_from_raw_plan(
     generated_at = str(plan_metadata.get("generated_at") or raw_plan.get("generated_at") or raw_plan.get("created_at") or "").strip() or "生成时间缺失"
     review_memory = page._load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = page._load_strategy_quality_snapshot(as_of_date=str(as_of_date))
+    current_memory = review_memory if _is_current_review_snapshot(review_memory, as_of_date=as_of_date) else None
+    current_quality = strategy_quality if _is_current_review_snapshot(strategy_quality, as_of_date=as_of_date) else None
     display_date = page._resolve_next_trading_day_for_display(str(as_of_date))
     return {
         "date": str(as_of_date),
@@ -164,9 +176,9 @@ def _build_view_plan_from_raw_plan(
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
         "diagnostics": diagnostics,
-        "active_experience_warnings": (_list_or_empty(review_memory.get("active_experience_warnings"))[:3] if isinstance(review_memory, dict) else []),
-        "review_memory_summary": (review_memory.get("summary") if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict) else {}),
-        "strategy_quality": strategy_quality if isinstance(strategy_quality, dict) else {},
+        "active_experience_warnings": (_list_or_empty(current_memory.get("active_experience_warnings"))[:3] if current_memory is not None else []),
+        "review_memory_summary": (_dict_or_empty(current_memory.get("summary")) if current_memory is not None else {}),
+        "strategy_quality": current_quality if current_quality is not None else {},
         "_source": {
             "plan_path": str(plan_path or ""),
             "plan_metadata": plan_metadata,

@@ -29,6 +29,160 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+@pytest.mark.parametrize("failure", [None, RuntimeError, KeyboardInterrupt])
+def test_bound_market_env_frame_scope_preserves_coverage_copies_and_outer_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[BaseException] | None,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+
+    def frame(version: str, value: float) -> pd.DataFrame:
+        return pd.DataFrame({
+            "market_env_model_version_id": [version, version], "probe": [value, value],
+        }, index=pd.date_range("2026-01-01", periods=2, name="trade_date"))
+
+    def read(version: str = "v1", **kwargs: str) -> tuple[pd.DataFrame, dict[str, object]]:
+        return facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id=version, **kwargs)
+
+    for version in ["v1", "v2"]:
+        frame(version, 0.9).reset_index().to_csv(tmp_path / f"market_env_daily_facts__000001.SH__{version}.csv", index=False)
+    outer = frame("v1", 0.1)
+    inner = frame("v1", 0.2)
+    with facts.use_bound_market_env_daily_facts_frames(frames={("000001.SH", " v1 "): outer}):
+        outer["probe"] = 99.0
+        first, diag = read()
+        assert diag["status"] == "ready" and first["probe"].tolist() == [0.1, 0.1]
+        first["probe"] = 98.0
+        assert read()[0]["probe"].tolist() == [0.1, 0.1]
+        for kwargs, status in [({"required_start_date": "2025-12-31"}, "bound_range_not_covered_start"), ({"required_end_date": "2026-01-03"}, "bound_range_not_covered_end")]:
+            failed, diag = read(**kwargs)
+            assert failed.empty and diag["status"] == status
+        assert read()[1]["status"] == "ready"
+        # An unregistered binding keeps its original disk read semantics.
+        assert read("v2")[0]["probe"].tolist() == [0.9, 0.9]
+        frame("v2", 0.8).reset_index().to_csv(tmp_path / "market_env_daily_facts__000001.SH__v2.csv", index=False)
+        assert read("v2")[0]["probe"].tolist() == [0.8, 0.8]
+        try:
+            with facts.use_bound_market_env_daily_facts_frames(frames={("000001.SH", "v1"): inner}):
+                assert read()[0]["probe"].tolist() == [0.2, 0.2]
+                if failure is not None:
+                    raise failure("isolated_scope_exit")
+        except (RuntimeError, KeyboardInterrupt) as exc:
+            assert failure is type(exc)
+        assert read()[0]["probe"].tolist() == [0.1, 0.1]
+        with pytest.raises(ValueError, match="trade_date_index_required"), facts.use_bound_market_env_daily_facts_frames(frames={("000001.SH", "v1"): inner.reset_index()}):
+            pytest.fail("invalid scope must not enter")
+        assert read()[0]["probe"].tolist() == [0.1, 0.1]
+    assert facts._BOUND_FACTS_FRAMES.get() is None
+    assert read()[0]["probe"].tolist() == [0.9, 0.9]
+
+
+@pytest.mark.parametrize("update_pointer,failure_stage", [(False, "none"), (True, "none"), (False, "csv"), (True, "csv"), (False, "csv_commit"), (True, "pointer")])
+def test_market_env_refresh_publishes_complete_files_and_preserves_failed_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, update_pointer: bool, failure_stage: str,
+) -> None:
+    from types import SimpleNamespace
+    from typing import TextIO, cast
+
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
+
+    target = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
+    pointer = tmp_path / "pointer.json"
+    old = pd.DataFrame({
+        "trade_date": ["2026-01-01", "2026-01-02"],
+        "market_env_model_version_id": ["fixture_version"] * 2, "probe_value": [0.1, 0.1],
+    })
+    new = pd.DataFrame({
+        "trade_date": ["2026-01-01", "2026-01-02", "2026-01-03"],
+        "market_env_model_version_id": ["fixture_version"] * 3, "probe_value": [0.1, 0.1, 0.9],
+    })
+    old.to_csv(target, index=False)
+    pointer.write_text(json.dumps({"status": "ready", "model_version_id": "previous_version"}), encoding="utf-8")
+    old_csv, old_pointer = target.read_bytes(), pointer.read_bytes()
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    monkeypatch.setattr(facts, "_load_index_daily_csv", lambda *a, **kw: pd.DataFrame({"date": pd.to_datetime(["2026-01-03"])}))
+    monkeypatch.setattr(facts, "build_market_env_daily_facts_frame", lambda **kw: new)
+    monkeypatch.setattr(MarketEnvJudgeFactory, "create_market_env_judge", lambda *a, **kw: SimpleNamespace(load_model=lambda *a, **kw: True))
+    original_csv = pd.DataFrame.to_csv
+    original_commit = AtomicFileWriter._atomic_commit
+    current_failure = failure_stage
+    mid_write_reads: list[tuple[object, list[float]]] = []
+    pointer_commit_checks: list[bytes] = []
+
+    def write_partial_then_complete(handle: TextIO) -> None:
+        handle.write("trade_date,market_env_model_version_id\n")
+        handle.flush()
+        loaded, diag = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id="fixture_version")
+        values = loaded["probe_value"].tolist() if not loaded.empty else []
+        mid_write_reads.append((diag.get("status"), values))
+        if current_failure == "csv":
+            raise OSError("isolated_csv_serialization_failure")
+        handle.seek(0)
+        handle.truncate()
+        original_csv(new, handle, index=False)
+
+    def staged_csv(frame: pd.DataFrame, path_or_buf: object = None, *args: object, **kwargs: object) -> None:
+        if frame is not new:
+            original_csv(frame, path_or_buf, *args, **kwargs)
+        elif isinstance(path_or_buf, str | Path):
+            with Path(path_or_buf).open("w", encoding="utf-8") as handle:
+                write_partial_then_complete(handle)
+        else:
+            write_partial_then_complete(cast(TextIO, path_or_buf))
+
+    def checked_commit(writer: AtomicFileWriter) -> None:
+        if writer.target_path == target and current_failure == "csv_commit":
+            raise OSError("isolated_csv_commit_failure")
+        if writer.target_path == pointer:
+            pointer_commit_checks.append(pointer.read_bytes())
+            loaded, diag = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id="fixture_version")
+            assert diag["status"] == "ready" and len(loaded) == 3
+            if current_failure == "pointer":
+                raise OSError("isolated_pointer_commit_failure")
+        original_commit(writer)
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", staged_csv)
+    monkeypatch.setattr(AtomicFileWriter, "_atomic_commit", checked_commit)
+
+    def refresh() -> dict[str, object]:
+        return facts.refresh_market_env_daily_facts_for_model(
+            model_version_id="fixture_version", model_path="unused", index_symbols=["000001.SH"],
+            as_of_date="2026-01-03", lookback_days=20, model_feature_profile=MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+            model_feature_count=1, pointer_path=pointer, update_pointer=update_pointer, pandera_enabled=False,
+        )
+
+    if failure_stage != "none":
+        with pytest.raises(OSError, match=f"isolated_{failure_stage}_"):
+            refresh()
+        assert pointer.read_bytes() == old_pointer
+        if failure_stage in {"csv", "csv_commit"}:
+            assert target.read_bytes() == old_csv
+        assert not list(tmp_path.glob(".*.tmp"))
+        current_failure = "none"
+    # The consumer always sees the last complete publication during serialization.
+    assert all(status == "ready" and values == [0.1, 0.1] for status, values in mid_write_reads)
+    mid_write_reads.clear()
+    out = refresh()
+    assert out["success"] is True
+    loaded, diag = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id="fixture_version")
+    assert diag["status"] == "ready" and loaded["probe_value"].tolist() == [0.1, 0.1, 0.9]
+    if update_pointer:
+        published = _require_json_dict(json.loads(pointer.read_text(encoding="utf-8")))
+        assert published["model_version_id"] == "fixture_version"
+        assert pointer_commit_checks and all(value == old_pointer for value in pointer_commit_checks)
+    else:
+        assert pointer.read_bytes() == old_pointer and not pointer_commit_checks
+    complete_csv = target.read_bytes()
+    mid_write_reads.clear()
+    assert refresh()["success"] is True
+    assert target.read_bytes() == complete_csv
+    assert all(status == "ready" and values == [0.1, 0.1, 0.9] for status, values in mid_write_reads)
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
 def test_load_market_env_daily_fact_for_model_version_reads_only_bound_file(
     tmp_path: Path, monkeypatch
 ) -> None:

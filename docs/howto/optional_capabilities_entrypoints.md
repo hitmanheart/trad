@@ -18,7 +18,7 @@
     - 读法补充：运行中若 `studies[].total_trials` 看起来偏小，先看 `diagnostics.n_trials_requested`；`studies[].total_trials/materialized_trials` 代表当前 sqlite 已物化 trial 数，不等于整批计划总轮数。
     - 若 batch summary 声明了 child study 但其 `summary_path` / study 目录不存在，progress 会返回 `status=artifact_missing` 并保留缺失 child 行；这表示研究证据不完整，不得按“已完成但 0 trials”解读。
     - readiness 会对同一 batch 做这项 child artifact 一致性复核；若 pointer 摘要声称完成而 child 产物缺失，会增加 `rl_optuna_batch_child_artifact_missing:*` blocker。
-    - 身份边界：progress 默认遵循显式 batch pointer；只有 pointer 缺失时才按目录发现批次。readiness 则读取显式 `optuna_batch_last*` pointer 作为历史兼容性证据。两者的 `batch_id` 不同时，表示读板范围不同，不得把其中一个默认为另一个的当前晋级证据。
+    - 身份边界：progress 默认遵循显式 batch pointer；pointer 缺失且没有活动训练任务时返回 `unavailable`，不从历史目录猜测当前批次。readiness 则读取显式 `optuna_batch_last*` pointer 作为历史兼容性证据。两者的 `batch_id` 不同时，表示读板范围不同，不得把其中一个默认为另一个的当前晋级证据。
   - `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
 - UI 入口：
   - 侧边栏 `系统工具 -> 外挂能力看板`

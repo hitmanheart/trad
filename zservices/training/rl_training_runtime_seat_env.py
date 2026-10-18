@@ -90,7 +90,6 @@ from zservices.training.rl_training_runtime_reset_helpers import (
 )
 from zservices.training.rl_training_runtime_risk_helpers import (
     refresh_symbol_env_runtime_state as _helper_refresh_symbol_env_runtime_state,
-    resolve_runtime_risk_params as _helper_resolve_runtime_risk_params,
     resolve_symbol_risk_threshold as _helper_resolve_symbol_risk_threshold,
 )
 from zservices.training.rl_training_runtime_risk_pressure_helpers import (
@@ -114,7 +113,6 @@ from zservices.training.rl_training_runtime_seat_env_support import (
 )
 from zservices.training.rl_training_runtime_state_helpers import (
     build_holding_style_summary_from_symbol_views as _helper_build_holding_style_summary_from_symbol_views,
-    build_live_risk_pressure_summary as _helper_build_live_risk_pressure_summary,
     build_state_vector as _helper_build_state_vector,
     collect_state_symbol_views as _helper_collect_state_symbol_views,
 )
@@ -128,6 +126,8 @@ from zservices.training.rl_training_runtime_step_helpers import (
 )
 from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
 from zservices.training.rl_training_runtime_tradability_helpers import (
+    FrozenTrainingTradabilitySnapshot,
+    build_frozen_training_tradability_cache,
     build_tradability_market_facts as _helper_build_tradability_market_facts,
     check_symbol_tradability as _helper_check_symbol_tradability,
     get_tradability_snapshot_bundle as _helper_get_tradability_snapshot_bundle,
@@ -280,6 +280,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         policy_config_override: Mapping[str, object] | None = None,
         disable_dynamic_risk_scaling: bool = False,
         risk_manager: object | None = None,
+        risk_config_override: Mapping[str, object] | None = None,
+        training_tradability_snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot] | None = None,
         enable_fundamental: bool = False,
         enable_sector_features: bool = False,
         enable_sector_weak_moneyflow_features: bool = False,
@@ -291,6 +293,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         enable_market_env_raw_breadth: bool = False,
         enable_market_env_global_once: bool = False,
         enable_holding_age_context: bool = False,
+        enable_execution_lot_context: bool = False,
         enable_stock_behavior_features: bool = False,
         enable_distribution_risk_candidate_features: bool = False,
         fundamental_analyzer: object | None = None,
@@ -332,7 +335,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._rng = np.random.default_rng(int(seed))
         self._risk_params_override = dict(risk_params_override or {})
         self._policy_config_override = dict(policy_config_override or {})
-        self._risk_manager = risk_manager or RiskManager()
+        if risk_config_override is not None and (not risk_config_override or risk_manager is not None):
+            raise ValueError("risk_config_override_empty_or_conflicting_manager")
+        self._risk_manager = (
+            RiskManager(config=risk_config_override)
+            if risk_config_override is not None
+            else risk_manager or RiskManager()
+        )
         self._disable_dynamic_risk_scaling = bool(disable_dynamic_risk_scaling)
         self._reward_mode = _normalize_reward_mode(reward_mode)
         self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
@@ -362,6 +371,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             np.random.SeedSequence([int(seed) % (2**32), 1])
         )
         self._episode_start_steps: list[int] = []
+        self._episode_min_start_step = 0
+        self._symbol_history_start_steps: dict[str, int] = {}
         self._active_symbol_schedule_digest = hashlib.sha256()
         self._active_symbol_schedule_count = 0
         self._ranked_symbols_by_date: dict[str, list[str]] = {}
@@ -399,13 +410,15 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             enable_market_env_global_once and self._enable_market_env_features
         )
         self._enable_holding_age_context = bool(enable_holding_age_context)
+        self._enable_execution_lot_context = bool(enable_execution_lot_context)
+        if self._enable_execution_lot_context and (
+            self._enable_holding_age_context or not self._enable_market_env_global_once
+        ):
+            raise ValueError("execution_lot_context_requires_seat_global_market_without_holding_age")
         self._slot_position_context_feature_names = list(
             _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES
+            + (_SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES if self._enable_holding_age_context else ())
         )
-        if self._enable_holding_age_context:
-            self._slot_position_context_feature_names.extend(
-                _SEAT_SLOT_HOLDING_AGE_FEATURE_NAMES
-            )
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
         self._enable_distribution_risk_candidate_features = bool(enable_distribution_risk_candidate_features)
         (
@@ -429,6 +442,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._current_step = 0
         self._episode_count = 0
         self._episode_max_steps = 0
+        self._episode_observation_only = False
         self._performance_history: list[float] = []
         self._episode_holding_periods_days: list[float] = []
         self._episode_buy_diagnostics = self._new_buy_execution_summary()
@@ -444,7 +458,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._market_state_cache: dict[tuple[str, int], np.ndarray] = {}
         self._step_price_cache: dict[tuple[int, int, str], float] = {}
         self._step_date_cache: dict[tuple[int, int, bool], pd.Timestamp | None] = {}
-        self._tradability_snapshot_cache: dict[str, JsonDict] = {}
+        self._training_tradability_bound = training_tradability_snapshots is not None
+        self._tradability_snapshot_cache: dict[str, JsonDict] = (
+            {} if training_tradability_snapshots is None else build_frozen_training_tradability_cache(training_tradability_snapshots)
+        )
         self._tradability_result_cache: dict[tuple[str, int, str, bool, str], JsonDict] = {}
         self._step_symbol_views_cache: dict[tuple[int, bool], tuple[float, JsonRows]] = {}
         self._risk_signal_cache: dict[tuple[str, int, bool, float, float], JsonDict] = {}
@@ -456,7 +473,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         sample_obs = self._build_symbol_block(
             symbol=sample_symbol,
             env=sample_env,
-            current_step=0,
+            current_step=self._get_symbol_history_start_step(sample_symbol),
             cash=float(self._initial_balance),
             total_portfolio_value=float(self._initial_balance),
         )
@@ -700,20 +717,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             build_runtime_risk_metadata_view_fn=_metadata_build_runtime_risk_metadata_view,
         )
-
-    def _resolve_runtime_risk_params(self) -> tuple[JsonDict, JsonDict]:
-        return _helper_resolve_runtime_risk_params(
-            risk_manager=self._risk_manager,
-            trader_id=self._trader_id,
-            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-        )
-
-    def _get_symbol_asset_risk_params(self, symbol: str) -> JsonDict:
-        raw_asset_specific_risk = getattr(self._risk_manager, "asset_specific_risk", {})
-        if not isinstance(raw_asset_specific_risk, dict):
-            return {}
-        raw_entry = raw_asset_specific_risk.get(str(symbol), {})
-        return dict(raw_entry) if isinstance(raw_entry, dict) else {}
 
     def _resolve_symbol_risk_threshold(
         self,
@@ -1063,6 +1066,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._risk_signal_cache.clear()
 
     def _get_tradability_snapshot_bundle(self, *, current_date: pd.Timestamp | None) -> JsonDict:
+        date_key = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
+        if self._training_tradability_bound and date_key not in self._tradability_snapshot_cache:
+            raise ValueError(f"frozen_training_tradability_date_unavailable:{date_key}")
         return _helper_get_tradability_snapshot_bundle(
             current_date=current_date,
             tradability_snapshot_cache=self._tradability_snapshot_cache,
@@ -1093,20 +1099,35 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
 
     def _resolve_episode_start_step(self, *, episode_max_steps: int) -> int:
         if self._episode_start_policy != EPISODE_START_SEEDED_RANDOM:
-            return 0
+            return int(self._episode_min_start_step)
         max_start = max(
-            0,
+            int(self._episode_min_start_step),
             int(episode_max_steps) - int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
         )
-        if max_start <= 0:
-            return 0
-        return int(self._episode_start_rng.integers(0, int(max_start) + 1))
+        if max_start <= self._episode_min_start_step:
+            return int(self._episode_min_start_step)
+        return int(self._episode_start_rng.integers(self._episode_min_start_step, int(max_start) + 1))
+
+    def _get_symbol_history_start_step(self, symbol: str) -> int:
+        cached = self._symbol_history_start_steps.get(symbol)
+        if cached is not None:
+            return cached
+        data = self._symbol_to_df[symbol]
+        values = data.loc[:, ["open", "high", "low", "close"]].to_numpy(dtype=float)
+        valid = np.flatnonzero(np.all(np.isfinite(values) & (values > 0.0), axis=1))
+        if len(valid) == 0:
+            raise ValueError(f"symbol_observation_history_unavailable:{symbol}")
+        first = int(valid[0])
+        if first + self._window_size > len(data):
+            raise ValueError(f"symbol_observation_warmup_incomplete:{symbol}")
+        self._symbol_history_start_steps[symbol] = first
+        return first
 
     def get_episode_start_sampling_diagnostics(self) -> JsonDict:
         starts = [int(value) for value in self._episode_start_steps]
         episode_max_steps = int(self._episode_max_steps)
         max_start_step = max(
-            0,
+            int(self._episode_min_start_step),
             int(episode_max_steps) - int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
         )
         return {
@@ -1117,6 +1138,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
             "episode_max_steps": int(episode_max_steps),
             "max_start_step": int(max_start_step),
+            "min_start_step": int(self._episode_min_start_step),
             "episode_count": int(len(starts)),
             "active_symbol_schedule_digest_sha256": (
                 self._active_symbol_schedule_digest.hexdigest()
@@ -1477,6 +1499,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             build_slot_position_context_features_fn=self._build_slot_position_context_features,
             positions=self._positions,
             get_step_price_fn=self._get_step_price,
+            execution_lot_size=_A_SHARE_BUY_LOT_SIZE if self._enable_execution_lot_context else None,
         )
 
     def _build_slot_position_context_features_from_view(
@@ -1517,19 +1540,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             slot_position_context_feature_count=len(self._slot_position_context_feature_names),
             include_holding_age_context=bool(self._enable_holding_age_context),
             get_holding_age_ratio_fn=self._get_holding_age_ratio,
-        )
-
-    def _build_live_risk_pressure_summary(
-        self,
-        *,
-        current_step: int,
-        for_trade: bool,
-    ) -> JsonDict:
-        return _helper_build_live_risk_pressure_summary(
-            current_step=int(current_step),
-            for_trade=bool(for_trade),
-            collect_state_symbol_views_fn=self._collect_state_symbol_views,
-            build_live_risk_pressure_summary_from_symbol_views_fn=self._build_live_risk_pressure_summary_from_symbol_views,
         )
 
     def _collect_state_symbol_views(
@@ -1618,6 +1628,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._live_purchase_date_evidence = None
         self._clear_episode_dynamic_caches()
         options0 = options if isinstance(options, dict) else {}
+        self._episode_observation_only = options0.get("observation_only") is True
         has_fixed_symbols = isinstance(options0.get("fixed_active_symbols"), (list, tuple))
         if (
             self._active_symbol_permutation_policy
@@ -1658,13 +1669,19 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             new_risk_response_summary_fn=self._new_risk_response_summary,
             new_cash_reserve_summary_fn=self._new_cash_reserve_summary,
         )
-        self._episode_max_steps = max(
-            1,
-            min(
-                int(max(1, len(self._get_or_create_symbol_env(sym).data) - int(self._window_size)))
-                for sym in self._active_symbols
-            ),
+        self._episode_max_steps = min(
+            len(self._get_or_create_symbol_env(sym).data) - self._window_size
+            for sym in self._active_symbols
         )
+        self._episode_min_start_step = max(
+            self._get_symbol_history_start_step(sym) for sym in self._active_symbols
+        )
+        if self._episode_min_start_step > 0:
+            reference = self._symbol_to_df[self._active_symbols[0]].index
+            if any(not self._symbol_to_df[sym].index.equals(reference) for sym in self._active_symbols):
+                raise ValueError("active_basket_calendar_mismatch")
+        if self._episode_min_start_step >= self._episode_max_steps and not self._episode_observation_only:
+            raise ValueError("active_basket_execution_window_empty")
         self._current_step = self._resolve_episode_start_step(
             episode_max_steps=int(self._episode_max_steps)
         )
@@ -1677,6 +1694,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "active_symbol_permutation_policy": str(self._active_symbol_permutation_policy),
             "episode_start_policy": str(self._episode_start_policy),
             "episode_start_step": int(self._current_step),
+            "episode_min_start_step": int(self._episode_min_start_step),
             "episode_max_steps": int(self._episode_max_steps),
             "episode_min_remaining_steps": int(EPISODE_START_RANDOM_MIN_REMAINING_STEPS),
         }
@@ -1734,6 +1752,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         )
 
     def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, JsonDict]:
+        if self._episode_observation_only:
+            raise ValueError("observation_only_episode_cannot_execute")
         bucket_actions: list[int] = []
         continuous_target_position_ratios_raw: list[float] = []
         if self._uses_bucket_action_space():
@@ -1823,6 +1843,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 slot_kind = "sell"
             else:
                 slot_kind = "hold"
+
+            def _record_rejection(
+                reason: str, side: str = slot_kind, symbol: str = sym, slot_index: int = slot_idx,
+                bucket_id: int | None = target_bucket_id, target_ratio: float = desired_target_ratio,
+                /, **details: object,
+            ) -> None:
+                nonlocal invalid_count
+                invalid_count += 1
+                self._record_trade(
+                    trades=trades, side=side, symbol=symbol, executed=False,
+                    reason=reason, slot_index=int(slot_index), target_bucket_id=bucket_id,
+                    target_position_ratio=float(target_ratio), **details,
+                )
+
             if slot_idx < len(slot_action_plans):
                 slot_action_plans[slot_idx] = {
                     "symbol": str(sym),
@@ -1845,16 +1879,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 if pass_side == "buy" and slot_kind != "buy":
                     continue
                 if current_price <= 0.0:
-                    invalid_count += 1
-                    self._record_trade(
-                        trades=trades,
-                        side=pass_side,
-                        symbol=sym,
-                        executed=False,
-                        reason="invalid_price",
-                        slot_index=int(slot_idx),
-                        target_bucket_id=target_bucket_id,
-                        target_position_ratio=float(desired_target_ratio),
+                    _record_rejection(
+                        "invalid_price",
                         **(
                             {
                                 "current_price": None,
@@ -1873,17 +1899,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     continue
                 if pass_side == "sell":
                     if shares <= 0.0:
-                        invalid_count += 1
-                        self._record_trade(
-                            trades=trades,
-                            side="sell",
-                            symbol=sym,
-                            executed=False,
-                            reason="no_position",
-                            slot_index=int(slot_idx),
-                            target_bucket_id=target_bucket_id,
-                            target_position_ratio=float(desired_target_ratio),
-                        )
+                        _record_rejection("no_position")
                         continue
                     tradability = self._check_symbol_tradability(
                         symbol=str(sym),
@@ -1893,17 +1909,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         for_trade=True,
                     )
                     if not bool(tradability.get("is_tradable", True)):
-                        invalid_count += 1
                         reasons = _list_or_empty(tradability.get("reasons"))
-                        self._record_trade(
-                            trades=trades,
-                            side="sell",
-                            symbol=sym,
-                            executed=False,
-                            reason=str(reasons[0] if reasons else "tradability_blocked"),
-                            slot_index=int(slot_idx),
-                            target_bucket_id=target_bucket_id,
-                            target_position_ratio=float(desired_target_ratio),
+                        _record_rejection(
+                            str(reasons[0] if reasons else "tradability_blocked"),
                             tradability_reasons=list(reasons),
                             tradability_details=_dict_or_empty(tradability.get("details")),
                         )
@@ -1913,17 +1921,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         current_date=pd.Timestamp(current_date) if current_date is not None else None,
                     )
                     if sellable_shares <= 0.0:
-                        invalid_count += 1
-                        self._record_trade(
-                            trades=trades,
-                            side="sell",
-                            symbol=sym,
-                            executed=False,
-                            reason="t_plus_1_blocked",
-                            slot_index=int(slot_idx),
-                            target_bucket_id=target_bucket_id,
-                            target_position_ratio=float(desired_target_ratio),
-                        )
+                        _record_rejection("t_plus_1_blocked")
                         continue
                     desired_sell_value = float(max(0.0, current_position_value - total_pv * desired_target_ratio))
                     trade_value = float(min(current_position_value, desired_sell_value, sellable_shares * current_price))
@@ -1962,38 +1960,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     )
                     continue
                 target_value_to_buy = float(max(0.0, total_pv * max(0.0, ratio_delta)))
-                if ratio_delta <= 0.0:
-                    invalid_count += 1
-                    self._record_trade(
-                        trades=trades,
-                        side="buy",
-                        symbol=sym,
-                        executed=False,
-                        reason="max_position_reached",
-                        slot_index=int(slot_idx),
-                        target_bucket_id=target_bucket_id,
-                        target_position_ratio=float(desired_target_ratio),
-                        current_price=float(current_price),
-                        trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
-                        pre_buy_balance=float(self._balance),
-                        available_cash_before_request=None,
-                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
-                        requested_buy_value=0.0,
-                        requested_buy_shares=0.0,
-                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
-                    )
-                    continue
                 if target_value_to_buy <= 0.0:
-                    invalid_count += 1
-                    self._record_trade(
-                        trades=trades,
-                        side="buy",
-                        symbol=sym,
-                        executed=False,
-                        reason="no_cash",
-                        slot_index=int(slot_idx),
-                        target_bucket_id=target_bucket_id,
-                        target_position_ratio=float(desired_target_ratio),
+                    _record_rejection(
+                        "no_cash",
                         current_price=float(current_price),
                         trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
                         pre_buy_balance=float(self._balance),
@@ -2012,17 +1981,9 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     for_trade=True,
                 )
                 if not bool(tradability.get("is_tradable", True)):
-                    invalid_count += 1
                     reasons = _list_or_empty(tradability.get("reasons"))
-                    self._record_trade(
-                        trades=trades,
-                        side="buy",
-                        symbol=sym,
-                        executed=False,
-                        reason=str(reasons[0] if reasons else "tradability_blocked"),
-                        slot_index=int(slot_idx),
-                        target_bucket_id=target_bucket_id,
-                        target_position_ratio=float(desired_target_ratio),
+                    _record_rejection(
+                        str(reasons[0] if reasons else "tradability_blocked"),
                         current_price=float(current_price),
                         trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
                         pre_buy_balance=float(self._balance),

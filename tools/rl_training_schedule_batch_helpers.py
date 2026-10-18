@@ -9,6 +9,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,6 +21,7 @@ from tools.rl_training_schedule_audit_helpers import (
 from zservices.training.rl_training_runtime_schedule import (
     build_relative_cross_seed_prior,
     build_skipped_training_repeat_result_entry,
+    build_training_repeat_plan as _build_training_repeat_plan,
     normalize_repeat_selection_mode,
     primary_policy_raw_repeat_preliminary_passed,
     resolve_canonical_repeat_result,
@@ -136,6 +138,8 @@ def _load_formal_repeat_resume_context(
         or str(manifest.get("run_id") or "") != run_id
         or str(manifest.get("trader_type") or "") != trader_type
         or str(metadata.get("schedule_mode") or metadata.get("mode") or "") != "formal"
+        or str(metadata.get("training_release_lane") or "") != "formal_challenger"
+        or bool(metadata.get("research_only")) or bool(metadata.get("diagnostic_only"))
         or int(metadata.get("repeat_index") or 0) != 1
         or int(metadata.get("repeat_total") or 0) != 2
         or bool(metadata.get("registry_write_applied"))
@@ -150,6 +154,34 @@ def _load_formal_repeat_resume_context(
     if not isinstance(request, dict) or str(result.get("request_sha256") or "") != _json_sha256(request):
         raise ValueError("formal_repeat_resume_request_digest_mismatch")
     artifact_id = str(request.get("artifact_id") or result.get("challenger_artifact_id") or "")
+    training_date = str(manifest.get("as_of_date") or "")
+    evaluation_end = str(request.get("evaluation_end_date") or "")
+    evaluation_days = request.get("evaluation_trading_days")
+    canonical_days = _resolve_formal_reference_trading_days(
+        as_of_date=evaluation_end, horizon_days=25,
+    ) if evaluation_end else []
+    try:
+        dates_valid = bool(
+            len(canonical_days) == 25
+            and evaluation_days == canonical_days
+            and canonical_days[-1] == evaluation_end
+            and date.fromisoformat(canonical_days[0]) > date.fromisoformat(training_date)
+        )
+    except ValueError:
+        dates_valid = False
+    if (
+        not dates_valid
+        or str(request.get("artifact_as_of_date") or "") != training_date
+        or str(request.get("training_as_of_date") or "") != training_date
+        or str(request.get("as_of_date") or "") != evaluation_end
+        or str(request.get("evaluation_window_start") or "") != canonical_days[0]
+        or str(request.get("evaluation_window_end") or "") != evaluation_end
+        or str(result.get("compare_window_start") or "") != canonical_days[0]
+        or str(result.get("compare_window_end") or "") != evaluation_end
+        or str(request.get("promotion_metric_scope") or "") != "post_training_oos"
+        or str(result.get("promotion_metric_scope") or "") != "post_training_oos"
+    ):
+        raise ValueError("formal_repeat_resume_oos_dates_invalid")
     rolling = result.get("rolling_research_account_evidence")
     rolling = dict(rolling) if isinstance(rolling, dict) else {}
     if (
@@ -159,7 +191,6 @@ def _load_formal_repeat_resume_context(
         or str(request.get("run_id") or "") != run_id
         or str(request.get("trader_type") or "") != trader_type
         or str(request.get("artifact_id") or "") != artifact_id
-        or str(request.get("as_of_date") or "") != str(manifest.get("as_of_date") or "")
         or str(rolling.get("status") or "") != "ok"
         or str(rolling.get("semantics_version") or "")
         != "account_epoch_events_continuous_t1_v1"
@@ -238,6 +269,10 @@ def _load_formal_repeat_resume_context(
         "policy_raw_result_path": str(result_path.as_posix()),
         "policy_raw_request_sha256": str(result.get("request_sha256") or ""),
         "selection": selection,
+        "training_as_of_date": training_date,
+        "evaluation_end_date": evaluation_end,
+        "evaluation_trading_days": canonical_days,
+        "metadata": metadata,
     }
 
 _MAIN_MODULE: object | None = None
@@ -408,6 +443,15 @@ def _proxy_main_callable(name: str) -> Callable[..., Any]:
     return _call
 
 
+def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int) -> list[str]:
+    result = _proxy_main_callable('_resolve_formal_reference_trading_days')(
+        as_of_date=as_of_date, horizon_days=horizon_days,
+    )
+    if not isinstance(result, list) or any(not isinstance(day, str) for day in result):
+        raise TypeError("formal_reference_trading_days_contract_invalid")
+    return result
+
+
 def configure_main_module(main_module: object) -> None:
     global _MAIN_MODULE
     _MAIN_MODULE = main_module
@@ -470,6 +514,18 @@ def _resolve_batch_input_context(
     auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
     stock_selection_iso = _latest_stock_selection_history_as_of_date()
     explicit_as_of_date = str(args.as_of_date or "").strip()
+    resume = _load_formal_repeat_resume_context(
+        args=args, mode=str(getattr(args, "mode", "")), traders=traders,
+    )
+    if resume:
+        if explicit_as_of_date and explicit_as_of_date != resume["training_as_of_date"]:
+            raise ValueError("formal_repeat_resume_training_cutoff_mismatch")
+        explicit_as_of_date = str(resume["training_as_of_date"])
+        schedule_meta_raw = sched.get("__schedule_meta__")
+        schedule_meta = schedule_meta_raw if isinstance(schedule_meta_raw, dict) else {}
+        if schedule_meta.get("research_only") or schedule_meta.get("diagnostic_only"):
+            raise ValueError("formal_repeat_resume_requires_formal_schedule")
+        sched = {**sched, str(resume["trader_type"]): dict(resume["metadata"])}
     if explicit_as_of_date:
         as_of_date = explicit_as_of_date
         as_of_date_source = "explicit_cli"
@@ -483,6 +539,11 @@ def _resolve_batch_input_context(
         as_of_date = ""
         as_of_date_source = "unavailable"
     reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
+    if resume:
+        resume_trader = str(resume["trader_type"])
+        if reuse_selection_map.get(resume_trader, resume["run_id"]) != resume["run_id"]:
+            raise ValueError("formal_repeat_resume_selection_source_mismatch")
+        reuse_selection_map[resume_trader] = str(resume["run_id"])
     compare_baseline_map = _parse_run_id_mapping(
         str(args.compare_baseline_run_id or ""),
         traders,
@@ -609,6 +670,8 @@ def _prepare_trader_plan_contexts(
         mode=str(mode),
         traders=traders,
     )
+    if resume_context and str(as_of_date) != resume_context["training_as_of_date"]:
+        raise ValueError("formal_repeat_resume_training_cutoff_mismatch")
     frozen_registry_path = ""
     frozen_registry_payload: dict[str, Any] = {}
     repeat_freeze_required = False
@@ -663,9 +726,46 @@ def _prepare_trader_plan_contexts(
     trader_plan_contexts: dict[str, dict[str, Any]] = {}
     schedule_meta = sched.get("__schedule_meta__")
     schedule_meta = dict(schedule_meta) if isinstance(schedule_meta, dict) else {}
+    if resume_context and (schedule_meta.get("research_only") or schedule_meta.get("diagnostic_only")):
+        raise ValueError("formal_repeat_resume_requires_formal_schedule")
     for tt in traders:
         cfg = sched.get(tt, {})
         cfg = dict(cfg) if isinstance(cfg, dict) else {}
+        if resume_context:
+            cfg = dict(resume_context["metadata"])
+            cfg["formal_repeat_runs"] = 2
+            cfg["formal_repeat_selection_mode"] = "same_pool"
+            cfg["selection_reuse_run_id"] = str(resume_context["run_id"])
+            cfg["evaluation_end_date"] = str(resume_context["evaluation_end_date"])
+            cfg["evaluation_trading_days"] = list(resume_context["evaluation_trading_days"])
+            for field in ("max_broad_symbols", "max_fine_symbols"):
+                override = getattr(args, field, None)
+                if override is not None and override != cfg.get(field):
+                    raise ValueError(f"formal_repeat_resume_training_config_mismatch:{field}")
+            binding_raw = cfg.get("formal_candidate_snapshot_binding")
+            binding = binding_raw if isinstance(binding_raw, dict) else {}
+            for field, expected in {
+                "observation_schema_version": cfg.get("observation_schema_version"),
+                "observation_profile": cfg.get("observation_profile"),
+                "buy_execution_projection_mode": cfg.get("buy_execution_projection_mode"),
+                "formal_candidate_snapshot_path": cfg.get("candidate_snapshot_path"),
+                "formal_candidate_selector_version_id": cfg.get("expected_candidate_stock_selector_version_id"),
+                "formal_reference_selector_snapshot_root": binding.get("source_snapshot_root"),
+            }.items():
+                override = str(getattr(args, field, "") or "").strip()
+                if override and override != str(expected or ""):
+                    raise ValueError(f"formal_repeat_resume_training_config_mismatch:{field}")
+            if bool(getattr(args, "force_disable_fundamental", False)) and cfg.get("enable_fundamental") is not False:
+                raise ValueError("formal_repeat_resume_training_config_mismatch:enable_fundamental")
+            if bool(getattr(args, "new_standard_precheck", False)) and not cfg.get("new_standard_precheck"):
+                raise ValueError("formal_repeat_resume_training_config_mismatch:new_standard_precheck")
+            if str(getattr(args, "frozen_optuna_summary_path", "") or "").strip():
+                raise ValueError("formal_repeat_resume_frozen_optuna_override_forbidden")
+            if any(getattr(args, field, None) is not None for field in (
+                "research_algorithm_seed", "research_continuous_action_mean_init",
+                "research_continuous_action_log_std_init",
+            )) or str(getattr(args, "research_action_space_family", "") or ""):
+                raise ValueError("formal_repeat_resume_research_override_forbidden")
         if frozen_registry_path:
             incumbents = frozen_registry_payload.get("incumbents")
             frozen_node = incumbents.get(str(tt)) if isinstance(incumbents, dict) else None
@@ -682,29 +782,25 @@ def _prepare_trader_plan_contexts(
             cfg["frozen_incumbent_registry_batch_id"] = str(
                 resume_context.get("frozen_registry_batch_id") or bid
             )
-        meta, planned, repeat_plan = _build_trader_plan_context(
-            trader_type=str(tt),
-            cfg=cfg,
-            args=args,
-            mode=str(mode),
-            batch_id=bid,
-            as_of_date=str(as_of_date),
-            reuse_selection_map=reuse_selection_map,
-            compare_baseline_map=compare_baseline_map,
-            schedule_meta=schedule_meta,
-        )
-        if resume_context and str(tt) == str(resume_context["trader_type"]):
+        if resume_context:
+            meta = dict(cfg)
+            meta.update({"as_of_date": str(as_of_date), "device": str(args.device)})
             original_group_id = str(resume_context["repeat_group_id"])
+            repeat_plan = _build_training_repeat_plan(
+                trader_type=str(tt), mode=str(mode), base_seed=int(meta["seed"]),
+                metadata=meta, repeat_group_id=original_group_id,
+            )
             if not original_group_id or len(repeat_plan) != 2:
                 raise RuntimeError("formal_repeat_resume_plan_identity_invalid")
-            for repeat_item in repeat_plan:
-                repeat_item["repeat_group_id"] = original_group_id
-                repeat_meta = repeat_item.get("extra_metadata")
-                if isinstance(repeat_meta, dict):
-                    repeat_meta["repeat_group_id"] = original_group_id
             meta["repeat_group_id"] = original_group_id
-            planned["meta"] = dict(meta)
-            planned["repeat_plan"] = _build_planned_repeat_view(repeat_plan)
+            planned = {"trader_type": str(tt), "window_days": int(meta.get("window_days", 80)),
+                       "meta": dict(meta), "repeat_plan": _build_planned_repeat_view(repeat_plan)}
+        else:
+            meta, planned, repeat_plan = _build_trader_plan_context(
+                trader_type=str(tt), cfg=cfg, args=args, mode=str(mode), batch_id=bid,
+                as_of_date=str(as_of_date), reuse_selection_map=reuse_selection_map,
+                compare_baseline_map=compare_baseline_map, schedule_meta=schedule_meta,
+            )
         trader_plan_contexts[str(tt)] = {
             "meta": dict(meta),
             "planned": dict(planned),

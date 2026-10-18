@@ -1120,21 +1120,7 @@ def _record_eval_runtime_timing_metadata(
 
 
 def _build_empty_eval_risk_response_diagnostics() -> JsonDict:
-    empty_node = {
-        "seen_count_total": 0,
-        "de_risking_count_total": 0,
-        "holding_risk_count_total": 0,
-        "adding_risk_count_total": 0,
-        "de_risk_rate": None,
-        "adding_risk_rate": None,
-        "avg_de_risk_ratio": None,
-    }
-    return {
-        "by_signal": {
-            "stop_loss": dict(empty_node),
-            "take_profit": dict(empty_node),
-        }
-    }
+    return _build_eval_risk_response_diagnostics([])
 
 
 def _build_empty_eval_result_payload(

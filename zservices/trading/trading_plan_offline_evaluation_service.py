@@ -10,6 +10,7 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from math import isclose, isfinite
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from zinfra.logging import get_logger
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_SEMANTICS,
+    _normalise_execution_market_snapshot,
     execute_named_seat_orders_at_open,
 )
 from zservices.trading.trade_gate_offline_compare_service import (
@@ -82,6 +84,7 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 _ZERO_TARGET_EXIT_ACTIONS = frozenset({"sell", "exit", "held_exit"})
 _ZERO_TARGET_REDUCE_ACTIONS = frozenset({"reduce", "held_reduce"})
+ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS = "snapshot_cash_and_equity_v3"
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -1261,6 +1264,7 @@ def _build_official_order_based_paper_replay(
     evaluation_seat_id: str = "",
     required_preroll_plan_day: str = "",
     initial_account_snapshot: Mapping[str, object] | None = None,
+    frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1294,36 +1298,83 @@ def _build_official_order_based_paper_replay(
         if isinstance(initial_account_snapshot, Mapping)
         else {}
     )
-    if initial_snapshot:
+    if initial_account_snapshot is not None:
         snapshot_status = str(initial_snapshot.get("status") or "").strip().lower()
         if snapshot_status and snapshot_status != "ok":
             raise ValueError("official_order_replay_initial_snapshot_not_ready")
         snapshot_seats = _dict_or_empty(initial_snapshot.get("seats"))
         if not snapshot_seats:
             raise ValueError("official_order_replay_initial_snapshot_seats_missing")
-        for seat_id, seat_payload in snapshot_seats.items():
-            seat = _dict_or_empty(seat_payload)
-            if "cash" in seat:
-                seat_cash_by_id[str(seat_id)] = float(
-                    _float_or_none(seat.get("cash")) or 0.0
-                )
-        if selected_seat_id:
-            selected_snapshot_seat = _dict_or_empty(snapshot_seats.get(selected_seat_id))
-            selected_snapshot_cash = float(
-                _float_or_none(selected_snapshot_seat.get("cash")) or 0.0
+        if required_preroll_plan_day and str(initial_snapshot.get("as_of_date") or "") != required_preroll_plan_day:
+            raise ValueError("official_order_replay_initial_snapshot_preroll_date_mismatch")
+
+        def snapshot_amount(value: object) -> float:
+            parsed = _float_or_none(value)
+            if isinstance(value, bool) or parsed is None or not isfinite(parsed) or parsed < 0.0:
+                raise ValueError("official_order_replay_initial_snapshot_amount_invalid")
+            return parsed
+
+        if not selected_seat_id and set(snapshot_seats) != set(seat_cash_by_id):
+            raise ValueError("official_order_replay_initial_snapshot_team_seats_incomplete")
+        seat_cash_by_id = {
+            str(seat_id): snapshot_amount(_dict_or_empty(seat_payload).get("cash"))
+            for seat_id, seat_payload in snapshot_seats.items()
+        }
+        value_seats = [selected_seat_id] if selected_seat_id else list(snapshot_seats)
+        evaluation_initial_capital = 0.0
+        expected_holdings: dict[tuple[str, str], float] = {}
+        for seat_id in value_seats:
+            seat = _dict_or_empty(snapshot_seats.get(seat_id))
+            if not seat:
+                raise ValueError(f"official_order_replay_initial_snapshot_seat_missing:{seat_id}")
+            if not isinstance(seat.get("positions"), Mapping):
+                raise ValueError("official_order_replay_initial_snapshot_seat_positions_missing")
+            evaluation_initial_capital += seat_cash_by_id[seat_id] + sum(
+                snapshot_amount(_dict_or_empty(position).get("market_value"))
+                for position in _dict_or_empty(seat.get("positions")).values()
             )
-            selected_snapshot_value = selected_snapshot_cash + sum(
-                float(_float_or_none(_dict_or_empty(position).get("market_value")) or 0.0)
-                for position in _dict_or_empty(selected_snapshot_seat.get("positions")).values()
-            )
-            if selected_snapshot_value <= 0.0:
-                raise ValueError(
-                    f"official_order_replay_initial_snapshot_seat_value_missing:{selected_seat_id}"
-                )
-            evaluation_initial_capital = float(selected_snapshot_value)
-        unassigned_cash = float(
-            max(0.0, float(initial_capital) - sum(seat_cash_by_id.values()))
-        )
+            for symbol, position_raw in _dict_or_empty(seat.get("positions")).items():
+                position = _dict_or_empty(position_raw)
+                quantity = snapshot_amount(position.get("shares_total", position.get("shares")))
+                if quantity <= 0.0:
+                    raise ValueError("official_order_replay_initial_snapshot_position_quantity_invalid")
+                expected_holdings[(symbol, seat_id)] = quantity
+        if not isinstance(initial_snapshot.get("positions"), Mapping):
+            raise ValueError("official_order_replay_initial_snapshot_positions_missing")
+        actual_holdings: dict[tuple[str, str], float] = {}
+        for symbol, position_raw in _dict_or_empty(initial_snapshot.get("positions")).items():
+            position = _dict_or_empty(position_raw)
+            aggregate_quantity = snapshot_amount(position.get("shares"))
+            holding_quantity = 0.0
+            for holding_raw in _list_or_empty(position.get("seat_holdings")):
+                holding = _dict_or_empty(holding_raw)
+                owner = str(holding.get("seat_id") or holding.get("owner_trader") or "")
+                quantity = snapshot_amount(holding.get("shares_total"))
+                holding_quantity += quantity
+                if not selected_seat_id and owner not in value_seats and quantity > 0.0:
+                    raise ValueError("official_order_replay_initial_snapshot_position_owner_invalid")
+                if owner in value_seats and quantity > 0.0:
+                    key = (symbol, owner)
+                    actual_holdings[key] = actual_holdings.get(key, 0.0) + quantity
+            if not isclose(aggregate_quantity, holding_quantity, rel_tol=1e-9, abs_tol=1e-6):
+                raise ValueError("official_order_replay_initial_snapshot_positions_mismatch")
+        if set(actual_holdings) != set(expected_holdings) or any(
+            not isclose(actual_holdings[key], quantity, rel_tol=1e-9, abs_tol=1e-6)
+            for key, quantity in expected_holdings.items()
+        ):
+            raise ValueError("official_order_replay_initial_snapshot_positions_mismatch")
+        if evaluation_initial_capital <= 0.0:
+            raise ValueError("official_order_replay_initial_snapshot_value_missing")
+        if not selected_seat_id:
+            snapshot_cash = snapshot_amount(initial_snapshot.get("cash"))
+            snapshot_value = snapshot_amount(initial_snapshot.get("current_portfolio_value"))
+            if not isclose(snapshot_cash, sum(seat_cash_by_id.values()), rel_tol=1e-9, abs_tol=1e-6):
+                raise ValueError("official_order_replay_initial_snapshot_cash_mismatch")
+            if not isclose(snapshot_value, evaluation_initial_capital, rel_tol=1e-9, abs_tol=1e-6):
+                raise ValueError("official_order_replay_initial_snapshot_value_mismatch")
+            evaluation_initial_capital = snapshot_value
+        # All snapshot cash already belongs to seats; holdings are not another wallet.
+        unassigned_cash = 0.0
     if selected_seat_id and evaluation_initial_capital <= 0.0:
         return {
             "status": "error",
@@ -1382,6 +1433,16 @@ def _build_official_order_based_paper_replay(
         payload = _dict_or_empty(execution_meta_by_date.get(str(day)))
         orders_rows = _list_or_empty(payload.get("orders"))
         plan_day = str(payload.get("plan_day") or "").strip()
+        frozen_market: JsonDict | None = None
+        if frozen_execution_market_snapshots is not None:
+            frozen_raw = frozen_execution_market_snapshots.get(str(day))
+            if not isinstance(frozen_raw, Mapping):
+                raise ValueError(f"official_order_replay_frozen_market_missing:{day}")
+            if not plan_day:
+                raise ValueError(f"official_order_replay_plan_day_missing:{day}")
+            frozen_market = _normalise_execution_market_snapshot(
+                frozen_raw, required_symbols=[], plan_date=plan_day, execution_date=str(day),
+            )
         if orders_rows:
             if not plan_day:
                 raise ValueError(f"official_order_replay_plan_day_missing:{day}")
@@ -1392,6 +1453,7 @@ def _build_official_order_based_paper_replay(
                 execution_date=str(day),
                 commission=float(commission),
                 slippage=float(slippage),
+                execution_market_snapshot=frozen_market,
             )
             account_state = _dict_or_empty(replay.get("account_state"))
             for fill_raw in _list_or_empty(replay.get("fills")):
@@ -1466,6 +1528,14 @@ def _build_official_order_based_paper_replay(
         position_snapshot: dict[str, float] = {}
         for symbol, qty in sorted(positions.items()):
             if qty <= 0.0:
+                continue
+            if frozen_market is not None:
+                context = _dict_or_empty(_dict_or_empty(frozen_market.get("daily_by_symbol")).get(symbol))
+                if not context or context.get("suspended_without_bar"):
+                    raise ValueError(f"official_order_replay_frozen_valuation_price_unavailable:{symbol}:{day}")
+                px = float(_float_or_none(context.get("close")) or 0.0)
+                position_snapshot[symbol] = float(qty)
+                close_value += float(qty) * px
                 continue
             if symbol not in close_price_cache:
                 close_price_cache[symbol] = _load_close_price_map_for_symbol(
@@ -2037,6 +2107,7 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_enabled: bool | None = None,
     pandera_strictness: str = "warning-only",
     trajectory_output_dir: str | None = None,
+    frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
     """Generate an in-memory scorecard for an explicitly isolated caller.
 
@@ -2074,6 +2145,7 @@ def generate_trading_plan_offline_evaluation_report(
         pandera_enabled=pandera_enabled,
         pandera_strictness=pandera_strictness,
         trajectory_output_dir=trajectory_output_dir,
+        frozen_execution_market_snapshots=frozen_execution_market_snapshots,
     )
 
 

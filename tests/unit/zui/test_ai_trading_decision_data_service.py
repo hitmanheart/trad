@@ -723,24 +723,31 @@ def test_technical_difference_gap_does_not_hide_validated_plan(
          "a_execution_selection_open_timing_unavailable"),
     ],
 )
+@pytest.mark.parametrize("timing_source", ["manifest", "selection", "both"])
 def test_exact_date_authorized_rerun_uses_normal_validated_plan(
     tmp_path: Path,
     finished_at: str,
     validated_at: str,
     expected_permission: bool,
     expected_boundary: str,
+    timing_source: str,
 ) -> None:
     _, research_root = _seed_valid_bundle(tmp_path)
     candidate_root = research_root / "history" / AS_OF_DATE / REQUEST_ID
     manifest_path = candidate_root / "manifest.json"
     manifest = _dict(json.loads(manifest_path.read_text(encoding="utf-8")))
-    manifest["decision_timing"] = "authorized_rerun"
+    manifest["decision_timing"] = "premarket" if timing_source == "selection" else "authorized_rerun"
     manifest["alpha_eligible"] = False
     manifest["incident_recovery"] = {
         "mode": "authorized_rerun",
         "incident_id": "c" * 64,
     }
     _write_json(manifest_path, manifest)
+    if timing_source in {"selection", "both"}:
+        selection_path = research_root / "execution_selections/A/2026-08-27.json"
+        selection = _dict(json.loads(selection_path.read_text(encoding="utf-8")))
+        selection["decision_timing"] = "authorized_rerun"
+        _write_json(selection_path, selection)
     _write_json(
         research_root / "inbox" / REQUEST_ID / "runner_receipt.json",
         {"status": "success", "request_id": REQUEST_ID, "finished_at": finished_at},

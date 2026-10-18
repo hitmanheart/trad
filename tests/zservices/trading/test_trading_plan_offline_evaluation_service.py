@@ -151,8 +151,445 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     )
 
 
+@pytest.mark.parametrize("seat", ["stable", ""])
+@pytest.mark.parametrize("fault", ["none", "empty", "missing_day", "missing_symbol", "old_date", "old_schema", "nan", "bool", "suspended_held", "suspended_unheld", "missing_plan_day"])
+def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seat: str, fault: str,
+) -> None:
+    import copy
+
+    import pandas as pd
+
+    from zservices.trading import named_seat_order_execution as execution, trading_plan_offline_evaluation_service as svc
+
+    class LocalMarket:
+        def get_stock_data(self, *_args: object, **_kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame({"open": [10.0, 10.3], "high": [10.5, 10.5], "low": [9.5, 10.0],
+                "close": [10.2, 10.4], "volume": [100000.0, 100000.0], "pre_close": [10.0, 10.2]},
+                index=pd.to_datetime(["2026-01-06", "2026-01-07"]))
+
+    monkeypatch.setattr(execution, "get_local_unified_data_manager", lambda: LocalMarket())
+    monkeypatch.setattr(execution, "load_stk_limit_snapshot", lambda _day: {})
+    monkeypatch.setattr(execution, "load_suspend_snapshot", lambda _day: set())
+    frozen = {day: execution.build_named_seat_execution_market_snapshot(
+        symbols=["000001.SZ"], plan_date=plan, execution_date=day,
+    ) for plan, day in [("2026-01-05", "2026-01-06"), ("2026-01-06", "2026-01-07")]}
+
+    def forbidden_live_read(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("explicit frozen scoring cannot read mutable market inputs")
+
+    monkeypatch.setattr(execution, "get_local_unified_data_manager", forbidden_live_read)
+    monkeypatch.setattr(execution, "load_suspend_snapshot", forbidden_live_read)
+    monkeypatch.setattr(execution, "load_stk_limit_snapshot", forbidden_live_read)
+    monkeypatch.setattr(svc, "_load_close_price_map_for_symbol", forbidden_live_read)
+    monkeypatch.setattr(svc, "load_suspend_snapshot", forbidden_live_read)
+    market = _require_json_dict(frozen["2026-01-07"])
+    daily = _require_json_dict(market["daily_by_symbol"])
+    price = _require_json_dict(daily["000001.SZ"])
+    if fault == "empty":
+        frozen.clear()
+    elif fault == "missing_day":
+        frozen.pop("2026-01-07")
+    elif fault == "missing_symbol":
+        daily.clear()
+    elif fault == "old_date":
+        market["execution_date"] = "2026-01-06"
+    elif fault == "old_schema":
+        market["schema_version"] = "retired"
+    elif fault in {"nan", "bool"}:
+        price["close"] = float("nan") if fault == "nan" else True
+    elif fault == "suspended_held":
+        price.update({"suspended_without_bar": True, "close": 1.0})
+        market["suspended_symbols"] = ["000001.SZ"]
+    elif fault == "suspended_unheld":
+        daily["000002.SZ"] = {**price, "symbol": "000002.SZ", "suspended_without_bar": True, "close": 1.0}
+        market["suspended_symbols"] = ["000002.SZ"]
+    if fault != "missing_symbol":
+        daily["000001.SZ"] = price
+    market["daily_by_symbol"] = daily
+    if "2026-01-07" in frozen:
+        frozen["2026-01-07"] = market
+    orders = [{"symbol": "000001.SZ", "side": "buy", "quantity": 100.0, "price": 10.0,
+        "seat_id": "stable", "owner_trader": "stable"}]
+    metadata = {"2026-01-06": {"plan_day": "2026-01-05", "orders": orders},
+        "2026-01-07": {"plan_day": "" if fault == "missing_plan_day" else "2026-01-06", "orders": []}}
+    before = copy.deepcopy(frozen)
+
+    def score() -> dict[str, object]:
+        return svc._build_official_order_based_paper_replay(
+            execution_meta_by_date=metadata, days=["2026-01-06", "2026-01-07"], initial_capital=200000.0,
+            commission=0.00012, slippage=0.0002, evaluation_seat_id=seat,
+            required_preroll_plan_day="2026-01-05", frozen_execution_market_snapshots=frozen,
+        )
+
+    if fault not in {"none", "suspended_unheld"}:
+        with pytest.raises(ValueError):
+            score()
+        assert frozen == before
+        return
+    replay = score()
+    assert replay == score()
+    assert frozen == before
+    assert replay["status"] == "ok"
+    trade = _require_json_rows(replay["trade_history"])[0]
+    assert trade["executed_price"] == pytest.approx(10.002)
+    portfolio = _require_json_rows(replay["portfolio_history"])
+    seed = 50000.0 if seat else 200000.0
+    assert portfolio[0]["portfolio_value"] == pytest.approx(seed + 19.68)
+    assert portfolio[1]["portfolio_value"] == pytest.approx(seed + 39.68)
+    assert portfolio[1]["positions"] == {"000001.SZ": 100.0}
+    if seat or fault != "none":
+        return
+    # Exercise the public report wrapper, real scorer, metric consumer and saved trajectory.
+    from share.contracts.evaluation_contracts import EvaluationResult
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+    def cash_baseline_only(*_args: object, config: Any, strategy_instance: Any, **_kwargs: object) -> EvaluationResult:
+        assert strategy_instance.name == "CashBaseline"
+        return EvaluationResult(evaluator_type=config.evaluator_type, evaluation_mode=config.evaluation_mode,
+            success=True, performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 200000.0}, {"portfolio_value": 200000.0}],
+            metadata={"engine_facts": {"daily_returns": [0.0, 0.0], "order_history": []}})
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("isolated calendar")))
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", cash_baseline_only)
+    plans = tmp_path / "plans"
+    _write_json(plans / "research_accounting" / "account_snapshot_history" / "2026-01-05_account_snapshot.json", {
+        "status": "ok", "as_of_date": "2026-01-05", "cash": 200000.0,
+        "current_portfolio_value": 200000.0, "positions": {},
+        "seats": {name: {"cash": 50000.0, "positions": {}}
+            for name in ("stable", "trend", "opportunistic", "explorer")},
+    })
+    for day in ("2026-01-05", "2026-01-06", "2026-01-07"):
+        _write_json(plans / day / "trading_plan_stable.json", {
+            "signals": [{"symbol": "000001.SZ", "target_position": 0.02}],
+            "trading_plan": {"orders": orders if day == "2026-01-05" else []},
+        })
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
+        commission=0.00012, slippage=0.0002, index_symbol=None, write=True,
+        evidence_mode="production_aligned_replay", alignment_mode="formal-current",
+        evaluation_target_source="policy_raw_seat_local", frozen_execution_market_snapshots=frozen,
+        trajectory_output_dir=str(tmp_path / "trajectory"),
+    )
+    candidate = _require_json_path(report, "results", "stable__2", "candidate")
+    assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx(39.68 / 50000.0)
+    artifact = _require_json_dict(candidate["trajectory_artifact"])
+    trajectory = json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8"))
+    assert trajectory["portfolio_history"][-1]["portfolio_value"] == pytest.approx(50039.68)
+    assert trajectory["trade_history"][0]["executed_price"] == pytest.approx(10.002)
+    rejected = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
+        commission=0.00012, slippage=0.0002, index_symbol=None, write=True,
+        evidence_mode="production_aligned_replay", alignment_mode="formal-current",
+        evaluation_target_source="policy_raw_seat_local", frozen_execution_market_snapshots={},
+        trajectory_output_dir=str(tmp_path / "failed_trajectory"),
+    )
+    failed_candidate = _require_json_path(rejected, "results", "stable__2", "candidate")
+    assert _require_json_dict(failed_candidate["metrics"])["success"] is False
+    assert "trajectory_artifact" not in failed_candidate
+    assert not (tmp_path / "failed_trajectory" / "stable__2__candidate.json").exists()
+
+
+@pytest.mark.parametrize("seat", ["stable", "trend", ""])
+@pytest.mark.parametrize("other_suspended", [False, True])
+def test_frozen_no_order_valuation_respects_shared_symbol_seat_ownership(
+    seat: str, other_suspended: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+    from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION
+
+    positions = {"000001.SZ": {"shares": 300.0, "seat_holdings": [
+        {"seat_id": "stable", "shares_total": 100.0}, {"seat_id": "trend", "shares_total": 200.0}]},
+        "000002.SZ": {"shares": 50.0, "seat_holdings": [{"seat_id": "trend", "shares_total": 50.0}]}}
+    seed = {"status": "ok", "as_of_date": "2026-01-05", "positions": positions,
+        "cash": 196500.0, "current_portfolio_value": 200000.0, "seats": {
+        "stable": {"cash": 49000.0, "positions": {"000001.SZ": {"shares_total": 100.0, "market_value": 1000.0}}},
+        "trend": {"cash": 47500.0, "positions": {"000001.SZ": {"shares_total": 200.0, "market_value": 2000.0}, "000002.SZ": {"shares_total": 50.0, "market_value": 500.0}}},
+        "opportunistic": {"cash": 50000.0, "positions": {}}, "explorer": {"cash": 50000.0, "positions": {}}}}
+    daily = {symbol: {"symbol": symbol, "open": 10.0, "high": 10.5, "low": 9.5, "close": 10.2,
+        "volume": 100000.0, "previous_close": 10.0, "suspended_without_bar": False} for symbol in positions}
+    if other_suspended:
+        daily["000002.SZ"].update({"close": 1.0, "suspended_without_bar": True})
+    market = {"schema_version": NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION, "plan_date": "2026-01-05",
+        "execution_date": "2026-01-06", "daily_by_symbol": daily, "limits": {},
+        "suspended_symbols": ["000002.SZ"] if other_suspended else [],
+        "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]}}
+    monkeypatch.setattr(svc, "_load_close_price_map_for_symbol", lambda **_kwargs: pytest.fail("no live valuation"))
+    kwargs = {"execution_meta_by_date": {"2026-01-06": {"plan_day": "2026-01-05", "orders": []}},
+        "days": ["2026-01-06"], "initial_capital": 200000.0, "commission": 0.00012, "slippage": 0.0002,
+        "evaluation_seat_id": seat, "initial_account_snapshot": seed, "frozen_execution_market_snapshots": {"2026-01-06": market}}
+    if other_suspended and seat != "stable":
+        with pytest.raises(ValueError, match="frozen_valuation_price_unavailable:000002.SZ"):
+            svc._build_official_order_based_paper_replay(**kwargs)
+    else:
+        replay = svc._build_official_order_based_paper_replay(**kwargs)
+        expected_value = {"stable": 50020.0, "trend": 50050.0, "": 200070.0}[seat]
+        assert _require_json_rows(replay["portfolio_history"])[0]["portfolio_value"] == pytest.approx(expected_value)
+        if not seat:
+            monkeypatch.setattr(svc, "_load_close_price_map_for_symbol", lambda **_kwargs: {"2026-01-06": 10.2})
+            original = svc._build_official_order_based_paper_replay(**{**kwargs, "frozen_execution_market_snapshots": None})
+            assert original["portfolio_history"] == replay["portfolio_history"]
+
+
+@pytest.mark.parametrize("fault", ["none", "cash_only", "missing_cash", "missing_equity", "missing_seat",
+    "extra_seat", "missing_seat_cash", "cash_mismatch", "equity_mismatch", "nan", "inf", "bool",
+    "negative", "missing_market_value", "invalid_market_value", "not_ready", "missing_positions",
+    "empty_positions", "holding_quantity_mismatch", "aggregate_quantity_mismatch", "extra_position",
+    "empty_snapshot", "old_date", "missing_date", "unknown_owner", "zero_quantity", "missing_seat_positions"])
+def test_team_snapshot_seed_conserves_cash_and_equity_and_reaches_report(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault: str,
+) -> None:
+    import copy
+
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    position = {"shares": 100.0, "market_value": 1000.0, "sellable_shares": 100.0,
+        "seat_holdings": [{"seat_id": "stable", "owner_trader": "stable", "shares_total": 100.0,
+            "sellable_shares": 100.0, "avg_cost": 10.0,
+            "purchase_lots": [{"quantity": 100.0, "cost_price": 10.0, "buy_date": "2026-01-02"}]}]}
+    seats = {seat: {"cash": 40000.0, "positions": {}} for seat in ("stable", "trend", "opportunistic", "explorer")}
+    seats["stable"] = {"cash": 39000.0, "positions": {"000001.SZ": position}}
+    seed: dict[str, Any] = {"schema_version": 2, "status": "ok", "as_of_date": "2026-01-05",
+        "cash": 159000.0, "current_portfolio_value": 160000.0,
+        "seats": seats, "positions": {"000001.SZ": position}}
+    if fault == "cash_only":
+        seed["positions"] = {}
+        seats["stable"] = {"cash": 40000.0, "positions": {}}
+        seed["cash"] = 160000.0
+    elif fault == "missing_cash":
+        seed.pop("cash")
+    elif fault == "missing_equity":
+        seed.pop("current_portfolio_value")
+    elif fault == "missing_seat":
+        seats.pop("trend")
+    elif fault == "extra_seat":
+        seats["legacy_unassigned"] = {"cash": 0.0, "positions": {}}
+    elif fault == "missing_seat_cash":
+        seats["trend"].pop("cash")
+    elif fault == "cash_mismatch":
+        seed["cash"] = 160000.0
+    elif fault == "equity_mismatch":
+        seed["current_portfolio_value"] = 200000.0
+    elif fault in {"nan", "inf", "bool", "negative"}:
+        seats["trend"]["cash"] = {"nan": float("nan"), "inf": float("inf"), "bool": True, "negative": -1.0}[fault]
+    elif fault == "missing_market_value":
+        position.pop("market_value")
+    elif fault == "invalid_market_value":
+        position["market_value"] = float("nan")
+    elif fault == "not_ready":
+        seed["status"] = "unavailable"
+    elif fault == "missing_positions":
+        seed.pop("positions")
+    elif fault == "empty_positions":
+        seed["positions"] = {}
+    elif fault == "holding_quantity_mismatch":
+        seed["positions"] = {"000001.SZ": {**position, "shares": 200.0,
+            "seat_holdings": [{"seat_id": "stable", "shares_total": 200.0}]}}
+    elif fault == "aggregate_quantity_mismatch":
+        seed["positions"] = {"000001.SZ": {**position, "shares": 200.0}}
+    elif fault == "extra_position":
+        seed["positions"] = {**seed["positions"], "000002.SZ": position}
+    elif fault == "empty_snapshot":
+        seed = {}
+    elif fault == "old_date":
+        seed["as_of_date"] = "2026-01-02"
+    elif fault == "missing_date":
+        seed.pop("as_of_date")
+    elif fault == "unknown_owner":
+        seed["positions"] = {"000001.SZ": {**position,
+            "seat_holdings": [{"seat_id": "legacy_unassigned", "shares_total": 100.0}]}}
+    elif fault == "zero_quantity":
+        position["shares"] = 0.0
+    elif fault == "missing_seat_positions":
+        seats["trend"].pop("positions")
+    before = copy.deepcopy(seed)
+    monkeypatch.setattr(svc, "_load_close_price_map_for_symbol", lambda **_kwargs: {"2026-01-06": 10.2, "2026-01-07": 10.4})
+    kwargs = {"execution_meta_by_date": {"2026-01-06": {"plan_day": "2026-01-05", "orders": []},
+        "2026-01-07": {"plan_day": "2026-01-06", "orders": []}}, "days": ["2026-01-06", "2026-01-07"],
+        "initial_capital": 200000.0, "commission": 0.00012, "slippage": 0.0002,
+        "initial_account_snapshot": seed, "required_preroll_plan_day": "2026-01-05"}
+    if fault not in {"none", "cash_only"}:
+        with pytest.raises(ValueError, match="official_order_replay_initial_snapshot"):
+            svc._build_official_order_based_paper_replay(**kwargs)
+        return
+    replay = svc._build_official_order_based_paper_replay(**kwargs)
+    assert replay == svc._build_official_order_based_paper_replay(**kwargs)
+    assert seed == before
+    assert replay["evaluation_initial_capital"] == 160000.0
+    holdings = fault != "cash_only"
+    portfolio = _require_json_rows(replay["portfolio_history"])
+    assert portfolio[0]["cash"] == pytest.approx(159000.0 if holdings else 160000.0)
+    assert portfolio[-1]["portfolio_value"] == pytest.approx(160040.0 if holdings else 160000.0)
+    if not holdings:
+        return
+
+    # Reuse the actual report reader, order scorer, metric consumer and JSON trajectory.
+    from share.contracts.evaluation_contracts import EvaluationResult
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+    def cash_only_baseline(*_args: object, config: Any, strategy_instance: Any, **_kwargs: object) -> EvaluationResult:
+        assert strategy_instance.name == "CashBaseline"
+        return EvaluationResult(evaluator_type=config.evaluator_type, evaluation_mode=config.evaluation_mode,
+            success=True, performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 200000.0}, {"portfolio_value": 200000.0}],
+            metadata={"engine_facts": {"daily_returns": [0.0, 0.0], "order_history": []}})
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("isolated calendar")))
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", cash_only_baseline)
+    plans = tmp_path / "plans"
+    snapshot_path = plans / "research_accounting" / "account_snapshot_history" / "2026-01-05_account_snapshot.json"
+    _write_json(snapshot_path, seed)
+    for day in ("2026-01-05", "2026-01-06", "2026-01-07"):
+        _write_json(plans / day / "trading_plan_default.json", {
+            "signals": [{"symbol": "000001.SZ", "target_position": 0.02}], "trading_plan": {"orders": []},
+        })
+    report_args = {"plan_root": str(plans), "window_end": "2026-01-07", "trader_types": ["default"],
+        "horizons": [2], "initial_capital": 200000.0, "index_symbol": None, "write": True,
+        "evidence_mode": "production_aligned_replay", "alignment_mode": "formal-current",
+        "evaluation_target_source": "formal_current", "trajectory_output_dir": str(tmp_path / "trajectory")}
+    report = svc.generate_trading_plan_offline_evaluation_report(**report_args)
+    candidate = _require_json_path(report, "results", "default__2", "candidate")
+    assert candidate["evaluation_initial_capital"] == 160000.0
+    assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx(40.0 / 160000.0)
+    artifact = _require_json_dict(candidate["trajectory_artifact"])
+    trajectory = json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8"))
+    assert trajectory["initial_capital"] == 160000.0
+    assert trajectory["portfolio_history"][-1]["portfolio_value"] == pytest.approx(160040.0)
+    seed["cash"] = 200000.0
+    _write_json(snapshot_path, seed)
+    failed_report = svc.generate_trading_plan_offline_evaluation_report(
+        **{**report_args, "trajectory_output_dir": str(tmp_path / "failed_trajectory")})
+    failed_candidate = _require_json_path(failed_report, "results", "default__2", "candidate")
+    assert _require_json_dict(failed_candidate["metrics"])["success"] is False
+    assert "trajectory_artifact" not in failed_candidate
+
+
+@pytest.mark.parametrize("fault", ["none", "missing", "bad_json", "empty", "old_date", "no_root", "frozen_no_root"])
+def test_report_requires_existing_research_account_seed_and_recovers_after_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault: str,
+) -> None:
+    from share.contracts.evaluation_contracts import EvaluationResult
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+    from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION
+
+    def cash_baseline_only(*_args: object, config: Any, strategy_instance: Any, **_kwargs: object) -> EvaluationResult:
+        assert strategy_instance.name == "CashBaseline"
+        return EvaluationResult(evaluator_type=config.evaluator_type, evaluation_mode=config.evaluation_mode,
+            success=True, performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 200000.0}, {"portfolio_value": 200000.0}],
+            metadata={"engine_facts": {"daily_returns": [0.0, 0.0], "order_history": []}})
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("isolated calendar")))
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", cash_baseline_only)
+    monkeypatch.setattr(svc, "_load_close_price_map_for_symbol", lambda **_kwargs: {"2026-01-06": 10.2, "2026-01-07": 10.4})
+    plans = tmp_path / "plans"
+    for day in ("2026-01-05", "2026-01-06", "2026-01-07"):
+        _write_json(plans / day / "trading_plan_default.json", {
+            "signals": [{"symbol": "000001.SZ", "target_position": 0.02}], "trading_plan": {"orders": []},
+        })
+    position = {"shares": 100.0, "market_value": 1000.0,
+        "seat_holdings": [{"seat_id": "stable", "shares_total": 100.0}]}
+    seats: dict[str, Any] = {seat: {"cash": 40000.0, "positions": {}}
+        for seat in ("stable", "trend", "opportunistic", "explorer")}
+    seats["stable"] = {"cash": 39000.0, "positions": {"000001.SZ": position}}
+    seed = {"status": "ok", "as_of_date": "2026-01-05", "cash": 159000.0,
+        "current_portfolio_value": 160000.0, "seats": seats, "positions": {"000001.SZ": position}}
+    snapshot_path = plans / "research_accounting" / "account_snapshot_history" / "2026-01-05_account_snapshot.json"
+    if fault not in {"no_root", "frozen_no_root"}:
+        snapshot_path.parent.mkdir(parents=True)
+        if fault == "bad_json":
+            snapshot_path.write_text("{broken", encoding="utf-8")
+        elif fault == "empty":
+            _write_json(snapshot_path, {})
+        elif fault == "old_date":
+            _write_json(snapshot_path, {**seed, "as_of_date": "2026-01-02"})
+        elif fault != "missing":
+            _write_json(snapshot_path, seed)
+    frozen: dict[str, dict[str, object]] | None = None
+    if fault == "frozen_no_root":
+        frozen = {day: {"schema_version": NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
+            "plan_date": plan, "execution_date": day, "limits": {}, "suspended_symbols": [],
+            "calendar": {"trading_days": [plan, day]}, "daily_by_symbol": {"000001.SZ": {
+                "symbol": "000001.SZ", "open": 10.0, "high": 10.5, "low": 9.5,
+                "close": close, "volume": 100000.0, "previous_close": 10.0,
+                "suspended_without_bar": False}}}
+            for plan, day, close in [("2026-01-05", "2026-01-06", 10.2), ("2026-01-06", "2026-01-07", 10.4)]}
+
+    def report(attempt: str) -> dict[str, object]:
+        return svc.generate_trading_plan_offline_evaluation_report(
+            plan_root=str(plans), window_end="2026-01-07", trader_types=["default"], horizons=[2],
+            initial_capital=200000.0, index_symbol=None, write=True,
+            evidence_mode="production_aligned_replay", alignment_mode="formal-current",
+            evaluation_target_source="policy_raw_seat_local" if frozen is not None else "formal_current",
+            frozen_execution_market_snapshots=frozen, trajectory_output_dir=str(tmp_path / attempt),
+        )
+
+    if fault not in {"none", "no_root"}:
+        for attempt in ("failed_first", "failed_retry"):
+            failed = _require_json_path(report(attempt), "results", "default__2", "candidate")
+            assert _require_json_dict(failed["metrics"])["success"] is False
+            assert "trajectory_artifact" not in failed
+            assert not (tmp_path / attempt / "default__2__candidate.json").exists()
+        _write_json(snapshot_path, seed)
+    candidate = _require_json_path(report("recovered"), "results", "default__2", "candidate")
+    assert _require_json_dict(candidate["metrics"])["success"] is True
+    has_holdings = fault != "no_root"
+    assert candidate["initial_account_snapshot_used"] is has_holdings
+    assert candidate["evaluation_initial_capital"] == (160000.0 if has_holdings else 200000.0)
+    artifact = _require_json_dict(candidate["trajectory_artifact"])
+    trajectory = _require_json_dict(json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8")))
+    assert _require_json_rows(trajectory["portfolio_history"])[-1]["portfolio_value"] == pytest.approx(
+        160040.0 if has_holdings else 200000.0)
+
+
+@pytest.mark.parametrize("fault", ["missing_target", "missing_positions", "empty_positions", "wrong_quantity"])
+def test_single_seat_snapshot_cannot_restore_inconsistent_holdings(fault: str) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    seed = {"seats": {"stable": {"cash": 49000.0,
+        "positions": {"000001.SZ": {"shares_total": 100.0, "market_value": 1000.0}}}},
+        "positions": {"000001.SZ": {"shares": 100.0,
+            "seat_holdings": [{"seat_id": "stable", "shares_total": 100.0}]}}}
+    if fault == "missing_target":
+        seed["seats"] = {"trend": {"cash": 50000.0, "positions": {}}}
+    elif fault == "missing_positions":
+        seed.pop("positions")
+    elif fault == "empty_positions":
+        seed["positions"] = {}
+    else:
+        seed["positions"]["000001.SZ"]["shares"] = 200.0
+    with pytest.raises(ValueError, match="official_order_replay_initial_snapshot"):
+        svc._build_official_order_based_paper_replay(
+            execution_meta_by_date={}, days=[], initial_capital=200000.0, commission=0.00012,
+            slippage=0.0002, evaluation_seat_id="stable", initial_account_snapshot=seed,
+        )
+
+
+@pytest.mark.parametrize(("evidence", "alignment", "target"), [
+    (None, "formal-current", "policy_raw_seat_local"),
+    ("production_aligned_replay", None, "policy_raw_seat_local"),
+    ("production_aligned_replay", "historical-production", "policy_raw_seat_local"),
+    ("production_aligned_replay", "formal-current", "formal_current"),
+    ("production_aligned_replay", "formal-current", "policy_raw_seat_local_after_budget"),
+])
+def test_explicit_frozen_report_rejects_modes_that_would_ignore_input(evidence, alignment, target):
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    with pytest.raises(ValueError, match="frozen_execution_market_requires_policy_raw_order_replay"):
+        svc.generate_trading_plan_offline_evaluation_report(
+            plan_root="nonexistent_isolated_root", evidence_mode=evidence, alignment_mode=alignment,
+            evaluation_target_source=target, frozen_execution_market_snapshots={}, write=False,
+        )
+
+
+@pytest.mark.parametrize("evaluation_seat_id", ["stable", ""])
 def test_official_order_replay_uses_rolling_snapshot_for_initial_holdings(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, evaluation_seat_id: str,
 ) -> None:
     import pandas as pd
 
@@ -225,6 +662,10 @@ def test_official_order_replay_uses_rolling_snapshot_for_initial_holdings(
         },
         "positions": {"000001.SZ": position},
     }
+    if not evaluation_seat_id:
+        initial_snapshot["seats"].update({seat: {"cash": 50000.0, "positions": {}}
+            for seat in ("trend", "opportunistic", "explorer")})
+        initial_snapshot.update({"cash": 199000.0, "current_portfolio_value": 200000.0})
 
     replay = svc._build_official_order_based_paper_replay(
         execution_meta_by_date={
@@ -246,7 +687,7 @@ def test_official_order_replay_uses_rolling_snapshot_for_initial_holdings(
         initial_capital=200000.0,
         commission=0.00012,
         slippage=0.0002,
-        evaluation_seat_id="stable",
+        evaluation_seat_id=evaluation_seat_id,
         required_preroll_plan_day="2026-01-05",
         initial_account_snapshot=initial_snapshot,
     )
@@ -256,7 +697,14 @@ def test_official_order_replay_uses_rolling_snapshot_for_initial_holdings(
     assert len(_require_json_rows(replay["trade_history"])) == 1
     assert replay["initial_account_snapshot_used"] is True
     assert replay["initial_account_snapshot_as_of_date"] == "2026-01-05"
-    assert replay["evaluation_initial_capital"] == pytest.approx(50000.0)
+    seed_value = 50000.0 if evaluation_seat_id else 200000.0
+    assert replay["evaluation_initial_capital"] == pytest.approx(seed_value)
+    trade = _require_json_rows(replay["trade_history"])[0]
+    proceeds = float(trade["executed_quantity"]) * float(trade["executed_price"]) - float(trade["fees"])
+    final = _require_json_rows(replay["portfolio_history"])[0]
+    assert final["cash"] == pytest.approx(seed_value - 1000.0 + proceeds)
+    assert final["portfolio_value"] == final["cash"]
+    assert final["positions"] == {}
 
 
 def test_official_order_replay_rejects_missing_close_while_position_is_held(

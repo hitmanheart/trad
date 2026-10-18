@@ -40,6 +40,86 @@ def test_promotion_review_status_text_humanizes_common_codes() -> None:
     assert _status_text("") == "暂缺"
 
 
+@pytest.mark.parametrize("page_name", ["overview", "promotion"])
+@pytest.mark.parametrize("memory_date,quality_date", [
+    ("2026-08-26", "2026-09-01"),
+    ("2026-10-16", "2026-10-16"),
+    (None, None),
+])
+def test_cognitive_snapshot_fallback_labels_each_content_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    page_name: str, memory_date: str | None, quality_date: str | None,
+) -> None:
+    from zui.pages import promotion_review_page as promotion, system_overview_page as overview
+
+    monkeypatch.chdir(tmp_path)
+    review_root = tmp_path / "runtime_data" / "review"
+    monkeypatch.setattr(promotion, "REVIEW_ROOT", review_root)
+    memory: dict[str, object] = {
+        "as_of_date": memory_date,
+        "generated_at": "2026-10-16T12:00:00Z",
+        "active_experience_warnings": [{"summary": "旧经验", "last_hit_date": "2026-01-01"}],
+    }
+    quality: dict[str, object] = {
+        "as_of_date": quality_date,
+        "summary": {"primary_focus_code": "sample", "primary_focus_summary": "旧修复建议"},
+    }
+    _write_json(review_root / "review_memory_last.json", memory)
+    _write_json(review_root / "strategy_quality_last.json", quality)
+    protected = {p: p.read_bytes() for p in review_root.glob("*.json")}
+    for _ in range(2):
+        if page_name == "overview":
+            summary = overview._build_cognitive_readout_summary(
+                review_memory=overview._load_review_memory_snapshot(),
+                strategy_quality=overview._load_strategy_quality_snapshot(),
+            )
+            display = overview._build_cognitive_readout_display_blocks(summary)
+        else:
+            summary = promotion._build_review_cognitive_summary(
+                review_case_pack={"case_meta": {"as_of_date": "2026-10-16"}},
+                review_memory=promotion._load_review_memory_snapshot(as_of_date="2026-10-16"),
+                strategy_quality=promotion._load_strategy_quality_snapshot(as_of_date="2026-10-16"),
+            )
+            display = promotion._build_review_cognitive_display_blocks(summary)
+        assert summary["warning_count"] == 1
+        assert f"日期={memory_date or 'unavailable'}" in str(display["warning_header"])
+        assert f"日期={quality_date or 'unavailable'}" in str(display["primary_focus_line"])
+        assert "当前" not in str(display["primary_focus_line"])
+        assert "开盘前" not in str(display["warning_header"])
+        assert f"日期={memory_date or 'unavailable'}" in str(display["source_caption"])
+        assert f"日期={quality_date or 'unavailable'}" in str(display["source_caption"])
+        assert all(p.read_bytes() == content for p, content in protected.items())
+
+
+@pytest.mark.parametrize("payload,expected_date", [
+    ({"window_end": "2026-10-16", "inputs": {"offline_eval_window_end": "2026-09-30"}}, "2026-10-16"),
+    ({"inputs": {"offline_eval_window_end": "2026-10-16"}}, "2026-10-16"),
+    ({}, None),
+])
+def test_promotion_render_passes_displayed_evidence_window_to_review_loader(
+    monkeypatch: pytest.MonkeyPatch, payload: dict[str, object], expected_date: str | None,
+) -> None:
+    from unittest.mock import MagicMock
+
+    from zui.pages import promotion_review_page as page_module
+
+    fake_st = MagicMock()
+    fake_st.button.return_value = False
+    fake_st.columns.side_effect = lambda count: [MagicMock() for _ in range(count)]
+    monkeypatch.setattr(page_module, "st", fake_st)
+    monkeypatch.setattr(page_module, "_read_json", lambda _path: payload)
+    monkeypatch.setattr(page_module, "promotion_evidence_item_id", lambda _payload: "test")
+    monkeypatch.setattr(page_module, "_resolve_current_fair25d_window_end", lambda: None)
+    monkeypatch.setattr(page_module, "_render_execution_sanity_summary", lambda _payload: None)
+    monkeypatch.setattr(page_module, "_load_team_seat_feedback_review", lambda: None)
+    review_loader = MagicMock(side_effect=RuntimeError("review_loader_reached"))
+    monkeypatch.setattr(page_module, "_load_review_case_pack_snapshot", review_loader)
+    page = page_module.PromotionReviewPage.__new__(page_module.PromotionReviewPage)
+    with pytest.raises(RuntimeError, match="review_loader_reached"):
+        page.render_content()
+    review_loader.assert_called_once_with(as_of_date=expected_date)
+
+
 def test_current_selector_training_readout_uses_registry_manifest_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -362,19 +442,19 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["lane_priority_line"] == "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
     assert display["case_summary_line"] == "- 案卷摘要：复盘日期=2026-03-07；来源链路=正式真实(real)；性质=正式优先；候选原因数=1"
     assert display["hypothesis_line"] == "- 本地候选原因：low_conviction_or_no_valid_order"
-    assert display["primary_focus_line"] == "- 当前最该优先修： 近期高频问题是有效订单不足，应优先看信号强度和候选质量。"
-    assert display["warning_header"] == "- 活跃经验提醒："
+    assert display["primary_focus_line"] == "- 快照首要修复点（日期=unavailable）： 近期高频问题是有效订单不足，应优先看信号强度和候选质量。"
+    assert display["warning_header"] == "- 快照经验提醒（日期=unavailable）："
     assert display["warning_lines"] == [
         "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜影响范围：probability_market_top1=trend_down｜来源：正式真实(real)｜性质：正式优先｜命中次数：2｜最近命中：2026-03-07"
     ]
-    assert display["governance_market_env_header"] == "- 当前治理市场环境（只读）："
-    assert display["governance_market_env_summary_line"] == "- 当前治理市场环境：特征画像=index_core_v5/16维；数据日期=2026-03-07；模型版本=market_env_demo_v5"
-    assert display["governance_market_env_metric_line"] == "- 当前治理关键指标：语义一致率=31.00%；转折捕获=22.00%；校准后低置信度=19.00%；过度自信=2.00%"
+    assert display["governance_market_env_header"] == "- 案卷治理市场环境（只读）："
+    assert display["governance_market_env_summary_line"] == "- 案卷治理市场环境：特征画像=index_core_v5/16维；数据日期=2026-03-07；模型版本=market_env_demo_v5"
+    assert display["governance_market_env_metric_line"] == "- 案卷治理关键指标：语义一致率=31.00%；转折捕获=22.00%；校准后低置信度=19.00%；过度自信=2.00%"
     assert display["governance_market_env_boundary_line"] == "- 边界说明：只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。"
     assert display["governance_market_env_source_line"] == "- 数据来源：指针文件=runtime_data/market_env_daily_facts_last.json；生成时间=2026-03-07T10:00:00+00:00"
     assert display["distribution_phase5_header"] == "- Phase 5 分轨门槛摘要（只读）："
     assert display["distribution_phase5_summary_line"] == (
-        "- Phase 5 当前结论：状态=ready；决策提示=ready_for_track_specific_manual_review_only；"
+        "- Phase 5 案卷结论：状态=ready；决策提示=ready_for_track_specific_manual_review_only；"
         "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。"
     )
     assert display["distribution_phase5_track_bucket_line"] == (
@@ -388,7 +468,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
         "- T轨 formal pre-review：状态=ready_for_manual_formal_candidate_review；建议边界=formal_candidate；已满足正式候选=true；需要人工签收=true；T轨已具备进入 formal_candidate 的人工复核条件。",
     ]
     assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
-    assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
+    assert display["rl_attribution_headline_line"] == "  - 快照判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert display["rl_attribution_claim_boundary_line"] == "  - 结论边界：该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。"
     assert display["rl_attribution_next_focus_line"] == "  - 下一步：先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。"
     assert display["rl_attribution_priority_header"] == "- RL 根因优先级："
@@ -401,7 +481,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     ]
     assert (
         display["source_caption"]
-        == "来源：案卷=`runtime_data/review/review_case_pack_last.json`；长期记忆=`runtime_data/review/review_memory_last.json`；策略质量=`runtime_data/review/strategy_quality_last.json`；RL归因=`runtime_data/rl_attribution_last.json`"
+        == "来源：案卷=`runtime_data/review/review_case_pack_last.json`；长期记忆=`runtime_data/review/review_memory_last.json`（日期=unavailable）；策略质量=`runtime_data/review/strategy_quality_last.json`（日期=unavailable）；RL归因=`runtime_data/rl_attribution_last.json`"
     )
 
 

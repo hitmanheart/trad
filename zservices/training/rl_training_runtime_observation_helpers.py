@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
 from typing import SupportsFloat, SupportsIndex
@@ -306,6 +307,25 @@ def build_slot_position_context_features(
     return np.asarray(values, dtype=np.float32)
 
 
+def build_reference_buy_lot_nav_ratio(
+    *, current_price: float, total_portfolio_value: float, lot_size: int,
+) -> float:
+    """Return the known close's buy-lot scale without promising future execution."""
+    if (
+        not math.isfinite(current_price) or current_price <= 0.0
+        or not math.isfinite(total_portfolio_value) or total_portfolio_value <= 0.0
+        or lot_size <= 0
+    ):
+        raise ValueError("execution_lot_context_invalid_price_nav_or_lot_size")
+    ratio = current_price * lot_size / total_portfolio_value
+    if (
+        not math.isfinite(ratio) or ratio > np.finfo(np.float32).max
+        or np.float32(ratio) <= 0.0
+    ):
+        raise ValueError("execution_lot_context_ratio_not_representable")
+    return ratio
+
+
 def build_symbol_block(
     *,
     symbol: str,
@@ -337,6 +357,7 @@ def build_symbol_block(
     build_slot_position_context_features_fn: SlotPositionContextBuilder,
     positions: dict[str, float],
     get_step_price_fn: ObservationCallback,
+    execution_lot_size: int | None = None,
 ) -> np.ndarray:
     cache_key = (str(symbol), int(max(0, current_step)))
     market_state = market_state_cache.get(cache_key)
@@ -420,10 +441,11 @@ def build_symbol_block(
             for_trade=False,
         )
     )
-    return np.concatenate(
-        [
-            market_state,
-            np.asarray(portfolio_state, dtype=np.float32),
-            np.asarray(slot_position_context, dtype=np.float32),
-        ]
-    ).astype(np.float32)
+    blocks = [market_state, np.asarray(portfolio_state, dtype=np.float32),
+              np.asarray(slot_position_context, dtype=np.float32)]
+    if execution_lot_size is not None:
+        blocks.append(np.asarray([build_reference_buy_lot_nav_ratio(
+            current_price=close0, total_portfolio_value=total_portfolio_value,
+            lot_size=execution_lot_size,
+        )], dtype=np.float32))
+    return np.concatenate(blocks).astype(np.float32)

@@ -428,7 +428,7 @@
   - 运行中 RL Optuna batch 进度：`python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
   - 只读产物：`runtime_data/tmp/capability_status_overview.json`、`runtime_data/tmp/rl_optuna_batch_readiness.json`、`runtime_data/tmp/rl_optuna_batch_progress.json`
     - 读法补充：`rl_optuna_batch_progress.json` 只是显式 `--write-json` 刷出来的只读快照，不保证自动跟随当前 batch；读取前先刷新，并核对 `batch.batch_id` 与 `generated_at_utc`。
-    - readiness 与 progress 的 batch_id 可能不同：前者看显式 last pointer 的历史兼容性，后者默认看显式 pointer、无 pointer 时才发现目录；必须按各自来源解读，不能互相冒充晋级证据。
+    - readiness 与 progress 的 batch_id 可能不同：前者看显式 last pointer 的历史兼容性，后者看显式 pointer；无 pointer 且没有活动训练任务时返回 unavailable，不从历史目录猜当前 batch，不能互相冒充晋级证据。
   - 入口红线：
     - `Optuna (RL)` 与 `Optuna (LGBM)` 当前都是 `research-only`，默认关闭，只能显式触发。
     - Optuna 结果不能直接理解成正式冠军、正式 selector current 或可直接替换 current 的模型。

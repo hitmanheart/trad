@@ -830,8 +830,24 @@ def test_frozen_ranked_projection_rejects_non_mapping_trader_payload(by_trader) 
     ) == []
 
 
-def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) -> None:
-    root = tmp_path / "frozen_selector"
+@pytest.mark.parametrize("source", ["frozen", "live"])
+@pytest.mark.parametrize(
+    ("as_of_date", "expected_days", "expected_as_of"),
+    [
+        (None, 3, "2026-01-19"),
+        ("2026-01-12", 1, "2026-01-12"),
+        ("2026-01-13", 2, "2026-01-13"),
+        ("2026-01-09", 0, ""),
+        ("2026-01-18", 3, "2026-01-16"),
+        ("2026-01-30", 3, "2026-01-19"),
+    ],
+)
+def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str,
+    as_of_date: str | None, expected_days: int, expected_as_of: str,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    root = runtime_dir / "stock_selection_history" if source == "live" else tmp_path / "frozen_selector"
     root.mkdir(parents=True, exist_ok=True)
     raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     raw_daily_dir.mkdir(parents=True, exist_ok=True)
@@ -869,22 +885,59 @@ def test_frozen_selector_snapshot_quality_zero_uses_all_mature_days(tmp_path) ->
             encoding="utf-8",
         )
 
-    snapshot = build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
-        snapshot_root=root,
-        unified_root=tmp_path / "trad_data" / "unified",
-        selector_version_id="lgbm_ranker__frozen_demo",
-        mature_horizon_days_by_trader={"stable": 5},
-        expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
-        recent_mature_signal_days=0,
-        topk=1,
-    )
+    original_read_csv = quality_service.pd.read_csv
+
+    def read_csv_with_cutoff(path, *args, **kwargs):
+        if as_of_date is not None:
+            assert Path(path).name[:8] <= as_of_date.replace("-", "")
+        return original_read_csv(path, *args, **kwargs)
+
+    monkeypatch.setattr(quality_service.pd, "read_csv", read_csv_with_cutoff)
+    monkeypatch.setattr(quality_service, "_utc_now_iso", lambda: "2026-01-20T00:00:00Z")
+
+    def build_snapshot() -> StockSelectionQualitySnapshot:
+        if source == "live":
+            return build_stock_selection_quality_snapshot_from_live_selector_history(
+                runtime_dir=runtime_dir,
+                unified_root=tmp_path / "trad_data" / "unified",
+                as_of_date=as_of_date,
+                selector_version_id="lgbm_ranker__frozen_demo",
+                mature_horizon_days_by_trader={"stable": 5},
+                expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+                recent_mature_signal_days=0,
+                topk=1,
+            )
+        return build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
+            snapshot_root=root,
+            unified_root=tmp_path / "trad_data" / "unified",
+            as_of_date=as_of_date,
+            selector_version_id="lgbm_ranker__frozen_demo",
+            mature_horizon_days_by_trader={"stable": 5},
+            expected_label_versions_by_trader={"stable": "label_demo_stable_h5"},
+            recent_mature_signal_days=0,
+            topk=1,
+        )
+
+    if expected_days == 0:
+        with pytest.raises(ValueError, match="no_mature_selected_rows"):
+            build_snapshot()
+        return
+    snapshot = build_snapshot()
 
     payload = snapshot.to_dict()
+    assert payload["as_of_date"] == expected_as_of
     mature_window = payload["metadata"]["recent_mature_window_by_trader"]["stable"]
     assert payload["metadata"]["recent_mature_signal_days_requested"] == 0
     assert mature_window["requested_signal_days"] == 0
-    assert mature_window["mature_signal_days"] == 3
-    assert payload["by_trader"]["stable"]["candidate_pool_stats"]["coverage_days"] == 3
+    assert mature_window["mature_signal_days"] == expected_days
+    assert payload["by_trader"]["stable"]["candidate_pool_stats"]["coverage_days"] == expected_days
+    assert build_snapshot().to_dict() == payload
+    paths = persist_stock_selection_quality_snapshot(
+        runtime_dir=runtime_dir, snapshot=snapshot, update_last=False,
+    )
+    persisted = StockSelectionQualitySnapshot.from_dict(json.loads(Path(paths["history_path"]).read_text()))
+    assert persisted.as_of_date == payload["as_of_date"]
+    assert persisted.by_trader["stable"].candidate_pool_stats.coverage_days == expected_days
 
 
 def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path, monkeypatch) -> None:

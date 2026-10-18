@@ -2,25 +2,64 @@
 文件路径：zservices/training/rl_training_runtime_schedule.py
 文件名：rl_training_runtime_schedule.py
 文件职责：
-- 承载 `rl_training_runtime.py` 中与训练安排/重复轮次有关的纯 helper；
+- 承载 `rl_training_runtime.py` 中与训练安排、重复轮次证据及时间资格有关的纯 helper；
 - 保持主 runtime 文件作为正式入口；
 - 不直接参与模型训练或工件写入。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from dataclasses import fields
+from datetime import date
 from pathlib import Path
 
+from config.unified_schema import RiskManagementConfig
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_SERVING_DATE_SEMANTICS,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
+from zservices.training.rl_training_runtime_tradability_helpers import validate_training_tradability_identity
 
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+def validate_evaluation_risk_config_snapshot(snapshot: object) -> JsonDict:
+    """Return the effective config only after validating its persisted identity."""
+    if not isinstance(snapshot, Mapping) or type(snapshot.get("schema_version")) is not int or snapshot.get("schema_version") != 1:
+        raise ValueError("policy_raw_risk_snapshot_schema_invalid")
+    config = snapshot.get("config")
+    if not isinstance(config, dict) or not config or any(not isinstance(key, str) for key in config):
+        raise ValueError("policy_raw_risk_snapshot_config_invalid")
+    for field in fields(RiskManagementConfig):
+        value = config.get(field.name)
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            raise ValueError("policy_raw_risk_snapshot_config_incomplete_or_nonfinite")
+    encoded = json.dumps(config, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if snapshot.get("config_sha256") != hashlib.sha256(encoded).hexdigest():
+        raise ValueError("policy_raw_risk_snapshot_digest_invalid")
+    return dict(config)
+
+
+def validate_training_policy_config_snapshot(snapshot: object) -> JsonDict:
+    """Validate the raw policy that actually fed the training environment."""
+    if (not isinstance(snapshot, Mapping) or type(snapshot.get("schema_version")) is not int
+            or snapshot.get("schema_version") != 1):
+        raise ValueError("training_policy_snapshot_schema_invalid")
+    config = snapshot.get("config")
+    if not isinstance(config, dict) or not config or any(not isinstance(key, str) for key in config):
+        raise ValueError("training_policy_snapshot_config_invalid")
+    encoded = json.dumps(config, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if snapshot.get("config_sha256") != hashlib.sha256(encoded).hexdigest():
+        raise ValueError("training_policy_snapshot_digest_invalid")
+    return deepcopy(config)
 
 
 def _safe_int_value(value: object, default: int = 0) -> int:
@@ -42,6 +81,197 @@ def _list_at(row: object, key: str) -> list[object]:
     return list(value) if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)) else []
 
 
+def resolve_policy_raw_snapshot_input_digest(compare: object) -> str:
+    """Validate the original generation receipt, without consulting live data."""
+    if not isinstance(compare, Mapping):
+        return ""
+    receipt = _dict_at(compare, "evaluation_snapshot_input_receipt")
+    if (receipt.get("schema_version") != "trad_data_snapshot_input_receipt_v1"
+            or receipt.get("status") != "ready" or receipt.get("issues") != []
+            or type(receipt.get("file_count")) is not int or receipt.get("file_count") != 1):
+        return ""
+    files = _list_at(receipt, "files")
+    if len(files) != 1 or not isinstance(files[0], Mapping):
+        return ""
+    row = files[0]
+    expected = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"}
+    sha = row.get("sha256")
+    size = row.get("size_bytes")
+    if (row.get("family") != "snapshot_generation" or row.get("relative_path") != ".trad_snapshot_generation.json"
+            or row.get("trade_date") != "" or row.get("required_columns") != [] or row.get("status") != "ready"
+            or row.get("expected_json_values") != expected or row.get("observed_json_schema") != expected
+            or not isinstance(size, int) or isinstance(size, bool) or size <= 0
+            or not isinstance(sha, str) or len(sha) != 64 or any(char not in "0123456789abcdef" for char in sha)):
+        return ""
+    try:
+        dates = [receipt.get("coverage_start_date"), receipt.get("coverage_end_date"),
+                 compare.get("compare_window_start"), compare.get("compare_window_end")]
+        if any(not isinstance(day, str) or len(day) != 10 for day in dates):
+            return ""
+        parsed = [date.fromisoformat(str(day)) for day in dates]
+        if any(day.isoformat() != raw for day, raw in zip(parsed, dates, strict=True)):
+            return ""
+        if not parsed[0] < parsed[2] <= parsed[3] or parsed[1] != parsed[3]:
+            return ""
+        stable = {key: receipt.get(key) for key in ("schema_version", "coverage_start_date", "coverage_end_date", "files")}
+        encoded = json.dumps(stable, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return ""
+    digest = hashlib.sha256(encoded).hexdigest()
+    return digest if receipt.get("content_digest") == digest else ""
+
+
+def resolve_policy_raw_bound_market_env_digest(compare: object) -> str:
+    """Validate each lane's consumed probability/probe facts without live I/O."""
+    paired = _dict_at(compare, "bound_market_env")
+    if set(paired) != {"challenger", "incumbent"}:
+        return ""
+    lanes = [_dict_at(paired, key) for key in ("challenger", "incumbent")]
+    traders = set(lanes[0])
+    if not traders or traders != set(lanes[1]) or not traders <= {"stable", "trend", "opportunistic", "explorer"}:
+        return ""
+    for lane in lanes:
+        for value in lane.values():
+            if not isinstance(value, Mapping):
+                return ""
+            if value.get("status") == "disabled":
+                if dict(value) != {"status": "disabled"}:
+                    return ""
+                continue
+            if set(value) != {"model_version_id", "index_symbol", "range_start", "range_end", "frame"}:
+                return ""
+            if any(not isinstance(value.get(key), str) or not str(value[key]).strip()
+                   for key in ("model_version_id", "index_symbol")):
+                return ""
+            try:
+                start, end = value.get("range_start"), value.get("range_end")
+                if not isinstance(start, str) or not isinstance(end, str):
+                    return ""
+                start_day, end_day = date.fromisoformat(start), date.fromisoformat(end)
+                if start_day.isoformat() != start or end_day.isoformat() != end or start_day > end_day:
+                    return ""
+            except ValueError:
+                return ""
+            frame = _dict_at(value, "frame")
+            sha = frame.get("sha256")
+            if (set(frame) != {"stage", "contract_version", "sha256", "pandas_version", "symbol_count", "row_count", "column_count_min", "column_count_max", "covers"}
+                    or frame.get("stage") != "replay_bound_market_env"
+                    or frame.get("contract_version") != "pandas_hash_pandas_object_le_u64_active_basket_warmup_v2"
+                    or not isinstance(frame.get("pandas_version"), str) or not str(frame["pandas_version"]).strip()
+                    or not isinstance(sha, str) or len(sha) != 64 or any(char not in "0123456789abcdef" for char in sha)
+                    or frame.get("covers") != ["symbol", "index", "columns", "dtype", "values"]):
+                return ""
+            counts = [frame.get(key) for key in ("symbol_count", "row_count", "column_count_min", "column_count_max")]
+            if any(type(count) is not int or count <= 0 for count in counts):
+                return ""
+            if frame.get("symbol_count") != 1 or frame.get("column_count_min") != frame.get("column_count_max"):
+                return ""
+    try:
+        encoded = json.dumps(paired, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return ""
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def resolve_policy_raw_execution_condition_digest(identity: object) -> str:
+    """Validate the existing replay execution identity before using its digest."""
+    if not isinstance(identity, Mapping) or identity.get("status") != "ok":
+        return ""
+    transitions = _list_at(identity, "transition_market_identities")
+    if identity.get("expected_transition_count") != 25 or len(transitions) != 25:
+        return ""
+    for key in ("identity_version", "execution_semantics", "cost_model_id", "calendar_digest"):
+        if not isinstance(identity.get(key), str) or not identity[key]:
+            return ""
+    if "commission" not in identity or "slippage" not in identity:
+        return ""
+    try:
+        validate_evaluation_risk_config_snapshot(identity.get("evaluation_risk_config_snapshot"))
+        validate_training_policy_config_snapshot(identity.get("evaluation_policy_config_snapshot"))
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    required = ("plan_date", "execution_date", "universe_digest", "daily_digest", "limit_digest", "suspend_digest", "calendar_digest")
+    if any(not isinstance(row, Mapping) or any(not row.get(key) for key in required) for row in transitions):
+        return ""
+    body = {key: value for key, value in identity.items()
+            if key not in {"status", "reasons", "content_digest", "facts_only"}}
+    try:
+        encoded = json.dumps(body, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return ""
+    digest = hashlib.sha256(encoded).hexdigest()
+    return digest if identity.get("content_digest") == digest else ""
+
+
+def validate_policy_raw_paired_execution_conditions(
+    *, challenger: Mapping[str, object], incumbent: Mapping[str, object],
+    snapshot_receipt_required: bool = False,
+) -> JsonDict:
+    """Require both real replay lanes to use the same complete execution facts."""
+    identities = [_dict_at(lane, "shared_execution_condition_identity") for lane in (challenger, incumbent)]
+    digests = [resolve_policy_raw_execution_condition_digest(identity) for identity in identities]
+    if not all(digests):
+        return {"status": "error", "reason": "formal_reference_execution_condition_identity_invalid"}
+    for lane in (challenger, incumbent):
+        alignment = _dict_at(lane, "actual_execution_alignment")
+        if alignment.get("status") != "ok" or alignment.get("checked_execution_day_count") != 25:
+            return {"status": "error", "reason": "formal_reference_actual_execution_alignment_invalid"}
+    if digests[0] != digests[1]:
+        return {"status": "error", "reason": "formal_reference_execution_condition_identity_mismatch"}
+    result: JsonDict = {"status": "ok", "shared_execution_condition_identity": identities[0]}
+    receipts = [_dict_at(lane, "evaluation_snapshot_input_receipt") for lane in (challenger, incumbent)]
+    if any(receipts) or snapshot_receipt_required:
+        snapshot_digests = [resolve_policy_raw_snapshot_input_digest(lane) for lane in (challenger, incumbent)]
+        if not all(snapshot_digests):
+            return {"status": "error", "reason": "formal_reference_snapshot_input_receipt_invalid"}
+        if snapshot_digests[0] != snapshot_digests[1]:
+            return {"status": "error", "reason": "formal_reference_snapshot_input_receipt_mismatch"}
+        result["evaluation_snapshot_input_receipt"] = receipts[0]
+    return result
+
+
+def validate_formal_reference_paired_input_digests(
+    *, challenger_frozen_inputs: Mapping[str, object], incumbent_frozen_inputs: Mapping[str, object],
+    challenger_account_contract: Mapping[str, object], incumbent_account_contract: Mapping[str, object],
+    challenger_execution_evidence: Mapping[str, object] | None = None,
+    incumbent_execution_evidence: Mapping[str, object] | None = None,
+    snapshot_receipt_required: bool = False,
+) -> JsonDict:
+    """Normalize both replay lanes once for all paired input consumers."""
+    challenger_selector_digest = str(_dict_at(challenger_frozen_inputs, "selector_snapshot").get("content_digest") or "")
+    incumbent_selector_digest = str(_dict_at(incumbent_frozen_inputs, "selector_snapshot").get("content_digest") or "")
+    challenger_account_digest = str(_dict_at(challenger_frozen_inputs, "account_seed").get("content_digest") or "")
+    incumbent_account_digest = str(_dict_at(incumbent_frozen_inputs, "account_seed").get("content_digest") or "")
+    challenger_contract_version = str(challenger_account_contract.get("contract_version") or "")
+    incumbent_contract_version = str(incumbent_account_contract.get("contract_version") or "")
+    out: JsonDict = {
+        "status": "ok",
+        "selector_snapshot_content_digest": challenger_selector_digest,
+        "account_seed_content_digest": challenger_account_digest,
+        "challenger_selector_snapshot_content_digest": challenger_selector_digest,
+        "incumbent_selector_snapshot_content_digest": incumbent_selector_digest,
+        "challenger_account_seed_content_digest": challenger_account_digest,
+        "incumbent_account_seed_content_digest": incumbent_account_digest,
+        "account_seed_contract_version": challenger_contract_version,
+        "challenger_account_seed_contract_version": challenger_contract_version,
+        "incumbent_account_seed_contract_version": incumbent_contract_version,
+        "facts_only": True,
+    }
+    if (challenger_account_contract.get("status") != "ok" or incumbent_account_contract.get("status") != "ok"
+            or challenger_contract_version != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+            or incumbent_contract_version != POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION):
+        return {**out, "status": "error", "reason": "formal_reference_equal_seat_account_contract_invalid"}
+    if not all((challenger_selector_digest, incumbent_selector_digest, challenger_account_digest, incumbent_account_digest)):
+        return {**out, "status": "error", "reason": "formal_reference_paired_input_digest_missing"}
+    if challenger_selector_digest != incumbent_selector_digest or challenger_account_digest != incumbent_account_digest:
+        return {**out, "status": "error", "reason": "formal_reference_paired_input_digest_mismatch"}
+    out.update(validate_policy_raw_paired_execution_conditions(
+        challenger=challenger_execution_evidence or {}, incumbent=incumbent_execution_evidence or {},
+        snapshot_receipt_required=snapshot_receipt_required,
+    ))
+    return out
+
+
 def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
     """Normalize the policy RAW facts shared by seed launch and consensus gates."""
     node = dict(summary) if isinstance(summary, Mapping) else {}
@@ -57,6 +287,12 @@ def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
         "status": str(compare.get("status") or ""),
         "winner": str(compare.get("winner") or ""),
         "promotion_metric_scope": str(compare.get("promotion_metric_scope") or ""),
+        "rl_serving_date_semantics": str(compare.get("rl_serving_date_semantics") or ""),
+        "shared_execution_condition_content_digest": resolve_policy_raw_execution_condition_digest(
+            compare.get("shared_execution_condition_identity")
+        ),
+        "evaluation_snapshot_input_content_digest": resolve_policy_raw_snapshot_input_digest(compare),
+        "bound_market_env_content_digest": resolve_policy_raw_bound_market_env_digest(compare),
         "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
@@ -292,10 +528,24 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
     promotion = _dict_at(result, "promotion_decision")
     policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
     identity = extract_policy_raw_consensus_identity(policy_raw_compare)
+    manifest = _read_manifest_payload(str(result.get("manifest_path") or ""))
+    metadata = _dict_at(manifest, "metadata")
+    training_date = _parse_iso_date(metadata.get("as_of_date"))
+    if training_date is None or _parse_iso_date(manifest.get("as_of_date")) != training_date:
+        return False
+    summary = _dict_at(policy_raw_compare, "compare_summary") or _extract_compare_summary(result)
+    temporal_status = _resolve_formal_temporal_oos_status(
+        summary, training_as_of_date=training_date.isoformat(), policy_raw_compare=policy_raw_compare,
+    )
     return bool(
         str(identity.get("status") or "") == "ready"
+        and temporal_status == "ok"
         and str(identity.get("winner") or "") == "challenger"
         and str(identity.get("promotion_metric_scope") or "") == "post_training_oos"
+        and str(identity.get("rl_serving_date_semantics") or "") == RL_SERVING_DATE_SEMANTICS
+        and bool(identity.get("shared_execution_condition_content_digest"))
+        and bool(identity.get("evaluation_snapshot_input_content_digest"))
+        and bool(identity.get("bound_market_env_content_digest"))
         and bool(str(identity.get("incumbent_artifact_id") or "").strip())
         and bool(str(identity.get("window_start") or "").strip())
         and bool(str(identity.get("window_end") or "").strip())
@@ -314,6 +564,90 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
             str(identity.get("rolling_account_continuity_contract_digest") or "").strip()
         )
     )
+
+
+def validate_cross_seed_training_risk_identity(*, current: object, prior: object) -> None:
+    """Validate actual training inputs, including the both-missing case."""
+    configs = []
+    for label, snapshot in (("prior", prior), ("current", current)):
+        try:
+            configs.append(validate_evaluation_risk_config_snapshot(snapshot))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"formal_repeat_training_risk_snapshot_invalid:{label}") from exc
+    if configs[0] != configs[1]:
+        raise ValueError("formal_repeat_training_risk_snapshot_mismatch")
+
+
+def validate_cross_seed_training_policy_identity(*, current: object, prior: object) -> None:
+    configs = []
+    for label, snapshot in (("prior", prior), ("current", current)):
+        try:
+            configs.append(validate_training_policy_config_snapshot(snapshot))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"formal_repeat_training_policy_snapshot_invalid:{label}") from exc
+    if configs[0] != configs[1]:
+        raise ValueError("formal_repeat_training_policy_snapshot_mismatch")
+
+
+def validate_cross_seed_training_input_identity(*, current: Mapping[str, object], prior: Mapping[str, object]) -> None:
+    validate_cross_seed_training_risk_identity(
+        current=current.get("training_risk_config_snapshot"), prior=prior.get("training_risk_config_snapshot"),
+    )
+    validate_cross_seed_training_policy_identity(
+        current=current.get("training_policy_config_snapshot"), prior=prior.get("training_policy_config_snapshot"),
+    )
+    execution = [validate_training_tradability_identity(_dict_at(item, "prepared_training_data_identity").get("execution_facts"))
+                 for item in (prior, current)]
+    if execution[0] != execution[1]:
+        raise ValueError("formal_repeat_training_execution_facts_mismatch")
+
+
+def build_training_selection_identity(*, meta: Mapping[str, object]) -> JsonDict:
+    """Bind effective symbols and feature semantics, excluding run-local paths."""
+    observation_contract = _dict_at(meta, "observation_contract")
+    broad_count = meta.get("broad_symbol_count")
+    fine_count = meta.get("fine_symbol_count")
+    risk_snapshot = _dict_at(meta, "training_risk_config_snapshot")
+    policy_snapshot = _dict_at(meta, "training_policy_config_snapshot")
+    return {
+        "candidate_snapshot_kind": str(meta.get("candidate_snapshot_kind") or ""),
+        "candidate_snapshot_as_of_date": str(
+            meta.get("candidate_snapshot_as_of_date") or ""
+        ),
+        "candidate_generation_version_id": str(
+            meta.get("candidate_generation_version_id") or ""
+        ),
+        "candidate_stock_selector_version_id": str(
+            meta.get("candidate_stock_selector_version_id") or ""
+        ),
+        "broad_symbols_hash": str(meta.get("broad_symbols_hash") or ""),
+        "fine_symbols_hash": str(meta.get("fine_symbols_hash") or ""),
+        "broad_symbol_count": _safe_int_value(broad_count, 0) if isinstance(broad_count, int | str) else 0,
+        "fine_symbol_count": _safe_int_value(fine_count, 0) if isinstance(fine_count, int | str) else 0,
+        "fine_selection_policy": _dict_at(meta, "fine_selection_policy"),
+        "active_symbol_permutation_policy": str(
+            meta.get("active_symbol_permutation_policy_effective")
+            or meta.get("active_symbol_permutation_policy")
+            or ""
+        ),
+        "observation_schema_version": str(
+            meta.get("observation_schema_version")
+            or observation_contract.get("schema_version")
+            or ""
+        ),
+        "observation_feature_set_id": str(
+            observation_contract.get("feature_set_id") or ""
+        ),
+        "prepared_training_data_identity": _dict_at(meta, "prepared_training_data_identity"),
+        "training_risk_config_snapshot": {
+            key: deepcopy(risk_snapshot[key])
+            for key in ("schema_version", "config", "config_sha256") if key in risk_snapshot
+        },
+        "training_policy_config_snapshot": {
+            key: deepcopy(policy_snapshot[key])
+            for key in ("schema_version", "config", "config_sha256") if key in policy_snapshot
+        },
+    }
 
 
 def build_relative_cross_seed_prior(
@@ -352,6 +686,9 @@ def build_relative_cross_seed_prior(
         ),
         "incumbent_artifact_id": str(promotion.get("incumbent_artifact_id") or ""),
     }
+    identity["selection_identity"] = build_training_selection_identity(
+        meta={**metadata, "candidate_snapshot_as_of_date": identity["candidate_snapshot_as_of_date"]},
+    )
     required_identity = (
         "trader_type",
         "as_of_date",
@@ -937,3 +1274,194 @@ def build_repeat_search_reuse_diagnostics(
         "status": status,
         "summary_line": summary_line,
     }
+
+
+def _schedule_mapping(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _parse_iso_date(raw: object) -> date | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_formal_temporal_oos_status(
+    challenger_summary: Mapping[str, object],
+    *,
+    training_as_of_date: object,
+    policy_raw_compare: Mapping[str, object],
+) -> str:
+    """Return the persisted temporal qualification for a formal challenger.
+
+    The qualification was nested differently across completed sidecar payloads.
+    Keep this read-only compatibility adapter here so the registry gate does not
+    infer temporal safety from a generic ``status=ready`` field.
+    """
+    candidates: list[JsonDict] = []
+    invalid_seen = False
+    raw_summary = _schedule_mapping(policy_raw_compare.get("compare_summary"))
+    for summary in (challenger_summary, raw_summary):
+        formal_reference = _schedule_mapping(summary.get("formal_reference_eval"))
+        execution_evidence = _schedule_mapping(summary.get("policy_raw_execution_evidence"))
+        if raw_summary and summary is challenger_summary and str(
+            formal_reference.get("evaluation_target_source") or summary.get("evaluation_target_source") or ""
+        ) != "policy_raw_seat_local":
+            # Formal/downstream diagnostics do not qualify or veto RAW OOS.
+            formal_reference = {}
+        for parent in (formal_reference, execution_evidence, summary):
+            if "fairness_window_qualification" in parent and _schedule_mapping(
+                parent.get("fairness_window_qualification")
+            ).get("can_be_used_for_replace_decision") is not True:
+                invalid_seen = True
+            direct = _schedule_mapping(parent.get("temporal_oos_qualification"))
+            if direct:
+                candidates.append(direct)
+            fairness = _schedule_mapping(parent.get("fairness_window_qualification"))
+            nested = _schedule_mapping(fairness.get("temporal_oos_qualification"))
+            if nested:
+                candidates.append(nested)
+            elif fairness.get("temporal_oos_status"):
+                candidates.append(fairness)
+
+    incumbent = _schedule_mapping(policy_raw_compare.get("incumbent_compare_candidate"))
+    incumbent_summary = _schedule_mapping(incumbent.get("summary"))
+    for parent in (
+        _schedule_mapping(policy_raw_compare.get("incumbent_policy_raw_execution_evidence")),
+        _schedule_mapping(incumbent_summary.get("policy_raw_execution_evidence")),
+    ):
+        if "fairness_window_qualification" in parent and _schedule_mapping(
+            parent.get("fairness_window_qualification")
+        ).get("can_be_used_for_replace_decision") is not True:
+            invalid_seen = True
+
+    expected_training = _parse_iso_date(training_as_of_date)
+    expected_start = _parse_iso_date(policy_raw_compare.get("compare_window_start"))
+    expected_end = _parse_iso_date(policy_raw_compare.get("compare_window_end"))
+    if expected_training is None or expected_start is None or expected_end is None or not candidates:
+        return ""
+    overlap_seen = False
+    for candidate in candidates:
+        status = str(
+            candidate.get("status") or candidate.get("temporal_oos_status") or ""
+        ).strip().lower()
+        if status == "research_current_overlap":
+            overlap_seen = True
+            continue
+        if status != "ok":
+            invalid_seen = True
+            continue
+        # A generic status is not temporal evidence.  For formal OOS, the
+        # persisted qualification must carry the dates and its own positive
+        # replacement assertion; otherwise a copied/flattened diagnostic can
+        # accidentally authorize registry writes.
+        training_cutoff = _parse_iso_date(candidate.get("challenger_training_as_of_date"))
+        compare_start = _parse_iso_date(candidate.get("compare_window_start"))
+        compare_end = _parse_iso_date(candidate.get("compare_window_end"))
+        if (
+            training_cutoff == expected_training
+            and compare_start == expected_start
+            and compare_end == expected_end
+            and compare_start is not None
+            and compare_end is not None
+            and training_cutoff is not None
+            and compare_end >= compare_start > training_cutoff
+            and candidate.get("can_be_used_for_replace_decision") is True
+        ):
+            continue
+        invalid_seen = True
+    # ``temporal_overlap_diagnostic`` is deliberately not read here.  It is a
+    # derived diagnostic field and can never establish post-training OOS.
+    if overlap_seen:
+        return "research_current_overlap"
+    return "" if invalid_seen else "ok"
+
+
+def _apply_temporal_oos_qualification(
+    *,
+    fairness_window_qualification: Mapping[str, object] | None,
+    challenger_training_as_of_date: str,
+    compare_window_start: str,
+    compare_window_end: str,
+    sector_calibration_status: str = "",
+) -> JsonDict:
+    out = dict(fairness_window_qualification or {})
+    training_as_of_text = str(challenger_training_as_of_date or "").strip()
+    window_start_text = str(compare_window_start or "").strip()
+    window_end_text = str(compare_window_end or "").strip()
+    temporal: JsonDict = {
+        "status": "missing_temporal_oos_evidence",
+        "reason": "missing_or_invalid_temporal_oos_dates",
+        "challenger_training_as_of_date": training_as_of_text,
+        "compare_window_start": window_start_text,
+        "compare_window_end": window_end_text,
+        "facts_only": True,
+    }
+    try:
+        training_as_of = date.fromisoformat(training_as_of_text)
+        window_start = date.fromisoformat(window_start_text)
+        window_end = date.fromisoformat(window_end_text)
+        if window_end < window_start:
+            raise ValueError("compare_window_end_before_start")
+    except ValueError:
+        pass
+    else:
+        if window_start > training_as_of:
+            temporal.update(
+                {
+                    "status": "ok",
+                    "reason": "strict_post_training_window",
+                    "can_be_used_for_replace_decision": True,
+                }
+            )
+        else:
+            temporal.update(
+                {
+                    "status": "research_current_overlap",
+                    "reason": "compare_window_overlaps_challenger_training_data",
+                    "can_be_used_for_replace_decision": False,
+                }
+            )
+    if sector_calibration_status and sector_calibration_status not in {"ok", "unused", "legacy_unproven"}:
+        temporal.update({"status": "unavailable", "reason": f"sector_calibration_{sector_calibration_status}", "can_be_used_for_replace_decision": False})
+    out["temporal_oos_status"] = str(temporal["status"])
+    out["temporal_oos_qualification"] = temporal
+    if not bool(out.get("required_for_replace_decision")):
+        return out
+    if str(temporal.get("status") or "") == "ok":
+        return out
+    out["status"] = str(temporal["status"])
+    out["can_be_used_for_replace_decision"] = False
+    out["reason"] = str(temporal["reason"])
+    return out
+
+
+def _resolve_sector_calibration_temporal_status(
+    *, metadata: Mapping[str, object], training_as_of_date: str,
+) -> str:
+    """Check persisted fit dates without reading files or changing research."""
+    features = _schedule_mapping(metadata.get("sector_features"))
+    node = _schedule_mapping(features.get("calibration"))
+    switches = {**metadata, **_schedule_mapping(metadata.get("observation_profile_effective_switches")),
+                **_schedule_mapping(metadata.get("observation_contract"))}
+    if switches.get("enable_sector_features") is False or switches.get("enable_sector_raw_facts") is True:
+        return "unused"
+    if "binding_version" not in node:
+        return "legacy_unproven"
+    from share.contracts.model_version_contracts import RL_SECTOR_CALIBRATION_BINDING_VERSION
+
+    if node.get("binding_version") != RL_SECTOR_CALIBRATION_BINDING_VERSION:
+        return "unavailable"
+    values = _schedule_mapping(node.get("calibration"))
+    if not node.get("model_version_id") and not node.get("artifact_path") and node.get("ready") is False:
+        return "ok" if values == {"heat_strength_high": 0.2, "heat_strength_low": -0.2} else "unavailable"
+    cutoff = _parse_iso_date(training_as_of_date)
+    fitted_end = _parse_iso_date(node.get("data_end_date"))
+    fitted_start = _parse_iso_date(node.get("data_start_date"))
+    if not node.get("model_version_id") or not node.get("artifact_path") or cutoff is None or fitted_end is None or fitted_start is None or fitted_end < fitted_start:
+        return "unavailable"
+    return "ok" if fitted_end <= cutoff else "fit_after_training_cutoff"

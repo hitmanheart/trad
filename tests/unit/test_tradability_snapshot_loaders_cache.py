@@ -115,6 +115,80 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
     assert calls["n"] == 2
 
 
+@pytest.mark.parametrize("family", ["stk_limit", "suspend"])
+def test_tradability_cache_tracks_actual_file_and_does_not_leak_mutation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, family: str,
+) -> None:
+    import os
+
+    from share.utils import tradability_snapshot_loaders as loader
+
+    raw_root = tmp_path / "raw"
+    monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(raw_root))
+    loader.clear_tradability_snapshot_loader_caches()
+    path = raw_root / "stock" / family / "daily" / f"20261009_{family}.csv"
+    read = loader.load_stk_limit_snapshot if family == "stk_limit" else loader.load_suspend_snapshot
+    header = "symbol,up_limit,down_limit\n" if family == "stk_limit" else "symbol\n"
+    original_row = "000001.SZ,11.0,9.0\n" if family == "stk_limit" else "000001.SZ\n"
+    revised_row = "000002.SZ,12.0,8.0\n" if family == "stk_limit" else "000002.SZ\n"
+    assert not read("20261009")
+    _write_text(path, header + original_row)
+    first = read("20261009")
+    assert "000001.SZ" in first
+    if isinstance(first, dict):
+        first["000001.SZ"]["up_limit"] = 999.0
+        first.clear()
+        assert loader.load_stk_limit_snapshot("20261009")["000001.SZ"]["up_limit"] == 11.0
+    else:
+        first.clear()
+    assert "000001.SZ" in read("20261009")
+    stat = path.stat()
+    _write_text(path, header + revised_row)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert "000002.SZ" in read("20261009")
+    replacement = path.with_suffix(".tmp")
+    _write_text(replacement, header + original_row)
+    os.utime(replacement, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    replacement.replace(path)
+    assert "000001.SZ" in read("20261009")
+    path.unlink()
+    assert not read("20261009")
+    _write_text(path, "wrong_column\ninvalid\n")
+    assert not read("20261009")
+    _write_text(path, header + revised_row)
+    assert "000002.SZ" in read("20261009")
+    loader.clear_tradability_snapshot_loader_caches()
+
+
+@pytest.mark.parametrize("family", ["stk_limit", "suspend"])
+def test_source_change_between_read_and_parse_cannot_poison_cached_content(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, family: str,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loader
+
+    monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(tmp_path))
+    loader.clear_tradability_snapshot_loader_caches()
+    path = tmp_path / "stock" / family / "daily" / f"20261009_{family}.csv"
+    header = "symbol,up_limit,down_limit\n" if family == "stk_limit" else "symbol\n"
+    a = header + ("000001.SZ,11.0,9.0\n" if family == "stk_limit" else "000001.SZ\n")
+    b = header + ("000002.SZ,12.0,8.0\n" if family == "stk_limit" else "000002.SZ\n")
+    _write_text(path, a)
+    pandas = _loader_pandas(loader)
+    original = pandas.read_csv
+
+    def replace_before_parse(*args: object, **kwargs: object) -> object:
+        _write_text(path, b)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pandas, "read_csv", replace_before_parse)
+    read = loader.load_stk_limit_snapshot if family == "stk_limit" else loader.load_suspend_snapshot
+    assert "000001.SZ" in read("20261009")
+    assert "000002.SZ" in read("20261009")
+    _write_text(path, a)
+    assert "000001.SZ" in read("20261009")
+    loader.clear_tradability_snapshot_loader_caches()
+
+
 def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.MonkeyPatch) -> None:
     # Patch the real engine to count instantiations without doing any real IO.
     import backtest.engine.real_daily_backtest as real_daily

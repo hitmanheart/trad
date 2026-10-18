@@ -7,6 +7,7 @@ Role: environment, action-space, and execution-summary coverage for trader RL tr
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -14,6 +15,7 @@ import pandas as pd
 import pytest
 from gymnasium import spaces
 from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.vec_env import VecEnv
 
 import zservices.training.rl_training_runtime as rl_runtime
 import zservices.training.rl_training_runtime_env as runtime_env_mod
@@ -49,9 +51,798 @@ def _as_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+def _short_history_training_maps() -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    dates = pd.bdate_range("2026-08-03", periods=53)
+    native: dict[str, pd.DataFrame] = {}
+    for number in range(1, 4):
+        symbol = f"00000{number}.SZ"
+        frame = build_env_market_frame(close=np.linspace(10.0 + number, 12.0 + number, 53), symbol=symbol)
+        frame.index = dates
+        frame["date"] = dates
+        # Keep precomputed technical inputs identical when comparing window origins.
+        frame["volume_ratio_10d"] = 1.0
+        frame["relative_strength_20d"] = 0.0
+        native[symbol] = frame.iloc[20:].copy() if number == 1 else frame
+    return native, pd.DataFrame(index=dates)
+
+
+def _short_history_seat_env(
+    frames: dict[str, pd.DataFrame], *, random_start: bool = False, execution_lot: bool = False,
+) -> _SeatPortfolioEnv:
+    return _SeatPortfolioEnv(
+        symbol_to_df=frames, window_size=20, initial_balance=50_000.0,
+        trader_id="stable_rl_trainer", seed=19, seat_symbol_count=2,
+        action_space_family="continuous_target_position", disable_dynamic_risk_scaling=True,
+        enable_fundamental=False, enable_sector_features=False, enable_cyq_features=False,
+        enable_market_env_features=execution_lot, enable_market_env_global_once=execution_lot,
+        enable_execution_lot_context=execution_lot,
+        episode_start_policy="seeded_random_start_v1" if random_start else "fixed_zero_v1",
+    )
+
+
+@pytest.mark.parametrize("include_late", [False, True])
+def test_preserved_history_basket_matches_native_basket_economics_and_dates(
+    monkeypatch: pytest.MonkeyPatch, include_late: bool,
+) -> None:
+    from zservices.training.rl_training_runtime_market_env import _align_symbol_map_to_market_calendar
+
+    native, calendar = _short_history_training_maps()
+    padded, diag = _align_symbol_map_to_market_calendar(
+        symbol_map=native, market_env_frame=calendar, preserve_symbol_history=True,
+    )
+    assert diag["calendar_rows"] == 53
+    assert padded["000001.SZ"].iloc[:20][["open", "high", "low", "close"]].isna().all().all()
+    assert not padded["000001.SZ"].iloc[:20]["rl_real_trading_bar"].any()
+    padded = {symbol: frame.iloc[-45:].copy() for symbol, frame in padded.items()}
+    active = ["000001.SZ", "000002.SZ"] if include_late else ["000002.SZ", "000003.SZ"]
+    reference, _ = _align_symbol_map_to_market_calendar(
+        symbol_map={symbol: native[symbol] for symbol in active}, market_env_frame=calendar,
+    )
+    reference = {symbol: frame.iloc[-45:].copy() for symbol, frame in reference.items()}
+    env = _short_history_seat_env(padded)
+    baseline = _short_history_seat_env(reference)
+    for instance in (env, baseline):
+        monkeypatch.setattr(instance, "_check_symbol_tradability", lambda **_kwargs: {"is_tradable": True})
+    options: dict[str, object] = {"fixed_active_symbols": active}
+    expected_steps = 13 if include_late else 25
+    first_obs: np.ndarray | None = None
+    for _episode in range(2):
+        obs, info = env.reset(seed=7, options=options)
+        expected_obs, _ = baseline.reset(seed=7, options=options)
+        np.testing.assert_allclose(obs, expected_obs, rtol=1e-6, atol=1e-6)
+        if first_obs is None:
+            first_obs = obs.copy()
+        else:
+            np.testing.assert_array_equal(obs, first_obs)
+        assert info["episode_start_step"] == (12 if include_late else 0)
+        assert env._episode_max_steps - env._current_step == expected_steps
+        executed = 0
+        for step in range(expected_steps):
+            for for_trade in (False, True):
+                dates = [env._get_step_date(env=env._get_or_create_symbol_env(symbol),
+                    current_step=env._current_step, for_trade=for_trade) for symbol in active]
+                expected_dates = [baseline._get_step_date(env=baseline._get_or_create_symbol_env(symbol),
+                    current_step=baseline._current_step, for_trade=for_trade) for symbol in active]
+                assert dates == expected_dates
+                assert len(set(dates)) == 1
+                assert dates[0] == padded[active[0]].index[(12 if include_late else 0) + step + 19 + int(for_trade)]
+            action = np.asarray([0.5, 0.25] if step % 3 != 2 else [0.0, 0.0], dtype=np.float32)
+            obs, reward, done, truncated, result = env.step(action)
+            expected_obs, expected_reward, expected_done, expected_truncated, expected_result = baseline.step(action)
+            np.testing.assert_allclose(obs, expected_obs, rtol=1e-6, atol=1e-6)
+            assert reward == pytest.approx(expected_reward, abs=1e-12)
+            assert (done, truncated) == (expected_done, expected_truncated)
+            assert done is (step == expected_steps - 1)
+            assert env._balance == pytest.approx(baseline._balance)
+            assert env._positions == baseline._positions
+            assert env._avg_costs == baseline._avg_costs
+            assert env._purchase_dates == baseline._purchase_dates
+            assert result["trades"] == expected_result["trades"]
+            executed += sum(bool(row.get("executed")) for row in _as_list(result["trades"]) if isinstance(row, dict))
+        assert executed > 0
+
+
+@pytest.mark.parametrize("include_late", [False, True])
+def test_preserved_history_random_start_respects_basket_warmup(include_late: bool) -> None:
+    from zservices.training.rl_training_runtime_market_env import _align_symbol_map_to_market_calendar
+
+    native, calendar = _short_history_training_maps()
+    padded, _ = _align_symbol_map_to_market_calendar(
+        symbol_map=native, market_env_frame=calendar, preserve_symbol_history=True,
+    )
+    active = ["000001.SZ", "000002.SZ"] if include_late else ["000002.SZ", "000003.SZ"]
+    sequences: list[list[int]] = []
+    for _ in range(2):
+        env = _short_history_seat_env(padded, random_start=True)
+        starts = []
+        for _episode in range(15):
+            _, info = env.reset(options={"fixed_active_symbols": active})
+            start = _as_int(info["episode_start_step"])
+            if include_late:
+                assert start == 20
+                assert env._episode_max_steps - start == 13
+            else:
+                assert 0 <= start <= 8
+                assert env._episode_max_steps - start >= 25
+            starts.append(start)
+        sequences.append(starts)
+    assert sequences[0] == sequences[1]
+    if not include_late:
+        assert len(set(sequences[0])) > 1
+
+
+def test_preserved_history_v13_constructs_when_first_sorted_symbol_is_late() -> None:
+    from zservices.training.rl_training_runtime_market_env import _align_symbol_map_to_market_calendar
+
+    native, calendar = _short_history_training_maps()
+    padded, _ = _align_symbol_map_to_market_calendar(
+        symbol_map=native, market_env_frame=calendar, preserve_symbol_history=True,
+    )
+    env = _short_history_seat_env(padded, execution_lot=True)
+    assert env._symbols[0] == "000001.SZ"
+    observation, _ = env.reset(options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
+    assert env._current_step == 20
+    assert observation.shape == env.observation_space.shape
+    assert np.isfinite(observation).all()
+    assert env._get_step_price(env=env._get_or_create_symbol_env("000001.SZ"),
+        current_step=env._current_step, for_trade=False) == padded["000001.SZ"].iloc[39]["close"]
+    old_observation, _ = env.reset(options={"fixed_active_symbols": ["000002.SZ", "000003.SZ"]})
+    assert env._current_step == 0
+    assert np.isfinite(old_observation).all()
+    repeated, _ = env.reset(options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
+    assert env._current_step == 20
+    np.testing.assert_array_equal(repeated, observation)
+
+
+@pytest.mark.parametrize("leading_rows", [0, 25])
+def test_preserved_history_rejects_basket_with_warmup_but_no_execution_day(leading_rows: int) -> None:
+    frame = build_env_market_frame(close=np.full(leading_rows + 20, 10.0))
+    frame.index = pd.DatetimeIndex(frame["date"])
+    if leading_rows:
+        frame.iloc[:leading_rows, frame.columns.get_indexer(["open", "high", "low", "close"])] = np.nan
+    env = _short_history_seat_env({"000001.SZ": frame})
+    with pytest.raises(ValueError, match="active_basket_execution_window_empty"):
+        env.reset(options={"fixed_active_symbols": ["000001.SZ"]})
+
+
+def test_preserved_history_observation_only_allows_exact_warmup_and_refuses_execution() -> None:
+    frame = build_env_market_frame(close=np.linspace(10.0, 12.0, 20))
+    frame.index = pd.DatetimeIndex(frame["date"])
+    env = _short_history_seat_env({"000001.SZ": frame}, execution_lot=True)
+    observation, info = env.reset(options={
+        "fixed_active_symbols": ["000001.SZ"], "observation_only": True,
+    })
+    latest, _, symbols = env.build_latest_observation_sample(target_symbol="000001.SZ")
+    np.testing.assert_array_equal(latest, observation)
+    assert np.isfinite(latest).all()
+    assert symbols == ["000001.SZ"]
+    assert info["episode_max_steps"] == 0
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    assert env._get_step_date(env=symbol_env, current_step=env._current_step, for_trade=False) == frame.index[-1]
+    assert env._get_step_date(env=symbol_env, current_step=env._current_step, for_trade=True) is None
+    with pytest.raises(ValueError, match="observation_only_episode_cannot_execute"):
+        env.step(np.asarray([0.5, 0.0], dtype=np.float32))
+    assert env._balance == 50_000.0
+    assert env._positions == {"000001.SZ": 0.0}
+
+
+def test_step_rejections_keep_each_slot_identity_and_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    frames = {symbol: build_env_market_frame(close=np.full(60, 10.0), symbol=symbol) for symbol in symbols}
+    env = _SeatPortfolioEnv(
+        symbol_to_df=frames, window_size=20, initial_balance=10_000.0,
+        trader_id="stable_rl_trainer", seed=42, seat_symbol_count=2,
+        action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.8}, disable_dynamic_risk_scaling=True,
+        invalid_action_penalty=0.001, enable_fundamental=False,
+        enable_sector_features=False, enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": symbols})
+    env._balance = 9_000.0
+    env._positions = {symbols[0]: 100.0}
+    env._avg_costs = {symbols[0]: 10.0}
+    calls: list[tuple[str, str]] = []
+
+    def reject(*, symbol: str, side: str, **_kwargs: object) -> dict[str, object]:
+        calls.append((symbol, side))
+        reason = "suspended_block_sell" if side == "sell" else "limit_up_block_buy"
+        return {"is_tradable": False, "reasons": [reason], "details": {"blocked_symbol": symbol}}
+
+    monkeypatch.setattr(env, "_check_symbol_tradability", reject)
+    _, _, _, _, info = env.step(np.asarray([0.0, 0.5], dtype=np.float32))
+    trades = [_as_dict(row) for row in _as_list(info.get("trades"))]
+    assert calls == [(symbols[0], "sell"), (symbols[1], "buy")]
+    assert [(row["symbol"], row["action"], row["slot_index"], row["reason"]) for row in trades] == [
+        (symbols[0], "sell", 0, "suspended_block_sell"),
+        (symbols[1], "buy", 1, "limit_up_block_buy"),
+    ]
+    assert [row["target_bucket_id"] for row in trades] == [None, None]
+    assert [row["target_position_ratio"] for row in trades] == pytest.approx([0.0, 0.4])
+    assert all(row["attempted"] is True and row["executed"] is False for row in trades)
+    for row, symbol in zip(trades, symbols, strict=True):
+        assert row["tradability_reasons"] == [row["reason"]]
+        assert row["tradability_details"] == {"blocked_symbol": symbol}
+    assert "requested_buy_value" not in trades[0]
+    assert trades[1]["requested_buy_value"] == pytest.approx(4_000.0)
+    assert trades[1]["requested_buy_shares"] == pytest.approx(400.0)
+    assert trades[1]["available_cash_before_request"] is None
+    assert info["invalid_action_count"] == 2
+    assert info["invalid_action_reward_penalty"] == pytest.approx(0.002)
+    assert env._positions == {symbols[0]: 100.0}
+    assert env._balance == 9_000.0
+
+
+@pytest.mark.parametrize("action_family", ["continuous_target_position", "bucketed_target_position"])
+def test_hold_with_invalid_trade_price_creates_no_rejection(
+    monkeypatch: pytest.MonkeyPatch, action_family: str,
+) -> None:
+    frame = build_env_market_frame(close=np.full(60, 10.0))
+    frame.loc[frame.index[20], "open"] = float("nan")
+    env = build_single_symbol_env(
+        frame, initial_balance=10_000.0, trader_id="stable_rl_trainer",
+        action_space_family=action_family, invalid_action_penalty=0.001,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    initial_positions = dict(env._positions)
+
+    def unexpected_check(**_kwargs: object) -> dict[str, object]:
+        pytest.fail("a hold must not reach execution tradability checks")
+
+    monkeypatch.setattr(env, "_check_symbol_tradability", unexpected_check)
+    dtype = np.float32 if action_family == "continuous_target_position" else np.int64
+    _, _, _, _, info = env.step(np.asarray([0], dtype=dtype))
+    assert _as_list(info.get("trades")) == []
+    assert info["invalid_action_count"] == 0
+    assert info["invalid_action_reward_penalty"] == 0.0
+    assert env._positions == initial_positions
+    assert env._balance == 10_000.0
+
+
+@pytest.mark.parametrize("initial_source", ["missing", "invalid", "legacy_scope", "paper"])
+def test_run_risk_snapshot_isolates_env_stages_from_source_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, initial_source: str,
+) -> None:
+    import hashlib
+
+    from strategies.risk.risk_manager import RiskManager
+    from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_risk_config_snapshot
+
+    path = tmp_path / "risk.json"
+    monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", path)
+    if initial_source == "invalid":
+        path.write_text("{", encoding="utf-8")
+    elif initial_source in {"paper", "legacy_scope"}:
+        path.write_text(json.dumps({"scope": "paper_only" if initial_source == "paper" else "legacy",
+            "params": {"max_position_size": 0.3}}), encoding="utf-8")
+    config, receipt = _resolve_training_risk_config_snapshot()
+    expected_cap = config["max_position_size"]
+    canonical = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    assert receipt["config_sha256"] == hashlib.sha256(canonical).hexdigest()
+    assert bool(receipt["paper_active_override"]) is (initial_source == "paper")
+    receipt_copy = json.loads(json.dumps(receipt))
+    frame = build_env_market_frame(close=[10.0] * 60)
+
+    def make_env() -> _SeatPortfolioEnv:
+        env = rl_runtime._build_training_env(
+            env_family="seat_portfolio_v1", seat_symbol_count=1,
+            action_space_family="continuous_target_position", symbol_to_df={"000001.SZ": frame},
+            window_size=20, initial_balance=50_000.0, trader_id="stable_rl_trainer", seed=17,
+            risk_params_override={"buy_step_ratio": 0.1}, risk_config_override=config,
+            disable_dynamic_risk_scaling=True,
+        )
+        assert isinstance(env, _SeatPortfolioEnv)
+        return env
+
+    first = make_env()
+    first.freeze_training_runtime_risk_snapshot()
+    path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.1}}), encoding="utf-8")
+    second = make_env()
+    second.freeze_training_runtime_risk_snapshot()
+    diagnostic = make_env()
+    assert diagnostic._frozen_runtime_risk_state is None
+    fixed_symbols: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    outcomes = []
+    for env in (first, second, diagnostic):
+        obs, _ = env.reset(seed=17, options=fixed_symbols)
+        next_obs, reward, done, truncated, _ = env.step(np.asarray([1.0], dtype=np.float32))
+        outcomes.append((obs, next_obs, reward, done, truncated, dict(env._positions)))
+        assert env._risk_manager.config["max_position_size"] == expected_cap
+        assert env._get_or_create_symbol_env("000001.SZ").risk_params["buy_step_ratio"] == 0.1
+        assert env._risk_manager._paper_active_override_diag is None
+    for outcome in outcomes[1:]:
+        np.testing.assert_array_equal(outcomes[0][0], outcome[0])
+        np.testing.assert_array_equal(outcomes[0][1], outcome[1])
+        assert outcomes[0][2:] == outcome[2:]
+    assert first._risk_manager is not second._risk_manager
+    first._risk_manager.config["max_position_size"] = 0.9
+    assert second._risk_manager.config["max_position_size"] == expected_cap
+    assert config["max_position_size"] == expected_cap
+    assert receipt == receipt_copy
+    assert RiskManager().config["max_position_size"] == 0.1
+
+
+@pytest.mark.parametrize("case", ["normal", "restored", "missing", "empty", "old_schema", "missing_field", "bad_hash", "nonfinite", "explicit_conflict"])
+def test_confirmation_seed_inherits_training_risk_before_constructing_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str,
+) -> None:
+    from copy import deepcopy
+
+    from strategies.risk.risk_manager import RiskManager
+    from zservices.training import rl_training_runtime_training_flow_helpers as flow
+    from zservices.training.rl_training_runtime_schedule import build_training_selection_identity
+
+    path = tmp_path / "risk.json"
+    monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", path)
+    path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.3}}))
+    first_config, first_snapshot = flow._resolve_training_risk_config_snapshot()
+    prior = {"identity": {"selection_identity": build_training_selection_identity(meta={"training_risk_config_snapshot": first_snapshot})}}
+    meta = {"schedule_mode": "formal", "repeat_index": 2, "formal_repeat_confirmation_required": True,
+            "relative_cross_seed_prior": prior}
+    path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.1}}))
+    assert RiskManager().config["max_position_size"] == 0.1
+
+    def unexpected_capture():
+        pytest.fail("confirmation seed must not capture current risk source")
+
+    monkeypatch.setattr(flow, "capture_initial_risk_config_snapshot", unexpected_capture)
+    snapshot = prior["identity"]["selection_identity"]["training_risk_config_snapshot"]
+    if case == "restored":
+        meta = json.loads(json.dumps(meta))
+        meta["training_risk_config_snapshot"] = deepcopy(first_snapshot)
+    elif case == "missing":
+        prior["identity"]["selection_identity"].pop("training_risk_config_snapshot")
+    elif case == "empty":
+        snapshot.clear()
+    elif case == "old_schema":
+        snapshot["schema_version"] = 0
+    elif case == "missing_field":
+        snapshot["config"].pop("stop_loss_threshold")
+    elif case == "bad_hash":
+        snapshot["config_sha256"] = "0" * 64
+    elif case == "nonfinite":
+        snapshot["config"]["max_position_size"] = float("nan")
+    elif case == "explicit_conflict":
+        meta["training_risk_config_snapshot"] = deepcopy(first_snapshot)
+        meta["training_risk_config_snapshot"]["config"]["max_position_size"] = 0.8
+    if case not in {"normal", "restored"}:
+        with pytest.raises(ValueError, match="formal_repeat_training_risk_snapshot"):
+            flow._resolve_training_risk_config_snapshot(meta=meta)
+        return
+    saved = deepcopy(meta)
+    for _ in range(2):
+        config, inherited = flow._resolve_training_risk_config_snapshot(meta=meta)
+        assert config == first_config
+        env = build_single_symbol_env(build_env_market_frame(close=[10.0] * 60), risk_config_override=config)
+        assert env._risk_manager.config == first_config
+        config["max_position_size"] = 0.9
+        inherited["config"]["max_position_size"] = 0.9
+    assert meta == saved
+
+
+def test_run_risk_snapshot_rejects_empty_or_ambiguous_binding() -> None:
+    from strategies.risk.risk_manager import RiskManager
+
+    frame = build_env_market_frame(close=[10.0] * 60)
+    with pytest.raises(ValueError, match="risk_config_override_empty_or_conflicting_manager"):
+        build_single_symbol_env(frame, risk_config_override={})
+    with pytest.raises(ValueError, match="risk_config_override_empty_or_conflicting_manager"):
+        build_single_symbol_env(frame, risk_config_override={"max_position_size": 0.4}, risk_manager=RiskManager())
+
+
+@pytest.mark.parametrize("case", [
+    "normal", "restored", "missing", "empty", "old_schema", "bad_hash",
+    "empty_config", "nonfinite", "explicit_conflict",
+])
+def test_confirmation_seed_policy_snapshot_validates_and_inherits_before_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str,
+) -> None:
+    import hashlib
+    from copy import deepcopy
+
+    from zservices.trading import trading_policy_service as policy
+    from zservices.training import rl_training_runtime_training_flow_helpers as flow
+    from zservices.training.rl_training_runtime_schedule import build_training_selection_identity
+
+    source = json.loads(policy.SSOT_POLICY_CONFIG_PATH.read_text(encoding="utf-8"))
+    source["stop_loss_policy"]["enabled"] = True
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(source), encoding="utf-8")
+    monkeypatch.setattr(policy, "SSOT_POLICY_CONFIG_PATH", path)
+    first_config, first_snapshot = flow._resolve_training_policy_config_snapshot()
+    selection = build_training_selection_identity(meta={"training_policy_config_snapshot": first_snapshot})
+    snapshot = selection["training_policy_config_snapshot"]
+    assert snapshot == {key: first_snapshot[key] for key in ("schema_version", "config", "config_sha256")}
+    meta = json.loads(json.dumps({
+        "schedule_mode": "formal", "repeat_index": 2, "formal_repeat_confirmation_required": True,
+        "relative_cross_seed_prior": {"identity": {"selection_identity": selection}},
+    }))
+    snapshot = meta["relative_cross_seed_prior"]["identity"]["selection_identity"]["training_policy_config_snapshot"]
+    source["stop_loss_policy"]["enabled"] = False
+    path.write_text(json.dumps(source), encoding="utf-8")
+    if case == "restored":
+        meta["training_policy_config_snapshot"] = deepcopy(first_snapshot)
+        meta["training_policy_config_snapshot"]["source"] = "different-diagnostic-path"
+    elif case == "missing":
+        meta["relative_cross_seed_prior"]["identity"]["selection_identity"].pop("training_policy_config_snapshot")
+    elif case == "empty":
+        snapshot.clear()
+    elif case == "old_schema":
+        snapshot["schema_version"] = 0
+    elif case == "bad_hash":
+        snapshot["config_sha256"] = "0" * 64
+    elif case == "empty_config":
+        snapshot["config"] = {}
+        snapshot["config_sha256"] = hashlib.sha256(b"{}").hexdigest()
+    elif case == "nonfinite":
+        snapshot["config"]["stop_loss_policy"]["min_bars"] = float("nan")
+    elif case == "explicit_conflict":
+        conflict = deepcopy(first_snapshot)
+        conflict["config"]["stop_loss_policy"]["enabled"] = False
+        conflict["config_sha256"] = hashlib.sha256(json.dumps(
+            conflict["config"], ensure_ascii=True, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        meta["training_policy_config_snapshot"] = conflict
+    if case not in {"normal", "restored"}:
+        expected = "formal_repeat_training_policy_snapshot_mismatch" if case == "explicit_conflict" else "formal_repeat_training_policy_snapshot_invalid:prior"
+        with pytest.raises(ValueError, match=expected):
+            flow._resolve_training_policy_config_snapshot(meta=meta)
+        return
+
+    saved = deepcopy(meta)
+    results = []
+    environments = []
+    for _stage in ("stage1", "stage2", "rebuilt"):
+        config, inherited = flow._resolve_training_policy_config_snapshot(meta=meta)
+        assert config == first_config
+        env = build_single_symbol_env(build_env_market_frame(close=[9.4] * 60), policy_config_override=config)
+        env.reset(seed=17, options={"fixed_active_symbols": ["000001.SZ"]})
+        env._positions["000001.SZ"] = 100.0
+        env._avg_costs["000001.SZ"] = 10.0
+        env._clear_runtime_observation_caches()
+        observation = env._build_state()
+        views = env._collect_state_symbol_views(current_step=env._current_step, for_trade=False)
+        assert views[0]["signal"] == "stop_loss"
+        results.append(observation)
+        environments.append(env)
+        config["stop_loss_policy"]["enabled"] = False
+        inherited["config"]["stop_loss_policy"]["enabled"] = False
+    for result in results[1:]:
+        np.testing.assert_array_equal(result, results[0])
+    assert environments[0]._policy_config_override is not environments[1]._policy_config_override
+    assert meta == saved
+    assert first_snapshot["config"]["stop_loss_policy"]["enabled"] is True
+    current_config, _ = flow._resolve_training_policy_config_snapshot(meta={"training_release_lane": "research_only"})
+    independent = build_single_symbol_env(build_env_market_frame(close=[9.4] * 60), policy_config_override=current_config)
+    independent.reset(seed=17, options={"fixed_active_symbols": ["000001.SZ"]})
+    independent._positions["000001.SZ"] = 100.0
+    independent._avg_costs["000001.SZ"] = 10.0
+    independent._clear_runtime_observation_caches()
+    assert not np.array_equal(independent._build_state(), results[0])
+    assert independent._collect_state_symbol_views(current_step=independent._current_step, for_trade=False)[0]["signal"] == "hold"
+
+
+@pytest.mark.parametrize("lane", ["research_only", "diagnostic_only"])
+def test_policy_snapshot_research_and_diagnostic_keep_independent_source(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, lane: str,
+) -> None:
+    from zservices.trading import trading_policy_service as policy
+    from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_policy_config_snapshot
+
+    config = json.loads(policy.SSOT_POLICY_CONFIG_PATH.read_text(encoding="utf-8"))
+    config["stop_loss_policy"]["enabled"] = False
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setattr(policy, "SSOT_POLICY_CONFIG_PATH", path)
+    meta = {"schedule_mode": "formal", "repeat_index": 2, "formal_repeat_confirmation_required": True,
+            "relative_cross_seed_prior": {}, lane: True}
+    if lane == "research_only":
+        meta["training_release_lane"] = "research_only"
+    actual, receipt = _resolve_training_policy_config_snapshot(meta=meta)
+    assert actual == config
+    assert receipt["config"] == config
+
+
+@pytest.mark.parametrize("backend", ["dummy", "subproc"])
+def test_run_risk_snapshot_reaches_independent_vector_workers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: str,
+) -> None:
+    from strategies.risk.risk_manager import RiskManager
+    from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_risk_config_snapshot
+
+    path = tmp_path / "risk.json"
+    monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", path)
+    path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.3}}), encoding="utf-8")
+    config, _ = _resolve_training_risk_config_snapshot()
+    path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.1}}), encoding="utf-8")
+    env = rl_runtime._build_learning_env(
+        vector_env_config={"enabled_effective": True, "backend_effective": backend, "num_envs_effective": 2},
+        env_family="seat_portfolio_v1", seat_symbol_count=1, action_space_family="continuous_target_position",
+        symbol_to_df={"000001.SZ": build_env_market_frame(close=[10.0] * 60)},
+        window_size=20, initial_balance=50_000.0, trader_id="stable_rl_trainer", seed=17,
+        risk_config_override=config, disable_dynamic_risk_scaling=True,
+    )
+    assert isinstance(env, VecEnv)
+    try:
+        snapshots = env.get_attr("_frozen_runtime_risk_state")
+        assert all(snapshot["risk_params"]["max_position_size"] == 0.3 for snapshot in snapshots)
+        env.reset()
+        env.step(np.ones((2, 1), dtype=np.float32))
+        positions = env.get_attr("_positions")
+        assert positions == [{"000001.SZ": 1500.0}, {"000001.SZ": 1500.0}]
+    finally:
+        env.close()
+
+
 def _as_list(value: object) -> list[object]:
     assert isinstance(value, list)
     return value
+
+
+def test_frozen_training_tradability_survives_live_source_change_and_episode_reset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loaders
+    from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_snapshots
+
+    suspend_dir = tmp_path / "stock" / "suspend" / "daily"
+    suspend_dir.mkdir(parents=True)
+    monkeypatch.setattr(loaders, "_resolve_raw_root", lambda: str(tmp_path))
+    frame = build_env_market_frame(close=[10.0] * 60)
+    snapshots = build_training_tradability_snapshots(symbol_maps=[{"000001.SZ": frame}])
+    for day in ("20250121", "20250122"):
+        (suspend_dir / f"{day}_suspend.csv").write_text("ts_code\n000001.SZ\n", encoding="utf-8")
+        assert loaders.load_suspend_snapshot(day) == {"000001.SZ"}
+    env = build_single_symbol_env(
+        frame, action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.8}, training_tradability_snapshots=snapshots,
+    )
+    snapshots["20250121"]["suspended"].append("000001.SZ")
+    snapshots["20250122"]["stk_limit"]["000001.SZ"] = {"up_limit": 10.0, "down_limit": 9.0}
+
+    def unexpected_live_read(_day: str) -> object:
+        raise AssertionError("bound training environment must not reread live tradability")
+
+    monkeypatch.setattr(rl_runtime, "load_suspend_snapshot", unexpected_live_read)
+    monkeypatch.setattr(rl_runtime, "load_stk_limit_snapshot", unexpected_live_read)
+    for _episode in range(2):
+        env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+        first = env.step(np.asarray([0.5], dtype=np.float32))
+        second = env.step(np.asarray([1.0], dtype=np.float32))
+        assert any(row["executed"] for row in first[4]["trades"])
+        assert any(row["executed"] for row in second[4]["trades"])
+        assert env._positions == {"000001.SZ": 700.0}
+
+
+@pytest.mark.parametrize("snapshots", [{}, {"20250120": {"as_of_date": "20250120", "suspended": [], "stk_limit": {}}}])
+def test_bound_training_tradability_missing_execution_day_rejects_without_live_fallback(
+    monkeypatch: pytest.MonkeyPatch, snapshots: dict[str, object],
+) -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
+
+    def unexpected_live_read(_day: str) -> object:
+        raise AssertionError("missing bound date must not fall back to live")
+
+    monkeypatch.setattr(rl_runtime, "load_suspend_snapshot", unexpected_live_read)
+    monkeypatch.setattr(rl_runtime, "load_stk_limit_snapshot", unexpected_live_read)
+    env = build_single_symbol_env(
+        build_env_market_frame(close=[10.0] * 60), action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.8},
+        training_tradability_snapshots=cast(dict[str, FrozenTrainingTradabilitySnapshot], snapshots),
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    with pytest.raises(ValueError, match="frozen_training_tradability_date_unavailable:20250121"):
+        env.step(np.asarray([1.0], dtype=np.float32))
+    assert not any(env._positions.values())
+
+
+@pytest.mark.parametrize("row", [
+    {"as_of_date": "20250120", "suspended": [], "stk_limit": {}},
+    {"as_of_date": "20250121", "suspended": "000001.SZ", "stk_limit": {}},
+    {"as_of_date": "20250121", "suspended": [], "stk_limit": {"000001.SZ": {"up_limit": float("nan"), "down_limit": 9.0}}},
+])
+def test_training_tradability_binding_rejects_invalid_rows(row: dict[str, object]) -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
+
+    with pytest.raises(ValueError, match="training_tradability_snapshot_"):
+        build_single_symbol_env(
+            build_env_market_frame(close=[10.0] * 60),
+            training_tradability_snapshots={"20250121": cast(FrozenTrainingTradabilitySnapshot, row)},
+        )
+
+
+@pytest.mark.parametrize("backend", ["dummy", "subproc"])
+def test_frozen_training_tradability_reaches_independent_vector_workers(backend: str) -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
+
+    snapshots: dict[str, FrozenTrainingTradabilitySnapshot] = {
+        "20250121": {"as_of_date": "20250121", "suspended": [], "stk_limit": {}},
+    }
+    env = rl_runtime._build_learning_env(
+        vector_env_config={"enabled_effective": True, "backend_effective": backend, "num_envs_effective": 2},
+        env_family="seat_portfolio_v1", seat_symbol_count=1, action_space_family="continuous_target_position",
+        symbol_to_df={"000001.SZ": build_env_market_frame(close=[10.0] * 60)},
+        window_size=20, initial_balance=50_000.0, trader_id="stable_rl_trainer", seed=17,
+        risk_params_override={"max_position_size": 0.8}, disable_dynamic_risk_scaling=True,
+        training_tradability_snapshots=snapshots,
+    )
+    assert isinstance(env, VecEnv)
+    try:
+        snapshots["20250121"]["suspended"].append("000001.SZ")
+        caches = env.get_attr("_tradability_snapshot_cache")
+        assert all(cache["20250121"]["suspended"] == set() for cache in caches)
+        if backend == "dummy":
+            caches[0]["20250121"]["suspended"].add("000001.SZ")
+        else:
+            blocked = {"20250121": {"as_of_date": "20250121", "suspended": {"000001.SZ"}, "stk_limit": {}}}
+            env.set_attr("_tradability_snapshot_cache", blocked, indices=0)
+        env.reset()
+        env.step(np.ones((2, 1), dtype=np.float32))
+        positions = env.get_attr("_positions")
+        assert not any(positions[0].values())
+        assert positions[1] == {"000001.SZ": 4000.0}
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("backend", ["single", "dummy", "subproc"])
+def test_execution_lot_context_reaches_training_workers_and_real_shadow(backend: str) -> None:
+    frame = build_env_market_frame(close=[10.0] * 60)
+    common = {
+        "seat_symbol_count": 1, "action_space_family": "continuous_target_position",
+        "symbol_to_df": {"000001.SZ": frame}, "window_size": 20,
+        "initial_balance": 50_000.0, "trader_id": "stable_rl_trainer",
+        "risk_params_override": {"max_position_size": 0.8}, "disable_dynamic_risk_scaling": True,
+        "enable_fundamental": False, "enable_sector_features": False, "enable_cyq_features": False,
+        "enable_market_env_features": True, "enable_market_env_probe_features": False,
+        "enable_market_env_global_once": True, "enable_holding_age_context": False,
+        "enable_execution_lot_context": True, "enable_stock_behavior_features": False,
+    }
+    env = rl_runtime._build_learning_env(
+        vector_env_config={"enabled_effective": backend != "single", "backend_effective": backend,
+            "num_envs_effective": 2},
+        env_family="seat_portfolio_v1", seed=17, **common,
+    )
+    try:
+        reset_result = env.reset()
+        if isinstance(env, VecEnv):
+            observations = reset_result
+            assert env.get_attr("_enable_execution_lot_context") == [True, True]
+            assert env.get_attr("_enable_holding_age_context") == [False, False]
+        else:
+            observations = reset_result[0][None, :]
+            assert env._enable_execution_lot_context is True
+            assert env._enable_holding_age_context is False
+        observation, _, active = rl_runtime._build_latest_seat_shadow_observation(
+            target_symbol="000001.SZ", target_position_buckets=None,
+            fundamental_analyzer=None, fundamental_config=None, state_standardization_mode="window", **common,
+        )
+        assert active == ["000001.SZ"]
+        assert observation is not None
+        assert observations.shape[1] == len(observation)
+        np.testing.assert_array_equal(observations[0], observation)
+    finally:
+        env.close()
+
+
+def test_detach_env_handles_missing_attributes_and_independent_setter_failure() -> None:
+    class SetterFailure:
+        def __init__(self) -> None:
+            self._vec_normalize_env: object | None = object()
+
+        @property
+        def env(self) -> object:
+            return self
+
+        @env.setter
+        def env(self, _value: object) -> None:
+            raise TypeError("setter failure")
+
+    rl_runtime._detach_env(cast(BaseAlgorithm, object()))
+    model = SetterFailure()
+    rl_runtime._detach_env(cast(BaseAlgorithm, model))
+    assert model._vec_normalize_env is None
+
+
+@pytest.mark.parametrize("date_source", ["column", "index"])
+def test_training_tradability_producer_identity_tracks_only_date_relevant_source_facts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, date_source: str,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loaders
+    from zservices.training.rl_training_runtime_tradability_helpers import (
+        build_training_tradability_identity,
+        build_training_tradability_snapshots,
+        validate_training_tradability_identity,
+    )
+
+    monkeypatch.setattr(loaders, "_resolve_raw_root", lambda: str(tmp_path))
+    suspend_dir, limit_dir = tmp_path / "stock" / "suspend" / "daily", tmp_path / "stock" / "stk_limit" / "daily"
+    suspend_dir.mkdir(parents=True)
+    limit_dir.mkdir(parents=True)
+    suspend_path, limit_path = suspend_dir / "20250121_suspend.csv", limit_dir / "20250121_stk_limit.csv"
+    suspend_path.write_text("ts_code\n999999.SZ\n", encoding="utf-8")
+    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,11,9\n999999.SZ,22,18\n", encoding="utf-8")
+    frames = {
+        "000001.SZ": pd.DataFrame({"date": pd.to_datetime(["2025-01-21"])}),
+        "000002.SZ": pd.DataFrame({"date": pd.to_datetime(["2025-01-22"])}),
+    }
+    if date_source == "index":
+        frames = {symbol: frame.set_index("date") for symbol, frame in frames.items()}
+    baseline = build_training_tradability_snapshots(symbol_maps=[frames, frames])
+    identity = build_training_tradability_identity(baseline)
+    assert baseline == {
+        "20250121": {"as_of_date": "20250121", "suspended": [], "stk_limit": {"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}}},
+        "20250122": {"as_of_date": "20250122", "suspended": [], "stk_limit": {}},
+    }
+    assert identity["date_count"] == 2
+    assert identity["date_start"] == "20250121" and identity["date_end"] == "20250122"
+    assert validate_training_tradability_identity(identity) == identity
+    assert build_training_tradability_snapshots(symbol_maps=[frames]) == baseline
+    assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) == identity
+    suspend_path.write_text("ts_code\n000002.SZ\n888888.SZ\n", encoding="utf-8")
+    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,11,9\n000002.SZ,99,1\n888888.SZ,3,1\n", encoding="utf-8")
+    assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) == identity
+    suspend_path.write_text("ts_code\n000001.SZ\n", encoding="utf-8")
+    assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) != identity
+    suspend_path.write_text("ts_code\n", encoding="utf-8")
+    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,12,9\n", encoding="utf-8")
+    assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) != identity
+
+
+@pytest.mark.parametrize("loader_name", ["load_suspend_snapshot", "load_stk_limit_snapshot"])
+def test_training_tradability_producer_propagates_loader_failure(
+    monkeypatch: pytest.MonkeyPatch, loader_name: str,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loaders
+    from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_snapshots
+
+    monkeypatch.setattr(loaders, "load_suspend_snapshot", lambda _day: set())
+    monkeypatch.setattr(loaders, "load_stk_limit_snapshot", lambda _day: {})
+
+    def fail(_day: str) -> object:
+        raise RuntimeError("source unavailable")
+
+    monkeypatch.setattr(loaders, loader_name, fail)
+    with pytest.raises(RuntimeError, match="source unavailable"):
+        build_training_tradability_snapshots(symbol_maps=[{"000001.SZ": pd.DataFrame({"date": [pd.Timestamp("2025-01-21")]})}])
+
+
+@pytest.mark.parametrize("field,value", [
+    ("contract_version", "old"), ("sha256", "a" * 63), ("sha256", "z" * 64),
+    ("date_count", True), ("date_count", 0), ("date_count", 3),
+    ("date_start", "20250230"), ("date_start", "2025-01-21"),
+    ("date_start", "20250123"), ("date_end", ""),
+])
+def test_training_tradability_identity_rejects_invalid_identity_field(field: str, value: object) -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import validate_training_tradability_identity
+
+    identity: dict[str, object] = {"contract_version": "training_tradability_snapshots_v1", "sha256": "a" * 64,
+                                   "date_count": 2, "date_start": "20250121", "date_end": "20250122"}
+    identity[field] = value
+    with pytest.raises(ValueError, match="training_tradability_identity_"):
+        validate_training_tradability_identity(identity)
+
+
+def test_training_tradability_identity_empty_snapshot_is_not_valid_training_evidence() -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import (
+        build_training_tradability_identity,
+        build_training_tradability_snapshots,
+        validate_training_tradability_identity,
+    )
+
+    assert build_training_tradability_snapshots(symbol_maps=[]) == {}
+    identity = build_training_tradability_identity({})
+    assert identity["date_count"] == 0 and identity["date_start"] == identity["date_end"] == ""
+    for invalid in (None, {}, identity):
+        with pytest.raises(ValueError, match="training_tradability_identity_"):
+            validate_training_tradability_identity(invalid)
+
+
+@pytest.mark.parametrize("day", ["20250230", "2025-01-21", "not-a-date"])
+def test_training_tradability_identity_rejects_invalid_snapshot_date(day: str) -> None:
+    from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_identity
+
+    with pytest.raises(ValueError, match="training_tradability_snapshot_date_invalid"):
+        build_training_tradability_identity({day: {"as_of_date": day, "suspended": [], "stk_limit": {}}})
 
 
 def _as_int(value: object) -> int:

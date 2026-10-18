@@ -125,3 +125,189 @@ def test_execution_batch_rejects_conflicting_slot_without_partial_append(tmp_pat
     with pytest.raises(RuntimeError, match="plan_hash_conflict"):
         ledger.append_events_atomically([conflicting, _deposit_event(event_id="must-not-append")])
     assert [event["event_id"] for event in ledger.load_events()] == ["receipt-1"]
+
+
+def _research_execution_event(
+    *,
+    event_id: str = "a-receipt-1",
+    event_type: str = "execution_receipt",
+    plan_hash: str = "a-hash-1",
+    execution_scope: str = "unified_a_account",
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "source_scope": "research_track_plan",
+        "source_epoch_id": "a-epoch-1",
+        "source_plan_date": "2026-10-16",
+        "source_execution_date": "2026-10-19",
+        "source_plan_path": "ai_trading/runtime/plans/A/2026-10-16/trading_plan_final.json",
+        "source_plan_sha256": plan_hash,
+        "execution_scope": execution_scope,
+        "execution_semantics": "t_plus_1_open",
+    }
+    if event_type == "execution_receipt":
+        payload.update(order_count=1, fill_count=0, rejected_count=1)
+    else:
+        payload.update(symbol="000001.SZ", side="buy", quantity=100, price=10, fees_total=5)
+    return {
+        "event_id": event_id,
+        "event_time": "2026-10-19T09:30:00+08:00",
+        "type": event_type,
+        "payload": payload,
+    }
+
+
+@pytest.mark.parametrize("order_count,fill_count,rejected_count", [(0, 0, 0), (1, 0, 1), (1, 1, 0), (2, 1, 1)])
+def test_unified_a_receipt_roundtrips_and_is_idempotent(
+    tmp_path: Path, order_count: int, fill_count: int, rejected_count: int
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    event = _research_execution_event()
+    payload = event["payload"]
+    assert isinstance(payload, dict)
+    payload.update(order_count=order_count, fill_count=fill_count, rejected_count=rejected_count)
+    assert ledger.append_event(event) == 1
+    persisted = ledger.paths.events_path.read_bytes()
+    assert ledger.load_events() == [event]
+    assert ledger.append_event(event) == 0
+    assert ledger.paths.events_path.read_bytes() == persisted
+
+
+@pytest.mark.parametrize("root_kind", ["default", "explicit", "child", "relative_escape", "symlink"])
+def test_unified_a_receipt_cannot_enter_resolved_formal_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root_kind: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    formal_root = AccountLedgerPaths.default().base_dir
+    base_dir = formal_root
+    if root_kind == "child":
+        base_dir /= "nested"
+    elif root_kind == "relative_escape":
+        base_dir = tmp_path / "research" / ".." / "runtime_data" / "accounting"
+    elif root_kind == "symlink":
+        formal_root.mkdir(parents=True)
+        base_dir = tmp_path / "research-link"
+        base_dir.symlink_to(formal_root.resolve(), target_is_directory=True)
+    ledger = AccountLedger() if root_kind == "default" else AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    with pytest.raises(ValueError, match="cannot enter the formal account root"):
+        ledger.append_event(_research_execution_event())
+    assert not ledger.paths.events_path.exists()
+
+
+@pytest.mark.parametrize("source_scope,execution_scope", [("unknown", "unified_a_account"), ("research_track_plan", ""), ("research_track_plan", "seat")])
+def test_research_receipt_requires_known_source_and_unified_a_scope(
+    tmp_path: Path, source_scope: str, execution_scope: str
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    event = _research_execution_event(execution_scope=execution_scope)
+    payload = event["payload"]
+    assert isinstance(payload, dict)
+    payload["source_scope"] = source_scope
+    if not execution_scope:
+        payload.pop("execution_scope")
+    with pytest.raises(ValueError, match="source_scope|execution_scope"):
+        ledger.append_event(event)
+    assert not ledger.paths.events_path.exists()
+
+
+@pytest.mark.parametrize("missing_key", ["source_scope", "source_epoch_id", "source_plan_date", "source_execution_date", "source_plan_path", "source_plan_sha256", "execution_semantics"])
+def test_research_receipt_requires_existing_execution_identity_fields(tmp_path: Path, missing_key: str) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    event = _research_execution_event()
+    payload = event["payload"]
+    assert isinstance(payload, dict)
+    payload.pop(missing_key)
+    with pytest.raises(ValueError, match=missing_key):
+        ledger.append_event(event)
+    assert not ledger.paths.events_path.exists()
+
+
+@pytest.mark.parametrize("field,value", [("order_count", -1), ("order_count", True), ("fill_count", 0.0), ("rejected_count", "1"), ("fill_count", 1), ("order_count", 2), ("order_count", None)])
+def test_research_receipt_rejects_invalid_or_non_closing_counts(
+    tmp_path: Path, field: str, value: object
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    event = _research_execution_event()
+    payload = event["payload"]
+    assert isinstance(payload, dict)
+    payload[field] = value
+    with pytest.raises(ValueError, match="non-negative integer|counts must satisfy"):
+        ledger.append_event(event)
+    assert not ledger.paths.events_path.exists()
+
+
+@pytest.mark.parametrize("existing_type,new_type", [("fill", "execution_receipt"), ("execution_receipt", "fill"), ("fill", "fill"), ("execution_receipt", "execution_receipt")])
+@pytest.mark.parametrize("existing_durable", [False, True])
+def test_unified_a_slot_rejects_different_final_hash_without_partial_append(
+    tmp_path: Path, existing_type: str, new_type: str, existing_durable: bool
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    ledger.append_event(_deposit_event(event_id="seed"))
+    existing = _research_execution_event(event_id="a-first", event_type=existing_type)
+    if existing_durable:
+        ledger.append_event(existing)
+    before = ledger.paths.events_path.read_bytes()
+    conflicting = _research_execution_event(event_id="a-conflict", event_type=new_type, plan_hash="other-final")
+    batch = [conflicting, _deposit_event(event_id="must-not-append")]
+    if not existing_durable:
+        batch.insert(0, existing)
+    with pytest.raises(RuntimeError, match="unified_a_execution_plan_hash_conflict"):
+        ledger.append_events_atomically(batch)
+    assert ledger.paths.events_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("execution_scope", ["seat", ""])
+def test_legacy_research_f_r_multi_plan_fills_remain_readable_and_appendable(
+    tmp_path: Path, execution_scope: str
+) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "F"))
+    first = _research_execution_event(event_id="stable-fill", event_type="fill", execution_scope=execution_scope)
+    second = _research_execution_event(event_id="trend-fill", event_type="fill", plan_hash="trend-final", execution_scope=execution_scope)
+    if not execution_scope:
+        for event in (first, second):
+            payload = event["payload"]
+            assert isinstance(payload, dict)
+            payload.pop("execution_scope")
+    assert ledger.append_events_atomically([first, second]) == 2
+    assert [event["event_id"] for event in ledger.load_events()] == ["stable-fill", "trend-fill"]
+
+
+def test_unified_a_receipt_does_not_conflict_with_seeded_formal_execution(tmp_path: Path) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    research = _research_execution_event()
+    payload = research["payload"]
+    assert isinstance(payload, dict)
+    formal = {
+        **research,
+        "event_id": "formal-seed-receipt",
+        "payload": {**payload, "source_scope": "official_team_plan", "source_plan_sha256": "formal-final"},
+    }
+    assert ledger.append_events_atomically([formal, research]) == 2
+    assert len(ledger.load_events()) == 2
+
+
+def test_unified_a_same_final_fill_and_receipt_can_append_together(tmp_path: Path) -> None:
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "A"))
+    fill = _research_execution_event(event_id="a-fill", event_type="fill")
+    receipt = _research_execution_event()
+    payload = receipt["payload"]
+    assert isinstance(payload, dict)
+    payload.update(fill_count=1, rejected_count=0)
+    assert ledger.append_events_atomically([fill, receipt]) == 2
+    persisted = ledger.paths.events_path.read_bytes()
+    assert ledger.append_events_atomically([fill, receipt]) == 0
+    assert ledger.paths.events_path.read_bytes() == persisted
+    assert len(ledger.load_events()) == 2
+
+
+def test_formal_receipt_keeps_existing_default_root_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    ledger = AccountLedger()
+    event = _research_execution_event()
+    payload = event["payload"]
+    assert isinstance(payload, dict)
+    payload["source_scope"] = "official_team_plan"
+    payload.pop("execution_scope")
+    assert ledger.append_event(event) == 1
+    assert ledger.load_events() == [event]

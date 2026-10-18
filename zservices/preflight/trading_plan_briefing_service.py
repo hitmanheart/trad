@@ -419,7 +419,9 @@ def generate_trading_plan_briefing_report(
         "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
             distribution_t_track_formal_pre_review
         ),
-        "active_experience_warnings": _build_active_experience_warnings(review_memory),
+        "active_experience_warnings": _build_active_experience_warnings(
+            review_memory, as_of_date=resolved_as_of
+        ),
         "formal_position_sizing_evidence": _as_dict(diagnostics.get("position_sizing")),
         "formal_exit_policy_evidence": _as_dict(diagnostics.get("exit_policy")),
         "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},

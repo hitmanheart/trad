@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -33,17 +34,19 @@ def _resolve_raw_root() -> str:
 
 
 @lru_cache(maxsize=2048)
-def _load_stk_limit_snapshot_cached(raw_root_str: str, trade_date_yyyymmdd: str) -> dict[str, dict[str, float]]:
-    """Cached core loader (keyed by raw_root + date).
+def _load_stk_limit_snapshot_cached(
+    raw_root_str: str, trade_date_yyyymmdd: str, snapshot_content: bytes | None,
+) -> dict[str, dict[str, float]]:
+    """Cache by source root, date and actual file version.
 
     Notes:
     - This cache is process-local and runtime-only.
-    - It MUST NOT change trading semantics; it only avoids repeated CSV reads within a long run.
+    - It only avoids repeated CSV parsing; identity and parsing use the same bytes.
     """
-    raw_root = Path(str(raw_root_str))
-    p = raw_root / "stock" / "stk_limit" / "daily" / f"{trade_date_yyyymmdd}_stk_limit.csv"
+    if snapshot_content is None:
+        return {}
     try:
-        df = pd.read_csv(p, usecols=lambda col: str(col) in {"symbol", "ts_code", "up_limit", "down_limit"})
+        df = pd.read_csv(BytesIO(snapshot_content), usecols=lambda col: str(col) in {"symbol", "ts_code", "up_limit", "down_limit"})
     except (FileNotFoundError, ValueError, OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
         return {}
     if df is None or df.empty:
@@ -69,12 +72,14 @@ def _load_stk_limit_snapshot_cached(raw_root_str: str, trade_date_yyyymmdd: str)
 
 
 @lru_cache(maxsize=2048)
-def _load_suspend_snapshot_cached(raw_root_str: str, trade_date_yyyymmdd: str) -> frozenset[str]:
-    """Cached core loader (keyed by raw_root + date)."""
-    raw_root = Path(str(raw_root_str))
-    p = raw_root / "stock" / "suspend" / "daily" / f"{trade_date_yyyymmdd}_suspend.csv"
+def _load_suspend_snapshot_cached(
+    raw_root_str: str, trade_date_yyyymmdd: str, snapshot_content: bytes | None,
+) -> frozenset[str]:
+    """Cache by source root, date and actual file version."""
+    if snapshot_content is None:
+        return frozenset()
     try:
-        df = pd.read_csv(p, usecols=lambda col: str(col) in {"symbol", "ts_code"})
+        df = pd.read_csv(BytesIO(snapshot_content), usecols=lambda col: str(col) in {"symbol", "ts_code"})
     except (FileNotFoundError, ValueError, OSError, pd.errors.EmptyDataError, pd.errors.ParserError):
         return frozenset()
     if df is None or df.empty:
@@ -92,6 +97,13 @@ def clear_tradability_snapshot_loader_caches() -> None:
     _load_suspend_snapshot_cached.cache_clear()
 
 
+def _read_snapshot_content(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def load_stk_limit_snapshot(trade_date_yyyymmdd: str) -> dict[str, dict[str, float]]:
     """Load stk_limit snapshot for a trading day -> {symbol: {up_limit, down_limit}}.
 
@@ -100,7 +112,9 @@ def load_stk_limit_snapshot(trade_date_yyyymmdd: str) -> dict[str, dict[str, flo
     """
     # Path SSOT: resolve raw root via PathManager (supports TRAD_DATA_DIR override + test_unified isolation).
     raw_root = _resolve_raw_root()
-    return _load_stk_limit_snapshot_cached(str(raw_root), str(trade_date_yyyymmdd))
+    path = Path(raw_root) / "stock" / "stk_limit" / "daily" / f"{trade_date_yyyymmdd}_stk_limit.csv"
+    cached = _load_stk_limit_snapshot_cached(str(raw_root), str(trade_date_yyyymmdd), _read_snapshot_content(path))
+    return {symbol: dict(limits) for symbol, limits in cached.items()}
 
 
 def load_suspend_snapshot(trade_date_yyyymmdd: str) -> set[str]:
@@ -111,7 +125,8 @@ def load_suspend_snapshot(trade_date_yyyymmdd: str) -> set[str]:
     """
     # Path SSOT: resolve raw root via PathManager (supports TRAD_DATA_DIR override + test_unified isolation).
     raw_root = _resolve_raw_root()
-    return set(_load_suspend_snapshot_cached(str(raw_root), str(trade_date_yyyymmdd)))
+    path = Path(raw_root) / "stock" / "suspend" / "daily" / f"{trade_date_yyyymmdd}_suspend.csv"
+    return set(_load_suspend_snapshot_cached(str(raw_root), str(trade_date_yyyymmdd), _read_snapshot_content(path)))
 
 
 __all__ = [

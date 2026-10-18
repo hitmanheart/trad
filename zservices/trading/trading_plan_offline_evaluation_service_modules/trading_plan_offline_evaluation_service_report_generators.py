@@ -1504,7 +1504,14 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     trajectory_output_dir: str | None = None,
+    frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
+    if frozen_execution_market_snapshots is not None and (
+        str(evaluation_target_source or "").strip().lower() != "policy_raw_seat_local"
+        or _resolve_order_ssot_replay_mode(evidence_mode=evidence_mode, alignment_mode=alignment_mode,
+            evaluation_target_source=evaluation_target_source) != POLICY_RAW_ORDER_REPLAY_MODE
+    ):
+        raise ValueError("frozen_execution_market_requires_policy_raw_order_replay")
     if write_last or write_history:
         raise ValueError(
             "legacy_offline_eval_artifact_write_retired:"
@@ -2282,6 +2289,7 @@ def generate_trading_plan_offline_evaluation_report(
                         ),
                         required_preroll_plan_day=str(replay_preroll_day_local),
                         initial_account_snapshot=initial_account_snapshot_local,
+                        frozen_execution_market_snapshots=frozen_execution_market_snapshots,
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))
@@ -2362,17 +2370,17 @@ def generate_trading_plan_offline_evaluation_report(
 
             baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
             if order_replay_mode is not None:
-                initial_account_snapshot_local: JsonDict | None = None
+                research_account_root = plan_root_path / "research_accounting"
+                initial_account_snapshot_local: JsonDict | None = (
+                    {} if frozen_execution_market_snapshots is not None
+                    or research_account_root.exists() else None
+                )
                 if replay_preroll_day:
                     initial_snapshot_path = (
-                        plan_root_path
-                        / "research_accounting"
-                        / "account_snapshot_history"
+                        research_account_root / "account_snapshot_history"
                         / f"{replay_preroll_day}_account_snapshot.json"
                     )
-                    initial_snapshot_payload = _svc_helper("_try_read_json_dict")(
-                        initial_snapshot_path
-                    )
+                    initial_snapshot_payload = _svc_helper("_try_read_json_dict")(initial_snapshot_path)
                     if isinstance(initial_snapshot_payload, dict):
                         initial_account_snapshot_local = dict(initial_snapshot_payload)
                 candidate_payload = _run_order_ssot_replay(
@@ -2636,18 +2644,9 @@ def generate_trading_policy_tuning_report(
         me = _dict_or_empty(diag.get("market_env"))
         market_env_by_date[key] = dict(me)
 
-        pre = None
-        tp_diag = diag.get("trading_policy")
-        if isinstance(tp_diag, dict):
-            pre_obj = tp_diag.get("pre_policy_signals")
-            if isinstance(pre_obj, list):
-                rows: JsonRows = []
-                for it in pre_obj:
-                    if isinstance(it, dict):
-                        rows.append(dict(it))
-                pre = rows if rows else None
-
-        rows2 = pre if isinstance(pre, list) else _svc_helper("_extract_signals_list")(payload)
+        tp_diag = _dict_or_empty(diag.get("trading_policy"))
+        pre = _json_rows_or_empty(tp_diag.get("pre_policy_signals"))
+        rows2 = pre or _svc_helper("_extract_signals_list")(payload)
         if not rows2:
             continue
         rows3: JsonRows = []

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
@@ -1109,6 +1111,89 @@ def _run_selection_for_traders(
     return by_trader, shadow_by_trader, primary
 
 
+def _refresh_stock_selection_quality(
+    scheduler: _SchedulerLike,
+    *,
+    task: DataUpdateTask,
+    runtime_dir: Path,
+    as_of_date: str,
+    selector_version_id: str | None,
+    trace_id: str,
+) -> None:
+    """Refresh existing diagnostic artifacts after canonical selection succeeds."""
+    try:
+        from zservices.training.stock_selection_factor_governance_service import (
+            generate_stock_selection_factor_governance,
+        )
+        from zservices.training.stock_selection_quality_regime_slice_service import (
+            generate_stock_selection_quality_regime_slice,
+        )
+        from zservices.training.stock_selection_quality_service import (
+            build_current_live_stock_selection_quality_snapshot,
+            persist_stock_selection_quality_snapshot,
+            resolve_current_selector_quality_lineage,
+        )
+        from zservices.training.stock_selection_quality_weekly_rollup_service import (
+            generate_stock_selection_quality_weekly_rollup,
+        )
+
+        requested_day = date.fromisoformat(as_of_date)
+        latest_path = runtime_dir / "stock_selection_quality_last.json"
+        if latest_path.exists():
+            latest_day: date | None = None
+            try:
+                latest = _dict_or_empty(json.loads(latest_path.read_text(encoding="utf-8")))
+                latest_day = date.fromisoformat(str(latest.get("as_of_date") or ""))
+            except (json.JSONDecodeError, ValueError):
+                # An invalid old readout must not prevent the producer from
+                # rebuilding it from valid source inputs.
+                latest_day = None
+            if latest_day is not None and latest_day > requested_day:
+                task.metadata["stock_selection_quality_refresh"] = {
+                    "status": "skipped_newer_quality_latest",
+                    "as_of_date": as_of_date,
+                }
+                return
+        if not selector_version_id:
+            raise ValueError("live_quality_task_selector_version_missing")
+        snapshot = build_current_live_stock_selection_quality_snapshot(
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            selector_version_id=selector_version_id,
+        )
+        if snapshot.as_of_date != as_of_date:
+            raise ValueError("live_quality_market_date_mismatch")
+        current_version, _, _ = resolve_current_selector_quality_lineage(runtime_dir)
+        if current_version != selector_version_id:
+            raise ValueError("live_quality_selector_changed_during_build")
+        paths = persist_stock_selection_quality_snapshot(runtime_dir=runtime_dir, snapshot=snapshot)
+        summary: JsonDict = {
+            "status": "ok" if paths.get("last_path") else "history_only",
+            "as_of_date": snapshot.as_of_date,
+            "selector_version_id": selector_version_id,
+            "derived_readout_eligible": snapshot.metadata.get("derived_readout_eligible") is True,
+            **paths,
+        }
+        task.metadata["stock_selection_quality_refresh"] = summary
+        if paths.get("last_path"):
+            for key, generate in (
+                ("weekly_rollup_status", generate_stock_selection_quality_weekly_rollup),
+                ("regime_slice_status", generate_stock_selection_quality_regime_slice),
+                ("factor_governance_status", generate_stock_selection_factor_governance),
+            ):
+                result = generate(runtime_dir=runtime_dir, write=True)
+                summary[key] = str(result.get("status") or "")
+    except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
+        previous = _dict_or_empty(task.metadata.get("stock_selection_quality_refresh"))
+        task.metadata["stock_selection_quality_refresh"] = {
+            **previous,
+            "status": "failed",
+            "as_of_date": as_of_date,
+            "error": str(exc),
+        }
+        scheduler.logger.warning("[%s] 选股质量派生刷新失败: %s", trace_id, exc, exc_info=True)
+
+
 def _persist_stock_selection_snapshots(
     scheduler: _SchedulerLike,
     *,
@@ -1348,6 +1433,14 @@ def _persist_stock_selection_snapshots(
         write_json(shadow_path, shadow_payload)
 
     if update_latest:
+        _refresh_stock_selection_quality(
+            scheduler,
+            task=task,
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            selector_version_id=selector_version_id,
+            trace_id=trace_id,
+        )
         try:
             from zservices.preflight.structure_intent_phase1a_probe_service import (
                 build_structure_intent_refresh_summary,

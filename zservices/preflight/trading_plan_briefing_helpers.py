@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 from zservices.preflight.review_case_pack_service import (
@@ -196,8 +197,19 @@ def build_team_weights(plan_payload: JsonDict) -> JsonDict:
     return out
 
 
-def build_active_experience_warnings(review_memory: JsonDict | None) -> list[JsonDict]:
+def build_active_experience_warnings(
+    review_memory: JsonDict | None, *, as_of_date: str
+) -> list[JsonDict]:
     if not isinstance(review_memory, dict):
+        return []
+    memory_date = review_memory.get("as_of_date")
+    if review_memory.get("status") != "ok" or not isinstance(memory_date, str):
+        return []
+    try:
+        canonical_date = date.fromisoformat(memory_date).isoformat()
+    except ValueError:
+        return []
+    if memory_date != canonical_date or memory_date != as_of_date:
         return []
     rows = review_memory.get("active_experience_warnings")
     if not isinstance(rows, list):

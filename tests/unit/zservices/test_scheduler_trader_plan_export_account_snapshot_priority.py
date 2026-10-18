@@ -76,9 +76,11 @@ def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
     return cast("_SchedulerLike", scheduler)
 
 
+@pytest.mark.parametrize("execution_provides_config", [False, True])
 def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refresh(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    execution_provides_config: bool,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     accounting_dir = tmp_path / "runtime_data" / "accounting"
@@ -168,8 +170,16 @@ def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refre
         "positions": {},
     }
     try_build_calls: list[str] = []
+    expected_try_build_calls = [] if execution_provides_config else ["2026-06-18"]
+    if execution_provides_config:
+        monkeypatch.setattr(
+            "zservices.trading.formal_daily_execution_service.execute_formal_plan_for_date",
+            lambda **kwargs: {"status": "ok", "execution_date": kwargs["execution_date"], "account_config": account_config},
+        )
 
     def _fake_try_build(self: object, *, as_of_date: str) -> dict[str, Any]:
+        if execution_provides_config:
+            pytest.fail("Scheduler must consume formal execution config without rematerializing")
         try_build_calls.append(str(as_of_date))
         return dict(account_config)
 
@@ -181,7 +191,7 @@ def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refre
     paper_refresh_calls: list[dict[str, Any]] = []
 
     def _paper_refresh(**kwargs: Any) -> dict[str, Any]:
-        assert try_build_calls == ["2026-06-18"]
+        assert try_build_calls == expected_try_build_calls
         paper_refresh_calls.append(dict(kwargs))
         return {"status": "ok", "window_end": kwargs.get("window_end")}
 
@@ -203,16 +213,18 @@ def test_execute_trader_plan_export_resolves_snapshot_before_paper_monitor_refre
     ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-account-snapshot-priority")
 
     assert ok is True
-    assert try_build_calls == ["2026-06-18"]
+    assert try_build_calls == expected_try_build_calls
     assert captured["account_config"]["total_value"] == 200000.0
     assert captured["account_config"]["positions"] == {}
     assert task.metadata["account_config_resolution"] == {
-        "source": "existing_account_snapshot_ssot",
+        "source": "formal_daily_execution_account" if execution_provides_config else "existing_account_snapshot_ssot",
         "as_of_date": "2026-06-18",
     }
     assert len(paper_refresh_calls) == 1
     assert paper_refresh_calls[0]["window_end"] == "2026-06-18"
     assert preflight_calls[0]["write_report"] is True
+    if execution_provides_config:
+        assert captured["account_config"] == account_config
 
     custom_task = DataUpdateTask(
         task_id="plan_custom_preflight_no_shared_write",

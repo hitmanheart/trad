@@ -269,6 +269,7 @@ def _run_training_stage_with_progress(
         overall_total=int(overall_total),
         base_offset=int(base_offset),
     )
+    stage_start_timesteps = 0 if reset_num_timesteps else int(model.num_timesteps)
     if reset_num_timesteps:
         model.learn(total_timesteps=int(stage_total), callback=cast(_StableBaseCallback, progress_callback))
     else:
@@ -277,7 +278,7 @@ def _run_training_stage_with_progress(
             reset_num_timesteps=False,
             callback=cast(_StableBaseCallback, progress_callback),
         )
-    actual_steps = int(progress_callback.done_stage())
+    actual_steps = max(0, int(model.num_timesteps) - stage_start_timesteps)
     learn_sec = float(max(0.0, time.perf_counter() - learn_started))
     record_timing(
         f"{stage_name}_learn",
@@ -327,6 +328,7 @@ def _build_progress_callback_factory(
             self._stage_total = int(stage_total)
             self._overall_total = int(overall_total)
             self._base_offset = int(base_offset)
+            self._stage_start_timesteps = 0
             self._t0 = utc_now()
             self._step_counter = 0
             self._write_count = 0
@@ -337,13 +339,13 @@ def _build_progress_callback_factory(
             self._write_every_steps = int(write_every_steps)
 
         def _done_overall(self) -> int:
-            done_overall = int(getattr(self, "num_timesteps", 0) or 0)
+            done_overall = self._base_offset + self._done_stage()
             if self._overall_total > 0:
                 done_overall = min(done_overall, self._overall_total)
             return int(done_overall)
 
         def _done_stage(self) -> int:
-            done_stage = max(0, int(self._done_overall()) - int(self._base_offset))
+            done_stage = max(0, int(self.num_timesteps) - self._stage_start_timesteps)
             if self._stage_total > 0:
                 done_stage = min(done_stage, self._stage_total)
             return int(done_stage)
@@ -399,6 +401,7 @@ def _build_progress_callback_factory(
             }
 
         def _on_training_start(self) -> None:
+            self._stage_start_timesteps = int(self.num_timesteps)
             self._write()
 
         def _on_rollout_start(self) -> None:

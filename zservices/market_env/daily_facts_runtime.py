@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
@@ -31,6 +33,7 @@ from share.types.market_environment_types import (
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
 from zinfra.logging import get_logger
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.market_env.market_env_judge_service_heavy_mixin import _MarketEnvPredictionResult
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
 
@@ -47,6 +50,27 @@ MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
 )
 
 logger = get_logger(__name__)
+
+_BOUND_FACTS_FRAMES: ContextVar[Mapping[Path, pd.DataFrame] | None] = ContextVar("bound_market_env_facts_frames", default=None)
+
+
+@contextmanager
+def use_bound_market_env_daily_facts_frames(
+    *, frames: Mapping[tuple[str, str], pd.DataFrame],
+) -> Iterator[None]:
+    """Use explicit run-local bound frames; other bindings retain their disk path."""
+    scoped_frames = dict(_BOUND_FACTS_FRAMES.get() or {})
+    for (index_symbol, version_id), frame in frames.items():
+        if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.name != "trade_date":
+            raise ValueError("bound_market_env_snapshot_trade_date_index_required")
+        version_id = str(version_id).strip()
+        path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{index_symbol}__{version_id}.csv"
+        scoped_frames[path.resolve()] = frame.copy(deep=True)
+    token = _BOUND_FACTS_FRAMES.set(scoped_frames)
+    try:
+        yield
+    finally:
+        _BOUND_FACTS_FRAMES.reset(token)
 
 
 class _MarketEnvDailyFactsServiceProtocol(Protocol):
@@ -788,7 +812,7 @@ def refresh_market_env_daily_facts_for_model(
         )
         _log_market_env_daily_facts_pandera_validation_result(frame, enabled=pandera_enabled)
         out_path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
-        frame.to_csv(out_path, index=False, encoding="utf-8")
+        AtomicFileWriter.write_csv(frame, out_path, index=False)
         files_by_index_symbol[str(symbol)] = {
             "status": "ready" if coverage_ready else "attention",
             "coverage_ready": bool(coverage_ready),
@@ -821,7 +845,8 @@ def refresh_market_env_daily_facts_for_model(
         "files_by_index_symbol": files_by_index_symbol,
     }
     if update_pointer:
-        resolved_pointer_path.write_text(
+        AtomicFileWriter.write_text(
+            resolved_pointer_path,
             json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
@@ -1074,27 +1099,32 @@ def load_bound_market_env_daily_facts_frame(
     required_start_date: str | None = None,
     required_end_date: str | None = None,
 ) -> tuple[pd.DataFrame, dict[str, object]]:
-    """Load immutable daily facts for an explicitly bound consumer version."""
+    """Load version-bound facts, reusing explicit run-local frames when supplied."""
 
     version_id = str(model_version_id or "").strip()
     if not version_id:
         return pd.DataFrame(), {"status": "model_version_id_missing"}
     path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{index_symbol}__{version_id}.csv"
-    if not path.exists():
-        return pd.DataFrame(), {
-            "status": "bound_data_file_missing",
-            "model_version_id": version_id,
-            "path": str(path).replace("\\", "/"),
-        }
-    try:
-        frame = _load_daily_facts_csv(path)
-    except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
-        return pd.DataFrame(), {
-            "status": "bound_data_file_invalid",
-            "model_version_id": version_id,
-            "path": str(path).replace("\\", "/"),
-            "reason": str(exc),
-        }
+    scoped_frames = _BOUND_FACTS_FRAMES.get()
+    scoped_frame = scoped_frames.get(path.resolve()) if scoped_frames is not None else None
+    if scoped_frame is not None:
+        frame = scoped_frame.copy(deep=True).reset_index()
+    else:
+        if not path.exists():
+            return pd.DataFrame(), {
+                "status": "bound_data_file_missing",
+                "model_version_id": version_id,
+                "path": str(path).replace("\\", "/"),
+            }
+        try:
+            frame = _load_daily_facts_csv(path)
+        except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
+            return pd.DataFrame(), {
+                "status": "bound_data_file_invalid",
+                "model_version_id": version_id,
+                "path": str(path).replace("\\", "/"),
+                "reason": str(exc),
+            }
     if frame.empty:
         return pd.DataFrame(), {
             "status": "bound_data_file_empty",

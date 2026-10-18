@@ -2178,6 +2178,7 @@ def _build_training_preflight_or_blocked(
     reuse_selection_map: dict[str, str],
     compare_baseline_map: dict[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    frozen_repeat_resume = bool(str(getattr(args, "resume_formal_repeat_run_id", "") or "").strip())
     try:
         selector_snapshot_block = _build_formal_reference_selector_snapshot_preflight_block(
             args=args,
@@ -2312,7 +2313,7 @@ def _build_training_preflight_or_blocked(
             index_symbols=list(market_env_cache_targets.get("index_symbols") or ["000001.SH"]),
             as_of_date=str(as_of_date or "").strip() or None,
             lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
-            allow_refresh=not bool(args.dry_run),
+            allow_refresh=not bool(args.dry_run) and not frozen_repeat_resume,
         )
         curriculum_window_design_preflight = _build_curriculum_window_design_preflight(
             sched=sched,
@@ -2324,21 +2325,20 @@ def _build_training_preflight_or_blocked(
             # A frozen current-selector snapshot is the declared source of truth for
             # this challenger. Rewriting scheduler-owned historical plans cannot make
             # that evidence more comparable and is intentionally forbidden.
-            allow_refresh=not bool(args.dry_run) and not explicit_current_selector_snapshot,
+            allow_refresh=not bool(args.dry_run) and not explicit_current_selector_snapshot and not frozen_repeat_resume,
             as_of_date=str(as_of_date),
         )
-        if explicit_current_selector_snapshot and bool(
+        if (explicit_current_selector_snapshot or frozen_repeat_resume) and bool(
             plan_input_consistency_preflight.get("stale_plan_inputs")
         ):
             plan_input_consistency_preflight["status"] = "attention"
             plan_input_consistency_preflight["refresh_status"] = (
-                "skipped_explicit_current_selector_snapshot"
+                "skipped_frozen_repeat_resume" if frozen_repeat_resume else "skipped_explicit_current_selector_snapshot"
             )
             plan_input_consistency_preflight["blocked"] = False
             plan_input_consistency_preflight["reason"] = ""
             plan_input_consistency_preflight["summary_line"] = (
-                "正式历史计划输入落后于 current selector；本轮已绑定同日、同版本、"
-                "逐日可校验的冻结 selector 快照，仅作审计提示，不刷新或覆盖正式计划。"
+                "本轮已绑定冻结 selector 或原 repeat 训练身份；正式计划日期差异仅作审计提示，不刷新或覆盖正式计划。"
             )
         stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(
             trader_types=list(traders),

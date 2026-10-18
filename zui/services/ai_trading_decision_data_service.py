@@ -939,6 +939,8 @@ def _resolve_candidate(
     )
     if selected_plan is None:
         return None, selected_plan_errors
+    if str(selection.get("decision_timing") or "") == "authorized_rerun":
+        decision_timing = "authorized_rerun"
     execution_timing_error = validate_ai_execution_selection_open_timing(
         research_root=research_root,
         selection={**selection, "decision_timing": decision_timing},

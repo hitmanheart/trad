@@ -1,7 +1,7 @@
 {
   "schema_version": "ai_trading_decision_policy_v4",
   "enabled": true,
-  "policy_version": "ai_trading_decision_p1_20260928_v29_evidence_gap_pointer_gpt6astra",
+  "policy_version": "ai_trading_decision_p1_20261018_v30_sector_peer_methods_gpt6astra",
   "transport": "codex_cli",
   "provider": "tokenbook",
   "provider_base_url": "https://www.cc366.cc/v1",

@@ -77,6 +77,8 @@ def build_cognitive_readout_summary(
     rl_by_trader = _dict_value(rl_attribution, "by_trader")
     return {
         "warning_count": int(len(warnings)),
+        "review_memory_as_of_date": str(review_memory.get("as_of_date") or "") if review_memory else "",
+        "strategy_quality_as_of_date": str(strategy_quality.get("as_of_date") or "") if strategy_quality else "",
         "warnings": warnings,
         "case_count": _int_or_zero(quality_summary.get("case_count")),
         "issue_type_count": _int_or_zero(quality_summary.get("issue_type_count")),
@@ -262,11 +264,11 @@ def build_cognitive_readout_display_blocks(
             source_lane_priority_order
         ),
         "primary_focus_line": (
-            f"- 当前最该优先修： {primary_focus_summary}"
+            f"- 快照首要修复点（日期={str(cognitive.get('strategy_quality_as_of_date') or 'unavailable')}）： {primary_focus_summary}"
             if primary_focus_summary
             else ""
         ),
-        "warning_header": "- 开盘前经验提醒：" if warnings else "",
+        "warning_header": f"- 快照经验提醒（日期={str(cognitive.get('review_memory_as_of_date') or 'unavailable')}）：" if warnings else "",
         "warning_lines": [
             format_cognitive_warning_line(item)
             for item in warnings[:3]
@@ -279,7 +281,7 @@ def build_cognitive_readout_display_blocks(
         or rl_priority_lines
         or rl_trader_lines
         else "",
-        "rl_attribution_headline_line": f"  - 当前判断：{rl_headline}" if rl_headline else "",
+        "rl_attribution_headline_line": f"  - 快照判断：{rl_headline}" if rl_headline else "",
         "rl_attribution_claim_boundary_line": (
             f"  - 结论边界：{rl_claim_boundary}" if rl_claim_boundary else ""
         ),
@@ -293,10 +295,10 @@ def build_cognitive_readout_display_blocks(
 
     path_bits = []
     if str(cognitive.get("review_memory_path") or "").strip():
-        path_bits.append(f"memory=`{str(cognitive.get('review_memory_path') or '')}`")
+        path_bits.append(f"memory=`{str(cognitive.get('review_memory_path') or '')}`（日期={str(cognitive.get('review_memory_as_of_date') or 'unavailable')}）")
     if str(cognitive.get("strategy_quality_path") or "").strip():
         path_bits.append(
-            f"quality=`{str(cognitive.get('strategy_quality_path') or '')}`"
+            f"quality=`{str(cognitive.get('strategy_quality_path') or '')}`（日期={str(cognitive.get('strategy_quality_as_of_date') or 'unavailable')}）"
         )
     if str(cognitive.get("rl_attribution_path") or "").strip():
         path_bits.append(

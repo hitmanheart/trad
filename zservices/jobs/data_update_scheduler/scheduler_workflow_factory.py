@@ -158,10 +158,17 @@ class SchedulerWorkflowFactory:
             else None
         )
 
-    def _find_existing_daily_workflow(self, *, as_of_date: datetime.date) -> str | None:
+    def _find_existing_daily_workflow(
+        self, *, as_of_date: datetime.date, active_only: bool = False,
+    ) -> str | None:
         """Find a same-day daily workflow in memory or persisted task history."""
         candidates: set[str] = set()
-        for attr_name in ("running_tasks", "pending_workflow_tasks", "completed_tasks"):
+        task_maps = (
+            ("running_tasks", "pending_workflow_tasks")
+            if active_only
+            else ("running_tasks", "pending_workflow_tasks", "completed_tasks")
+        )
+        for attr_name in task_maps:
             tasks = getattr(self._host, attr_name, None)
             if isinstance(tasks, dict):
                 for task in tasks.values():
@@ -184,7 +191,7 @@ class SchedulerWorkflowFactory:
 
         config = getattr(self._host, "config", None)
         history_dir = str(getattr(config, "history_dir", "") or "").strip()
-        if history_dir:
+        if history_dir and not active_only:
             history_path = Path(history_dir)
             try:
                 history_files = history_path.glob("*.json") if history_path.is_dir() else ()
@@ -249,8 +256,10 @@ class SchedulerWorkflowFactory:
         lock = self._acquire_daily_workflow_lock()
         try:
             explicit_workflow_id = str(workflow_id or "").strip()
-            if not force:
-                existing = self._find_existing_daily_workflow(as_of_date=parsed_date)
+            if not force or explicit_workflow_id.endswith("_startup_recovery"):
+                existing = self._find_existing_daily_workflow(
+                    as_of_date=parsed_date, active_only=force,
+                )
                 if existing:
                     logger.info(
                         "同一业务日已有 daily workflow，保持幂等并复用: as_of_date=%s workflow_id=%s",

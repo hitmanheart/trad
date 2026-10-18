@@ -6,13 +6,104 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from typing import Protocol
+import hashlib
+import json
+import math
+from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
+from typing import Protocol, TypedDict
 
 import numpy as np
 import pandas as pd
 
 JsonDict = dict[str, object]
+
+
+class FrozenTrainingTradabilitySnapshot(TypedDict):
+    as_of_date: str
+    suspended: list[str]
+    stk_limit: dict[str, dict[str, float]]
+
+
+def build_frozen_training_tradability_cache(
+    snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot],
+) -> dict[str, JsonDict]:
+    cache: dict[str, JsonDict] = {}
+    for day, row in snapshots.items():
+        if (not isinstance(day, str) or len(day) != 8 or not day.isdigit()
+                or pd.isna(pd.to_datetime(day, format="%Y%m%d", errors="coerce"))
+                or not isinstance(row, Mapping) or row.get("as_of_date") != day):
+            raise ValueError("training_tradability_snapshot_date_invalid")
+        suspended, limits = row.get("suspended"), row.get("stk_limit")
+        if (not isinstance(suspended, list) or any(not isinstance(sym, str) or not sym for sym in suspended)
+                or not isinstance(limits, Mapping)):
+            raise ValueError("training_tradability_snapshot_content_invalid")
+        for symbol, prices in limits.items():
+            if not isinstance(symbol, str) or not symbol or not isinstance(prices, Mapping):
+                raise ValueError("training_tradability_snapshot_limits_invalid")
+            if set(prices) != {"up_limit", "down_limit"} or any(
+                isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value)
+                for value in prices.values()
+            ):
+                raise ValueError("training_tradability_snapshot_limits_invalid")
+        cache[day] = {"as_of_date": day, "suspended": set(suspended), "stk_limit": deepcopy(dict(limits))}
+    return cache
+
+
+def build_training_tradability_snapshots(
+    *, symbol_maps: Sequence[Mapping[str, pd.DataFrame]],
+) -> dict[str, FrozenTrainingTradabilitySnapshot]:
+    from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+
+    symbols_by_date: dict[str, set[str]] = {}
+    for symbol_map in symbol_maps:
+        for symbol, frame in symbol_map.items():
+            for raw_date in frame["date"] if "date" in frame else frame.index:
+                timestamp = pd.Timestamp(raw_date)
+                if pd.isna(timestamp):
+                    raise ValueError("training_tradability_frame_date_invalid")
+                symbols_by_date.setdefault(timestamp.strftime("%Y%m%d"), set()).add(symbol)
+    snapshots: dict[str, FrozenTrainingTradabilitySnapshot] = {}
+    for day, symbols in sorted(symbols_by_date.items()):
+        suspended = load_suspend_snapshot(day)
+        limits = load_stk_limit_snapshot(day)
+        snapshots[day] = {
+            "as_of_date": day, "suspended": sorted(set(suspended).intersection(symbols)),
+            "stk_limit": {sym: dict(prices) for sym, prices in limits.items() if sym in symbols},
+        }
+    return snapshots
+
+
+def build_training_tradability_identity(
+    snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot],
+) -> JsonDict:
+    build_frozen_training_tradability_cache(snapshots)
+    canonical = {
+        day: {**row, "suspended": sorted(set(row["suspended"]))}
+        for day, row in sorted(snapshots.items())
+    }
+    encoded = json.dumps(canonical, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    dates = sorted(snapshots)
+    return {"contract_version": "training_tradability_snapshots_v1", "sha256": hashlib.sha256(encoded.encode()).hexdigest(),
+            "date_count": len(dates), "date_start": dates[0] if dates else "", "date_end": dates[-1] if dates else ""}
+
+
+def validate_training_tradability_identity(identity: object) -> JsonDict:
+    if not isinstance(identity, Mapping):
+        raise ValueError("training_tradability_identity_missing_or_invalid")
+    digest, count = identity.get("sha256"), identity.get("date_count")
+    if (identity.get("contract_version") != "training_tradability_snapshots_v1"
+            or not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)
+            or isinstance(count, bool) or not isinstance(count, int) or count <= 0):
+        raise ValueError("training_tradability_identity_missing_or_invalid")
+    dates = [identity.get(key) for key in ("date_start", "date_end")]
+    if any(not isinstance(day, str) or len(day) != 8 or not day.isdigit()
+           or pd.isna(pd.to_datetime(day, format="%Y%m%d", errors="coerce")) for day in dates):
+        raise ValueError("training_tradability_identity_dates_invalid")
+    start, end = str(dates[0]), str(dates[1])
+    if start > end or count > (pd.Timestamp(end) - pd.Timestamp(start)).days + 1:
+        raise ValueError("training_tradability_identity_dates_invalid")
+    return dict(identity)
 
 
 class _SymbolEnvLike(Protocol):

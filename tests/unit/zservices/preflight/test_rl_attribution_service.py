@@ -9,11 +9,152 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import zservices.preflight.rl_attribution_service as service
 from zservices.trading.production_aligned_replay_service import _canonical_payload_digest
+
+
+def _short_window_quality_fixture() -> dict[str, Any]:
+    main_window = {
+        "status": "ready", "label_maturity_horizon_days": 12,
+        "mature_signal_days": 20,
+        "window_start": "2026-08-25", "window_end": "2026-09-21",
+    }
+    short_window = {
+        **main_window, "mature_signal_days": 12, "requested_signal_days": 12,
+        "window_start": "2026-09-04",
+    }
+    return {
+        "as_of_date": "2026-10-16", "source": "stock_selection_history_live_scores",
+        "metadata": {
+            "stock_selector_version_id": "selector-current",
+            "all_requested_traders_mature": False, "derived_readout_eligible": False,
+            "rank_ic_unavailable_reason": "old_topk_only_rows",
+            "short_mature_readout": {
+                "requested_signal_days": 12,
+                "window_by_trader": {"stable": short_window},
+                "by_trader": {
+                    "stable": {
+                        "diagnostics": {
+                            "mature_window": dict(short_window), "full_ranked_rows": True,
+                        },
+                        "rank_ic_by_horizon": {
+                            "20d": {"ic_ir": -0.4, "rank_ic_mean": -0.03, "sample_days": 4},
+                        },
+                    },
+                },
+            },
+        },
+        "by_trader": {
+            "stable": {
+                "diagnostics": {"mature_window": main_window, "full_ranked_rows": False},
+                "rank_ic_by_horizon": {},
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("short_ic_ir", [-0.4, 0.4])
+def test_short_window_hint_reaches_existing_ui_without_changing_main_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_ic_ir: float,
+) -> None:
+    from zui.pages.system_overview_cognitive_readout_helpers import build_rl_attribution_trader_lines
+
+    history = tmp_path / "stock_selection_quality_history"
+    history.mkdir()
+    quality = _short_window_quality_fixture()
+    quality["metadata"]["short_mature_readout"]["by_trader"]["stable"]["rank_ic_by_horizon"]["20d"]["ic_ir"] = short_ic_ir
+    current = history / "2026-10-16_live.json"
+    current.write_text(json.dumps(quality), encoding="utf-8")
+    older = history / "2026-10-15_complete.json"
+    older.write_text(json.dumps({
+        "as_of_date": "2026-10-15", "by_trader": {
+            "stable": {"rank_ic_by_horizon": {"20d": {"ic_ir": -0.8}}},
+        },
+    }), encoding="utf-8")
+    before = {p: p.read_bytes() for p in history.glob("*.json")}
+    monkeypatch.setattr(service, "build_formal_evidence_summary", lambda *, input_root: (
+        {"offline_eval": {"window_end": "2026-10-16"}, "promotion_evidence": {}}, {},
+    ))
+    monkeypatch.setattr(service, "_resolve_evidence_channel", lambda *, input_root, target_source: {
+        "target_source": target_source, "status": "unavailable", "facts_only": True,
+    })
+    monkeypatch.setattr(service, "_read_channel_selector_version", lambda channel: "selector-current")
+    for _ in range(2):
+        result = service.generate_rl_attribution(input_root=tmp_path, output_root=tmp_path / "out", write=True)
+        row = result["by_trader"]["stable"]
+        assert result["evidence_paths"]["stock_selection_quality"] == current.as_posix()
+        assert row["selection_quality_summary"]["status"] == "missing"
+        assert row["root_cause_code"] == "evidence_still_incomplete"
+        assert "短窗12个成熟信号日" in row["recommended_next_focus"]
+        assert "2026-09-04..2026-09-21" in row["recommended_next_focus"]
+        assert f"20d ICIR={short_ic_ir:.3f}" in row["recommended_next_focus"]
+        assert "指标有效日4" in row["recommended_next_focus"]
+        assert "仅作辅助" in row["recommended_next_focus"]
+        persisted = json.loads((tmp_path / "out/rl_attribution_last.json").read_text())
+        lines = build_rl_attribution_trader_lines(priority_items=[], by_trader=persisted["by_trader"])
+        assert any("短窗12个成熟信号日" in line for line in lines)
+    assert all(p.read_bytes() == raw for p, raw in before.items())
+    quality["metadata"].pop("short_mature_readout")
+    current.write_text(json.dumps(quality), encoding="utf-8")
+    retried = service.generate_rl_attribution(input_root=tmp_path, output_root=tmp_path / "out")
+    assert "短窗" not in retried["by_trader"]["stable"]["recommended_next_focus"]
+    assert retried["root_cause_priority"] == result["root_cause_priority"]
+
+
+@pytest.mark.parametrize("path,value", [
+    (("as_of_date",), "2026-10-15"),
+    (("as_of_date",), "2026-10-17"),
+    (("as_of_date",), ""),
+    (("source",), "candidate_history_live_scores"),
+    (("metadata", "stock_selector_version_id"), "other-selector"),
+    (("metadata", "short_mature_readout"), []),
+    (("metadata", "short_mature_readout", "requested_signal_days"), True),
+    (("metadata", "short_mature_readout", "window_by_trader", "stable", "window_end"), "2026-10-17"),
+    (("metadata", "short_mature_readout", "window_by_trader", "stable", "mature_signal_days"), 0),
+    (("metadata", "short_mature_readout", "window_by_trader", "stable", "label_maturity_horizon_days"), 5),
+    (("metadata", "short_mature_readout", "by_trader", "stable", "diagnostics", "full_ranked_rows"), False),
+    (("metadata", "short_mature_readout", "by_trader", "stable", "rank_ic_by_horizon", "20d", "ic_ir"), float("nan")),
+    (("metadata", "short_mature_readout", "by_trader", "stable", "rank_ic_by_horizon", "20d", "rank_ic_mean"), float("inf")),
+    (("metadata", "short_mature_readout", "by_trader", "stable", "rank_ic_by_horizon", "20d", "sample_days"), 0),
+    (("metadata", "short_mature_readout", "by_trader", "stable", "rank_ic_by_horizon", "20d", "sample_days"), True),
+    (("by_trader", "stable", "diagnostics", "mature_window", "status"), "insufficient_mature_signal_days"),
+    (("by_trader", "stable", "diagnostics", "mature_window", "label_maturity_horizon_days"), None),
+])
+def test_short_window_hint_rejects_unavailable_or_mismatched_evidence(
+    path: tuple[str, ...], value: object,
+) -> None:
+    quality = _short_window_quality_fixture()
+    node = quality
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    main = service._build_selection_quality_summary(
+        quality, "stable", expected_selector_version="selector-current", expected_as_of_date="2026-10-16",
+    )
+    assert service._build_short_selection_quality_hint(
+        quality, "stable", main_summary=main,
+        expected_selector_version="selector-current", expected_as_of_date="2026-10-16",
+    ) == ""
+
+
+def test_short_window_never_replaces_available_main_quality() -> None:
+    quality = _short_window_quality_fixture()
+    quality["by_trader"]["stable"]["rank_ic_by_horizon"] = {
+        "20d": {"ic_ir": 0.4, "rank_ic_mean": 0.03},
+    }
+    quality["by_trader"]["stable"]["diagnostics"]["full_ranked_rows"] = True
+    main = service._build_selection_quality_summary(
+        quality, "stable", expected_selector_version="selector-current", expected_as_of_date="2026-10-16",
+    )
+    assert main["status"] == "supportive"
+    assert service._build_short_selection_quality_hint(
+        quality, "stable", main_summary=main,
+        expected_selector_version="selector-current", expected_as_of_date="2026-10-16",
+    ) == ""
 
 
 def test_selection_quality_uses_mature_trader_when_other_trader_is_immature() -> None:
@@ -94,7 +235,7 @@ def test_selection_quality_accepts_mature_trader_from_partial_shared_snapshot() 
             },
         },
         "trend",
-        expected_as_of_date="2026-09-30",
+        expected_as_of_date="2026-10-08",
         expected_selector_version="",
     )
 
@@ -125,7 +266,7 @@ def test_selection_quality_keeps_partial_snapshot_immature_seat_unavailable() ->
             },
         },
         "explorer",
-        expected_as_of_date="2026-09-30",
+        expected_as_of_date="2026-10-08",
         expected_selector_version="",
     )
 
@@ -169,6 +310,101 @@ def test_quality_history_resolver_skips_newer_topk_only_snapshot(tmp_path: Path)
 
     assert payload is not None
     assert path.endswith(usable.name)
+
+
+@pytest.mark.parametrize(
+    "quality_date", [None, "", "2026-10-17", "2026-02-30", "20261016"],
+)
+def test_selection_quality_requires_known_matching_evaluation_date(quality_date: str | None) -> None:
+    quality = {
+        "as_of_date": quality_date,
+        "window_end": "2026-10-16",
+        "source": "stock_selection_history_live_scores",
+        "by_trader": {
+            "trend": {"rank_ic_by_horizon": {"10d": {"ic_ir": -0.4}}},
+        },
+    }
+
+    summary = service._build_selection_quality_summary(
+        quality, "trend", expected_as_of_date="2026-10-16",
+    )
+
+    assert summary["status"] == "missing"
+
+
+@pytest.mark.parametrize("with_exact_history", [False, True])
+def test_quality_history_resolver_does_not_choose_future_latest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_exact_history: bool,
+) -> None:
+    history = tmp_path / "stock_selection_quality_history"
+    history.mkdir()
+    quality = {
+        "as_of_date": "2026-10-17",
+        "source": "stock_selection_history_live_scores",
+        "by_trader": {
+            "trend": {"rank_ic_by_horizon": {"10d": {"ic_ir": -0.4}}},
+        },
+    }
+    latest = tmp_path / "stock_selection_quality_last.json"
+    latest.write_text(json.dumps(quality), encoding="utf-8")
+    exact = history / "2026-10-16_exact.json"
+    if with_exact_history:
+        quality["as_of_date"] = "2026-10-16"
+        exact.write_text(json.dumps(quality), encoding="utf-8")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
+
+    for _ in range(2):
+        payload, path = service._resolve_selector_quality_snapshot(
+            tmp_path, expected_as_of_date="2026-10-16",
+        )
+        if with_exact_history:
+            assert payload is not None
+            assert payload["as_of_date"] == "2026-10-16"
+            assert path == exact.as_posix()
+        else:
+            assert payload is None
+            assert path == ""
+    monkeypatch.setattr(
+        service, "build_formal_evidence_summary",
+        lambda *, input_root: (
+            {"offline_eval": {"window_end": "2026-10-16"}, "promotion_evidence": {}}, {},
+        ),
+    )
+    monkeypatch.setattr(
+        service, "_resolve_evidence_channel",
+        lambda *, input_root, target_source: {
+            "target_source": target_source, "status": "unavailable", "facts_only": True,
+        },
+    )
+    output_root = tmp_path / "out"
+    for _ in range(2):
+        result = service.generate_rl_attribution(
+            input_root=tmp_path, output_root=output_root, write=True,
+        )
+        assert result["as_of_date"] == "2026-10-16"
+        assert result["window_end"] == "2026-10-16"
+        assert result["evidence_paths"]["stock_selection_quality"] == (
+            exact.as_posix() if with_exact_history else None
+        )
+        assert ("stock_selection_quality" in result["missing_inputs"]) is not with_exact_history
+        trend = result["by_trader"]["trend"]
+        assert trend["selection_quality_summary"]["status"] == (
+            "weak" if with_exact_history else "missing"
+        )
+        assert trend["root_cause_code"] == (
+            "selection_quality_weak" if with_exact_history else "evidence_still_incomplete"
+        )
+        assert json.loads((output_root / "rl_attribution_last.json").read_text()) == result
+    assert all(p.read_bytes() == raw for p, raw in before.items())
+    if not with_exact_history:
+        quality["as_of_date"] = "2026-10-16"
+        exact.write_text(json.dumps(quality), encoding="utf-8")
+        recovered = service.generate_rl_attribution(
+            input_root=tmp_path, output_root=output_root, write=True,
+        )
+        assert "stock_selection_quality" not in recovered["missing_inputs"]
+        assert recovered["by_trader"]["trend"]["selection_quality_summary"]["status"] == "weak"
+        assert recovered["evidence_paths"]["stock_selection_quality"] == exact.as_posix()
 
 
 def _write_paired_replay_reports(tmp_path: Path) -> dict[str, str]:
@@ -477,6 +713,7 @@ def test_current_fair25d_facts_ignore_ineligible_quality_and_stale_promotion(
     (tmp_path / "stock_selection_quality_last.json").write_text(
         json.dumps(
             {
+                "as_of_date": "2026-08-20",
                 "window_end": "2026-08-20",
                 "source": "ineligible_quality",
                 "metadata": {

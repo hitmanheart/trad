@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import time
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict, cast
 
@@ -18,6 +17,10 @@ import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.type_aliases import GymEnv
 
+from zservices.training.rl_serving_runtime_observation import (
+    capture_initial_policy_config_snapshot,
+    capture_initial_risk_config_snapshot,
+)
 from zservices.training.rl_training_runtime_metadata import (
     _build_trader_style_profile,
     _build_warm_start_metadata,
@@ -35,8 +38,48 @@ from zservices.training.rl_training_runtime_progress import (
     _run_training_stage_with_progress,
     _SupportsNumEnvs,
 )
+from zservices.training.rl_training_runtime_schedule import (
+    validate_cross_seed_training_policy_identity,
+    validate_cross_seed_training_risk_identity,
+    validate_evaluation_risk_config_snapshot,
+    validate_training_policy_config_snapshot,
+)
+from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
 
 JsonDict = dict[str, object]
+
+
+def _formal_repeat_training_selection_identity(meta: Mapping[str, object] | None) -> JsonDict | None:
+    metadata = meta or {}
+    if (str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower() == "formal"
+            and bool(metadata.get("formal_repeat_confirmation_required"))
+            and str(metadata.get("repeat_index") or "") == "2"
+            and not bool(metadata.get("research_only")) and not bool(metadata.get("diagnostic_only"))
+            and str(metadata.get("training_release_lane") or "").strip().lower() != "research_only"):
+        prior = metadata.get("relative_cross_seed_prior")
+        identity = prior.get("identity") if isinstance(prior, Mapping) else None
+        selection = identity.get("selection_identity") if isinstance(identity, Mapping) else None
+        return dict(selection) if isinstance(selection, Mapping) else {}
+    return None
+
+
+def _resolve_training_risk_config_snapshot(*, meta: Mapping[str, object] | None = None) -> tuple[JsonDict, JsonDict]:
+    metadata = meta or {}
+    selection = _formal_repeat_training_selection_identity(meta)
+    if selection is not None:
+        snapshot = selection.get("training_risk_config_snapshot")
+        if not isinstance(snapshot, Mapping):
+            raise ValueError("formal_repeat_training_risk_snapshot_invalid:prior")
+        try:
+            config = validate_evaluation_risk_config_snapshot(snapshot)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("formal_repeat_training_risk_snapshot_invalid:prior") from exc
+        if "training_risk_config_snapshot" in metadata:
+            validate_cross_seed_training_risk_identity(
+                current=metadata["training_risk_config_snapshot"], prior=snapshot,
+            )
+        return deepcopy(config), deepcopy(dict(snapshot))
+    return capture_initial_risk_config_snapshot()
 
 
 class _TrainingManifest(Protocol):
@@ -258,37 +301,24 @@ def _build_training_env_kwargs_by_stage(
     return stage1_env_kwargs, stage2_env_kwargs, post_training_eval_env_kwargs
 
 
-def _resolve_training_policy_config_snapshot() -> tuple[JsonDict, JsonDict]:
+def _resolve_training_policy_config_snapshot(*, meta: Mapping[str, object] | None = None) -> tuple[JsonDict, JsonDict]:
     """Freeze the formal stop-loss config once for one training run."""
-    from zservices.trading.trading_policy_service import load_policy_config_snapshot
-
-    raw_config, config_diag = load_policy_config_snapshot()
-    config = dict(raw_config) if isinstance(raw_config, Mapping) else {}
-    canonical = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    config_diag = dict(config_diag) if isinstance(config_diag, Mapping) else {}
-    load_diag = config_diag.get("load_diag")
-    load_diag = dict(load_diag) if isinstance(load_diag, Mapping) else {}
-    raw_schema_version = config.get("schema_version")
-    try:
-        policy_schema_version = (
-            int(raw_schema_version)
-            if isinstance(raw_schema_version, int | float | str | bytes | bytearray)
-            else 1
-        )
-    except (TypeError, ValueError, OverflowError):
-        policy_schema_version = 1
-    snapshot: JsonDict = {
-        "schema_version": 1,
-        "status": "ready",
-        "source": str(config_diag.get("source") or "built_in_baseline_defaults"),
-        "load_status": str(load_diag.get("status") or "unknown"),
-        "load_reason": str(load_diag.get("reason") or ""),
-        "policy_version": str(config.get("policy_version") or ""),
-        "policy_schema_version": int(policy_schema_version),
-        "config_sha256": hashlib.sha256(canonical).hexdigest(),
-        "config": dict(config),
-    }
-    return config, snapshot
+    selection = _formal_repeat_training_selection_identity(meta)
+    if selection is not None:
+        inherited_snapshot = selection.get("training_policy_config_snapshot")
+        try:
+            config = validate_training_policy_config_snapshot(inherited_snapshot)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("formal_repeat_training_policy_snapshot_invalid:prior") from exc
+        metadata = meta or {}
+        if "training_policy_config_snapshot" in metadata:
+            validate_cross_seed_training_policy_identity(
+                current=metadata["training_policy_config_snapshot"], prior=inherited_snapshot,
+            )
+        if not isinstance(inherited_snapshot, Mapping):
+            raise ValueError("formal_repeat_training_policy_snapshot_invalid:prior")
+        return deepcopy(config), deepcopy(dict(inherited_snapshot))
+    return capture_initial_policy_config_snapshot()
 
 
 def run_training_flow(
@@ -311,6 +341,7 @@ def run_training_flow(
     enable_market_env_raw_breadth: bool,
     enable_market_env_global_once: bool,
     enable_holding_age_context: bool,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
@@ -333,6 +364,7 @@ def run_training_flow(
     vector_env_config: JsonDict,
     broad_train_map_effective: dict[str, pd.DataFrame],
     fine_map_effective: dict[str, pd.DataFrame],
+    training_tradability_snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot],
     seed: int,
     algorithm_seed: int,
     observation_contract: Mapping[str, object],
@@ -367,7 +399,9 @@ def run_training_flow(
     stage2_ranked_symbols_by_date: Mapping[str, list[str]] | None = None,
 ) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
-    policy_config_override, policy_config_snapshot = _resolve_training_policy_config_snapshot()
+    risk_config_override, risk_config_snapshot = _resolve_training_risk_config_snapshot(meta=meta)
+    meta["training_risk_config_snapshot"] = dict(risk_config_snapshot)
+    policy_config_override, policy_config_snapshot = _resolve_training_policy_config_snapshot(meta=meta)
     meta["training_policy_config_snapshot"] = dict(policy_config_snapshot)
     training_env_common_kwargs = build_training_env_common_kwargs_fn(
         env_family=str(env_family),
@@ -390,6 +424,7 @@ def run_training_flow(
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
         enable_holding_age_context=bool(enable_holding_age_context),
+        enable_execution_lot_context=bool(enable_execution_lot_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,
@@ -408,6 +443,9 @@ def run_training_flow(
         active_symbol_permutation_policy=str(active_symbol_permutation_policy_eff),
         episode_start_policy="fixed_zero_v1",
     )
+    training_env_common_kwargs = dict(training_env_common_kwargs)
+    training_env_common_kwargs["training_tradability_snapshots"] = deepcopy(dict(training_tradability_snapshots))
+    training_env_common_kwargs["risk_config_override"] = deepcopy(risk_config_override)
     (
         stage1_env_kwargs,
         stage2_env_kwargs,

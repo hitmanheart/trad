@@ -508,6 +508,7 @@ def build_formal_current_replay_request_identity(
     runtime_root: Path = Path("runtime_data"),
     execution_short_history_filter_enabled: bool = True,
     execution_short_history_calendar_lookback_days: int | None = None,
+    selector_replay_identity: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Build one content-bound identity shared by formal-current replay callers."""
     if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != (
@@ -565,20 +566,45 @@ def build_formal_current_replay_request_identity(
             + ",".join(sorted(reasons)[:10])
         )
 
-    base_config = get_config_value("stock_selector", {})
-    selector_config, selector_version_id = load_effective_stock_selector_config(
-        dict(base_config) if isinstance(base_config, dict) else {},
-        env_tag="global",
-    )
-    model_paths = _dict_or_empty(selector_config.get("lgbm_ranker_model_paths"))
-    normalized_models = {
-        str(trader): Path(str(model_paths.get(trader) or ""))
-        for trader in trader_types
-    }
-    lgbm_models = {
-        trader: _file_content_identity(path)
-        for trader, path in normalized_models.items()
-    }
+    frozen = dict(selector_replay_identity or {})
+    if frozen:
+        if str(frozen.get("status") or "").strip().lower() != "ready":
+            raise ValueError("formal_current_selector_replay_identity_not_ready")
+        selector_config = _dict_or_empty(frozen.get("selector_config"))
+        selector_version_id: str | None = str(frozen.get("selector_version_id") or "").strip()
+        candidate_config = _dict_or_empty(frozen.get("candidate_generation_config"))
+        candidate_version_id: str | None = str(frozen.get("candidate_generation_version_id") or "")
+        lgbm_models = _dict_or_empty(frozen.get("model_content_identities_by_trader"))
+        selector_manifest: JsonDict | None = _dict_or_empty(frozen.get("selector_manifest_content_identity"))
+        if (not selector_config or not selector_version_id or not candidate_config or not selector_manifest
+            or not str(selector_manifest.get("sha256") or "")
+            or any(not _dict_or_empty(lgbm_models.get(trader)).get("sha256") for trader in trader_types)
+            or not frozen.get("selector_config_digest") or not frozen.get("candidate_generation_config_digest")):
+            raise ValueError("formal_current_selector_replay_identity_incomplete")
+        _resolve_replay_configs_for_identity(
+            request_identity=frozen, selector_config_override=selector_config,
+            selector_version_id_override=selector_version_id,
+            candidate_generation_config_override=candidate_config,
+        )
+    else:
+        base_config = get_config_value("stock_selector", {})
+        selector_config, selector_version_id = load_effective_stock_selector_config(
+            dict(base_config) if isinstance(base_config, dict) else {}, env_tag="global",
+        )
+        model_paths = _dict_or_empty(selector_config.get("lgbm_ranker_model_paths"))
+        lgbm_models = {
+            str(trader): _file_content_identity(Path(str(model_paths.get(trader) or "")))
+            for trader in trader_types
+        }
+        candidate_config, candidate_version_id = load_effective_candidate_generation_config({}, env_tag="global")
+        candidate_config = dict(candidate_config) if isinstance(candidate_config, dict) else {}
+        if candidate_version_id:
+            candidate_config["config_version_id"] = str(candidate_version_id)
+        current = _dict_or_empty(get_stock_selector_config_registry(bootstrap=False).get_current("global"))
+        metadata = _dict_or_empty(current.get("metadata"))
+        manifest_raw = str(metadata.get("manifest_path") or "").strip()
+        selector_manifest = _file_content_identity(Path(manifest_raw)) if manifest_raw else None
+        selector_version_id = str(selector_version_id or current.get("version_id") or "")
     market_env_bindings = {
         str(trader): str(version_id or "")
         for trader, version_id in _dict_or_empty(
@@ -586,23 +612,6 @@ def build_formal_current_replay_request_identity(
         ).items()
         if str(trader) in set(trader_types) and str(version_id or "")
     }
-    candidate_config, candidate_version_id = load_effective_candidate_generation_config(
-        {},
-        env_tag="global",
-    )
-    candidate_config = dict(candidate_config) if isinstance(candidate_config, dict) else {}
-    if candidate_version_id:
-        candidate_config["config_version_id"] = str(candidate_version_id)
-
-    registry = get_stock_selector_config_registry(bootstrap=False)
-    current = _dict_or_empty(registry.get_current("global"))
-    metadata = _dict_or_empty(current.get("metadata"))
-    manifest_raw = str(metadata.get("manifest_path") or "").strip()
-    selector_manifest = (
-        _file_content_identity(Path(manifest_raw))
-        if manifest_raw
-        else None
-    )
     runtime_inputs = build_stock_selection_replay_runtime_inputs_identity(
         trading_days=trading_days,
         market_env_bindings=market_env_bindings,
@@ -632,7 +641,8 @@ def build_formal_current_replay_request_identity(
         "alignment_mode": "formal-current",
         "trading_days": sorted({str(day) for day in trading_days}),
         "trader_types": list(trader_types),
-        "selector_version_id": str(selector_version_id or current.get("version_id") or ""),
+        "selector_version_id": str(selector_version_id or ""),
+        **({"selector_identity_source": "training_manifest_selector_replay_identity"} if frozen else {}),
         "selector_config_digest": calculate_stock_selection_replay_fingerprint(dict(selector_config)),
         "selector_manifest": selector_manifest,
         "lgbm_models": lgbm_models,

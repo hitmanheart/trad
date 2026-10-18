@@ -1388,6 +1388,90 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
     assert result["outbox"] == {"status": "published", "request_id": REQUEST_ID}
 
 
+@pytest.mark.parametrize(
+    "prior_status,receipt_exists", [("ok", False), ("missing", False), ("ok", True)]
+)
+def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior_status: str, receipt_exists: bool,
+) -> None:
+    import pandas as pd
+
+    project, research = _project_and_research(tmp_path)
+    _patch_enabled_policy(monkeypatch)
+    selector, formal = project / "selector.json", project / "formal.json"
+    _write_json(selector, {"as_of_date": "2026-01-06"})
+    _write_json(formal, {"plan_metadata": {
+        "as_of_date": "2026-01-06", "generated_at": "2026-01-06T15:01:00+08:00",
+    }})
+    _write_json(research / "accounts/A/account_snapshot_history/2026-01-05_account_snapshot.json", {
+        "status": prior_status, "as_of_date": "2026-01-05",
+        "positions": {"000001.SZ": {"shares": 100.0}, "000003.SZ": {"shares": 0.0}},
+    })
+    plan_root = research / "plans/A/validated/2026-01-05" / REQUEST_ID
+    _write_json(plan_root / "trading_plan_final.json", {
+        "execution_allowed": True,
+        "trading_plan": {"orders": [{"symbol": "000002.SZ", "action": "buy", "quantity": 100.0}]},
+    })
+    _write_json(research / "execution_selections/A/2026-01-06.json", {
+        "selection_source": "validated", "execution_allowed": True,
+    })
+    monkeypatch.setattr(svc, "_ensure_selection_for_account_advance", lambda **kwargs: None)
+    monkeypatch.setattr(svc, "_selection_allows_execution", lambda *args, **kwargs: True)
+    monkeypatch.setattr(svc, "_load_sealed_selection_plan_root", lambda **kwargs: plan_root)
+    monkeypatch.setattr(
+        svc, "load_unified_a_execution_receipt",
+        lambda **kwargs: {"status": "completed"} if receipt_exists else None,
+    )
+    if receipt_exists:
+        monkeypatch.setattr(
+            svc, "build_named_seat_execution_market_snapshot",
+            lambda **kwargs: pytest.fail("receipt recovery must not rebuild frozen market"),
+        )
+        monkeypatch.setattr(
+            svc, "_write_immutable_json",
+            lambda *args, **kwargs: pytest.fail("receipt recovery must not replace frozen market"),
+        )
+    read_symbols: list[str] = []
+
+    class Market:
+        def get_stock_data(self, symbol: str, **kwargs: object) -> pd.DataFrame:
+            read_symbols.append(symbol)
+            return pd.DataFrame({
+                "open": [10.0, 10.0], "high": [10.0, 11.0], "low": [10.0, 10.0],
+                "close": [10.0, 11.0], "volume": [100000.0, 100000.0], "pre_close": [10.0, 10.0],
+            }, index=pd.to_datetime(["2026-01-05", "2026-01-06"]))
+
+    monkeypatch.setattr("zservices.trading.named_seat_order_execution.get_local_unified_data_manager", lambda: Market())
+    monkeypatch.setattr("zservices.trading.named_seat_order_execution.load_stk_limit_snapshot", lambda day: {})
+    monkeypatch.setattr("zservices.trading.named_seat_order_execution.load_suspend_snapshot", lambda day: {})
+    received: list[object] = []
+
+    def stop_before_account_advance(**kwargs: object) -> None:
+        received.append(kwargs["execution_market_snapshot"])
+        raise RuntimeError("stop_after_real_freeze")
+
+    monkeypatch.setattr(svc, "_ensure_lane_account_for_day", stop_before_account_advance)
+    error = "stop_after_real_freeze" if prior_status == "ok" else "shadow_a_prior_snapshot_not_ready"
+    if receipt_exists:
+        error = "unified_a_execution_receipt_market_snapshot_missing"
+    with pytest.raises((RuntimeError, ValueError), match=error):
+        svc._prepare_ai_trading_decision_shadow_day_unlocked(
+            as_of_date="2026-01-06", previous_as_of_date="2026-01-05",
+            selector_snapshot_path=selector, seed_account_root=project / "seed",
+            project_root=project, research_root=research, formal_plan_path=formal,
+        )
+    snapshot_path = research / "execution_market_snapshots/2026-01-06.json"
+    if prior_status == "ok" and not receipt_exists:
+        frozen = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        assert frozen["daily_by_symbol"].keys() == {"000001.SZ", "000002.SZ"}
+        assert read_symbols == ["000001.SZ", "000002.SZ"]
+        assert received == [frozen]
+    else:
+        assert not snapshot_path.exists()
+        assert received == []
+        assert read_symbols == []
+
+
 def test_prepare_real_exporter_quarantines_stale_r_and_publishes_real_outbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

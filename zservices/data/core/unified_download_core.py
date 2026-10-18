@@ -136,6 +136,15 @@ def _deduplicate_symbol_store_dates(
     return out.loc[keep_mask].reset_index(drop=True)
 
 
+def _drop_replaced_symbol_store_dates(
+    frame: pd.DataFrame, *, date_col: str, trade_dates: Sequence[str],
+) -> pd.DataFrame:
+    """Compare calendar days across stored formats, preserving unknown dates."""
+    dates = pd.to_datetime(frame[date_col].astype(str), format="mixed", errors="coerce")
+    replacements = pd.to_datetime(pd.Series(trade_dates), format="mixed", errors="coerce").dropna()
+    return frame[~dates.dt.strftime("%Y%m%d").isin(replacements.dt.strftime("%Y%m%d"))]
+
+
 class UnifiedDataDownloadCore(UnifiedManager):
     """统一数据下载核心
 
@@ -1613,12 +1622,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 # Historical symbol store may contain timestamp-like values (e.g. "2026-01-23 00:00:00")
                 # while date snapshots use date-only ("YYYY-MM-DD"). Normalize to date-only when possible
                 # to keep overwrite semantics idempotent and avoid accidental duplicates.
-                dv = str(date_value)
-                s = existing[date_col].astype(str)
-                if "-" in dv and len(dv) == 10:
-                    existing = existing[s.str.slice(0, 10) != dv]
-                else:
-                    existing = existing[s != dv]
+                existing = _drop_replaced_symbol_store_dates(
+                    existing, date_col=date_col, trade_dates=[date_value],
+                )
 
             combined = pd.concat([existing, grp], ignore_index=True)
             if data_type == DataType.CYQ_PERF:
@@ -1641,9 +1647,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 # Mixed formats are common in historical symbol stores (YYYY-MM-DD vs YYYY-MM-DD HH:MM:SS).
                 # Slice to date-only when a dash-based date is detected to keep sorting stable.
                 if bool(getattr(sdt, "str", None)) and bool(sdt.str.contains("-", regex=False).any()):
-                    dt = pd.to_datetime(sdt.str.slice(0, 10), errors="coerce")
+                    dt = pd.to_datetime(sdt.str.slice(0, 10), format="mixed", errors="coerce")
                 else:
-                    dt = pd.to_datetime(sdt, errors="coerce")
+                    dt = pd.to_datetime(sdt, format="mixed", errors="coerce")
                 combined = (
                     combined.assign(_dt=dt)
                     .sort_values(by=["_dt"], kind="mergesort")
@@ -1810,13 +1816,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     and date_col in existing.columns
                     and batch_date_values
                 ):
-                    s = existing[date_col].astype(str)
-                    # See note in convert_date_snapshot_to_symbol_store: normalize timestamp-like values.
-                    if all(("-" in str(x) and len(str(x)) == 10) for x in batch_date_values):
-                        bv = set(str(x)[:10] for x in batch_date_values)
-                        existing = existing[~s.str.slice(0, 10).isin(bv)]
-                    else:
-                        existing = existing[~s.isin(batch_date_values)]
+                    existing = _drop_replaced_symbol_store_dates(
+                        existing, date_col=date_col, trade_dates=sorted(batch_date_values),
+                    )
 
                 combined = pd.concat([existing, grp], ignore_index=True)
 
@@ -1838,9 +1840,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     sdt = combined[date_col].astype(str)
                     # Mixed formats are common in historical symbol stores (YYYY-MM-DD vs YYYY-MM-DD HH:MM:SS).
                     if bool(getattr(sdt, "str", None)) and bool(sdt.str.contains("-", regex=False).any()):
-                        dt = pd.to_datetime(sdt.str.slice(0, 10), errors="coerce")
+                        dt = pd.to_datetime(sdt.str.slice(0, 10), format="mixed", errors="coerce")
                     else:
-                        dt = pd.to_datetime(sdt, errors="coerce")
+                        dt = pd.to_datetime(sdt, format="mixed", errors="coerce")
                     combined = (
                         combined.assign(_dt=dt)
                         .sort_values(by=["_dt"], kind="mergesort")
@@ -2242,102 +2244,38 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     def _get_dual_storage_spec(self, data_type: DataType) -> _DualStorageSpec | None:
         """双存储（date snapshot -> symbol 派生）规格定义。"""
-        if data_type == DataType.STOCK:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.STOCK,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"stock/stock_daily/symbol/{sym}_stock_daily.csv",
-                "symbol_col": "symbol",
-                "date_col": "trade_date",
-                "date_value": lambda td: datetime.strptime(td, "%Y%m%d").strftime("%Y-%m-%d"),
-            }
-        if data_type == DataType.STOCK_FUNDAMENTAL:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.STOCK_FUNDAMENTAL,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"stock/fundamental/{sym}_fundamental.csv",
-                "symbol_col": "ts_code",
-                "date_col": "trade_date",
-                "date_value": lambda td: td,
-            }
-        if data_type == DataType.SHARE_CAPITAL:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.SHARE_CAPITAL,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"stock/share_capital/symbol/{sym}_share_capital.csv",
-                "symbol_col": "symbol",
-                "date_col": "date",
-                "date_value": lambda td: td,
-            }
+        layouts = {
+            DataType.STOCK: ("stock/stock_daily/symbol/{sym}_stock_daily.csv", "symbol", "trade_date"),
+            DataType.STOCK_FUNDAMENTAL: ("stock/fundamental/{sym}_fundamental.csv", "ts_code", "trade_date"),
+            DataType.SHARE_CAPITAL: ("stock/share_capital/symbol/{sym}_share_capital.csv", "symbol", "date"),
+            DataType.INDEX_DAILY: ("index/daily/{sym}_daily.csv", "symbol", "date"),
+            DataType.INSTITUTIONAL_FLOW: ("fund/institutional_flow/symbol/{sym}_institutional_flow.csv", "ts_code", "trade_date"),
+            DataType.ENHANCED_MONEY_FLOW: ("fund/moneyflow/{sym}_moneyflow.csv", "symbol", "date"),
+            DataType.ADJ_FACTOR: ("stock/adj_factor/symbol/{sym}_adj_factor.csv", "symbol", "date"),
+            DataType.CYQ_PERF: ("stock/cyq_perf/symbol/{sym}_cyq_perf.csv", "ts_code", "trade_date"),
+        }
+        layout = layouts.get(data_type)
+        if layout is None:
+            return None
+        symbol_path, symbol_col, date_col = layout
+        spec: _DualStorageSpec = {
+            "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(data_type=data_type, trade_date=td),
+            "symbol_rel_path": lambda sym: symbol_path.format(sym=sym),
+            "symbol_col": symbol_col,
+            "date_col": date_col,
+            "date_value": lambda td: td,
+        }
+        if data_type in {DataType.STOCK, DataType.INDEX_DAILY}:
+            spec["date_value"] = lambda td: datetime.strptime(td, "%Y%m%d").strftime("%Y-%m-%d")
         if data_type == DataType.INDEX_DAILY:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.INDEX_DAILY,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"index/daily/{sym}_daily.csv",
-                "symbol_col": "symbol",
-                "date_col": "date",
-                "snapshot_date_col": "trade_date",
-                "date_value": lambda td: datetime.strptime(td, "%Y%m%d").strftime("%Y-%m-%d"),
-                "prepare_symbol_rows": lambda g, sym: g.rename(
-                    columns={"trade_date": "date"}
-                ).assign(symbol=sym),
-            }
-        if data_type == DataType.INSTITUTIONAL_FLOW:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.INSTITUTIONAL_FLOW,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"fund/institutional_flow/symbol/{sym}_institutional_flow.csv",
-                "symbol_col": "ts_code",
-                "date_col": "trade_date",
-                "date_value": lambda td: td,
-                "prepare_symbol_rows": lambda g, sym: g.assign(symbol=sym) if "symbol" not in g.columns else g,
-            }
-        if data_type == DataType.ENHANCED_MONEY_FLOW:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.ENHANCED_MONEY_FLOW,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"fund/moneyflow/{sym}_moneyflow.csv",
-                "symbol_col": "symbol",
-                "date_col": "date",
-                "date_value": lambda td: td,
-            }
-        if data_type == DataType.ADJ_FACTOR:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.ADJ_FACTOR,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"stock/adj_factor/symbol/{sym}_adj_factor.csv",
-                "symbol_col": "symbol",
-                "date_col": "date",
-                "date_value": lambda td: td,
-            }
-        if data_type == DataType.CYQ_PERF:
-            return {
-                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
-                    data_type=DataType.CYQ_PERF,
-                    trade_date=td,
-                ),
-                "symbol_rel_path": lambda sym: f"stock/cyq_perf/symbol/{sym}_cyq_perf.csv",
-                "symbol_col": "ts_code",
-                "date_col": "trade_date",
-                "date_value": lambda td: td,
-                "symbol_store_date_format": "yyyymmdd",
-                "prepare_symbol_rows": lambda g, sym: g.assign(ts_code=sym),
-            }
-        return None
+            spec["snapshot_date_col"] = "trade_date"
+            spec["prepare_symbol_rows"] = lambda g, sym: g.rename(columns={"trade_date": "date"}).assign(symbol=sym)
+        elif data_type == DataType.INSTITUTIONAL_FLOW:
+            spec["prepare_symbol_rows"] = lambda g, sym: g.assign(symbol=sym) if "symbol" not in g.columns else g
+        elif data_type == DataType.CYQ_PERF:
+            spec["symbol_store_date_format"] = "yyyymmdd"
+            spec["prepare_symbol_rows"] = lambda g, sym: g.assign(ts_code=sym)
+        return spec
 
     def _list_snapshot_trade_dates(self, *, data_type: DataType, start_date: str, end_date: str) -> list[str]:
         """从 snapshot 目录扫描可用日期（基于文件名），并按范围过滤。"""
@@ -2884,20 +2822,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         extra_metadata: dict[str, object] = {}
 
         if data_type == DataType.MARGIN:
-            symbols = df.get("symbol") if "symbol" in df.columns else df.get("ts_code")
-            observed: set[str] = set()
-            if symbols is not None:
-                for raw_symbol in symbols.astype(str):
-                    match = re.search(r"\.([A-Za-z]{2})$", raw_symbol.strip())
-                    if match:
-                        exchange = match.group(1).upper()
-                        if exchange in MARGIN_EXPECTED_EXCHANGES:
-                            observed.add(exchange)
             date_value = str(start_date or end_date or "").replace("-", "")[:8]
-            expected = ["SH", "SZ"]
-            if date_value >= MARGIN_BEIJING_EXCHANGE_START:
-                expected.append("BJ")
-            missing = [exchange for exchange in expected if exchange not in observed]
+            observed, expected, missing = UnifiedDataDownloadCore._margin_exchange_coverage(df, date_value)
             if not observed:
                 coverage_status = "unknown"
             elif missing:
@@ -2942,7 +2868,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             if date_col not in df.columns:
                 continue
             raw = df[date_col].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
-            dates = pd.to_datetime(raw, errors="coerce").dropna()
+            dates = pd.to_datetime(raw, format="mixed", errors="coerce").dropna()
             if dates.empty or len(dates) != len(raw):
                 fallback_dates = pd.to_datetime(raw.str.slice(0, 10), errors="coerce")
                 dates = dates.reindex(raw.index).fillna(fallback_dates).dropna()

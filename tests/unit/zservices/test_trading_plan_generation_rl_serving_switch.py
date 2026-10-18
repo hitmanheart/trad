@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 from types import SimpleNamespace
+
+import pytest
 
 from tests.unit.zservices.trading_plan_generation_rl_serving_switch_test_helpers import build_df
 
@@ -354,7 +357,8 @@ def test_trader_rl_serving_preserves_held_position_from_account_snapshot_seats(m
     assert fused_signal["current_symbol_position"] == owned_position
 
 
-def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("changed_file", ["", "model", "manifest", "registry", "metadata"])
+def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatch, changed_file) -> None:
     runtime = importlib.import_module("zservices.training.rl_serving_runtime")
     from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
 
@@ -378,6 +382,7 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
                     "action_space_family": "continuous_target_position",
                     "seat_symbol_count": 1,
                     "window_size": 5,
+                    "marker": "A",
                 }
             },
             ensure_ascii=False,
@@ -392,6 +397,7 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
                         "manifest_path": str(manifest_path.as_posix()),
                         "artifact_id": artifact_id,
                         "signature": signature,
+                        "marker": "A",
                     }
                 }
             },
@@ -402,6 +408,8 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
     model_path = tmp_path / "models" / f"{artifact_id}.zip"
     model_path.parent.mkdir()
     model_path.write_text("fake model marker\n", encoding="utf-8")
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text('{"metadata_state":"final","marker":"A"}', encoding="utf-8")
 
     class _FakeModel:
         def predict(self, _obs, deterministic=True):  # noqa: ANN001
@@ -418,9 +426,15 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
             self.load_count += 1
             return _FakeModel()
 
+        def get_metadata(self, model_id):  # noqa: ANN001
+            return json.loads(metadata_path.read_text(encoding="utf-8"))
+
     fake_persistence = _FakePersistence()
     fake_factory = SimpleNamespace(get_filesystem_persistence=lambda: fake_persistence)
     monkeypatch.setattr(runtime, "resolve_model_persistence_factory", lambda: fake_factory)
+    # This test isolates bundle caching; stock-behavior attachment has its own
+    # real-data contract tests and the synthetic AAA symbol has no such files.
+    monkeypatch.setattr(runtime, "align_serving_symbol_frames", lambda **kwargs: kwargs["symbol_to_df"])
     monkeypatch.setattr(
         runtime,
         "build_live_seat_runtime_state",
@@ -470,6 +484,21 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
     assert fake_persistence.load_count == 1
     assert first["diagnostics"]["serving_bundle_cache_hit"] is False
     assert second["diagnostics"]["serving_bundle_cache_hit"] is True
+    if changed_file:
+        path = {"model": model_path, "manifest": manifest_path, "registry": registry_path,
+                "metadata": metadata_path}[changed_file]
+        stat = path.stat()
+        data = path.read_bytes()
+        path.write_bytes(data.replace(b"fake", b"FAKE") if changed_file == "model" else data.replace(b'"A"', b'"B"'))
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert path.stat().st_size == stat.st_size
+        assert path.stat().st_mtime_ns == stat.st_mtime_ns
+        third = runtime.predict_trader_rl_target_rows(**kwargs)
+        assert fake_persistence.load_count == 2
+        assert third["diagnostics"]["serving_bundle_cache_hit"] is False
+        fourth = runtime.predict_trader_rl_target_rows(**kwargs)
+        assert fake_persistence.load_count == 2
+        assert fourth["diagnostics"]["serving_bundle_cache_hit"] is True
 
 
 def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserves_signal_field(monkeypatch) -> None:

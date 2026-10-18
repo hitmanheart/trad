@@ -348,6 +348,7 @@ def render_cognitive_review_summary_section(
     st.info(
         "这里只保留本地长期记忆、质量摘要和 RL 归因；旧云端归因已退役，"
         "历史 JSON 只作追溯，不再提供正文或手工触发入口。"
+        "各认知快照按自身日期展示，不代表当前或同窗结论。"
     )
     if not review_memory and not strategy_quality and not rl_attribution:
         st.info("暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / strategy_quality_last.json / runtime_data/rl_attribution_last.json")
@@ -355,11 +356,11 @@ def render_cognitive_review_summary_section(
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("活跃经验提醒", _int_or_zero(cognitive.get("warning_count")))
+        st.metric("快照经验提醒", _int_or_zero(cognitive.get("warning_count")))
     with c2:
         st.metric("案卷样本数", _int_or_zero(cognitive.get("case_count")))
     with c3:
-        st.metric("当前首要修复点", text_or_dash(cognitive.get("primary_focus_code")))
+        st.metric("快照首要修复点", text_or_dash(cognitive.get("primary_focus_code")))
     with c4:
         st.metric("RL归因状态", status_text(cognitive.get("rl_attribution_status")))
     display_blocks = build_cognitive_readout_display_blocks(cognitive)

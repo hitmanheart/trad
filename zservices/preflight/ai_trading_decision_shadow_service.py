@@ -53,9 +53,11 @@ from zservices.trading.named_seat_order_execution import (
     build_named_seat_execution_market_snapshot,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
+    _unified_a_receipt_summary,
     append_prior_plan_fills_and_build_next_account_config,
     build_account_config_from_rolling_snapshot,
     carry_forward_research_account_snapshot,
+    load_unified_a_execution_receipt,
     prepare_rolling_research_account,
     validate_rolling_research_account_snapshot_provenance,
 )
@@ -1481,9 +1483,29 @@ def _ensure_lane_account_for_day(
     account_root = research_root / "accounts" / lane_id
     snapshot_path = _account_snapshot_path(account_root, as_of_date)
     epoch_path = account_root / "account_epoch.json"
+    snapshot_complete = snapshot_path.is_file()
+    receipt: JsonDict | None = None
+    if snapshot_complete and lane_id == AI_TRACK_ID and previous_as_of_date is not None:
+        selected_root = _load_sealed_selection_plan_root(
+            research_root=research_root,
+            plan_date=previous_as_of_date,
+            execution_date=as_of_date,
+        )
+        receipt = load_unified_a_execution_receipt(
+            account_root=account_root, plan_root=selected_root,
+            plan_date=previous_as_of_date, execution_date=as_of_date,
+        )
+        if receipt is not None:
+            persisted = _dict_or_empty(_read_json_dict(snapshot_path))
+            evidence = _dict_or_empty(persisted.get("evidence"))
+            snapshot_complete = (
+                evidence.get("research_only") is True
+                and evidence.get("lane_id") == AI_TRACK_ID
+                and bool(persisted.get("seats"))
+            )
     existing_account_config: JsonDict | None = None
     if epoch_path.is_file():
-        identity_day = as_of_date if snapshot_path.is_file() else previous_as_of_date
+        identity_day = as_of_date if snapshot_complete else previous_as_of_date
         if identity_day is None:
             raise ValueError(f"research_account_resume_snapshot_missing:{lane_id}")
         existing_account_config = build_account_config_from_rolling_snapshot(
@@ -1508,16 +1530,11 @@ def _ensure_lane_account_for_day(
             # it must not copy the formal event prefix into the independent A ledger.
             copy_event_prefix=False,
         )
-    if snapshot_path.is_file():
-        if lane_id == AI_TRACK_ID and previous_as_of_date is not None:
-            _load_sealed_selection_plan_root(
-                research_root=research_root,
-                plan_date=previous_as_of_date,
-                execution_date=as_of_date,
-            )
+    if snapshot_complete:
         return (
             existing_account_config or build_account_config_from_rolling_snapshot(account_root=account_root, as_of_date=as_of_date, lane_id=lane_id),
-            {"status": "already_advanced", "prepared": prepared},
+            {"status": "already_advanced", "prepared": prepared,
+             **({"execution": _unified_a_receipt_summary(receipt, appended_fill_count=0)} if receipt is not None else {})},
         )
     if previous_as_of_date is None:
         raise ValueError(f"initial_research_account_snapshot_missing:{lane_id}")
@@ -1698,7 +1715,14 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
                 plan_date=previous_day,
                 execution_date=day,
             )
-            execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)))
+            prior_a_snapshot = _read_json_dict(_account_snapshot_path(a_account_root, previous_day))
+            if prior_a_snapshot is None or prior_a_snapshot.get("status") != "ok":
+                raise ValueError("shadow_a_prior_snapshot_not_ready")
+            holding_symbols = {
+                str(symbol) for symbol, raw in _dict_or_empty(prior_a_snapshot.get("positions")).items()
+                if (_finite_float(_dict_or_empty(raw).get("shares")) or 0.0) > 0.0
+            }
+            execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)) | holding_symbols)
             market_snapshot_path = _execution_market_snapshot_path(
                 research_root=research,
                 execution_date=day,
@@ -1707,6 +1731,12 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             if shared_execution_market_snapshot is None:
                 if market_snapshot_path.exists():
                     raise ValueError("shadow_execution_market_snapshot_invalid")
+                completed_receipt = load_unified_a_execution_receipt(
+                    account_root=a_account_root, plan_root=a_prior_plan_root,
+                    plan_date=previous_day, execution_date=day,
+                )
+                if completed_receipt is not None:
+                    raise ValueError("unified_a_execution_receipt_market_snapshot_missing")
                 shared_execution_market_snapshot = (
                     build_named_seat_execution_market_snapshot(
                         symbols=execution_symbols,

@@ -8,19 +8,273 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Mapping
+import os
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict
+from typing import Literal, Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict
 
 import pandas as pd
 
+from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
+from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+from zservices.training.rl_training_runtime_tradability_helpers import (
+    FrozenTrainingTradabilitySnapshot,
+    build_training_tradability_identity,
+    build_training_tradability_snapshots,
+    validate_training_tradability_identity,
+)
+
 JsonDict = dict[str, object]
 
-_PREPARED_FRAME_DIGEST_CONTRACT_VERSION = "pandas_hash_pandas_object_le_u64_v1"
+_PREPARED_FRAME_DIGEST_CONTRACT_VERSION = "pandas_hash_pandas_object_le_u64_active_basket_warmup_v2"
+
+
+@contextmanager
+def hold_training_snapshot_read_lease() -> Iterator[None]:
+    """Keep unified and external calibration inputs stable through a run."""
+    with freeze_sector_env_calibration_snapshot():
+        if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast":
+            with hold_unified_snapshot_read_lease(purpose="rl_training_runtime"):
+                yield
+        else:
+            yield
+
+
+def bind_policy_raw_snapshot_input_receipt(*, request_path: Path, request_payload: JsonDict) -> JsonDict:
+    """Bind a sidecar's first snapshot generation; never adopt old replay output."""
+    from config.path_manager import get_path_manager
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.data.trad_data_snapshot_runtime import (
+        SNAPSHOT_GENERATION_MARKER_NAME,
+        SnapshotInputFileRequirement,
+        build_snapshot_input_receipt,
+    )
+
+    field = "evaluation_snapshot_input_receipt"
+    if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != "research_iofast":
+        if field in request_payload:
+            raise ValueError("policy_raw_snapshot_receipt_requires_iofast")
+        return {}
+    root = Path(get_path_manager().get_data_dir())
+    marker = json.loads((root / SNAPSHOT_GENERATION_MARKER_NAME).read_text(encoding="utf-8"))
+    if not isinstance(marker, dict) or not isinstance(marker.get("generation_id"), str) or not marker["generation_id"].strip():
+        raise ValueError("policy_raw_snapshot_generation_missing")
+    coverage = marker.get("required_end_ymd")
+    if not isinstance(coverage, str) or len(coverage) != 8:
+        raise ValueError("policy_raw_snapshot_generation_coverage_invalid")
+    coverage_day = date.fromisoformat(coverage)
+    if coverage_day.strftime("%Y%m%d") != coverage:
+        raise ValueError("policy_raw_snapshot_generation_coverage_invalid")
+    if coverage_day < date.fromisoformat(str(request_payload.get("end_date") or "")):
+        raise ValueError("policy_raw_snapshot_generation_coverage_missing")
+    receipt = build_snapshot_input_receipt(
+        unified_root=root,
+        requirements=[SnapshotInputFileRequirement(
+            family="snapshot_generation", relative_path=SNAPSHOT_GENERATION_MARKER_NAME,
+            expected_json_values=(("schema_version", "trad_data_snapshot_generation_v1"), ("status", "ready")),
+        )],
+        coverage_start_date=str(request_payload.get("start_date") or ""),
+        coverage_end_date=str(request_payload.get("end_date") or ""),
+    )
+    if receipt.get("status") != "ready":
+        raise ValueError("policy_raw_snapshot_generation_not_ready")
+    if field in request_payload:
+        if request_payload[field] != receipt:
+            raise ValueError("policy_raw_snapshot_generation_changed_recheck_required")
+        return receipt
+    for key in ("generated_plan_root_base", "incumbent_generated_plan_root_base",
+                "trajectory_output_dir", "incumbent_trajectory_output_dir"):
+        value = request_payload.get(key)
+        if isinstance(value, str) and value and Path(value).exists() and any(Path(value).iterdir()):
+            raise ValueError("policy_raw_legacy_outputs_without_snapshot_receipt")
+    updated = {**request_payload, field: receipt}
+    AtomicFileWriter.write_text(request_path, json.dumps(updated, ensure_ascii=False, indent=2) + "\n", backup=False)
+    request_payload[field] = receipt
+    return receipt
+
+
+def resolve_policy_raw_sidecar_snapshot_receipt(
+    *, request_path: Path, prior: Mapping[str, object] | None, evaluation_days: Iterable[str],
+) -> JsonDict:
+    """Preserve an existing binding or inherit seed 1, before rewriting a request."""
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_snapshot_input_digest
+
+    field = "evaluation_snapshot_input_receipt"
+    existing = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
+    if not isinstance(existing, dict):
+        raise ValueError("policy_raw_existing_request_invalid")
+    if field not in existing:
+        paths = [request_path.parent / folder / lane for folder in ("generated_plans", "trajectories")
+                 for lane in ("challenger", "incumbent")]
+        paths.extend(Path(value) for key in ("generated_plan_root_base", "incumbent_generated_plan_root_base",
+                     "trajectory_output_dir", "incumbent_trajectory_output_dir")
+                     if isinstance(value := existing.get(key), str) and value)
+        if any(path.exists() and any(path.iterdir()) for path in paths):
+            raise ValueError("policy_raw_legacy_outputs_without_snapshot_receipt")
+    days = list(evaluation_days)
+    receipt = existing.get(field)
+    if prior is not None:
+        compare = _dict_or_empty(prior.get("policy_raw_compare"))
+        if not resolve_policy_raw_snapshot_input_digest(compare):
+            raise ValueError("policy_raw_prior_snapshot_input_receipt_invalid")
+        prior_receipt = compare.get(field)
+        if field in existing and receipt != prior_receipt:
+            raise ValueError("policy_raw_existing_snapshot_input_receipt_mismatch")
+        receipt = prior_receipt
+    if receipt is None and field not in existing:
+        return {}
+    candidate = {field: receipt, "compare_window_start": days[0] if days else "",
+                 "compare_window_end": days[-1] if days else ""}
+    if not resolve_policy_raw_snapshot_input_digest(candidate):
+        raise ValueError("policy_raw_snapshot_input_receipt_window_invalid")
+    return _dict_or_empty(receipt)
+
+
+def resolve_policy_raw_sidecar_bound_market_env_identity(
+    *, request_path: Path, prior: Mapping[str, object] | None,
+) -> JsonDict:
+    """Keep the evaluation group's original lane bindings when rebuilding a request."""
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+
+    field = "bound_market_env"
+    existing = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
+    if not isinstance(existing, dict):
+        raise ValueError("policy_raw_existing_request_invalid")
+    if field not in existing:
+        paths = [request_path.parent / folder / lane for folder in ("generated_plans", "trajectories")
+                 for lane in ("challenger", "incumbent")]
+        paths.extend(Path(value) for key in ("generated_plan_root_base", "incumbent_generated_plan_root_base",
+                     "trajectory_output_dir", "incumbent_trajectory_output_dir")
+                     if isinstance(value := existing.get(key), str) and value)
+        if any(path.is_dir() and any(path.iterdir()) for path in paths):
+            raise ValueError("policy_raw_legacy_outputs_without_bound_market_env_identity")
+    binding = _dict_or_empty(existing.get(field))
+    if field in existing and not resolve_policy_raw_bound_market_env_digest(existing):
+        raise ValueError("policy_raw_existing_bound_market_env_identity_invalid")
+    if prior is not None:
+        compare = _dict_or_empty(prior.get("policy_raw_compare"))
+        if not resolve_policy_raw_bound_market_env_digest(compare):
+            raise ValueError("policy_raw_prior_bound_market_env_identity_invalid")
+        inherited = _dict_or_empty(compare.get(field))
+        if field in existing and binding != inherited:
+            raise ValueError("policy_raw_existing_bound_market_env_identity_mismatch")
+        binding = inherited
+    return deepcopy(binding)
+
+
+def bind_policy_raw_bound_market_env_identity(
+    *, request_path: Path, request_payload: JsonDict, identities: Mapping[str, object],
+) -> JsonDict:
+    """Bind the exact preloaded frames before either replay lane can execute."""
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zinfra.utils.process_lock import acquire_process_lock
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+
+    field = "bound_market_env"
+    binding = deepcopy(dict(identities))
+    if not resolve_policy_raw_bound_market_env_digest({field: binding}):
+        raise ValueError("policy_raw_bound_market_env_identity_invalid")
+    lock = acquire_process_lock(path=str(request_path.with_suffix(".risk.lock")))
+    try:
+        expected = resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request_path, prior=None)
+        if expected and expected != binding:
+            raise ValueError("policy_raw_bound_market_env_identity_mismatch")
+        current = json.loads(request_path.read_text(encoding="utf-8"))
+        if not isinstance(current, dict):
+            raise ValueError("policy_raw_existing_request_invalid")
+        if field not in current:
+            current[field] = binding
+            AtomicFileWriter.write_text(request_path, json.dumps(current, ensure_ascii=False, indent=2), backup=False)
+        request_payload[field] = deepcopy(binding)
+        return binding
+    finally:
+        lock.release()
+
+
+def resolve_policy_raw_sidecar_risk_snapshot(
+    *, request_path: Path, prior: Mapping[str, object] | None, kind: Literal["risk", "policy"] = "risk",
+) -> JsonDict:
+    """Preserve actual evaluation risk input before a request can be rewritten."""
+    from zservices.training.rl_training_runtime_schedule import (
+        resolve_policy_raw_execution_condition_digest,
+        validate_evaluation_risk_config_snapshot,
+        validate_training_policy_config_snapshot,
+    )
+
+    field = f"evaluation_{kind}_config_snapshot"
+    if kind not in {"risk", "policy"}:
+        raise ValueError("policy_raw_config_snapshot_kind_invalid")
+    validate = validate_evaluation_risk_config_snapshot if kind == "risk" else validate_training_policy_config_snapshot
+    existing = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
+    if not isinstance(existing, dict):
+        raise ValueError("policy_raw_existing_request_invalid")
+    if field not in existing:
+        paths = [request_path.parent / folder / lane for folder in ("generated_plans", "trajectories")
+                 for lane in ("challenger", "incumbent")]
+        paths.extend(Path(value) for key in ("generated_plan_root_base", "incumbent_generated_plan_root_base",
+                     "trajectory_output_dir", "incumbent_trajectory_output_dir")
+                     if isinstance(value := existing.get(key), str) and value)
+        if any(path.exists() and any(path.iterdir()) for path in paths):
+            raise ValueError(f"policy_raw_legacy_outputs_without_{kind}_snapshot")
+    snapshot = existing.get(field)
+    if prior is not None:
+        compare = _dict_or_empty(prior.get("policy_raw_compare"))
+        identity = _dict_or_empty(compare.get("shared_execution_condition_identity"))
+        if not resolve_policy_raw_execution_condition_digest(identity):
+            raise ValueError(f"policy_raw_prior_{kind}_snapshot_identity_invalid")
+        prior_snapshot = identity.get(field)
+        if field in existing and snapshot != prior_snapshot:
+            raise ValueError(f"policy_raw_existing_{kind}_snapshot_mismatch")
+        snapshot = prior_snapshot
+    if snapshot is None and field not in existing:
+        return {}
+    config = validate(snapshot)
+    valid_snapshot = _dict_or_empty(snapshot)
+    return {"schema_version": 1, "config_sha256": valid_snapshot["config_sha256"], "config": deepcopy(config)}
+
+
+def bind_policy_raw_risk_config_snapshot(
+    *, request_path: Path, request_payload: JsonDict, kind: Literal["risk", "policy"] = "risk",
+) -> JsonDict:
+    """Persist the first effective input before any lane writes or serving calls."""
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zinfra.utils.process_lock import acquire_process_lock
+    from zservices.training.rl_serving_runtime_observation import (
+        capture_initial_policy_config_snapshot,
+        capture_initial_risk_config_snapshot,
+    )
+    from zservices.training.rl_training_runtime_schedule import (
+        validate_evaluation_risk_config_snapshot,
+        validate_training_policy_config_snapshot,
+    )
+
+    field = f"evaluation_{kind}_config_snapshot"
+    lock = acquire_process_lock(path=str(request_path.with_suffix(".risk.lock")))
+    try:
+        snapshot = resolve_policy_raw_sidecar_risk_snapshot(request_path=request_path, prior=None, kind=kind)
+        if not snapshot:
+            capture = capture_initial_risk_config_snapshot if kind == "risk" else capture_initial_policy_config_snapshot
+            config, captured = capture()
+            snapshot = {"schema_version": 1, "config_sha256": captured["config_sha256"], "config": config}
+            validate = validate_evaluation_risk_config_snapshot if kind == "risk" else validate_training_policy_config_snapshot
+            validate(snapshot)
+            current = json.loads(request_path.read_text(encoding="utf-8"))
+            if not isinstance(current, dict):
+                raise ValueError("policy_raw_existing_request_invalid")
+            updated = {**current, field: snapshot}
+            AtomicFileWriter.write_text(request_path, json.dumps(updated, ensure_ascii=False, allow_nan=False, indent=2) + "\n", backup=False)
+        request_payload[field] = deepcopy(snapshot)
+        return snapshot
+    finally:
+        lock.release()
 
 
 class TrainingSetupContext(TypedDict):
     meta: JsonDict
+    training_tradability_snapshots: dict[str, FrozenTrainingTradabilitySnapshot]
     selection_fact: JsonDict
     curriculum_plan: JsonDict
     observation_contract: JsonDict
@@ -65,6 +319,7 @@ class _BuildRuntimeObservationContractFn(Protocol):
         enable_market_env_raw_breadth: bool,
         enable_market_env_global_once: bool,
         enable_holding_age_context: bool,
+        enable_execution_lot_context: bool = False,
         enable_stock_behavior_features: bool,
         enable_distribution_risk_candidate_features: bool,
         env_family: str | None,
@@ -166,6 +421,157 @@ def _build_symbol_frame_map_content_digest(
     }
 
 
+@contextmanager
+def freeze_replay_bound_market_env_inputs(
+    *, registry_paths: Iterable[str], trader_types: Iterable[str], plan_dates: Iterable[str],
+) -> Iterator[dict[str, JsonDict]]:
+    """Preload both lanes before replay; serving and identities share these frames."""
+    from zservices.market_env.daily_facts_runtime import use_bound_market_env_daily_facts_frames
+
+    frames: dict[tuple[str, str], pd.DataFrame] = {}
+    traders, dates = list(trader_types), list(plan_dates)
+    paths = list(dict.fromkeys(registry_paths))
+    if any(not path.strip() for path in paths):
+        raise ValueError("replay_market_env_registry_path_missing")
+    identities = {
+        path: build_replay_bound_market_env_identity(registry_path=path, trader_types=traders, plan_dates=dates, bound_frames=frames)
+        for path in paths
+    }
+    with use_bound_market_env_daily_facts_frames(frames=frames):
+        yield identities
+
+
+def _load_replay_serving_input_profile(*, registry_path: str, trader: str) -> tuple[JsonDict, dict[str, bool]]:
+    """Use serving's manifest interpretation for all replay input identities."""
+    from zservices.training.rl_serving_runtime import (
+        _load_incumbent_entry,
+        _read_json_dict,
+        _resolve_host_path,
+        _resolve_observation_contract,
+        _resolve_serving_observation_switches,
+    )
+
+    entry = _load_incumbent_entry(trader_type=trader, registry_path=Path(registry_path))
+    manifest_path = str(entry.get("manifest_path") or "").strip()
+    manifest = _read_json_dict(_resolve_host_path(Path(manifest_path))) if manifest_path else {}
+    if not manifest:
+        raise ValueError(f"replay_market_env_manifest_missing_or_invalid:{trader}")
+    meta = _dict_or_empty(manifest.get("metadata"))
+    signature = _dict_or_empty(meta.get("model_compatibility_signature")) or _dict_or_empty(entry.get("signature"))
+    contract = _resolve_observation_contract(meta=meta, signature=signature)
+    return meta, _resolve_serving_observation_switches(meta=meta, observation_contract=contract)
+
+
+def build_replay_sector_calibration_identity(*, registry_path: str, trader_types: Iterable[str]) -> JsonDict:
+    """Bind only calibration values consumed by each lane's observation."""
+    from strategies.ai_traders.trader_stable_observation import resolve_d1_sector_feature_names
+    from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding
+
+    identities: JsonDict = {}
+    for trader in sorted(set(trader_types)):
+        meta, switches = _load_replay_serving_input_profile(registry_path=registry_path, trader=trader)
+        names = resolve_d1_sector_feature_names(
+            enable_sector_weak_moneyflow_features=bool(switches.get("enable_sector_weak_moneyflow_features")),
+            enable_sector_raw_facts=bool(switches.get("enable_sector_raw_facts")),
+        )
+        if not switches.get("enable_sector_features") or "sector_heat_level_code" not in names:
+            identities[trader] = {"status": "unused"}
+            continue
+        identities[trader] = dict(resolve_rl_sector_calibration_binding(meta))
+    return identities
+
+
+def build_replay_bound_market_env_identity(
+    *, registry_path: str, trader_types: Iterable[str], plan_dates: Iterable[str],
+    bound_frames: dict[tuple[str, str], pd.DataFrame] | None = None,
+) -> JsonDict:
+    """Bind lane-local probability/probe inputs before a replay can resume plans."""
+    # These lazy imports reuse serving interpretation without loading a model or
+    # importing the replay/serving dependency graph during training module setup.
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
+    from zservices.trading.production_aligned_replay_service import _load_replay_generation_base_config
+    from zservices.training.rl_serving_runtime import _required_market_env_feature_names_for_serving
+    from zservices.training.rl_training_runtime_market_env import _ensure_market_env_probability_feature_columns
+
+    dates = sorted({date.fromisoformat(day) for day in plan_dates})
+    if not dates:
+        raise ValueError("replay_market_env_plan_dates_empty")
+    cfg = _load_replay_generation_base_config()
+    start = dates[0] - timedelta(days=cfg.candidate_ohlcv_lookback_days)
+    end = dates[-1]
+    identities: JsonDict = {}
+    for trader in sorted(set(trader_types)):
+        meta, switches = _load_replay_serving_input_profile(registry_path=registry_path, trader=trader)
+        counts = _dict_or_empty(_dict_or_empty(meta.get("observation_contract")).get("feature_group_counts"))
+        declared = meta.get("enable_market_env_features") is True or _int_or_default(counts.get("market_env"), 0) > 0
+        if not switches.get("enable_market_env_features") or not declared:
+            identities[trader] = {"status": "disabled"}
+            continue
+        features = _dict_or_empty(meta.get("market_env_features"))
+        version = str(meta.get("market_env_model_version_id") or "").strip()
+        index = str(features.get("index_symbol") or "").strip()
+        frame = bound_frames.get((index, version)) if bound_frames is not None else None
+        if frame is None:
+            frame, diag = load_bound_market_env_daily_facts_frame(index_symbol=index, model_version_id=version)
+            if frame.empty:
+                raise ValueError(f"replay_bound_market_env_unavailable:{trader}:{diag.get('status')}")
+            if bound_frames is not None:
+                bound_frames[(index, version)] = frame.copy(deep=True)
+        frame = _ensure_market_env_probability_feature_columns(frame)
+        required = _required_market_env_feature_names_for_serving(meta=meta, observation_switches=switches)
+        probe_meta = _dict_or_empty(meta.get("market_env_probe_features"))
+        probes = probe_meta.get("feature_names")
+        probe_names = {str(value).strip() for value in probes} if isinstance(probes, list) and switches.get("enable_market_env_probe_features") else set()
+        names = [name for name in required if name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES or name in probe_names]
+        missing = [name for name in names if name not in frame.columns]
+        if missing:
+            raise ValueError(f"replay_bound_market_env_features_missing:{trader}:{','.join(missing)}")
+        selected = frame.loc[(frame.index >= pd.Timestamp(start)) & (frame.index <= pd.Timestamp(end)), names]
+        identities[trader] = {
+            "model_version_id": version, "index_symbol": index,
+            "range_start": start.isoformat(), "range_end": end.isoformat(),
+            "frame": _build_symbol_frame_map_content_digest({index: selected}, stage="replay_bound_market_env"),
+        }
+    return identities
+
+
+def _validate_formal_repeat_prepared_data_identity(*, meta: Mapping[str, object]) -> None:
+    """Reject changed seed-2 inputs before any model is initialized or trained."""
+    if (
+        str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower() != "formal"
+        or _int_or_default(meta.get("repeat_index"), 0) != 2
+        or not bool(meta.get("formal_repeat_confirmation_required"))
+        or bool(meta.get("research_only"))
+        or bool(meta.get("diagnostic_only"))
+        or str(meta.get("training_release_lane") or "").strip().lower() == "research_only"
+    ):
+        return
+    prior = _dict_or_empty(meta.get("relative_cross_seed_prior"))
+    identity = _dict_or_empty(prior.get("identity"))
+    selection_identity = _dict_or_empty(identity.get("selection_identity"))
+    expected = _dict_or_empty(selection_identity.get("prepared_training_data_identity"))
+    current = _dict_or_empty(meta.get("prepared_training_data_identity"))
+    for label, payload in (("prior", expected), ("current", current)):
+        if payload.get("contract_version") != _PREPARED_FRAME_DIGEST_CONTRACT_VERSION:
+            raise ValueError(f"formal_repeat_prepared_data_identity_missing_or_invalid:{label}")
+        validate_training_tradability_identity(payload.get("execution_facts"))
+        for stage in ("stage1_broad", "stage2_fine"):
+            stage_payload = _dict_or_empty(payload.get(stage))
+            digest = str(stage_payload.get("sha256") or "")
+            if (
+                stage_payload.get("contract_version") != _PREPARED_FRAME_DIGEST_CONTRACT_VERSION
+                or stage_payload.get("stage") != stage
+                or len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest)
+                or _int_or_default(stage_payload.get("symbol_count"), 0) <= 0
+                or _int_or_default(stage_payload.get("row_count"), 0) <= 0
+                or not str(stage_payload.get("pandas_version") or "")
+            ):
+                raise ValueError(f"formal_repeat_prepared_data_identity_missing_or_invalid:{label}:{stage}")
+    if expected != current:
+        raise ValueError("formal_repeat_prepared_data_identity_mismatch")
+
+
 def build_training_setup_context(
     *,
     meta: Mapping[str, object],
@@ -184,6 +590,7 @@ def build_training_setup_context(
     enable_market_env_raw_breadth: bool,
     enable_market_env_global_once: bool,
     enable_holding_age_context: bool,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     universe_source: str,
@@ -316,8 +723,13 @@ def build_training_setup_context(
         broad_train_map_effective = dict(broad_train_map)
     if not holdout_map_effective:
         holdout_map_effective = dict(holdout_map if holdout_map else {})
+    training_tradability_snapshots = build_training_tradability_snapshots(
+        symbol_maps=[broad_train_map_effective, fine_map_effective, holdout_map],
+    )
+    execution_facts = build_training_tradability_identity(training_tradability_snapshots)
     meta["prepared_training_data_identity"] = {
         "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "execution_facts": execution_facts,
         "stage1_broad": _build_symbol_frame_map_content_digest(
             broad_train_map_effective,
             stage="stage1_broad",
@@ -328,6 +740,17 @@ def build_training_setup_context(
         ),
         "promotion_authority": "facts_only",
     }
+    seed_contract = _dict_or_empty(meta.get("training_seed_contract"))
+    prepared_data = _dict_or_empty(meta.get("prepared_training_data_identity"))
+    seed_contract["effective_data_digest"] = {
+        stage: {
+            key: _dict_or_empty(prepared_data.get(stage)).get(key)
+            for key in ("contract_version", "sha256", "symbol_count", "row_count", "column_count_min", "column_count_max")
+        }
+        for stage in ("stage1_broad", "stage2_fine")
+    }
+    seed_contract["execution_facts"] = dict(execution_facts)
+    meta["training_seed_contract"] = seed_contract
     curriculum_plan["effective_stats"] = {
         "broad": dict(broad_curriculum_stats),
         "fine": dict(fine_curriculum_stats),
@@ -347,6 +770,7 @@ def build_training_setup_context(
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_holding_age_context=bool(enable_holding_age_context),
+            enable_execution_lot_context=bool(enable_execution_lot_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             env_family=str(env_family),
@@ -386,6 +810,7 @@ def build_training_setup_context(
 
     return {
         "meta": meta,
+        "training_tradability_snapshots": training_tradability_snapshots,
         "selection_fact": {
             "data_root": str(data_root.as_posix()),
             "data_layout": "raw/stock/stock_daily/symbol/*_stock_daily.csv (trade_date)",

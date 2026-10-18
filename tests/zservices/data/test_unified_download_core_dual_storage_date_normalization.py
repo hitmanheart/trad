@@ -682,3 +682,185 @@ def test_index_download_metadata_describes_actual_merged_symbol_store(tmp_path: 
     assert meta["record_count"] == len(pd.read_csv(target)) == 2
     assert meta["start_date"] == "20260507"
     assert meta["end_date"] == "20260508"
+
+
+@pytest.mark.parametrize("conversion", ["daily", "batch"])
+@pytest.mark.parametrize(
+    ("data_type", "symbol_col", "snapshot_date_col", "store_date_col", "snapshot_pattern", "store_path"),
+    [
+        (DataType.STOCK, "symbol", "trade_date", "trade_date",
+         "stock/stock_daily/daily/{day}_stock_daily.csv", "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"),
+        (DataType.STOCK_FUNDAMENTAL, "ts_code", "trade_date", "trade_date",
+         "stock/fundamental/daily/{day}_fundamental.csv", "stock/fundamental/000001.SZ_fundamental.csv"),
+        (DataType.SHARE_CAPITAL, "symbol", "date", "date",
+         "stock/share_capital/daily/{day}_share_capital.csv", "stock/share_capital/symbol/000001.SZ_share_capital.csv"),
+        (DataType.INDEX_DAILY, "symbol", "trade_date", "date",
+         "index/daily/{day}_index_daily.csv", "index/daily/000001.SZ_daily.csv"),
+        (DataType.INSTITUTIONAL_FLOW, "ts_code", "trade_date", "trade_date",
+         "fund/institutional_flow/daily/{day}_institutional_flow.csv",
+         "fund/institutional_flow/symbol/000001.SZ_institutional_flow.csv"),
+        (DataType.ENHANCED_MONEY_FLOW, "symbol", "date", "date",
+         "fund/moneyflow/{day}_moneyflow.csv", "fund/moneyflow/000001.SZ_moneyflow.csv"),
+        (DataType.ADJ_FACTOR, "symbol", "date", "date",
+         "stock/adj_factor/daily/{day}_adj_factor.csv", "stock/adj_factor/symbol/000001.SZ_adj_factor.csv"),
+        (DataType.CYQ_PERF, "ts_code", "trade_date", "trade_date",
+         "stock/cyq_perf/daily/{day}_cyq_perf.csv", "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv"),
+    ],
+)
+def test_all_dual_storage_conversions_preserve_history_overwrite_and_retry(
+    tmp_path: Path, conversion: str, data_type: DataType, symbol_col: str,
+    snapshot_date_col: str, store_date_col: str, snapshot_pattern: str, store_path: str,
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    metadata_root = tmp_path / "metadata"
+    core.metadata_manager = MetadataManager(metadata_root=str(metadata_root))
+    days = ("20260507", "20260508")
+
+    def write_snapshot(day: str, close: float) -> None:
+        _write_csv(core.data_root / snapshot_pattern.format(day=day), [{
+            symbol_col: "000001.SZ", snapshot_date_col: day,
+            "open": 10.0, "high": 15.0, "low": 9.0, "close": close, "volume": 100.0,
+        }])
+
+    def convert(mode: str = conversion) -> None:
+        if mode == "daily":
+            result = core.convert_date_snapshot_to_symbol_store(data_type, trade_date=days[-1])
+        else:
+            result = core.convert_date_snapshots_to_symbol_store(
+                data_type, start_date="2026-05-07", end_date="2026-05-08",
+            )
+        assert result["status"] == "success"
+        assert result["updated_symbols"] == 1
+
+    write_snapshot(days[0], 10.0)
+    if conversion == "daily":
+        core.convert_date_snapshot_to_symbol_store(data_type, trade_date=days[0])
+    write_snapshot(days[1], 11.0)
+    convert()
+    target = core.data_root / store_path
+    assert pd.read_csv(target)["close"].tolist() == [10.0, 11.0]
+    write_snapshot(days[1], 12.0)
+    convert()
+    first = pd.read_csv(target, dtype={store_date_col: str})
+    convert()
+    repeated = pd.read_csv(target, dtype={store_date_col: str})
+    pd.testing.assert_frame_equal(repeated, first)
+    assert repeated["close"].tolist() == [10.0, 12.0]
+    compact_dates = conversion == "daily" and data_type not in {DataType.STOCK, DataType.INDEX_DAILY}
+    compact_dates = compact_dates or data_type == DataType.CYQ_PERF
+    expected_dates = list(days) if compact_dates else ["2026-05-07", "2026-05-08"]
+    assert repeated[store_date_col].tolist() == expected_dates
+    assert repeated[symbol_col].tolist() == ["000001.SZ", "000001.SZ"]
+    if data_type == DataType.INSTITUTIONAL_FLOW:
+        assert repeated["symbol"].tolist() == ["000001.SZ", "000001.SZ"]
+    if data_type == DataType.ADJ_FACTOR:
+        assert not (core.data_root / "stock/adj_factor/000001.SZ_adj_factor.csv").exists()
+    persisted = MetadataManager(metadata_root=str(metadata_root)).get_metadata(data_type, "000001.SZ")
+    assert persisted is not None
+    assert persisted["file_path"] == store_path
+    assert persisted["record_count"] == 2
+    assert persisted["start_date"] == days[0]
+    assert persisted["end_date"] == days[-1]
+
+    for mode in ("batch" if conversion == "daily" else "daily", conversion):
+        convert(mode)
+        output = pd.read_csv(target, dtype={store_date_col: str})
+        assert output["close"].tolist() == [10.0, 12.0]
+        parsed = pd.to_datetime(output[store_date_col], format="mixed")
+        assert parsed.dt.strftime("%Y%m%d").tolist() == list(days)
+        persisted = MetadataManager(metadata_root=str(metadata_root)).get_metadata(data_type, "000001.SZ")
+        assert persisted is not None
+        assert persisted["record_count"] == len(output) == 2
+        assert persisted["start_date"] == days[0]
+        assert persisted["end_date"] == days[-1]
+
+
+@pytest.mark.parametrize("conversion", ["daily", "batch"])
+def test_institutional_conversion_preserves_existing_symbol_field(tmp_path: Path, conversion: str) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    _write_csv(core.data_root / "fund/institutional_flow/daily/20260508_institutional_flow.csv", [{
+        "ts_code": "000001.SZ", "symbol": "existing_symbol_value", "trade_date": "20260508", "net_amount": 5.0,
+    }])
+    if conversion == "daily":
+        core.convert_date_snapshot_to_symbol_store(DataType.INSTITUTIONAL_FLOW, trade_date="20260508")
+    else:
+        core.convert_date_snapshots_to_symbol_store(
+            DataType.INSTITUTIONAL_FLOW, start_date="2026-05-08", end_date="2026-05-08",
+        )
+    result = pd.read_csv(core.data_root / "fund/institutional_flow/symbol/000001.SZ_institutional_flow.csv")
+    assert result["ts_code"].tolist() == ["000001.SZ"]
+    assert result["symbol"].tolist() == ["existing_symbol_value"]
+
+
+@pytest.mark.parametrize("missing_field", [None, "ts_code", "trade_date"])
+def test_batch_date_comparison_preserves_unknown_and_outside_history_after_retry(
+    tmp_path: Path, missing_field: str | None,
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    metadata_root = tmp_path / "metadata"
+    core.metadata_manager = MetadataManager(metadata_root=str(metadata_root))
+    symbol = "000001.SZ"
+    target = core.data_root / f"stock/fundamental/{symbol}_fundamental.csv"
+    _write_csv(target, [
+        {"ts_code": symbol, "trade_date": day, "close": value}
+        for day, value in [
+            ("20260506", 6.0), ("2026-05-07 00:00:00", 7.0),
+            ("20260507", 77.0), ("20260509", 9.0), ("unknown", -1.0),
+        ]
+    ])
+    snapshot = core.data_root / "stock/fundamental/daily/20260507_fundamental.csv"
+    row = {"ts_code": symbol, "trade_date": "20260507", "close": 70.0}
+    if missing_field is not None:
+        _write_csv(snapshot, [{key: value for key, value in row.items() if key != missing_field}])
+        before = target.read_bytes()
+        for _ in range(2):
+            with pytest.raises(ValueError, match="snapshot missing"):
+                core.convert_date_snapshots_to_symbol_store(
+                    DataType.STOCK_FUNDAMENTAL, start_date="2026-05-07", end_date="2026-05-07",
+                )
+            assert target.read_bytes() == before
+
+    _write_csv(snapshot, [row])
+    for _ in range(2):
+        core.convert_date_snapshots_to_symbol_store(
+            DataType.STOCK_FUNDAMENTAL, start_date="2026-05-07", end_date="2026-05-07",
+        )
+        output = pd.read_csv(target, dtype={"trade_date": str})
+        assert len(output) == 4
+        assert output["close"].tolist() == [6.0, 70.0, 9.0, -1.0]
+        assert output["trade_date"].tolist() == ["20260506", "2026-05-07", "20260509", "unknown"]
+        persisted = MetadataManager(metadata_root=str(metadata_root)).get_metadata(DataType.STOCK_FUNDAMENTAL, symbol)
+        assert persisted is not None
+        assert persisted["record_count"] == len(output)
+
+    # A new dash-formatted latest day must extend metadata beyond compact history.
+    _write_csv(core.data_root / "stock/fundamental/daily/20260510_fundamental.csv", [{
+        "ts_code": symbol, "trade_date": "20260510", "close": 10.0,
+    }])
+    for mode in ("batch", "daily", "batch"):
+        if mode == "daily":
+            core.convert_date_snapshot_to_symbol_store(DataType.STOCK_FUNDAMENTAL, trade_date="20260510")
+        else:
+            core.convert_date_snapshots_to_symbol_store(
+                DataType.STOCK_FUNDAMENTAL, start_date="2026-05-10", end_date="2026-05-10",
+            )
+        output = pd.read_csv(target, dtype={"trade_date": str})
+        assert output["close"].tolist() == [6.0, 70.0, 9.0, 10.0, -1.0]
+        persisted = MetadataManager(metadata_root=str(metadata_root)).get_metadata(DataType.STOCK_FUNDAMENTAL, symbol)
+        assert persisted is not None
+        assert persisted["record_count"] == len(output) == 5
+        assert persisted["start_date"] == "20260506"
+        assert persisted["end_date"] == "20260510"

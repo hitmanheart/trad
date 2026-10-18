@@ -1943,7 +1943,16 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 "as_of_date": str(as_of_date),
             }
         elif is_formal_root:
-            account_config = None
+            executed_account = formal_execution.get("account_config")
+            account_config = dict(executed_account) if isinstance(executed_account, dict) else None
+            if account_config is not None:
+                if account_config.get("as_of_date") != str(as_of_date):
+                    raise RuntimeError("formal_daily_execution_account_config_date_mismatch")
+                task.metadata["account_config"] = account_config
+                task.metadata["account_config_resolution"] = {
+                    "source": "formal_daily_execution_account",
+                    "as_of_date": str(as_of_date),
+                }
         if mode != "read_only" and is_formal_root and account_config is None:
             try:
                 from zservices.accounting.account_snapshot_service import (

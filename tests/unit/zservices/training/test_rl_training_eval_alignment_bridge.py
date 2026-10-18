@@ -10,13 +10,17 @@ import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast, get_type_hints
 
+import pandas as pd
 import pytest
 
 import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_SECTOR_CALIBRATION_BINDING_VERSION,
+    RL_SERVING_DATE_SEMANTICS,
 )
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -49,7 +53,9 @@ from zservices.training.rl_training_runtime_promotion import (
     _build_eval_compare_summary,
     _evaluate_promotion_decision,
     _evaluate_registry_write_gate,
+    _resolve_sector_calibration_temporal_status,
 )
+from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_execution_condition_digest
 
 
 def _fair25_days(window_end: str) -> list[str]:
@@ -57,10 +63,203 @@ def _fair25_days(window_end: str) -> list[str]:
     return [(end_day - timedelta(days=offset)).isoformat() for offset in range(24, -1, -1)]
 
 
+@pytest.mark.parametrize("missing", ["", "manifest", "trend_model", "bad_sha", "missing_path", "bad_size"])
+@pytest.mark.parametrize("producer", ["snapshot_lineage", "training_runtime"])
+def test_frozen_selector_lineage_reaches_replay_identity_consumer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str, producer: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as replay, stock_selection_snapshot_replay_service as selector
+
+    monkeypatch.chdir(tmp_path)
+    traders = ("stable", "trend", "opportunistic", "explorer")
+    manifest = tmp_path / "selector_manifest.json"
+    manifest.write_text('{"version":"frozen"}', encoding="utf-8")
+    paths = {}
+    incumbents = {}
+    for trader in traders:
+        model = tmp_path / f"{trader}_selector.txt"
+        model.write_text(f"frozen-{trader}", encoding="utf-8")
+        paths[trader] = str(model)
+        artifact = f"{trader}_incumbent"
+        model_dir = tmp_path / "models/models"
+        metadata_dir = tmp_path / "models/metadata"
+        model_dir.mkdir(parents=True, exist_ok=True)
+        metadata_dir.mkdir(parents=True, exist_ok=True)
+        (model_dir / f"{artifact}.zip").write_bytes(b"model-fixture")
+        (metadata_dir / f"{artifact}.json").write_text("{}", encoding="utf-8")
+        incumbents[trader] = {
+            "artifact_id": artifact, "manifest_path": str(manifest),
+            "run_id": f"{trader}-run", "signature": {"observation": "v11"},
+        }
+    lineage = selector._selector_lineage_from_context(cast(selector._SelectionRunnerContext, SimpleNamespace(
+        selector_config={"lgbm_ranker_model_paths": paths, "manifest_path": str(manifest)},
+        selector_version_id="selector-frozen", candidate_generation_config_override={"config_version_id": "candidate-v1"},
+    )))
+    frozen = lineage["selector_replay_identity"]
+    assert isinstance(frozen, dict)
+    if producer == "training_runtime":
+        from zservices.training import rl_training_runtime_data as training_data
+
+        current = {"version_id": "selector-frozen", "config": {"lgbm_ranker_model_paths": paths},
+                   "metadata": {"manifest_path": str(manifest)}}
+        monkeypatch.setattr(
+            "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+            lambda bootstrap=False: SimpleNamespace(get_current=lambda env_tag: current),
+        )
+        monkeypatch.setattr(
+            "zservices.trading.candidate_generation_config.index_service.load_effective_candidate_generation_config",
+            lambda config, env_tag: ({"config_version_id": "candidate-v1"}, "candidate-v1"),
+        )
+        frozen = training_data._build_selector_replay_identity(
+            runtime_dir=tmp_path / "runtime_data", required_traders=list(traders),
+            candidate_snapshot_facts={"candidate_stock_selector_version_id": "selector-frozen",
+                                      "candidate_generation_version_id": "candidate-v1"},
+        )
+    assert frozen["status"] == "ready"
+    if missing == "manifest":
+        frozen["selector_manifest_content_identity"] = {}
+    elif missing == "trend_model":
+        identities = frozen["model_content_identities_by_trader"]
+        assert isinstance(identities, dict)
+        identities["trend"] = {}
+    elif missing:
+        identity = frozen["selector_manifest_content_identity"]
+        assert isinstance(identity, dict)
+        if missing == "bad_sha":
+            identity["sha256"] = "invalid"
+        elif missing == "missing_path":
+            identity.pop("relative_path", None)
+            identity.pop("path", None)
+        else:
+            identity["size_bytes"] = True
+    # Identity conversion must use frozen facts, even if live files later change.
+    manifest.write_text('{"version":"changed-live"}', encoding="utf-8")
+    Path(paths["trend"]).write_text("changed-live-model", encoding="utf-8")
+    monkeypatch.setattr(replay, "_build_stock_selector_snapshot", lambda: pytest.fail("must not read live registry"))
+    sidecar = tmp_path / "sidecar"
+    sidecar.mkdir()
+    incumbent_path, challenger_path = eval_flow_helpers._build_formal_reference_lane_identity_snapshots(
+        sidecar_dir=sidecar, trader_type="trend", run_id="candidate-run",
+        artifact_id="trend_incumbent", as_of_date="2026-10-16",
+        compatibility_signature={"observation": "v11"}, expected_traders=traders,
+        frozen_incumbent_registry_payload={"incumbents": incumbents},
+        expected_stock_selector_version_id="selector-frozen",
+        expected_stock_selector_model_path_by_trader=paths,
+        challenger_manifest_path=manifest, selector_replay_identity=frozen,
+    )
+    for path in (incumbent_path, challenger_path):
+        snapshot, _ = replay._load_current_incumbents_snapshot_override(
+            override_path=str(path), runtime_channel="research_selector_contract",
+        )
+        assert isinstance(snapshot, dict)
+        issues = replay._validate_current_incumbents(snapshot)
+        if missing:
+            assert any("stock_selector" in issue for issue in issues)
+            if missing == "trend_model":
+                assert "stock_selector_model_content_identity_missing:trend" in issues
+        else:
+            assert set(issues) == {
+                "stock_selector_manifest_content_identity:content_changed",
+                "stock_selector_model_content_identity:trend:content_changed",
+            }
+            selector_snapshot = snapshot["stock_selector"]
+            assert isinstance(selector_snapshot, dict)
+            assert selector_snapshot["model_paths"] == paths
+            assert selector_snapshot["model_path_by_trader"] == paths
+            projected = selector_snapshot["manifest_content_identity"]
+            assert isinstance(projected, dict)
+            assert projected["content_digest"] == hashlib.sha256(b'{"version":"frozen"}').hexdigest()
+            assert projected["path"] == str(manifest)
+            model_identities = selector_snapshot["model_content_identities_by_trader"]
+            assert isinstance(model_identities, dict)
+            trend_identity = model_identities["trend"]
+            assert isinstance(trend_identity, dict)
+            assert trend_identity["content_digest"] == hashlib.sha256(b"frozen-trend").hexdigest()
+
+
 def _fair_replay_days(window_end: str) -> list[str]:
     evaluation_days = _fair25_days(window_end)
     preroll_day = (date.fromisoformat(evaluation_days[0]) - timedelta(days=1)).isoformat()
     return [preroll_day, *evaluation_days]
+
+
+def _training_policy_snapshot():
+    config = {"schema_version": 1, "stop_loss_policy": {"enabled": True}}
+    encoded = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    return {"schema_version": 1, "config": config, "config_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _execution_condition_digest(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _snapshot_input_receipt(end: str, *, generation: str = "initial") -> dict[str, object]:
+    expected = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"}
+    body = {
+        "schema_version": "trad_data_snapshot_input_receipt_v1",
+        "coverage_start_date": "2020-01-01", "coverage_end_date": end,
+        "files": [{"family": "snapshot_generation", "relative_path": ".trad_snapshot_generation.json",
+                   "trade_date": "", "required_columns": [], "status": "ready",
+                   "expected_json_values": expected, "observed_json_schema": expected,
+                   "size_bytes": 100, "sha256": _execution_condition_digest(generation)}],
+    }
+    return {**body, "status": "ready", "issues": [], "file_count": 1,
+            "content_digest": _execution_condition_digest(body)}
+
+
+def _policy_raw_temporal_summary(training_date: str, start: str, end: str) -> dict[str, object]:
+    """Keep native RAW temporal evidence distinct from downstream diagnostics."""
+    return {
+        "evaluation_target_source": "policy_raw_seat_local",
+        "policy_raw_execution_evidence": {"fairness_window_qualification": {"can_be_used_for_replace_decision": True, "temporal_oos_qualification": {
+            "status": "ok", "can_be_used_for_replace_decision": True,
+            "challenger_training_as_of_date": training_date,
+            "compare_window_start": start, "compare_window_end": end,
+        }}},
+    }
+
+
+def _paired_execution_evidence(case: str = "normal", *, incumbent: bool = False) -> dict[str, object]:
+    days = _fair_replay_days("2026-06-22")
+    from dataclasses import asdict
+
+    from config.unified_schema import RiskManagementConfig
+    risk_config = asdict(RiskManagementConfig())
+    body: dict[str, object] = {
+        "identity_version": "production_aligned_shared_execution_conditions_v1",
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
+        "calendar_digest": _execution_condition_digest(days), "expected_transition_count": 25,
+        "evaluation_policy_config_snapshot": _training_policy_snapshot(),
+        "evaluation_risk_config_snapshot": {"schema_version": 1, "config": risk_config,
+                                            "config_sha256": _execution_condition_digest(risk_config)},
+        "transition_market_identities": [{
+            "plan_date": days[index], "execution_date": days[index + 1], "universe_count": 1,
+            "universe_digest": _execution_condition_digest(["000001.SZ"]),
+            "daily_digest": _execution_condition_digest({"open": 10.0 + index / 10}),
+            "limit_digest": _execution_condition_digest({"up_limit": 11.0}),
+            "suspend_digest": _execution_condition_digest([]),
+            "calendar_digest": _execution_condition_digest(days[index:index + 2]),
+        } for index in range(25)],
+    }
+    mutate = not incumbent or case == "both_bad_hash"
+    if mutate and case in {"daily", "limit", "suspend", "calendar"}:
+        transitions = body["transition_market_identities"]
+        assert isinstance(transitions, list)
+        transitions[0][f"{case}_digest"] = _execution_condition_digest({"changed": case})
+    if mutate and case == "fee":
+        body["commission"] = 0.0009
+    identity = {**body, "status": "ok", "reasons": [], "facts_only": True,
+                "content_digest": _execution_condition_digest(body)}
+    assert resolve_policy_raw_execution_condition_digest(identity) == identity["content_digest"]
+    if mutate and case in {"bad_hash", "both_bad_hash"}:
+        identity["content_digest"] = "0" * 64
+    if mutate and case == "missing":
+        return {}
+    alignment = {"status": "incomplete" if mutate and case == "actual_incomplete" else "ok",
+                 "checked_execution_day_count": 24 if mutate and case == "actual_short" else 25}
+    return {"shared_execution_condition_identity": identity, "actual_execution_alignment": alignment}
 
 
 def _formal_reference_window_fields(window_end: str) -> dict[str, object]:
@@ -75,6 +274,37 @@ def _formal_reference_window_fields(window_end: str) -> dict[str, object]:
         "replay_preroll_date": replay_days[0],
         "evaluation_window_start": evaluation_days[0],
         "evaluation_window_end": evaluation_days[-1],
+    }
+
+
+def _prepared_training_identity(*, suspended: bool = False) -> dict[str, object]:
+    from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_identity
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        _build_symbol_frame_map_content_digest,
+    )
+
+    frames = {"000001.SZ": pd.DataFrame({"close": [10.0, 11.0]}, index=pd.date_range("2026-07-01", periods=2))}
+    return {
+        "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "execution_facts": build_training_tradability_identity({
+            day: {"as_of_date": day, "suspended": ["000001.SZ"] if suspended else [], "stk_limit": {}}
+            for day in ("20260701", "20260702")
+        }),
+        **{stage: _build_symbol_frame_map_content_digest(frames, stage=stage) for stage in ("stage1_broad", "stage2_fine")},
+        "promotion_authority": "facts_only",
+    }
+
+
+def _paired_bound_market_env_identity(*, probability: float = 0.5) -> dict[str, object]:
+    from zservices.training.rl_training_runtime_training_setup_helpers import _build_symbol_frame_map_content_digest
+
+    frame = pd.DataFrame({"market_env_prob_trend_up": [probability]}, index=pd.to_datetime(["2026-07-16"]))
+    return {
+        lane: {"trend": {"model_version_id": f"market-{lane}", "index_symbol": "000001.SH",
+                         "range_start": "2026-06-01", "range_end": "2026-08-20",
+                         "frame": _build_symbol_frame_map_content_digest({"000001.SH": frame}, stage="replay_bound_market_env")}}
+        for lane in ("challenger", "incumbent")
     }
 
 
@@ -266,6 +496,8 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
             {
                 "evaluation_target_source": "policy_raw_seat_local",
                 "promotion_minimum_profitability_delta": 0.02,
+                "shared_execution_condition_identity": {"content_digest": "unvalidated_request_value"},
+                "evaluation_snapshot_input_receipt": {"content_digest": "unvalidated_request_value"},
             }
         ),
         encoding="utf-8",
@@ -281,6 +513,8 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
             "paired_input_digest_validation": {
                 "status": "ok",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-31"),
             },
             "paired_rolling_account_validation": _continuous_account_evidence(),
             "compare_summary": {
@@ -320,6 +554,9 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
 
     assert out["status"] == "ready"
     assert out["winner"] == "challenger"
+    assert out["rl_serving_date_semantics"] == RL_SERVING_DATE_SEMANTICS
+    assert out["shared_execution_condition_identity"] == _paired_execution_evidence()["shared_execution_condition_identity"]
+    assert out["evaluation_snapshot_input_receipt"] == _snapshot_input_receipt("2026-07-31")
     assert out["promotion_minimum_profitability_delta"] == pytest.approx(0.02)
     assert (
         out["account_seed_contract_version"]
@@ -331,6 +568,9 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     result_path = tmp_path / "policy_raw_compare_result.json"
     persisted = json.loads(result_path.read_text(encoding="utf-8"))
     assert persisted["record_type"] == "research_only_policy_raw_compare_result"
+    assert persisted["rl_serving_date_semantics"] == RL_SERVING_DATE_SEMANTICS
+    assert persisted["shared_execution_condition_identity"] == out["shared_execution_condition_identity"]
+    assert persisted["evaluation_snapshot_input_receipt"] == out["evaluation_snapshot_input_receipt"]
     assert not (tmp_path / "formal_reference_eval_result.json").exists()
 
 
@@ -583,17 +823,225 @@ def test_policy_raw_compare_fails_closed_on_asymmetric_semantics(
     assert "winner" not in out
 
 
-def test_policy_raw_promotion_requires_matching_independent_second_seed() -> None:
+@pytest.mark.parametrize(
+    ("tamper", "reason"),
+    [
+        ("none", "policy_raw_challenger_wins"),
+        ("local_path", "policy_raw_challenger_wins"),
+        ("fine_symbols_hash", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("observation_schema_version", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("active_symbol_permutation_policy", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("missing_prior_identity", "policy_raw_cross_seed_selection_identity_missing"),
+        ("data_value_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("data_missing_both", "training_tradability_identity_missing_or_invalid"),
+        ("data_old_version", "formal_repeat_prepared_data_identity_missing_or_invalid:prior"),
+        ("data_stage_missing", "formal_repeat_prepared_data_identity_missing_or_invalid:prior:stage2_fine"),
+        ("data_digest_invalid", "formal_repeat_prepared_data_identity_missing_or_invalid:prior:stage2_fine"),
+        ("snapshot_missing", "policy_raw_snapshot_input_receipt_invalid"),
+        ("snapshot_bad_hash", "policy_raw_snapshot_input_receipt_invalid"),
+        ("snapshot_changed", "policy_raw_cross_seed_snapshot_input_receipt_mismatch"),
+        ("market_changed", "policy_raw_cross_seed_bound_market_env_identity_mismatch"),
+        ("market_missing", "policy_raw_bound_market_env_identity_invalid"),
+        ("market_prior_missing", "policy_raw_cross_seed_bound_market_env_identity_mismatch"),
+        ("market_invalid", "policy_raw_bound_market_env_identity_invalid"),
+        ("risk_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("risk_both_missing", "formal_repeat_training_risk_snapshot_invalid:prior"),
+        ("risk_both_bad_hash", "formal_repeat_training_risk_snapshot_invalid:prior"),
+        ("risk_diagnostic_path", "policy_raw_challenger_wins"),
+        ("policy_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("policy_both_missing", "formal_repeat_training_policy_snapshot_invalid:prior"),
+        ("policy_both_bad_hash", "formal_repeat_training_policy_snapshot_invalid:prior"),
+        ("policy_diagnostic_path", "policy_raw_challenger_wins"),
+        ("execution_missing", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("execution_prior_missing", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("execution_both_missing", "training_tradability_identity_missing_or_invalid"),
+        ("execution_bad_hash", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("execution_prior_bad_hash", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("execution_both_bad_hash", "training_tradability_identity_missing_or_invalid"),
+        ("execution_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
+    ],
+)
+def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, reason: str) -> None:
+    from zservices.training.rl_training_runtime_eval_flow_helpers import _build_relative_cross_seed_context
+    from zservices.training.rl_training_runtime_schedule import build_relative_cross_seed_prior
+
+    compare = {
+        "status": "ready", "winner": "challenger", "incumbent_artifact_id": "incumbent",
+        "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
+        "compare_window_start": "2026-07-17", "compare_window_end": "2026-08-20",
+        "compare_summary": _policy_raw_temporal_summary("2026-07-16", "2026-07-17", "2026-08-20"),
+        "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-08-20"),
+        "selector_snapshot_content_digest": "selector", "account_seed_content_digest": "account",
+        "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+        "promotion_metric_scope": "post_training_oos",
+        "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+        "bound_market_env": _paired_bound_market_env_identity(),
+        "rolling_research_account_evidence": _continuous_account_evidence(),
+    }
+    metadata: dict[str, object] = {
+        "trader_type": "trend", "schedule_mode": "formal", "as_of_date": "2026-07-16",
+        "seed": 101, "repeat_group_id": "batch:trend:formal", "repeat_index": 1, "repeat_total": 2,
+        "candidate_snapshot_path": "candidate.json", "candidate_snapshot_as_of_date": "2026-07-16",
+        "candidate_snapshot_kind": "formal_selector_snapshot_selected_symbols_v1",
+        "broad_symbols_hash": "broad-v1", "fine_symbols_hash": "fine-v1",
+        "broad_symbol_count": 8, "fine_symbol_count": 8,
+        "fine_selection_policy": {"mode": "candidate_order_prefix_then_seeded_backfill"},
+        "active_symbol_permutation_policy": "episode_static_v1",
+        "observation_schema_version": "obs-v1",
+        "observation_contract": {"feature_set_id": "features-v1"},
+        "formal_repeat_confirmation_required": True, "formal_repeat_promotion_final": True,
+        "prepared_training_data_identity": _prepared_training_identity(),
+        "training_policy_config_snapshot": _training_policy_snapshot(),
+        "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
+    }
+    prior = build_relative_cross_seed_prior(
+        result={
+            "run_id": "seed1", "artifact_id": "candidate1", "trader_type": "trend",
+            "manifest_path": "synthetic_manifest_not_read.json",
+            "promotion_decision": {"incumbent_artifact_id": "incumbent", "policy_raw_compare": compare},
+        },
+        manifest={"metadata": metadata},
+    )
+    current_metadata = {**metadata, "seed": 102, "repeat_index": 2, "relative_cross_seed_prior": prior}
+    if tamper.startswith("execution_"):
+        current_identity = _prepared_training_identity(suspended=tamper == "execution_changed")
+        if tamper.endswith("missing"):
+            current_identity.pop("execution_facts")
+        elif tamper.endswith("bad_hash"):
+            execution_facts = current_identity["execution_facts"]
+            assert isinstance(execution_facts, dict)
+            execution_facts["sha256"] = "g" * 64
+        if not tamper.startswith("execution_prior_"):
+            current_metadata["prepared_training_data_identity"] = current_identity
+        if tamper.startswith(("execution_both_", "execution_prior_")):
+            prior["identity"]["selection_identity"]["prepared_training_data_identity"] = json.loads(json.dumps(current_identity))
+    elif tamper.startswith("policy_"):
+        current_snapshot = json.loads(json.dumps(metadata["training_policy_config_snapshot"]))
+        if tamper == "policy_changed":
+            current_snapshot["config"]["stop_loss_policy"]["enabled"] = False
+            current_snapshot["config_sha256"] = _execution_condition_digest(current_snapshot["config"])
+        elif tamper == "policy_both_missing":
+            current_snapshot = {}
+        elif tamper == "policy_both_bad_hash":
+            current_snapshot["config_sha256"] = "0" * 64
+        else:
+            current_snapshot["source"] = "different/seed2/policy.json"
+        current_metadata["training_policy_config_snapshot"] = current_snapshot
+        if tamper in {"policy_both_missing", "policy_both_bad_hash"}:
+            prior["identity"]["selection_identity"]["training_policy_config_snapshot"] = current_snapshot
+    elif tamper.startswith("risk_"):
+        current_snapshot = json.loads(json.dumps(metadata["training_risk_config_snapshot"]))
+        if tamper == "risk_changed":
+            current_snapshot["config"]["max_position_size"] = 0.2
+            current_snapshot["config_sha256"] = _execution_condition_digest(current_snapshot["config"])
+        elif tamper == "risk_both_missing":
+            current_snapshot = {}
+        elif tamper == "risk_both_bad_hash":
+            current_snapshot["config_sha256"] = "0" * 64
+        else:
+            current_snapshot["paper_active_override"] = {"path": "different/seed2/path"}
+        current_metadata["training_risk_config_snapshot"] = current_snapshot
+        if tamper in {"risk_both_missing", "risk_both_bad_hash"}:
+            prior["identity"]["selection_identity"]["training_risk_config_snapshot"] = current_snapshot
+    elif tamper == "local_path":
+        current_metadata["candidate_snapshot_path"] = "repeat2/candidate.json"
+    elif tamper.startswith("data_"):
+        identity = prior["identity"]
+        assert isinstance(identity, dict)
+        selection_identity = identity["selection_identity"]
+        assert isinstance(selection_identity, dict)
+        if tamper == "data_missing_both":
+            selection_identity["prepared_training_data_identity"] = {}
+            current_metadata["prepared_training_data_identity"] = {}
+        elif tamper in {"data_old_version", "data_stage_missing", "data_digest_invalid"}:
+            invalid = _prepared_training_identity()
+            if tamper == "data_old_version":
+                invalid["contract_version"] = "old"
+            elif tamper == "data_stage_missing":
+                invalid.pop("stage2_fine")
+            else:
+                stage = invalid["stage2_fine"]
+                assert isinstance(stage, dict)
+                stage["sha256"] = "invalid"
+            selection_identity["prepared_training_data_identity"] = invalid
+            current_metadata["prepared_training_data_identity"] = invalid
+        else:
+            changed_identity = _prepared_training_identity()
+            stage = changed_identity["stage2_fine"]
+            assert isinstance(stage, dict)
+            stage["sha256"] = "a" * 64
+            current_metadata["prepared_training_data_identity"] = changed_identity
+    elif tamper == "missing_prior_identity":
+        identity = prior["identity"]
+        assert isinstance(identity, dict)
+        identity.pop("selection_identity")
+    elif tamper.startswith("market_"):
+        compare = dict(compare)
+        if tamper == "market_prior_missing":
+            prior["policy_raw_compare"].pop("bound_market_env")
+        elif tamper == "market_missing":
+            compare.pop("bound_market_env")
+        else:
+            binding = _paired_bound_market_env_identity(probability=0.8)
+            if tamper == "market_invalid":
+                binding["challenger"]["trend"]["frame"]["sha256"] = "not-a-digest"
+            compare["bound_market_env"] = binding
+    elif tamper.startswith("snapshot_"):
+        compare = dict(compare)
+        if tamper == "snapshot_missing":
+            compare.pop("evaluation_snapshot_input_receipt")
+        else:
+            receipt = _snapshot_input_receipt("2026-08-20", generation="changed")
+            if tamper == "snapshot_bad_hash":
+                receipt["content_digest"] = "0" * 64
+            compare["evaluation_snapshot_input_receipt"] = receipt
+    elif tamper != "none":
+        current_metadata[tamper] = "changed"
+    context = _build_relative_cross_seed_context(
+        meta=current_metadata, trader_type="trend", as_of_date="2026-07-16", seed=102,
+        incumbent_candidate={"artifact_id": "incumbent"},
+    )
+    outcome = _evaluate_policy_raw_promotion_decision(
+        challenger_artifact_id="candidate2", policy_raw_compare=compare, relative_cross_seed_context=context,
+    )
+    assert outcome["reason"] == reason
+    assert outcome["promoted"] is (tamper in {"none", "local_path", "risk_diagnostic_path", "policy_diagnostic_path"})
+    if tamper.startswith("execution_"):
+        expected = ("formal_repeat_training_execution_facts_mismatch" if tamper == "execution_changed"
+                    else "training_tradability_identity_missing_or_invalid")
+        assert expected in outcome["decision_reasons"]
+    if tamper == "data_missing_both":
+        assert "formal_repeat_prepared_data_identity_missing_or_invalid:prior" in outcome["decision_reasons"]
+
+
+@pytest.mark.parametrize("current_semantics, prior_semantics", [
+    (RL_SERVING_DATE_SEMANTICS, RL_SERVING_DATE_SEMANTICS),
+    (None, RL_SERVING_DATE_SEMANTICS),
+    ("first_window_v0", RL_SERVING_DATE_SEMANTICS),
+    (RL_SERVING_DATE_SEMANTICS, None),
+    (RL_SERVING_DATE_SEMANTICS, "first_window_v0"),
+    ("first_window_v0", "first_window_v0"),
+    ("as_of_aligned_latest_window_v1", RL_SERVING_DATE_SEMANTICS),
+    (RL_SERVING_DATE_SEMANTICS, "as_of_aligned_latest_window_v1"),
+    ("as_of_aligned_latest_window_v1", "as_of_aligned_latest_window_v1"),
+    (None, None),
+])
+def test_policy_raw_promotion_requires_matching_independent_second_seed(current_semantics, prior_semantics) -> None:
     compare = {
         "status": "ready",
+        "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
         "winner": "challenger",
         "incumbent_artifact_id": "incumbent-artifact",
-        "compare_window_start": "2026-07-01",
-        "compare_window_end": "2026-07-31",
+        "compare_window_start": "2026-07-17",
+        "compare_window_end": "2026-08-20",
+        "compare_summary": _policy_raw_temporal_summary("2026-07-16", "2026-07-17", "2026-08-20"),
+        "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-08-20"),
         "selector_snapshot_content_digest": "selector-digest",
         "account_seed_content_digest": "account-digest",
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         "promotion_metric_scope": "post_training_oos",
+        "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+        "bound_market_env": _paired_bound_market_env_identity(),
         "rolling_research_account_evidence": _continuous_account_evidence(),
     }
     prior_identity = {
@@ -604,6 +1052,9 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         "candidate_snapshot_path": "candidate.json",
         "candidate_snapshot_as_of_date": "2026-07-16",
         "selection_identity": {
+            "prepared_training_data_identity": _prepared_training_identity(),
+            "training_policy_config_snapshot": _training_policy_snapshot(),
+            "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
             "candidate_snapshot_kind": "formal_selector_snapshot_selected_symbols_v1",
             "candidate_snapshot_as_of_date": "2026-07-16",
             "broad_symbols_hash": "broad-v1",
@@ -626,6 +1077,36 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed() -> Non
         "candidate_snapshot_path": "repeat-2/candidate.json",
         "selection_identity": dict(prior_identity["selection_identity"]),
     }
+    if current_semantics != RL_SERVING_DATE_SEMANTICS or prior_semantics != RL_SERVING_DATE_SEMANTICS:
+        current_compare = dict(compare)
+        prior_compare = dict(compare)
+        for payload, semantics in ((current_compare, current_semantics), (prior_compare, prior_semantics)):
+            if semantics is None:
+                payload.pop("rl_serving_date_semantics")
+            else:
+                payload["rl_serving_date_semantics"] = semantics
+        blocked = _evaluate_policy_raw_promotion_decision(
+            challenger_artifact_id="candidate-seed-2",
+            policy_raw_compare=current_compare,
+            relative_cross_seed_context={
+                "confirmation_required": True,
+                "promotion_final": True,
+                "current": current_identity,
+                "prior": {
+                    "provenance": "batch_policy_raw_repeat_result_v2",
+                    "identity": prior_identity,
+                    "policy_raw_compare": prior_compare,
+                },
+            },
+        )
+        assert blocked["promoted"] is False
+        expected_reason = (
+            "policy_raw_serving_date_semantics_invalid"
+            if current_semantics != RL_SERVING_DATE_SEMANTICS
+            else "policy_raw_cross_seed_rl_serving_date_semantics_mismatch"
+        )
+        assert expected_reason in blocked["decision_reasons"]
+        return
     first = _evaluate_policy_raw_promotion_decision(
         challenger_artifact_id="candidate-seed-1",
         policy_raw_compare=compare,
@@ -769,6 +1250,7 @@ def test_policy_raw_promotion_rejects_single_seed_even_when_raw_winner() -> None
         policy_raw_compare={
             "status": "ready",
             "winner": "challenger",
+            "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
             "incumbent_artifact_id": "incumbent-artifact",
             "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         },
@@ -871,10 +1353,73 @@ def test_formal_reference_paired_input_digests_fail_closed(
             "status": "ok",
             "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         },
+        challenger_execution_evidence=_paired_execution_evidence(),
+        incumbent_execution_evidence=_paired_execution_evidence(incumbent=True),
     )
 
     assert result["status"] == status
     assert str(result.get("reason") or "") == reason
+
+
+@pytest.mark.parametrize("case", [
+    "normal", "missing", "bad_hash", "both_bad_hash", "daily", "limit", "suspend", "calendar", "fee",
+    "actual_incomplete", "actual_short",
+])
+def test_paired_input_digests_require_equal_actual_execution_conditions(case: str) -> None:
+    frozen = {"selector_snapshot": {"content_digest": "selector"}, "account_seed": {"content_digest": "account"}}
+    contract = {"status": "ok", "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION}
+    result = _validate_formal_reference_paired_input_digests(
+        challenger_frozen_inputs=frozen, incumbent_frozen_inputs=frozen,
+        challenger_account_contract=contract, incumbent_account_contract=contract,
+        challenger_execution_evidence=_paired_execution_evidence(case),
+        incumbent_execution_evidence=_paired_execution_evidence(case, incumbent=True),
+    )
+    if case == "normal":
+        assert result["status"] == "ok"
+        assert result["shared_execution_condition_identity"] == _paired_execution_evidence()["shared_execution_condition_identity"]
+    else:
+        assert result["status"] == "error"
+        expected_reason = (
+            "formal_reference_execution_condition_identity_invalid" if case in {"missing", "bad_hash", "both_bad_hash"}
+            else "formal_reference_actual_execution_alignment_invalid" if case in {"actual_incomplete", "actual_short"}
+            else "formal_reference_execution_condition_identity_mismatch"
+        )
+        assert result["reason"] == expected_reason
+
+
+@pytest.mark.parametrize("case", ["same", "both_missing", "missing", "different", "bad_hash", "both_bad_hash"])
+def test_paired_snapshot_receipts_require_original_equal_generation(case: str) -> None:
+    challenger = {**_paired_execution_evidence(), "compare_window_start": "2026-06-01", "compare_window_end": "2026-06-22"}
+    incumbent = {**_paired_execution_evidence(incumbent=True), "compare_window_start": "2026-06-01", "compare_window_end": "2026-06-22"}
+    if case != "both_missing":
+        incumbent["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt("2026-06-22")
+        if case != "missing":
+            challenger["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(
+                "2026-06-22", generation="next" if case == "different" else "initial",
+            )
+    for evidence in (challenger, incumbent) if case == "both_bad_hash" else (challenger,):
+        if case in {"bad_hash", "both_bad_hash"}:
+            _require_mapping(evidence["evaluation_snapshot_input_receipt"])
+            evidence["evaluation_snapshot_input_receipt"]["content_digest"] = "0" * 64
+    frozen = {"selector_snapshot": {"content_digest": "selector"}, "account_seed": {"content_digest": "account"}}
+    contract = {"status": "ok", "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION}
+    result = _validate_formal_reference_paired_input_digests(
+        challenger_frozen_inputs=frozen, incumbent_frozen_inputs=frozen,
+        challenger_account_contract=contract, incumbent_account_contract=contract,
+        challenger_execution_evidence=challenger, incumbent_execution_evidence=incumbent,
+    )
+    if case in {"same", "both_missing"}:
+        assert result["status"] == "ok"
+        if case == "same":
+            assert result["evaluation_snapshot_input_receipt"] == incumbent["evaluation_snapshot_input_receipt"]
+        else:
+            assert not result.get("evaluation_snapshot_input_receipt")
+    else:
+        assert result["status"] == "error"
+        assert result["reason"] == (
+            "formal_reference_snapshot_input_receipt_mismatch" if case == "different"
+            else "formal_reference_snapshot_input_receipt_invalid"
+        )
 
 
 def test_batch_summary_prefers_matching_sidecar_result(
@@ -1106,6 +1651,125 @@ def test_artifact_save_metadata_payload_includes_eval_alignment_fields() -> None
     assert payload["production_reference_engine_family"] == "unified_training_evaluator_real_daily_backtest"
     assert payload["policy_raw_compare"] == challenger_compare_summary["policy_raw_compare"]
     assert payload["evaluation_alignment_review"] == challenger_compare_summary["evaluation_alignment_review"]
+
+
+@pytest.mark.parametrize("scope,missing", [
+    ("challenger", ""), ("incumbent", ""), ("both", ""), ("default", ""),
+    ("snapshot", ""), ("challenger", "model"), ("challenger", "metadata"),
+    ("challenger", "both"), ("incumbent", "model"), ("incumbent", "metadata"),
+    ("incumbent", "both"),
+])
+def test_sidecar_artifact_identity_uses_serving_store_without_same_id_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str, missing: str,
+) -> None:
+    from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
+    from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.training import rl_serving_runtime as serving
+
+    monkeypatch.chdir(tmp_path)
+    _patch_formal_reference_preroll(monkeypatch)
+    run_dir = tmp_path / "runtime_data/training_runs/candidate"
+    run_dir.mkdir(parents=True)
+    manifest = run_dir / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    challenger_base = run_dir / "model_artifacts"
+    incumbent_base = tmp_path / "incumbent_artifacts"
+    formal = FileSystemModelPersistence(base_dir=tmp_path / "models", auto_backup=False)
+    challenger_store = FileSystemModelPersistence(base_dir=challenger_base, auto_backup=False)
+    incumbent_store = FileSystemModelPersistence(base_dir=incumbent_base, auto_backup=False)
+    candidate_id = "trend_candidate"
+    incumbent_id = "trend_old"
+    formal.save_model({"role": "formal-shadow"}, candidate_id, {"metadata_state": "final"})
+    formal.save_model({"role": "formal-incumbent"}, incumbent_id, {"metadata_state": "final"})
+    challenger_store.save_model({"role": "isolated-challenger"}, candidate_id, {"metadata_state": "final"})
+    incumbent_store.save_model({"role": "isolated-incumbent"}, incumbent_id, {"metadata_state": "final"})
+    missing_store = incumbent_store if scope == "incumbent" else challenger_store
+    missing_id = incumbent_id if scope == "incumbent" else candidate_id
+    if missing in {"model", "both"}:
+        missing_store.get_model_path(missing_id).unlink()
+    if missing in {"metadata", "both"}:
+        missing_store.get_metadata_path(missing_id).unlink()
+    if scope == "snapshot":
+        artifact_dir = tmp_path / "runtime_data/model_snapshots/rl_trader/trend/old/artifact"
+        artifact_dir.mkdir(parents=True)
+        formal.get_model_path(incumbent_id).replace(artifact_dir / f"{incumbent_id}.zip")
+        formal.get_metadata_path(incumbent_id).replace(artifact_dir / f"{incumbent_id}.json")
+        for trader in ("stable", "opportunistic", "explorer"):
+            other_dir = tmp_path / f"runtime_data/model_snapshots/rl_trader/{trader}/old/artifact"
+            other_dir.mkdir(parents=True)
+            for suffix in ("zip", "json"):
+                name = f"{incumbent_id}.{suffix}"
+                (other_dir / name).write_bytes((artifact_dir / name).read_bytes())
+    incumbent_entry = {"artifact_id": incumbent_id, "run_id": "old-run",
+                       "manifest_path": str(manifest), "signature": {"observation": "v11"}}
+    if scope in {"incumbent", "both"}:
+        incumbent_entry["model_artifact_store_base_dir"] = str(incumbent_base)
+    registry = tmp_path / "runtime_data/trader_rl_incumbent_registry.json"
+    registry.write_text(json.dumps({"incumbents": {
+        trader: dict(incumbent_entry) for trader in ("stable", "trend", "opportunistic", "explorer")
+    }}), encoding="utf-8")
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_current_selector_snapshot_root", lambda **kwargs: {
+        "status": "ok", "stock_selector_version_id": "selector-fixture",
+        "snapshot_root": str(tmp_path / "selector"), "stock_selector_model_path_by_trader": {},
+    })
+    # The selector is outside this path test; no live registry is read.
+    monkeypatch.setattr("zservices.trading.production_aligned_replay_service._build_stock_selector_snapshot",
+                        lambda: {"version_id": "selector-fixture"})
+    explicit_challenger_base = str(challenger_base) if scope in {"challenger", "both"} else ""
+    original = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.delenv("MODEL_BASE_DIR", raising=False)
+    monkeypatch.setattr(ModelPersistenceFactory, "_default_config", {
+        **ModelPersistenceFactory._default_config,
+        "filesystem": {"base_dir": str(tmp_path / "models"), "compress_models": True, "auto_backup": False},
+    })
+    monkeypatch.setattr(serving, "resolve_model_persistence_factory", lambda: ModelPersistenceFactory)
+    for _ in range(2):
+        result = _build_formal_reference_eval_sidecar_contract(
+            run_dir=run_dir, run_id="candidate", trader_type="trend", as_of_date="2026-10-16",
+            artifact_id=candidate_id, challenger_compare_summary={}, challenger_compare_score=0.0,
+            promotion_decision={}, compatibility_signature={"observation": "v11"},
+            fair25d_trading_days=_fair25_days("2026-10-16"),
+            model_artifact_store_base_dir=explicit_challenger_base,
+        )
+        assert result["status"] == "planned"
+        challenger = json.loads(Path(str(result["challenger_current_incumbents_snapshot_path"])).read_text())
+        incumbent = json.loads(Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text())
+        override = json.loads(Path(str(result["registry_override_path"])).read_text())
+        expected_store = challenger_store if explicit_challenger_base else formal
+        expected_path = expected_store.get_model_path(candidate_id)
+        serving_path = serving._resolve_filesystem_model_path(artifact_id=candidate_id, entry=override["incumbents"]["trend"])
+        assert serving_path == expected_path
+        candidate_row = challenger["rl_incumbents"]["by_trader"]["trend"]
+        assert Path(candidate_row["model_content_identity"]["path"]).resolve() == expected_path.resolve()
+        assert Path(candidate_row["metadata_content_identity"]["path"]).resolve() == expected_store.get_metadata_path(candidate_id).resolve()
+        candidate_missing = bool(missing and scope == "challenger")
+        assert candidate_row["status"] == ("missing" if candidate_missing else "ok")
+        if not candidate_missing:
+            assert candidate_row["model_content_identity"]["content_digest"] == hashlib.sha256(expected_path.read_bytes()).hexdigest()
+            assert candidate_row["metadata_content_identity"]["content_digest"] == hashlib.sha256(expected_store.get_metadata_path(candidate_id).read_bytes()).hexdigest()
+        incumbent_row = incumbent["rl_incumbents"]["by_trader"]["trend"]
+        if scope in {"incumbent", "both"}:
+            assert incumbent_row["model_content_identity"]["path"] == str(incumbent_store.get_model_path(incumbent_id))
+            assert incumbent_row["metadata_content_identity"]["path"] == str(incumbent_store.get_metadata_path(incumbent_id))
+            assert serving._resolve_filesystem_model_path(artifact_id=incumbent_id, entry=incumbent_entry) == incumbent_store.get_model_path(incumbent_id)
+            if not missing:
+                assert incumbent_row["model_content_identity"]["content_digest"] == hashlib.sha256(incumbent_store.get_model_path(incumbent_id).read_bytes()).hexdigest()
+                assert incumbent_row["metadata_content_identity"]["content_digest"] == hashlib.sha256(incumbent_store.get_metadata_path(incumbent_id).read_bytes()).hexdigest()
+        elif scope == "snapshot":
+            assert Path(incumbent_row["model_content_identity"]["path"]).resolve() == artifact_dir / f"{incumbent_id}.zip"
+        assert incumbent_row["status"] == ("missing" if missing and scope == "incumbent" else "ok")
+        for lane_key, expected_missing in (
+            ("challenger", candidate_missing or bool(missing and scope == "incumbent")),
+            ("incumbent", bool(missing and scope == "incumbent")),
+        ):
+            snapshot, _ = replay._load_current_incumbents_snapshot_override(
+                override_path=str(result[f"{lane_key}_current_incumbents_snapshot_path"]),
+                runtime_channel="research_artifact_path_contract",
+            )
+            issues = [issue for issue in replay._validate_current_incumbents(snapshot) if issue.startswith("rl_incumbent")]
+            assert bool(issues) == expected_missing
+    assert all(hashlib.sha256(p.read_bytes()).hexdigest() == digest for p, digest in original.items())
 
 
 def test_formal_reference_sidecar_contract_generates_registry_override_and_request(
@@ -1353,9 +2017,11 @@ def test_rebuilt_formal_reference_selector_root_keeps_per_trader_model_paths(
     assert result["stock_selector_model_path_by_trader"] == model_paths
 
 
+@pytest.mark.parametrize("source_root_declared", [True, False])
 def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    source_root_declared: bool,
 ) -> None:
     source_root = tmp_path / "canonical"
     source_root.mkdir()
@@ -1410,7 +2076,7 @@ def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
             "status": "required",
             "candidate_snapshot_path": str(candidate_path),
             "expected_stock_selector_version_id": "selector-v1",
-            "source_snapshot_root": str(source_root),
+            **({"source_snapshot_root": str(source_root)} if source_root_declared else {}),
         },
         trading_days=["2026-07-31"],
         isolated_snapshot_root=isolated_root,
@@ -1424,9 +2090,11 @@ def test_explicit_isolated_root_cannot_be_bypassed_by_valid_canonical_history(
     assert result["snapshot_root"] == str(isolated_root / "fingerprint")
 
 
+@pytest.mark.parametrize("frozen", [False, True])
 def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    frozen: bool,
 ) -> None:
     import config.path_manager as path_manager_module
     import zservices.trading.replay.index_service as replay_service
@@ -1444,6 +2112,11 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         cast(dict[str, object], identity)
     )
     captured: dict[str, object] = {}
+    frozen_identity: dict[str, object] = {
+        "status": "ready", "selector_version_id": "selector-v1",
+        "selector_config": {"fixture": "frozen"},
+        "candidate_generation_config": {"fixture": "frozen-candidate"},
+    }
 
     class _PathManager:
         def get_data_dir(self) -> str:
@@ -1459,11 +2132,11 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         "zservices.data.unified_symbol_service.get_unified_symbol_service",
         lambda: object(),
     )
-    monkeypatch.setattr(
-        replay_service,
-        "build_formal_current_replay_request_identity",
-        lambda **_kwargs: dict(identity),
-    )
+    def _identity(**kwargs: object) -> dict[str, object]:
+        assert kwargs.get("selector_replay_identity") == (frozen_identity if frozen else None)
+        return dict(identity)
+
+    monkeypatch.setattr(replay_service, "build_formal_current_replay_request_identity", _identity)
 
     def _fake_replay(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
@@ -1484,6 +2157,7 @@ def test_formal_reference_rebuild_uses_request_fingerprint_subdirectory(
         snapshot_root=base_root,
         trading_days=["2026-08-25"],
         expected_selector_version="selector-v1",
+        selector_replay_identity=frozen_identity if frozen else None,
     )
 
     expected_root = base_root / fingerprint
@@ -1629,16 +2303,22 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     )
 
 
+@pytest.mark.parametrize("resume_oos", [False, True])
 def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resume_oos: bool,
 ) -> None:
     _patch_formal_reference_preroll(monkeypatch)
+    monkeypatch.setattr(
+        eval_flow_helpers, "_resolve_formal_reference_trading_days",
+        lambda *, as_of_date, horizon_days: _fair25_days(str(as_of_date)),
+    )
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True)
     manifest_path = run_dir / "manifest.json"
+    training_date = "2026-06-01" if resume_oos else "2026-07-31"
     manifest_path.write_text(
-        json.dumps({"as_of_date": "2026-07-31"}),
+        json.dumps({"as_of_date": training_date}),
         encoding="utf-8",
     )
     registry = {
@@ -1677,11 +2357,32 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
 
     sidecar_dir = run_dir / "policy_raw_compare" / "recheck_20260803"
+    risk_snapshot = _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"]
+    sidecar_dir.mkdir(parents=True)
+    request_file = sidecar_dir / "policy_raw_compare_request.json"
+    request_file.write_text(json.dumps({"evaluation_risk_config_snapshot": risk_snapshot}))
+    original_write = eval_flow_helpers._write_json
+    persisted_risk_inputs = []
+
+    def check_every_request_write(path, payload):
+        if path == request_file:
+            from zinfra.utils.process_lock import try_acquire_process_lock
+
+            probe = try_acquire_process_lock(path=str(path.with_suffix(".risk.lock")))
+            if probe is not None:
+                probe.release()
+            assert probe is None
+            persisted_risk_inputs.append(payload.get("evaluation_risk_config_snapshot"))
+            assert payload.get("evaluation_risk_config_snapshot") == risk_snapshot
+        return original_write(path, payload)
+
+    monkeypatch.setattr(eval_flow_helpers, "_write_json", check_every_request_write)
     result = _build_policy_raw_compare_sidecar_contract(
         run_dir=run_dir,
         run_id="demo_run",
         trader_type="trend",
-        as_of_date="2026-08-03",
+        as_of_date=training_date if resume_oos else "2026-08-03",
+        evaluation_end_date="2026-08-03" if resume_oos else "",
         artifact_id="trend_candidate",
         challenger_compare_summary={},
         challenger_compare_score=0.0,
@@ -1697,9 +2398,17 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         },
         frozen_incumbent_registry_path=str(frozen_registry_path),
         sidecar_dir_override=sidecar_dir,
+        relative_cross_seed_prior={"policy_raw_compare": {
+            "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+            "bound_market_env": _paired_bound_market_env_identity(),
+            "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-08-03"),
+            "compare_window_start": _fair25_days("2026-08-03")[0], "compare_window_end": "2026-08-03",
+        }},
     )
 
     request = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert len(persisted_risk_inputs) == 2
+    assert request["evaluation_risk_config_snapshot"] == risk_snapshot
     assert Path(str(result["request_path"])).parent == sidecar_dir
     assert request["request_kind"] == "paired_policy_raw"
     assert request["trader_types"] == ["stable", "trend", "opportunistic", "explorer"]
@@ -1722,9 +2431,14 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         )
     )
     assert request["as_of_date"] == "2026-08-03"
-    assert request["artifact_as_of_date"] == "2026-07-31"
-    assert override["incumbents"]["trend"]["as_of_date"] == "2026-07-31"
-    assert snapshot["rl_incumbents"]["by_trader"]["trend"]["as_of_date"] == "2026-07-31"
+    assert request["artifact_as_of_date"] == training_date
+    assert override["incumbents"]["trend"]["as_of_date"] == training_date
+    assert snapshot["rl_incumbents"]["by_trader"]["trend"]["as_of_date"] == training_date
+    if resume_oos:
+        assert request["training_as_of_date"] == training_date
+        assert request["evaluation_end_date"] == "2026-08-03"
+        assert request["promotion_metric_scope"] == "post_training_oos"
+        assert request["evaluation_trading_days"] == _fair25_days("2026-08-03")
     incumbent_override = json.loads(
         Path(str(request["incumbent_trader_rl_serving_registry_override_path"])).read_text(
             encoding="utf-8"
@@ -1734,16 +2448,32 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
-@pytest.mark.parametrize("tamper", ["", "generated_plan_root_base", "incumbent_trajectory_output_dir", "selection_identity", "refresh_derived", "runtime_channel", "frozen_incumbent"])
+@pytest.mark.parametrize("tamper", ["", "generated_plan_root_base", "incumbent_trajectory_output_dir", "selection_identity", "refresh_derived", "runtime_channel", "frozen_incumbent", "prior_missing_receipt", "prior_old_receipt", "evaluation_risk_config_snapshot", "evaluation_policy_config_snapshot"])
 def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_research_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, tamper: str,
 ) -> None:
+    from argparse import Namespace
+
+    from tools.run_rl_training_from_schedule import _build_trader_plan_context
+
+    monkeypatch.chdir(tmp_path)
     run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True)
     frozen_path = run_dir / "frozen_incumbents.json"
     frozen_registry = {"incumbents": {seat: {"artifact_id": f"{seat}_old"}
                                     for seat in ("stable", "trend", "opportunistic", "explorer")}}
     frozen_path.write_text(json.dumps(frozen_registry), encoding="utf-8")
+    candidate_path = tmp_path / "runtime_data" / "candidate_history" / "2026-08-12_candidate_symbols_by_trader.json"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text(json.dumps({"request": {"stock_selector_version_id": "selector_v1"}}), encoding="utf-8")
+    formal_meta, _, _ = _build_trader_plan_context(
+        trader_type="trend", cfg={"formal_repeat_runs": 2},
+        args=Namespace(device="cpu", seed=42, observation_schema_version="",
+                       observation_profile="", force_disable_fundamental=False),
+        mode="formal", batch_id="producer", as_of_date="2026-08-12",
+        reuse_selection_map={}, compare_baseline_map={},
+    )
+    assert "source_snapshot_root" not in formal_meta["formal_candidate_snapshot_binding"]
     (run_dir / "manifest.json").write_text(
         json.dumps(
             {
@@ -1757,12 +2487,7 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
                     "trader_type": "trend",
                     "as_of_date": "2026-08-12",
                     "model_compatibility_signature": {"observation_schema_version": "v11"},
-                    "formal_candidate_snapshot_binding": {
-                        "status": "required",
-                        "candidate_snapshot_path": "runtime_data/research/candidate.json",
-                        "expected_stock_selector_version_id": "selector_v1",
-                        "source_snapshot_root": "runtime_data/research/selector_history",
-                    },
+                    "formal_candidate_snapshot_binding": formal_meta["formal_candidate_snapshot_binding"],
                     "selector_replay_identity": {
                         "status": "ready",
                         "selector_version_id": "selector_v1",
@@ -1782,6 +2507,13 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
                     "compare_summary": {},
                     "promotion_decision": {},
                     "compare_config_effective": {"min_improvement_threshold": 0.004},
+                    "formal_repeat_promotion_final": True,
+                    "relative_cross_seed_prior": {"policy_raw_compare": {
+                        "status": "ready", "promotion_metric_scope": "overlap_diagnostic",
+                        "compare_window_start": "2026-07-20", "compare_window_end": "2026-08-12",
+                        **({"evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-08-12")}
+                           if tamper == "prior_old_receipt" else {}),
+                    }},
                 },
             }
         ),
@@ -1796,6 +2528,7 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
 
     def _fake_builder(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
+        assert not kwargs.get("relative_cross_seed_prior")
         sidecar = Path(str(kwargs["sidecar_dir_override"]))
         sidecar.mkdir(parents=True, exist_ok=True)
         request_path = sidecar / "policy_raw_compare_request.json"
@@ -1863,12 +2596,12 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
     request_path = Path(str(result["request_path"]))
     if tamper == "frozen_incumbent":
         (request_path.parent / "incumbent_registry.json").write_text("{}", encoding="utf-8")
-    elif tamper:
+    elif tamper and not tamper.startswith("prior_"):
         request[tamper] = True if tamper == "refresh_derived" else {} if tamper == "selection_identity" else str(tmp_path / "formal")
         request_path.write_text(json.dumps(request), encoding="utf-8")
     before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
     again = build_policy_raw_oos_recheck_request(run_dir=run_dir, evaluation_end_date="2026-09-16", dry_run=True)
-    assert again["status"] == ("blocked" if tamper else "existing")
+    assert again["status"] == ("blocked" if tamper and not tamper.startswith("prior_") else "existing")
     assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
 
 
@@ -2240,8 +2973,9 @@ def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(
     )
 
 
+@pytest.mark.parametrize("future_sector_fit", [False, True])
 def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, future_sector_fit: bool,
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -2353,6 +3087,26 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
         _fake_replay,
     )
 
+    if future_sector_fit:
+        manifest_path = tmp_path / "future_fit_manifest.json"
+        manifest_path.write_text(json.dumps({"metadata": {
+            "enable_sector_features": True,
+            "sector_features": {"calibration": {
+                "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+                "ready": True, "model_version_id": "sector-future-fit", "artifact_path": "sector-future-fit/manifest.json",
+                "data_start_date": "2026-01-01", "data_end_date": "2026-06-01",
+                "created_at_utc": "2026-06-23T00:00:00Z",
+                "calibration": {"heat_strength_high": 0.3, "heat_strength_low": -0.2},
+            }},
+        }}))
+        registry = tmp_path / "future_fit_registry.json"
+        registry.write_text(json.dumps({"incumbents": {"explorer": {"manifest_path": str(manifest_path)}}}))
+        payload = json.loads(request_path.read_text())
+        payload["trader_rl_serving_registry_override_path"] = str(registry)
+        # The price window is strictly OOS; only the calibration has future fit data.
+        payload["artifact_as_of_date"] = "2026-05-28"
+        request_path.write_text(json.dumps(payload))
+
     result = _execute_formal_reference_eval_sidecar(
         runtime_dir=runtime_dir,
         request_path=request_path,
@@ -2364,8 +3118,14 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     compare_summary = _require_mapping(result["compare_summary"])
     assert compare_summary["status"] == "degraded"
     fairness = _require_mapping(result["fairness_window_qualification"])
-    assert fairness["temporal_oos_status"] == "research_current_overlap"
-    assert fairness["temporal_oos_qualification"]["challenger_training_as_of_date"] == "2026-05-30"
+    if future_sector_fit:
+        assert fairness["temporal_oos_status"] == "unavailable"
+        assert fairness["temporal_oos_qualification"]["reason"] == "sector_calibration_fit_after_training_cutoff"
+        assert fairness["can_be_used_for_replace_decision"] is False
+        assert fairness["temporal_oos_qualification"]["challenger_training_as_of_date"] == "2026-05-28"
+    else:
+        assert fairness["temporal_oos_status"] == "research_current_overlap"
+        assert fairness["temporal_oos_qualification"]["challenger_training_as_of_date"] == "2026-05-30"
     assert compare_summary["profitability_after_fee"] == 0.12
     assert "rolling_20d_profitability_after_fee_p50" not in compare_summary
     assert compare_summary["quality_gate_passed"] is False
@@ -2385,13 +3145,59 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     assert result_payload["compare_summary"]["profitability_after_fee"] == 0.12
 
 
+@pytest.mark.parametrize(("execution_lane", "binding", "execution_evidence"), [
+    *[(lane, binding, "normal") for lane in ("research_iofast", "scheduler") for binding in ("distinct", "shared", "missing")],
+    *[("scheduler", "distinct", case) for case in (
+        "missing", "bad_hash", "both_bad_hash", "daily", "limit", "suspend", "calendar", "fee",
+        "actual_incomplete", "actual_short", "risk_missing", "risk_changed", "policy_missing", "policy_changed",
+        "market_missing", "market_changed",
+    )],
+    *[("research_iofast", "distinct", case) for case in ("receipt_missing", "receipt_different", "receipt_bad_hash", "receipt_both_missing")],
+])
 def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidate(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, execution_lane: str, binding: str, execution_evidence: str,
 ) -> None:
+    import zservices.data.trad_data_snapshot_runtime as snapshot_runtime
+    from zservices.sector.sector_feature_provider import load_sector_env_calibration_snapshot
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", execution_lane)
+    from config.path_manager import get_path_manager
+
+    unified_root = tmp_path / "unified"
+    unified_root.mkdir()
+    (unified_root / snapshot_runtime.SNAPSHOT_GENERATION_MARKER_NAME).write_text(json.dumps({
+        "schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "pair_fixture",
+        "required_end_ymd": "20260622",
+    }), encoding="utf-8")
+    monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: unified_root)
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_REFRESH_LOCK_PATH", str(tmp_path / "refresh.lock"))
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_READER_LOCK_DIR", tmp_path / "readers")
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_STATUS_LAST_PATH", tmp_path / "status.json")
+    monkeypatch.setattr(snapshot_runtime, "build_snapshot_status", lambda **_kwargs: {"snapshot_ready": True})
+    refresh_calls: list[bool] = []
+
+    def refresh(**_kwargs: object) -> dict[str, object]:
+        refresh_calls.append(True)
+        return {"status": "isolated_refresh_allowed"}
+
+    monkeypatch.setattr(snapshot_runtime, "refresh_unified_snapshot", refresh)
+
+    def check_refresh() -> None:
+        refreshed = snapshot_runtime.ensure_snapshot_ready(
+            required_end_date="2026-06-22", refresh_reason="isolated_pair_gap",
+            host_root=tmp_path / "host", snapshot_root=tmp_path / "snapshot", force_refresh=True,
+        )
+        assert refreshed["status"] == (
+            "snapshot_in_use" if execution_lane == "research_iofast" else "isolated_refresh_allowed"
+        )
+
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     sidecar_dir = run_dir / "formal_reference_eval"
     sidecar_dir.mkdir(parents=True, exist_ok=True)
+    calibration_path = runtime_dir / "sector_env_model_last.json"
+    calibration_path.write_text(json.dumps({"calibration": {"heat_strength_high": 0.2, "heat_strength_low": -0.2}}))
     request_path = sidecar_dir / "formal_reference_eval_request.json"
     incumbent_registry_path = sidecar_dir / "incumbent_registry.json"
     challenger_registry_path = sidecar_dir / "challenger_registry.json"
@@ -2401,7 +3207,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                 "incumbents": {
                     "trend": {
                         "artifact_id": "incumbent_artifact",
-                        "manifest_path": "runtime_data/training_runs/incumbent/manifest.json",
+                        "manifest_path": str((sidecar_dir / "incumbent_manifest.json").as_posix()),
                     }
                 }
             }
@@ -2432,6 +3238,37 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         encoding="utf-8",
     )
 
+    from zservices.market_env import daily_facts_runtime as facts
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", sidecar_dir)
+    challenger_version = "incumbent_version" if binding == "shared" else "challenger_version"
+    versions = ["incumbent_version", challenger_version]
+    for manifest_file, version in ((sidecar_dir / "incumbent_manifest.json", versions[0]), (challenger_manifest_path, versions[1])):
+        manifest_payload = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
+        manifest_payload["metadata"] = {
+            "enable_sector_features": True,
+            "enable_market_env_features": True,
+            "market_env_model_version_id": f" {version} ",
+            "market_env_features": {"index_symbol": " 000001.SH "},
+            "observation_contract": {"feature_count": 485, "enable_market_env_features": True, "enable_sector_features": True},
+        }
+        manifest_file.write_text(json.dumps(manifest_payload), encoding="utf-8")
+        pd.DataFrame({
+            "trade_date": ["2026-06-22"], "market_env_model_version_id": [version],
+            "market_env_probability_distribution_json": [json.dumps({"trend_up": 0.5, "trend_down": 0.5})],
+        }).to_csv(sidecar_dir / f"market_env_daily_facts__000001.SH__{version}.csv", index=False)
+
+    if binding == "missing":
+        (sidecar_dir / f"market_env_daily_facts__000001.SH__{challenger_version}.csv").unlink()
+    disk_reads: list[Path] = []
+    original_load = facts._load_daily_facts_csv
+
+    def counted_load(path: Path) -> pd.DataFrame:
+        disk_reads.append(path)
+        return original_load(path)
+
+    monkeypatch.setattr(facts, "_load_daily_facts_csv", counted_load)
+
     def _write_eval(path: Path, *, total_return: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -2443,7 +3280,10 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                         "window_end": "2026-06-22",
                         "horizon": 25,
                         "plan_coverage_ratio": 1.0,
+                        "effective_25d_evidence": {"status": "ok"},
                         "candidate": {
+                            "replay_mode": eval_flow_helpers.POLICY_RAW_ORDER_REPLAY_MODE,
+                            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
                             "metrics": {
                                 "total_return": total_return,
                                 "max_drawdown": -0.05,
@@ -2469,7 +3309,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-06-22"),
-                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "trader_types": ["trend"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",
@@ -2494,10 +3334,94 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
 
     def _fake_replay(**kwargs: object) -> dict[str, object]:
         replay_calls.append(dict(kwargs))
+        assert len(disk_reads) == len(set(versions))
+        from zservices.training.rl_serving_runtime_observation import (
+            get_bound_serving_policy_snapshot,
+            get_bound_serving_risk_snapshot,
+        )
+
+        actual_risk = get_bound_serving_risk_snapshot()
+        actual_policy = get_bound_serving_policy_snapshot()
+        assert actual_risk == json.loads(request_path.read_text())["evaluation_risk_config_snapshot"]
+        assert actual_policy == json.loads(request_path.read_text())["evaluation_policy_config_snapshot"]
+        # Both versions must already be captured before the first replay. A
+        # producer may now publish different complete files between consumers.
+        if len(replay_calls) == 1:
+            calibration_path.write_text(json.dumps({"calibration": {"heat_strength_high": 0.8, "heat_strength_low": -0.2}}))
+            for version in set(versions):
+                path = sidecar_dir / f"market_env_daily_facts__000001.SH__{version}.csv"
+                changed = pd.read_csv(path)
+                changed["market_env_probability_distribution_json"] = json.dumps({"trend_up": 0.9, "trend_down": 0.1})
+                changed.to_csv(path, index=False)
+        for version in set(versions):
+            loaded, diag = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id=version)
+            assert diag["status"] == "ready"
+            assert json.loads(loaded.iloc[0]["market_env_probability_distribution_json"])["trend_up"] == 0.5
+            loaded.iloc[0, loaded.columns.get_loc("market_env_probability_distribution_json")] = "caller mutation"
+        check_refresh()
+        assert load_sector_env_calibration_snapshot()["calibration"] == {"heat_strength_high": 0.2, "heat_strength_low": -0.2}
+        assert _require_mapping(kwargs["selection_identity"])["sector_calibration"] == {
+            "trend": {"binding_version": "legacy_runtime_snapshot", "heat_strength_high": 0.2, "heat_strength_low": -0.2},
+        }
+        if execution_lane == "research_iofast":
+            receipt = _require_mapping(_require_mapping(kwargs["selection_identity"])["evaluation_snapshot_input_receipt"])
+            assert receipt == json.loads(request_path.read_text())["evaluation_snapshot_input_receipt"]
+        if execution_lane == "research_iofast":
+            with snapshot_runtime.hold_unified_snapshot_read_lease(purpose="isolated_replay"):
+                assert len(snapshot_runtime._active_snapshot_reader_locks()) == 2
+            # The inner replay lease has ended; the pair must still prevent refresh.
+            check_refresh()
         registry_path = str(kwargs.get("trader_rl_serving_registry_override_path") or "")
+        from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
+
+        bound_identity = build_replay_bound_market_env_identity(
+            registry_path=registry_path, trader_types=["trend"], plan_dates=_fair_replay_days("2026-06-22"),
+        )
+        assert _require_mapping(kwargs["selection_identity"])["bound_market_env"] == bound_identity
         eval_path = incumbent_eval_path if registry_path == str(incumbent_registry_path.as_posix()) else challenger_eval_path
+        returned_identity = dict(_require_mapping(kwargs["selection_identity"]))
+        is_incumbent = registry_path == str(incumbent_registry_path.as_posix())
+        if not is_incumbent and execution_evidence == "market_missing":
+            returned_identity.pop("bound_market_env")
+        elif not is_incumbent and execution_evidence == "market_changed":
+            returned_identity["bound_market_env"] = {"trend": {"enabled": False}}
+        actual_execution = _paired_execution_evidence(execution_evidence, incumbent=is_incumbent)
+        shared = _require_mapping(actual_execution.get("shared_execution_condition_identity", {}))
+        if shared:
+            shared["evaluation_risk_config_snapshot"] = actual_risk
+            shared["evaluation_policy_config_snapshot"] = actual_policy
+            if not is_incumbent and execution_evidence == "policy_missing":
+                shared.pop("evaluation_policy_config_snapshot")
+            elif not is_incumbent and execution_evidence == "policy_changed":
+                changed_policy = json.loads(json.dumps(actual_policy))
+                stop_loss = changed_policy["config"].setdefault("stop_loss_policy", {})
+                stop_loss["enabled"] = not stop_loss.get("enabled", False)
+                changed_policy["config_sha256"] = _execution_condition_digest(changed_policy["config"])
+                shared["evaluation_policy_config_snapshot"] = changed_policy
+            if not is_incumbent and execution_evidence == "risk_missing":
+                shared.pop("evaluation_risk_config_snapshot")
+            elif not is_incumbent and execution_evidence == "risk_changed":
+                changed_config = dict(actual_risk["config"])
+                changed_config["max_position_size"] = 0.1
+                shared["evaluation_risk_config_snapshot"] = {"schema_version": 1, "config": changed_config,
+                                                           "config_sha256": _execution_condition_digest(changed_config)}
+            if execution_evidence not in {"bad_hash", "both_bad_hash"}:
+                shared["content_digest"] = _execution_condition_digest({key: value for key, value in shared.items()
+                                                                        if key not in {"status", "reasons", "content_digest", "facts_only"}})
+            actual_execution["shared_execution_condition_identity"] = shared
+        if execution_evidence.startswith("receipt_") and (not is_incumbent or execution_evidence == "receipt_both_missing"):
+            if execution_evidence in {"receipt_missing", "receipt_both_missing"}:
+                returned_identity.pop("evaluation_snapshot_input_receipt")
+            else:
+                returned_receipt = dict(_require_mapping(returned_identity["evaluation_snapshot_input_receipt"]))
+                if execution_evidence == "receipt_bad_hash":
+                    returned_receipt["content_digest"] = "0" * 64
+                else:
+                    returned_receipt = _snapshot_input_receipt("2026-06-22", generation="next")
+                returned_identity["evaluation_snapshot_input_receipt"] = returned_receipt
         return {
             "status": "ok",
+            "request": {"selection_identity": returned_identity},
             "results": {
                 "effective_plan_root": str(kwargs.get("generated_plan_root_base") or ""),
                 "fairness_window_qualification": {
@@ -2519,6 +3443,8 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                     "status": "ok",
                     "contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 },
+                "lane_comparability_evidence": actual_execution,
+                "shared_execution_condition_identity": shared,
                 "offline_eval_replay": {
                     "items": [{"artifacts": {"history": str(eval_path.as_posix())}}]
                 },
@@ -2542,7 +3468,29 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         artifact_id="challenger_artifact",
     )
 
+    if binding == "missing":
+        assert result["reason"] == "formal_reference_replay_failed"
+        assert "replay_bound_market_env_unavailable" in str(result["error"])
+        assert not replay_calls and facts._BOUND_FACTS_FRAMES.get() is None
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        return
+    if execution_evidence != "normal":
+        assert result["status"] == "error"
+        if execution_evidence in {"market_missing", "market_changed"}:
+            assert result["reason"] == "formal_reference_replay_failed"
+            assert result["error"] == "policy_raw_actual_bound_market_env_identity_mismatch"
+        elif execution_evidence in {"missing", "risk_missing", "risk_changed", "policy_missing", "policy_changed"}:
+            assert result["reason"] == "formal_reference_replay_failed"
+            kind = "policy" if execution_evidence.startswith("policy_") else "risk"
+            assert result["error"] == f"policy_raw_actual_{kind}_snapshot_mismatch"
+        else:
+            assert ("snapshot_input_receipt" if execution_evidence.startswith("receipt_") else "execution") in str(result["reason"])
+        assert len(replay_calls) == 2
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        assert facts._BOUND_FACTS_FRAMES.get() is None
+        return
     assert result["status"] == "executed"
+    assert load_sector_env_calibration_snapshot()["calibration"] == {"heat_strength_high": 0.8, "heat_strength_low": -0.2}
     assert result["evidence_source"] == "research_paired_fair25d_fallback"
     compare_summary = _require_mapping(result["compare_summary"])
     incumbent_candidate = _require_mapping(result["incumbent_compare_candidate"])
@@ -2552,10 +3500,823 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     assert incumbent_candidate["artifact_id"] == "incumbent_artifact"
     assert incumbent_summary["profitability_after_fee"] == 0.05
     assert incumbent_execution["evaluation_target_source"] == "policy_raw_seat_local"
+    expected_identity = _paired_execution_evidence()["shared_execution_condition_identity"]
+    expected_identity["evaluation_risk_config_snapshot"] = json.loads(request_path.read_text())["evaluation_risk_config_snapshot"]
+    expected_identity["evaluation_policy_config_snapshot"] = json.loads(request_path.read_text())["evaluation_policy_config_snapshot"]
+    expected_identity["content_digest"] = _execution_condition_digest({key: value for key, value in expected_identity.items()
+                                                                      if key not in {"status", "reasons", "content_digest", "facts_only"}})
+    assert incumbent_execution["shared_execution_condition_identity"] == expected_identity
+    assert _require_mapping(compare_summary["formal_reference_eval"])["shared_execution_condition_identity"] == expected_identity
+    if execution_lane == "research_iofast":
+        actual_receipt = json.loads(request_path.read_text())["evaluation_snapshot_input_receipt"]
+        assert incumbent_execution["evaluation_snapshot_input_receipt"] == actual_receipt
+        assert _require_mapping(compare_summary["formal_reference_eval"])["evaluation_snapshot_input_receipt"] == actual_receipt
+        assert _require_mapping(result["paired_input_digest_validation"])["evaluation_snapshot_input_receipt"] == actual_receipt
     assert {str(call["trajectory_output_dir"]) for call in replay_calls} == {
         str((sidecar_dir / "trajectories" / "challenger").as_posix()),
         str((sidecar_dir / "trajectories" / "incumbent").as_posix()),
     }
+    assert len(replay_calls) == 2
+    identities = [_require_mapping(_require_mapping(call["selection_identity"])["bound_market_env"]) for call in replay_calls]
+    assert _require_mapping(identities[0]["trend"])["model_version_id"] == "incumbent_version"
+    assert _require_mapping(identities[1]["trend"])["model_version_id"] == challenger_version
+    assert len(disk_reads) == len(set(versions))
+    assert facts._BOUND_FACTS_FRAMES.get() is None
+    outside, diag = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id=challenger_version)
+    assert diag["status"] == "ready"
+    assert json.loads(outside.iloc[0]["market_env_probability_distribution_json"])["trend_up"] == 0.9
+    persisted_request = json.loads(request_path.read_text())
+    assert "selection_identity" not in persisted_request
+    expected_market_env = {"incumbent": identities[0], "challenger": identities[1]}
+    assert persisted_request["bound_market_env"] == expected_market_env
+    assert incumbent_execution["bound_market_env"] == identities[0]
+    assert _require_mapping(compare_summary["formal_reference_eval"])["bound_market_env"] == identities[1]
+    # Read the real lane output through the real compare writer and consumer.
+    from copy import deepcopy
+
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+
+    with monkeypatch.context() as compare_patch:
+        compare_patch.setattr(eval_flow_helpers, "_execute_formal_reference_eval_sidecar_impl", lambda **_kwargs: deepcopy(result))
+        compared = _execute_policy_raw_compare_sidecar(
+            runtime_dir=runtime_dir, request_path=request_path, trader_type="trend", artifact_id="challenger_artifact",
+        )
+    assert compared["status"] == "ready", compared.get("reason")
+    assert compared["bound_market_env"] == expected_market_env
+    persisted_compare = json.loads((sidecar_dir / "policy_raw_compare_result.json").read_text())
+    assert persisted_compare["bound_market_env"] == expected_market_env
+    assert resolve_policy_raw_bound_market_env_digest(persisted_compare)
+    assert not snapshot_runtime._active_snapshot_reader_locks()
+    assert len(refresh_calls) == (0 if execution_lane == "research_iofast" else 2)
+    if execution_lane == "research_iofast":
+        original_request = request_path.read_bytes()
+        # Probability files changed above, while the generation receipt did not.
+        replay_calls.clear()
+        changed_market = _execute_formal_reference_eval_sidecar(
+            runtime_dir=runtime_dir, request_path=request_path,
+            trader_type="trend", artifact_id="challenger_artifact",
+        )
+        assert changed_market["reason"] == "formal_reference_replay_failed"
+        assert changed_market["error"] == "policy_raw_bound_market_env_identity_mismatch"
+        assert not replay_calls
+        assert request_path.read_bytes() == original_request
+        assert facts._BOUND_FACTS_FRAMES.get() is None
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        marker_path = unified_root / snapshot_runtime.SNAPSHOT_GENERATION_MARKER_NAME
+        marker = json.loads(marker_path.read_text())
+        marker_path.write_text(json.dumps({**marker, "generation_id": "new_generation"}))
+        replay_calls.clear()
+        changed = _execute_formal_reference_eval_sidecar(
+            runtime_dir=runtime_dir, request_path=request_path,
+            trader_type="trend", artifact_id="challenger_artifact",
+        )
+        assert changed["reason"] == "formal_reference_replay_failed"
+        assert changed["error"] == "policy_raw_snapshot_generation_changed_recheck_required"
+        assert not replay_calls
+        assert request_path.read_bytes() == original_request
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+
+
+@pytest.mark.parametrize("case", [
+    "same", "changed", "missing", "empty_generation", "invalid_schema", "not_ready", "invalid_json", "old_coverage",
+    "invalid_coverage", "nondate_coverage", "numeric_coverage", "list_coverage",
+    "legacy_outputs", "legacy_trajectory", "invalid_receipt", "write_failure", "live_lane",
+])
+def test_policy_raw_snapshot_receipt_prevents_mixed_resume_inputs(monkeypatch, tmp_path: Path, case: str) -> None:
+    from config.path_manager import get_path_manager
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.data import trad_data_snapshot_runtime as snapshot
+    from zservices.trading.production_aligned_replay_service import build_request_fingerprint
+    from zservices.training.rl_training_runtime_training_setup_helpers import bind_policy_raw_snapshot_input_receipt
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: tmp_path)
+    marker_path = tmp_path / snapshot.SNAPSHOT_GENERATION_MARKER_NAME
+    marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "initial",
+              "required_end_ymd": "20260622"}
+    marker_path.write_text(json.dumps(marker), encoding="utf-8")
+    request_path = tmp_path / "request.json"
+    request: dict[str, object] = {
+        "start_date": "2026-05-18", "end_date": "2026-06-22",
+        "generated_plan_root_base": str(tmp_path / "plans"),
+        "trajectory_output_dir": str(tmp_path / "trajectories"),
+    }
+    request_path.write_text(json.dumps(request), encoding="utf-8")
+    initial_bytes = request_path.read_bytes()
+    if case in {"legacy_outputs", "legacy_trajectory"}:
+        output = tmp_path / ("plans" if case == "legacy_outputs" else "trajectories")
+        output.mkdir()
+        (output / "old.json").write_text("{}", encoding="utf-8")
+        with pytest.raises(ValueError, match="legacy_outputs_without_snapshot_receipt"):
+            bind_policy_raw_snapshot_input_receipt(request_path=request_path, request_payload=request)
+        assert request_path.read_bytes() == initial_bytes
+        return
+    if case == "write_failure":
+        def fail_write(*_args, **_kwargs):
+            raise OSError("isolated_request_write_failure")
+        monkeypatch.setattr(AtomicFileWriter, "write_text", fail_write)
+        with pytest.raises(OSError, match="isolated_request_write_failure"):
+            bind_policy_raw_snapshot_input_receipt(request_path=request_path, request_payload=request)
+        assert "evaluation_snapshot_input_receipt" not in request
+        assert request_path.read_bytes() == initial_bytes
+        return
+    receipt = bind_policy_raw_snapshot_input_receipt(request_path=request_path, request_payload=request)
+    assert receipt["status"] == "ready"
+    saved = request_path.read_bytes()
+    request = json.loads(saved)
+    identity = {"selection_identity": {"evaluation_snapshot_input_receipt": receipt}}
+    fingerprint = build_request_fingerprint(request_payload=identity, current_incumbents_snapshot={})
+    if case == "same":
+        assert bind_policy_raw_snapshot_input_receipt(request_path=request_path, request_payload=request) == receipt
+        assert request_path.read_bytes() == saved
+        marker_path.write_text(json.dumps({**marker, "generation_id": "next"}), encoding="utf-8")
+        new_path = tmp_path / "new_request.json"
+        new_request = {"start_date": request["start_date"], "end_date": request["end_date"]}
+        new_path.write_text(json.dumps(new_request), encoding="utf-8")
+        new_receipt = bind_policy_raw_snapshot_input_receipt(request_path=new_path, request_payload=new_request)
+        new_fingerprint = build_request_fingerprint(
+            request_payload={"selection_identity": {"evaluation_snapshot_input_receipt": new_receipt}},
+            current_incumbents_snapshot={},
+        )
+        assert new_fingerprint != fingerprint
+        return
+    if case == "changed":
+        marker_path.write_text(json.dumps({**marker, "generation_id": "next"}), encoding="utf-8")
+    elif case == "missing":
+        marker_path.unlink()
+    elif case == "invalid_json":
+        marker_path.write_text("{", encoding="utf-8")
+    elif case == "live_lane":
+        monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "scheduler")
+    elif case == "invalid_receipt":
+        request["evaluation_snapshot_input_receipt"] = None
+    else:
+        field, value = {
+            "empty_generation": ("generation_id", ""), "invalid_schema": ("schema_version", "old"),
+            "not_ready": ("status", "copying"),
+            "old_coverage": ("required_end_ymd", "20260619"),
+            "invalid_coverage": ("required_end_ymd", "garbage"), "nondate_coverage": ("required_end_ymd", "99999999"),
+            "numeric_coverage": ("required_end_ymd", 20260622), "list_coverage": ("required_end_ymd", [20260622]),
+        }[case]
+        marker_path.write_text(json.dumps({**marker, field: value}), encoding="utf-8")
+    with pytest.raises((ValueError, OSError)):
+        bind_policy_raw_snapshot_input_receipt(request_path=request_path, request_payload=request)
+    assert request_path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("case", ["new", "resume", "prior", "conflict", "legacy_plans", "legacy_trajectories",
+                                  "null", "bad_hash", "partial", "nan", "old_schema", "bad_prior", "write_failure"])
+def test_policy_raw_risk_binding_preserves_effective_input(monkeypatch, tmp_path: Path, case: str) -> None:
+    from copy import deepcopy
+
+    from strategies.risk.risk_manager import RiskManager
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        bind_policy_raw_risk_config_snapshot,
+        resolve_policy_raw_sidecar_risk_snapshot,
+    )
+
+    risk_path = tmp_path / "paper.json"
+    monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", risk_path)
+    risk_path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.4}}))
+    path = tmp_path / "request.json"
+    request = {"generated_plan_root_base": str(tmp_path / "plans")}
+    path.write_text(json.dumps(request))
+    if case.startswith("legacy_"):
+        folder = tmp_path / "plans" if case == "legacy_plans" else tmp_path / "trajectories" / "incumbent"
+        folder.mkdir(parents=True)
+        (folder / "old.json").write_text("{}")
+        before = path.read_bytes()
+        with pytest.raises(ValueError, match="legacy_outputs_without_risk_snapshot"):
+            bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request)
+        assert path.read_bytes() == before
+        return
+    if case == "write_failure":
+        def fail(*_args, **_kwargs):
+            raise OSError("isolated_write_failure")
+        monkeypatch.setattr(AtomicFileWriter, "write_text", fail)
+        before = path.read_bytes()
+        with pytest.raises(OSError, match="isolated_write_failure"):
+            bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request)
+        assert path.read_bytes() == before and "evaluation_risk_config_snapshot" not in request
+        return
+    snapshot = bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request)
+    saved = path.read_bytes()
+    assert json.loads(saved)["evaluation_risk_config_snapshot"] == snapshot
+    risk_path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.2}}))
+    if case in {"new", "resume"}:
+        assert bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request) == snapshot
+        snapshot["config"]["max_position_size"] = 0.9
+        assert resolve_policy_raw_sidecar_risk_snapshot(request_path=path, prior=None)["config"]["max_position_size"] == 0.4
+        assert path.read_bytes() == saved
+        return
+    identity = _paired_execution_evidence()["shared_execution_condition_identity"]
+    prior = {"policy_raw_compare": {"shared_execution_condition_identity": identity}}
+    if case == "prior":
+        seed2_path = tmp_path / "seed2.json"
+        assert resolve_policy_raw_sidecar_risk_snapshot(request_path=seed2_path, prior=prior) == snapshot
+        seed2_path.write_text(json.dumps({"evaluation_risk_config_snapshot": snapshot}))
+        assert resolve_policy_raw_sidecar_risk_snapshot(request_path=seed2_path, prior=prior) == snapshot
+        return
+    if case == "bad_prior":
+        identity["content_digest"] = "0" * 64
+        with pytest.raises(ValueError, match="prior_risk_snapshot_identity_invalid"):
+            resolve_policy_raw_sidecar_risk_snapshot(request_path=path, prior=prior)
+        assert path.read_bytes() == saved
+        return
+    modified = deepcopy(snapshot)
+    if case == "null":
+        modified = None
+    elif case == "bad_hash":
+        modified["config_sha256"] = "0" * 64
+    elif case == "old_schema":
+        modified["schema_version"] = 0
+    else:
+        if case == "partial":
+            modified["config"].pop("stop_loss_threshold")
+        elif case == "nan":
+            modified["config"]["stop_loss_threshold"] = float("nan")
+        else:
+            modified["config"]["max_position_size"] = 0.2
+        modified["config_sha256"] = "invalid" if case == "nan" else _execution_condition_digest(modified["config"])
+    path.write_text(json.dumps({**request, "evaluation_risk_config_snapshot": modified}))
+    before = path.read_bytes()
+    with pytest.raises(ValueError):
+        resolve_policy_raw_sidecar_risk_snapshot(request_path=path, prior=prior if case == "conflict" else None)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["resume", "prior", "conflict", "null", "bad_hash", "empty", "old_schema", "nan", "legacy_plans", "legacy_trajectories", "write_failure"])
+def test_policy_raw_serving_policy_binding_persists_original_source(monkeypatch, tmp_path, case):
+    from copy import deepcopy
+
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.trading import trading_policy_service as policy
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        bind_policy_raw_risk_config_snapshot,
+        resolve_policy_raw_sidecar_risk_snapshot,
+    )
+
+    source = json.loads(policy.SSOT_POLICY_CONFIG_PATH.read_text())
+    source["stop_loss_policy"]["enabled"] = True
+    source_path = tmp_path / "policy.json"
+    source_path.write_text(json.dumps(source))
+    monkeypatch.setattr(policy, "SSOT_POLICY_CONFIG_PATH", source_path)
+    # This plan-only partial override must not become the serving policy source.
+    plan_override = tmp_path / "plan.json"
+    plan_override.write_text(json.dumps({"max_orders_per_trader_override": 2}))
+    path = tmp_path / "request.json"
+    request = {"trading_policy_override_path": str(plan_override)}
+    path.write_text(json.dumps(request))
+    if case.startswith("legacy_"):
+        outputs = tmp_path / ("generated_plans" if case == "legacy_plans" else "trajectories") / "challenger"
+        outputs.mkdir(parents=True)
+        (outputs / "old.json").write_text("{}")
+        before = path.read_bytes()
+        with pytest.raises(ValueError, match="legacy_outputs_without_policy_snapshot"):
+            bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request, kind="policy")
+        assert path.read_bytes() == before
+        return
+    if case == "write_failure":
+        def fail(*_args, **_kwargs):
+            raise OSError("isolated_policy_write_failure")
+        monkeypatch.setattr(AtomicFileWriter, "write_text", fail)
+        before = path.read_bytes()
+        with pytest.raises(OSError, match="isolated_policy_write_failure"):
+            bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request, kind="policy")
+        assert path.read_bytes() == before
+        assert "evaluation_policy_config_snapshot" not in request
+        return
+    snapshot = bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request, kind="policy")
+    saved = path.read_bytes()
+    assert snapshot["config"] == source
+    source["stop_loss_policy"]["enabled"] = False
+    source_path.write_text(json.dumps(source))
+    assert bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=request, kind="policy") == snapshot
+    assert path.read_bytes() == saved
+    if case == "resume":
+        return
+    identity = _paired_execution_evidence()["shared_execution_condition_identity"]
+    identity["evaluation_policy_config_snapshot"] = deepcopy(snapshot)
+    identity["content_digest"] = _execution_condition_digest({key: value for key, value in identity.items()
+                                                             if key not in {"status", "reasons", "content_digest", "facts_only"}})
+    prior = {"policy_raw_compare": {"shared_execution_condition_identity": identity}}
+    if case == "prior":
+        restored = json.loads(json.dumps(prior))
+        assert resolve_policy_raw_sidecar_risk_snapshot(request_path=tmp_path / "seed2.json", prior=restored, kind="policy") == snapshot
+        return
+    invalid = deepcopy(snapshot)
+    if case == "null":
+        invalid = None
+    elif case == "bad_hash":
+        invalid["config_sha256"] = "0" * 64
+    elif case == "old_schema":
+        invalid["schema_version"] = 0
+    else:
+        if case == "empty":
+            invalid["config"] = {}
+        elif case == "nan":
+            invalid["config"]["stop_loss_policy"]["min_bars"] = float("nan")
+        else:
+            invalid["config"]["stop_loss_policy"]["enabled"] = False
+        invalid["config_sha256"] = "invalid" if case == "nan" else _execution_condition_digest(invalid["config"])
+    path.write_text(json.dumps({**request, "evaluation_policy_config_snapshot": invalid}))
+    before = path.read_bytes()
+    for _attempt in range(2):
+        with pytest.raises(ValueError):
+            resolve_policy_raw_sidecar_risk_snapshot(request_path=path, prior=prior if case == "conflict" else None, kind="policy")
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("kind", ["risk", "policy"])
+@pytest.mark.parametrize("case", ["missing", "null", "bad_hash", "incomplete", "nonfinite", "changed"])
+def test_raw_risk_binding_is_checked_by_actual_pair_and_seed_consumers(case, kind):
+    from copy import deepcopy
+
+    from zservices.training.rl_training_runtime_schedule import (
+        extract_policy_raw_consensus_identity,
+        validate_policy_raw_paired_execution_conditions,
+    )
+
+    normal = _paired_execution_evidence()
+    mutated = deepcopy(normal)
+    identity = mutated["shared_execution_condition_identity"]
+    field = f"evaluation_{kind}_config_snapshot"
+    snapshot = identity[field]
+    if case == "missing":
+        identity.pop(field)
+    elif case == "null":
+        identity[field] = None
+    elif case == "bad_hash":
+        snapshot["config_sha256"] = "0" * 64
+    else:
+        if case == "incomplete":
+            if kind == "risk":
+                snapshot["config"].pop("stop_loss_threshold")
+            else:
+                snapshot["config"].clear()
+        elif case == "nonfinite":
+            snapshot["config"]["stop_loss_threshold"] = "nan" if kind == "risk" else float("nan")
+        else:
+            if kind == "risk":
+                snapshot["config"]["max_position_size"] = 0.2
+            else:
+                snapshot["config"]["stop_loss_policy"]["enabled"] = False
+        snapshot["config_sha256"] = "invalid" if kind == "policy" and case == "nonfinite" else _execution_condition_digest(snapshot["config"])
+    identity["content_digest"] = "invalid" if kind == "policy" and case == "nonfinite" else _execution_condition_digest({key: value for key, value in identity.items()
+                                                             if key not in {"status", "reasons", "content_digest", "facts_only"}})
+    result = validate_policy_raw_paired_execution_conditions(challenger=normal, incumbent=mutated)
+    assert result["status"] == "error"
+    key = "shared_execution_condition_content_digest"
+    current = extract_policy_raw_consensus_identity({"policy_raw_compare": normal})
+    old = extract_policy_raw_consensus_identity({"policy_raw_compare": mutated})
+    assert current[key]
+    assert old[key] != current[key]
+    if case != "changed":
+        assert old[key] == ""
+
+
+@pytest.mark.parametrize("kind", ["risk", "policy"])
+def test_raw_risk_first_binding_serializes_concurrent_callers(monkeypatch, tmp_path, kind):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from zservices.training import rl_serving_runtime_observation as observation
+    from zservices.training.rl_training_runtime_training_setup_helpers import bind_policy_raw_risk_config_snapshot
+
+    field = f"evaluation_{kind}_config_snapshot"
+    snapshot = _paired_execution_evidence()["shared_execution_condition_identity"][field]
+    entered, release, second_started = Event(), Event(), Event()
+    calls = []
+
+    def capture_once():
+        calls.append(True)
+        entered.set()
+        assert release.wait(5)
+        return snapshot["config"], snapshot
+
+    monkeypatch.setattr(observation, f"capture_initial_{kind}_config_snapshot", capture_once)
+    path = tmp_path / "request.json"
+    path.write_text("{}")
+
+    def bind(second=False):
+        if second:
+            second_started.set()
+        payload = {}
+        result = bind_policy_raw_risk_config_snapshot(request_path=path, request_payload=payload, kind=kind)
+        assert payload[field] == result
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(bind)
+        assert entered.wait(5)
+        second = pool.submit(bind, True)
+        assert second_started.wait(5)
+        release.set()
+        assert first.result(timeout=5) == second.result(timeout=5) == snapshot
+    assert len(calls) == 1
+    assert json.loads(path.read_text())[field] == snapshot
+
+
+@pytest.mark.parametrize("case", ["new", "repeat", "generation_changed", "bad_prior", "window_changed", "bound_then_generation_changed",
+                                  "legacy_plans", "legacy_trajectories", "missing_request_legacy_plans", "missing_request_legacy_trajectories"])
+def test_seed2_sidecar_preserves_seed1_real_snapshot_receipt_before_lane_writes(monkeypatch, tmp_path: Path, case: str) -> None:
+    from config.path_manager import get_path_manager
+    from zservices.data import trad_data_snapshot_runtime as snapshot
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        bind_policy_raw_snapshot_input_receipt,
+        resolve_policy_raw_sidecar_snapshot_receipt,
+    )
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: tmp_path)
+    marker_path = tmp_path / snapshot.SNAPSHOT_GENERATION_MARKER_NAME
+    marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "seed1",
+              "required_end_ymd": "20260622"}
+    marker_path.write_text(json.dumps(marker), encoding="utf-8")
+    days = _fair25_days("2026-06-22")
+    request1 = {"start_date": _fair_replay_days("2026-06-22")[0], "end_date": days[-1]}
+    path1 = tmp_path / "seed1.json"
+    path1.write_text(json.dumps(request1), encoding="utf-8")
+    receipt = bind_policy_raw_snapshot_input_receipt(request_path=path1, request_payload=request1)
+    prior = {"policy_raw_compare": {"status": "ready", "compare_window_start": days[0], "compare_window_end": days[-1],
+                                   "evaluation_snapshot_input_receipt": receipt}}
+    request2 = tmp_path / "policy_raw_compare" / "policy_raw_compare_request.json"
+    request2.parent.mkdir()
+    if case not in {"new", "bound_then_generation_changed"} and not case.startswith("missing_request_"):
+        existing_receipt = receipt
+        if case == "generation_changed":
+            marker_path.write_text(json.dumps({**marker, "generation_id": "seed2"}), encoding="utf-8")
+            new_path = tmp_path / "new.json"
+            new_request = dict(request1)
+            new_request.pop("evaluation_snapshot_input_receipt")
+            new_path.write_text(json.dumps(new_request), encoding="utf-8")
+            existing_receipt = bind_policy_raw_snapshot_input_receipt(request_path=new_path, request_payload=new_request)
+        request2.write_text(json.dumps({"evaluation_snapshot_input_receipt": existing_receipt}), encoding="utf-8")
+    if "legacy_" in case:
+        folder = "trajectories" if case.endswith("trajectories") else "generated_plans"
+        old_outputs = request2.parent / folder / "challenger"
+        old_outputs.mkdir(parents=True)
+        (old_outputs / "old.json").write_text("{}", encoding="utf-8")
+        if not case.startswith("missing_request_"):
+            request2.write_text("{}", encoding="utf-8")
+    if case == "bound_then_generation_changed":
+        inherited = resolve_policy_raw_sidecar_snapshot_receipt(request_path=request2, prior=prior, evaluation_days=days)
+        seed2 = {"start_date": request1["start_date"], "end_date": request1["end_date"],
+                 "evaluation_snapshot_input_receipt": inherited}
+        request2.write_text(json.dumps(seed2), encoding="utf-8")
+        before = request2.read_bytes()
+        marker_path.write_text(json.dumps({**marker, "generation_id": "next"}), encoding="utf-8")
+        with pytest.raises(ValueError, match="generation_changed_recheck_required"):
+            bind_policy_raw_snapshot_input_receipt(request_path=request2, request_payload=seed2)
+        assert request2.read_bytes() == before
+        assert seed2["evaluation_snapshot_input_receipt"] == receipt
+        return
+    if case == "bad_prior":
+        prior["policy_raw_compare"]["evaluation_snapshot_input_receipt"] = {**receipt, "content_digest": "0" * 64}
+    if case == "window_changed":
+        days = _fair25_days("2026-06-23")
+    before = request2.read_bytes() if request2.exists() else None
+    if case in {"new", "repeat"}:
+        for _ in range(2):
+            assert resolve_policy_raw_sidecar_snapshot_receipt(request_path=request2, prior=prior, evaluation_days=days) == receipt
+        assert (request2.read_bytes() if request2.exists() else None) == before
+        return
+    lane_calls = []
+    monkeypatch.setattr(eval_flow_helpers, "_build_formal_reference_eval_sidecar_contract", lambda **kwargs: lane_calls.append(kwargs))
+    result = _build_policy_raw_compare_sidecar_contract(
+        run_dir=tmp_path, run_id="seed2", trader_type="trend", as_of_date=days[-1], artifact_id="candidate",
+        challenger_compare_summary={}, challenger_compare_score=0.0, promotion_decision={}, compatibility_signature={},
+        fair25d_trading_days=days, relative_cross_seed_prior=prior,
+    )
+    assert result["status"] == "blocked"
+    assert not lane_calls
+    assert (request2.read_bytes() if request2.exists() else None) == before
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, KeyboardInterrupt])
+def test_paired_sidecar_releases_snapshot_lease_after_replay_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: type[BaseException],
+) -> None:
+    import zservices.data.trad_data_snapshot_runtime as snapshot_runtime
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_REFRESH_LOCK_PATH", str(tmp_path / "refresh.lock"))
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_READER_LOCK_DIR", tmp_path / "readers")
+    monkeypatch.setattr(eval_flow_helpers, "_ensure_replay_services_configured_for_sidecar", lambda: None)
+    request_path = tmp_path / "request.json"
+    request_path.write_text(json.dumps({
+        **_formal_reference_window_fields("2026-06-22"),
+        "account_snapshot_root": "runtime_data/research_accounts/cash_200000_demo",
+        "incumbent_trader_rl_serving_registry_override_path": "isolated_incumbent.json",
+    }), encoding="utf-8")
+    calls: list[bool] = []
+
+    def fail_replay(**_kwargs: object) -> dict[str, object]:
+        calls.append(True)
+        assert len(snapshot_runtime._active_snapshot_reader_locks()) == 1
+        raise failure("isolated_replay_failure")
+
+    monkeypatch.setattr(eval_flow_helpers, "generate_production_aligned_replay_report", fail_replay)
+    if failure is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt, match="isolated_replay_failure"):
+            _execute_formal_reference_eval_sidecar(
+                runtime_dir=tmp_path, request_path=request_path,
+                trader_type="trend", artifact_id="isolated_candidate",
+            )
+    else:
+        result = _execute_formal_reference_eval_sidecar(
+            runtime_dir=tmp_path, request_path=request_path,
+            trader_type="trend", artifact_id="isolated_candidate",
+        )
+        assert result["status"] == "error"
+        assert result["reason"] == "formal_reference_replay_failed"
+    assert calls == [True]
+    assert not snapshot_runtime._active_snapshot_reader_locks()
+
+
+def test_paired_sidecar_refresh_barrier_failure_precedes_request_and_result_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from functools import partial
+
+    import zservices.data.trad_data_snapshot_runtime as snapshot_runtime
+    import zservices.training.rl_training_runtime_training_setup_helpers as setup_helpers
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_REFRESH_LOCK_PATH", str(tmp_path / "refresh.lock"))
+    monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_READER_LOCK_DIR", tmp_path / "readers")
+    monkeypatch.setattr(setup_helpers, "hold_unified_snapshot_read_lease", partial(
+        snapshot_runtime.hold_unified_snapshot_read_lease, wait_timeout_seconds=1, wait_poll_seconds=0.2,
+    ))
+    request_path = tmp_path / "sidecar" / "missing_request.json"
+    barrier = snapshot_runtime.try_acquire_process_lock(path=snapshot_runtime.SNAPSHOT_REFRESH_LOCK_PATH)
+    assert barrier is not None
+    try:
+        for _attempt in range(2):
+            with pytest.raises(RuntimeError, match="snapshot_refresh_busy_before_reader_start"):
+                _execute_formal_reference_eval_sidecar(
+                    runtime_dir=tmp_path, request_path=request_path,
+                    trader_type="trend", artifact_id="isolated_candidate",
+                )
+            assert not request_path.parent.exists()
+            assert not snapshot_runtime._active_snapshot_reader_locks()
+    finally:
+        barrier.release()
+    result = _execute_formal_reference_eval_sidecar(
+        runtime_dir=tmp_path, request_path=request_path,
+        trader_type="trend", artifact_id="isolated_candidate",
+    )
+    assert result["reason"] == "formal_reference_request_missing_or_invalid"
+    assert not snapshot_runtime._active_snapshot_reader_locks()
+
+
+@pytest.mark.parametrize("change", ["same", "inside", "append", "unused", "legacy", "disabled", "missing", "probe", "probe_missing", "manifest_missing"])
+def test_replay_bound_market_env_identity_controls_resume_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.training.rl_training_runtime_market_env import _ensure_market_env_probability_feature_columns
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    monkeypatch.setattr(replay, "_load_replay_generation_base_config", lambda: TradingPlanGenerationConfig(candidate_ohlcv_lookback_days=7))
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": {
+        "enable_market_env_features": change != "disabled",
+        "market_env_model_version_id": "fixture_version",
+        "market_env_features": {"index_symbol": "000001.SH", "lookback_days": 20},
+        "observation_contract": {
+            "feature_count": 485, "enable_market_env_features": change != "disabled",
+            "enable_market_env_probe_features": change in {"probe", "probe_missing"},
+        },
+        "market_env_probe_features": {"feature_names": [" probe_a "]},
+    }}), encoding="utf-8")
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}), encoding="utf-8")
+    facts_path = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
+    distribution = json.dumps({"high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3})
+    frame = pd.DataFrame({
+        "trade_date": ["2026-01-01", "2026-01-05", "2026-01-10"],
+        "market_env_model_version_id": ["fixture_version"] * 3,
+        "market_env_probability_distribution_json": [distribution] * 3,
+        "unused_notes": ["before"] * 3,
+        "probe_a": [0.1] * 3,
+    })
+    if change != "legacy":
+        frame = _ensure_market_env_probability_feature_columns(frame)
+    frame.to_csv(facts_path, index=False)
+    original_registry = registry_path.read_bytes()
+
+    def fingerprint() -> str:
+        identity = build_replay_bound_market_env_identity(
+            registry_path=str(registry_path), trader_types=["trend"], plan_dates=["2026-01-09", "2026-01-10"],
+        )
+        return replay.build_request_fingerprint(
+            request_payload={"selection_identity": {"bound_market_env": identity}}, current_incumbents_snapshot=None,
+        )
+
+    before = fingerprint()
+    if change == "missing":
+        monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "absent")
+        with pytest.raises(ValueError, match="replay_bound_market_env_unavailable"):
+            fingerprint()
+        assert registry_path.read_bytes() == original_registry
+        return
+    if change == "probe_missing":
+        frame.drop(columns=["probe_a"]).to_csv(facts_path, index=False)
+        with pytest.raises(ValueError, match="replay_bound_market_env_features_missing:trend:probe_a"):
+            fingerprint()
+        assert registry_path.read_bytes() == original_registry
+        return
+    if change == "manifest_missing":
+        manifest_path.write_text("{}", encoding="utf-8")
+        with pytest.raises(ValueError, match="replay_market_env_manifest_missing_or_invalid:trend"):
+            fingerprint()
+        assert registry_path.read_bytes() == original_registry
+        return
+    if change in {"inside", "disabled"}:
+        frame.loc[2, "market_env_prob_trend_up"] = 0.25
+        frame.loc[2, "market_env_prob_trend_down"] = 0.25
+    elif change == "append":
+        extra = frame.iloc[[-1]].copy()
+        extra["trade_date"] = "2026-01-11"
+        frame = pd.concat([frame, extra], ignore_index=True)
+    elif change == "unused":
+        frame["unused_notes"] = "after"
+        frame.loc[0, "market_env_prob_trend_up"] = 0.8
+    elif change == "legacy":
+        frame.loc[2, "market_env_probability_distribution_json"] = json.dumps({
+            "high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.25, "trend_down": 0.25, "neutral": 0.3,
+        })
+    elif change == "probe":
+        frame.loc[2, "probe_a"] = 0.9
+    frame.to_csv(facts_path, index=False)
+    after = fingerprint()
+    changed = change in {"inside", "legacy", "probe"}
+    assert (before != after) is changed
+    # A resume lookup uses the new fingerprint's root and cannot see the old plan.
+    old_root = tmp_path / before
+    old_plan = replay.plan_path_for(plan_root=old_root, as_of=date(2026, 1, 10), trader_type="trend")
+    old_plan.parent.mkdir(parents=True)
+    old_plan.write_text("{}", encoding="utf-8")
+    assert replay._plan_exists_for_all_traders(plan_root=tmp_path / after, as_of="2026-01-10", trader_types=["trend"]) is (not changed)
+    assert fingerprint() == after
+    assert registry_path.read_bytes() == original_registry
+
+
+@pytest.mark.parametrize("change", ["same", "high", "low", "unused", "missing", "bad_json", "zero", "raw7", "disabled", "contract_enabled", "contract_disabled"])
+def test_replay_sector_calibration_identity_controls_resume_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str,
+) -> None:
+    from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_sector_calibration_identity
+
+    monkeypatch.chdir(tmp_path)
+    calibration_path = tmp_path / "runtime_data" / "sector_env_model_last.json"
+    calibration_path.parent.mkdir()
+    calibration_path.write_text(json.dumps({"model_version_id": "before", "calibration": {
+        "heat_strength_high": 0.2, "heat_strength_low": -0.2,
+    }}))
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": {
+        "enable_sector_features": change not in {"disabled", "contract_enabled"},
+        "observation_contract": {
+            "feature_count": 485,
+            "enable_sector_features": change not in {"disabled", "contract_disabled"},
+            "enable_sector_raw_facts": change == "raw7",
+        },
+    }}))
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}))
+    original_registry = registry_path.read_bytes()
+
+    def fingerprint() -> str:
+        identity = build_replay_sector_calibration_identity(registry_path=str(registry_path), trader_types=["trend"])
+        return replay.build_request_fingerprint(
+            request_payload={"selection_identity": {"sector_calibration": identity}}, current_incumbents_snapshot=None,
+        )
+
+    before = fingerprint()
+    # The current scope's consumers and identity must see the same initial value.
+    with freeze_sector_env_calibration_snapshot():
+        if change == "missing":
+            calibration_path.unlink()
+        elif change == "bad_json":
+            calibration_path.write_text("{")
+        else:
+            calibration_path.write_text(json.dumps({"model_version_id": "after", "calibration": {
+                "heat_strength_high": 0 if change == "zero" else (0.8 if change in {"high", "raw7", "disabled", "contract_enabled", "contract_disabled"} else 0.2),
+                "heat_strength_low": -0.8 if change == "low" else -0.2,
+                "unused": "changed",
+            }}))
+        assert fingerprint() == before
+    after = fingerprint()
+    changed = change in {"high", "low", "contract_enabled"}
+    assert (before != after) is changed
+    old_root = tmp_path / before
+    old_plan = replay.plan_path_for(plan_root=old_root, as_of=date(2026, 1, 10), trader_type="trend")
+    old_plan.parent.mkdir(parents=True)
+    old_plan.write_text("{}")
+    assert replay._plan_exists_for_all_traders(plan_root=tmp_path / after, as_of="2026-01-10", trader_types=["trend"]) is (not changed)
+    assert fingerprint() == after
+    assert registry_path.read_bytes() == original_registry
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_replay_sector_identity_preserves_invalid_threshold_consumption_boundary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
+) -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_sector_calibration_identity
+
+    monkeypatch.chdir(tmp_path)
+    calibration_path = tmp_path / "runtime_data" / "sector_env_model_last.json"
+    calibration_path.parent.mkdir()
+    calibration_path.write_text(json.dumps({"calibration": {"heat_strength_high": [0.8]}}))
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": {"observation_contract": {
+        "feature_count": 485, "enable_sector_features": enabled,
+    }}}))
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}))
+    if enabled:
+        with pytest.raises(TypeError, match="sector_heat_threshold_requires_json_number_or_numeric_string"):
+            build_replay_sector_calibration_identity(registry_path=str(registry_path), trader_types=["trend"])
+    else:
+        assert build_replay_sector_calibration_identity(registry_path=str(registry_path), trader_types=["trend"]) == {"trend": {"status": "unused"}}
+
+
+@pytest.mark.parametrize("mode", ["enabled", "disabled", "raw7"])
+def test_replay_frozen_sector_calibration_identity_is_lane_local_and_ignores_latest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_sector_calibration_identity
+
+    monkeypatch.chdir(tmp_path)
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir()
+    latest = runtime_root / "sector_env_model_last.json"
+    latest.write_text(json.dumps({"calibration": {"heat_strength_high": 0.9, "heat_strength_low": -0.9}}))
+    paths = {lane: tmp_path / f"{lane}.json" for lane in ("trend", "explorer")}
+    metadata = {}
+    for lane, high in (("trend", 0.3), ("explorer", 0.6)):
+        metadata[lane] = {
+            "observation_contract": {
+                "feature_count": 485,
+                "enable_sector_features": mode != "disabled",
+                "enable_sector_raw_facts": mode == "raw7",
+            },
+            "sector_features": {"calibration": {
+                "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+                "ready": True,
+                "model_version_id": f"{lane}-calibration",
+                "calibration": {"heat_strength_high": high, "heat_strength_low": -0.2},
+            }},
+        }
+        paths[lane].write_text(json.dumps({"metadata": metadata[lane]}))
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(json.dumps({"incumbents": {
+        lane: {"manifest_path": str(path)} for lane, path in paths.items()
+    }}))
+    registry_before = registry_path.read_bytes()
+
+    def identity():
+        return build_replay_sector_calibration_identity(
+            registry_path=str(registry_path), trader_types=["trend", "explorer"],
+        )
+
+    def fingerprint(value):
+        return replay.build_request_fingerprint(
+            request_payload={"selection_identity": {"sector_calibration": value}},
+            current_incumbents_snapshot=None,
+        )
+
+    initial = identity()
+    if mode == "enabled":
+        assert initial == {
+            "trend": {"binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION, "heat_strength_high": 0.3, "heat_strength_low": -0.2},
+            "explorer": {"binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION, "heat_strength_high": 0.6, "heat_strength_low": -0.2},
+        }
+    else:
+        assert initial == {lane: {"status": "unused"} for lane in paths}
+    for replacement in (json.dumps({"calibration": {"heat_strength_high": -0.1, "heat_strength_low": -0.8}}), "{"):
+        latest.write_text(replacement)
+        assert identity() == initial
+        assert fingerprint(identity()) == fingerprint(initial)
+    latest.unlink()
+    assert identity() == initial
+
+    metadata["trend"]["sector_features"]["calibration"]["calibration"]["heat_strength_high"] = 0.4
+    paths["trend"].write_text(json.dumps({"metadata": metadata["trend"]}))
+    after = identity()
+    assert after["explorer"] == initial["explorer"]
+    assert (after["trend"] != initial["trend"]) is (mode == "enabled")
+    assert (fingerprint(after) != fingerprint(initial)) is (mode == "enabled")
+    assert registry_path.read_bytes() == registry_before
 
 
 def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
@@ -2727,7 +4488,12 @@ def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
     assert result["replay_report_reason"] == "no_complete_plan_days_in_range"
 
 
-def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(tmp_path: Path) -> None:
+@pytest.mark.parametrize("report_status,validation_status", [
+    ("ok", "ok"), ("partial_error", "ok"), ("error", "ok"), ("ok", "error"), ("", "ok"),
+])
+def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(
+    tmp_path: Path, report_status: str, validation_status: str,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
@@ -2779,7 +4545,9 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
     report_last_path.write_text(
         json.dumps(
             {
+                "status": report_status,
                 "results": {
+                    "current_incumbents_validation": {"status": validation_status},
                     "fairness_window_qualification": {
                         "status": "ok",
                         "can_be_used_for_replace_decision": True,
@@ -2818,6 +4586,9 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
         as_of_date="2026-06-22",
     )
 
+    if report_status not in {"ok", "partial_error"} or validation_status == "error":
+        assert candidate is None
+        return
     assert candidate is not None
     candidate_summary = _require_mapping(candidate["summary"])
     assert candidate["artifact_id"] == "explorer_incumbent_artifact"
@@ -2893,6 +4664,7 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
         path.write_text(
             json.dumps(
                 {
+                    "status": "ok",
                     "alignment_mode": "formal-current",
                     "results": {
                         "fairness_window_qualification": {
@@ -3034,6 +4806,83 @@ def test_temporal_oos_qualification_accepts_strict_post_training_window() -> Non
     assert qualification["status"] == "ok"
     assert qualification["can_be_used_for_replace_decision"] is True
     assert qualification["temporal_oos_status"] == "ok"
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("fit_before", "ok"), ("fit_equal", "ok"),
+    ("future", "fit_after_training_cutoff"),
+    ("missing_end", "unavailable"), ("missing_start", "unavailable"),
+    ("missing_artifact", "unavailable"), ("missing_model", "unavailable"),
+    ("default", "ok"), ("default_wrong_values", "unavailable"),
+    ("raw7", "unused"), ("disabled", "unused"), ("legacy", "legacy_unproven"),
+    ("contract_enabled_top_disabled", "fit_after_training_cutoff"),
+    ("contract_disabled_top_enabled", "unused"),
+    ("contract_raw7", "unused"), ("effective_disabled", "unused"),
+    ("contract_enabled_effective_disabled", "fit_after_training_cutoff"),
+])
+def test_sector_calibration_fit_cutoff_qualifies_temporal_oos(case, expected):
+    node = {
+        "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+        "ready": True, "model_version_id": "sector-model", "artifact_path": "sector-model/manifest.json",
+        "data_start_date": "2026-01-01", "data_end_date": "2026-07-24",
+        "created_at_utc": "2026-08-01T00:00:00Z",
+        "calibration": {"heat_strength_high": 0.3, "heat_strength_low": -0.2},
+    }
+    metadata = {"enable_sector_features": True, "sector_features": {"calibration": node}}
+    if case == "fit_before":
+        node["data_end_date"] = "2026-07-23"
+    elif case in {"future", "raw7", "disabled"}:
+        node["data_end_date"] = "2026-07-25"
+        if case == "raw7":
+            metadata["enable_sector_raw_facts"] = True
+        elif case == "disabled":
+            metadata["enable_sector_features"] = False
+    elif case.startswith("missing_"):
+        node.pop({"missing_end": "data_end_date", "missing_start": "data_start_date", "missing_artifact": "artifact_path", "missing_model": "model_version_id"}[case])
+    elif case in {"default", "default_wrong_values"}:
+        node.clear()
+        node.update({
+            "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+            "ready": False, "calibration": {
+                "heat_strength_high": 0.2 if case == "default" else 0.3, "heat_strength_low": -0.2,
+            },
+        })
+    elif case == "legacy":
+        node.pop("binding_version")
+    elif case in {
+        "contract_enabled_top_disabled", "contract_disabled_top_enabled", "contract_raw7",
+        "effective_disabled", "contract_enabled_effective_disabled",
+    }:
+        node["data_end_date"] = "2026-07-25"
+        if case == "contract_enabled_top_disabled":
+            metadata["enable_sector_features"] = False
+            metadata["observation_contract"] = {"enable_sector_features": True}
+        elif case == "contract_disabled_top_enabled":
+            metadata["observation_contract"] = {"enable_sector_features": False}
+        elif case == "contract_raw7":
+            metadata["observation_contract"] = {"enable_sector_features": True, "enable_sector_raw_facts": True}
+        elif case == "effective_disabled":
+            metadata["observation_profile_effective_switches"] = {"enable_sector_features": False}
+        else:
+            metadata["observation_profile_effective_switches"] = {"enable_sector_features": False}
+            metadata["observation_contract"] = {"enable_sector_features": True}
+    status = _resolve_sector_calibration_temporal_status(metadata=metadata, training_as_of_date="2026-07-24")
+    assert status == expected
+    qualification = _apply_temporal_oos_qualification(
+        fairness_window_qualification={"status": "ok", "can_be_used_for_replace_decision": True, "required_for_replace_decision": True},
+        challenger_training_as_of_date="2026-07-24",
+        compare_window_start="2026-07-27", compare_window_end="2026-07-31",
+        sector_calibration_status=status,
+    )
+    if expected in {"ok", "unused", "legacy_unproven"}:
+        assert qualification["temporal_oos_status"] == "ok"
+        assert qualification["can_be_used_for_replace_decision"] is True
+        if case == "legacy":
+            assert status != "ok"  # No claim that the legacy calibration itself has PIT proof.
+    else:
+        assert qualification["temporal_oos_status"] == "unavailable"
+        assert qualification["can_be_used_for_replace_decision"] is False
+        assert qualification["reason"] == f"sector_calibration_{expected}"
 
 
 def test_formal_reference_compare_summary_keeps_missing_win_metrics_unknown() -> None:
@@ -3278,7 +5127,8 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
     )
 
 
-def test_registry_write_gate_allows_formal_post_training_oos_winner() -> None:
+@pytest.mark.parametrize("risk_case", ["normal", "missing", "both_missing", "changed", "training_missing", "training_both_missing", "training_changed", "training_bad_hash", "policy_missing", "policy_both_missing", "policy_changed", "policy_bad_hash", "evaluation_policy_missing", "evaluation_policy_both_missing", "evaluation_policy_changed", "evaluation_policy_bad_hash", "execution_missing", "execution_prior_missing", "execution_both_missing", "execution_bad_hash", "execution_prior_bad_hash", "execution_both_bad_hash", "execution_changed"])
+def test_registry_write_gate_allows_formal_post_training_oos_winner(risk_case) -> None:
     challenger_summary = {
         "status": "ready",
         "promotion_metric_scope": "post_training_oos",
@@ -3290,6 +5140,11 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner() -> None:
             "winner": "challenger",
             "promotion_metric_scope": "post_training_oos",
             "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+            "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+            "compare_summary": _policy_raw_temporal_summary("2026-06-20", "2026-06-22", "2026-07-24"),
+            "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+            "bound_market_env": _paired_bound_market_env_identity(),
             "rolling_research_account_evidence": _continuous_account_evidence(),
         },
         "effective_25d_evidence_status": "ok",
@@ -3321,21 +5176,108 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner() -> None:
     }
     runtime_metadata = {
         "training_release_lane": "formal_challenger",
+        "prepared_training_data_identity": _prepared_training_identity(),
+        "training_policy_config_snapshot": _training_policy_snapshot(),
+        "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
         "request_purpose": "formal_challenger",
-        "as_of_date": "2026-06-26",
+        "as_of_date": "2026-06-20",
         "compare_baseline_run_id": "rl_explorer_20260629_150337_40609",
         "compare_baseline_artifact_id": "trader_rl_explorer_2026-06-26_rl_explorer_20260629_150337_40609",
         "compare_baseline_manifest_path": "/app/runtime_data/training_runs/rl_explorer_20260629_150337_40609/manifest.json",
         "compare_baseline_as_of_date": "2026-06-26",
         "compare_baseline_source": "formal_current_fairness_replay",
+        "relative_cross_seed_prior": {"identity": {"as_of_date": "2026-06-20", "selection_identity": {
+            "prepared_training_data_identity": _prepared_training_identity(),
+            "training_policy_config_snapshot": _training_policy_snapshot(),
+            "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
+        }}, "policy_raw_compare": {
+            "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+            "bound_market_env": _paired_bound_market_env_identity(),
+            "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+            "compare_summary": _policy_raw_temporal_summary("2026-06-20", "2026-06-22", "2026-07-24"),
+            "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+        }},
     }
 
+    if risk_case.startswith("execution_"):
+        current_identity = _prepared_training_identity(suspended=risk_case == "execution_changed")
+        if risk_case.endswith("missing"):
+            current_identity.pop("execution_facts")
+        elif risk_case.endswith("bad_hash"):
+            execution_facts = current_identity["execution_facts"]
+            assert isinstance(execution_facts, dict)
+            execution_facts["sha256"] = "g" * 64
+        if not risk_case.startswith("execution_prior_"):
+            runtime_metadata["prepared_training_data_identity"] = current_identity
+        if risk_case.startswith(("execution_both_", "execution_prior_")):
+            runtime_metadata["relative_cross_seed_prior"]["identity"]["selection_identity"]["prepared_training_data_identity"] = json.loads(json.dumps(current_identity))
+    elif risk_case.startswith("evaluation_policy_"):
+        identity = challenger_summary["policy_raw_compare"]["shared_execution_condition_identity"]
+        field = "evaluation_policy_config_snapshot"
+        if risk_case in {"evaluation_policy_missing", "evaluation_policy_both_missing"}:
+            identity.pop(field)
+        elif risk_case == "evaluation_policy_changed":
+            identity[field]["config"]["stop_loss_policy"]["enabled"] = False
+            identity[field]["config_sha256"] = _execution_condition_digest(identity[field]["config"])
+        else:
+            identity[field]["config_sha256"] = "0" * 64
+        identity["content_digest"] = _execution_condition_digest({key: value for key, value in identity.items()
+                                                                 if key not in {"status", "reasons", "content_digest", "facts_only"}})
+        if risk_case == "evaluation_policy_both_missing":
+            runtime_metadata["relative_cross_seed_prior"]["policy_raw_compare"]["shared_execution_condition_identity"] = identity
+    elif risk_case.startswith("policy_"):
+        snapshot = runtime_metadata["training_policy_config_snapshot"]
+        if risk_case in {"policy_missing", "policy_both_missing"}:
+            runtime_metadata.pop("training_policy_config_snapshot")
+            if risk_case == "policy_both_missing":
+                runtime_metadata["relative_cross_seed_prior"]["identity"]["selection_identity"].pop("training_policy_config_snapshot")
+        elif risk_case == "policy_changed":
+            snapshot["config"]["stop_loss_policy"]["enabled"] = False
+            snapshot["config_sha256"] = _execution_condition_digest(snapshot["config"])
+        else:
+            snapshot["config_sha256"] = "0" * 64
+    elif risk_case.startswith("training_"):
+        snapshot = runtime_metadata["training_risk_config_snapshot"]
+        if risk_case in {"training_missing", "training_both_missing"}:
+            runtime_metadata.pop("training_risk_config_snapshot")
+            if risk_case == "training_both_missing":
+                runtime_metadata["relative_cross_seed_prior"]["identity"]["selection_identity"].pop("training_risk_config_snapshot")
+        elif risk_case == "training_changed":
+            snapshot["config"]["max_position_size"] = 0.2
+            snapshot["config_sha256"] = _execution_condition_digest(snapshot["config"])
+        else:
+            snapshot["config_sha256"] = "0" * 64
+    elif risk_case != "normal":
+        identity = challenger_summary["policy_raw_compare"]["shared_execution_condition_identity"]
+        if risk_case in {"missing", "both_missing"}:
+            identity.pop("evaluation_risk_config_snapshot")
+        else:
+            snapshot = identity["evaluation_risk_config_snapshot"]
+            snapshot["config"]["max_position_size"] = 0.2
+            snapshot["config_sha256"] = _execution_condition_digest(snapshot["config"])
+        identity["content_digest"] = _execution_condition_digest({key: value for key, value in identity.items()
+                                                                 if key not in {"status", "reasons", "content_digest", "facts_only"}})
+        if risk_case == "both_missing":
+            runtime_metadata["relative_cross_seed_prior"]["policy_raw_compare"]["shared_execution_condition_identity"] = identity
     gate = _evaluate_registry_write_gate(
         promotion_decision=promotion_decision,
         challenger_summary=challenger_summary,
         runtime_metadata=runtime_metadata,
     )
 
+    if risk_case != "normal":
+        assert gate["allowed"] is False
+        if risk_case.startswith("execution_"):
+            expected_reason = ("formal_repeat_training_execution_facts_mismatch" if risk_case == "execution_changed"
+                               else "training_tradability_identity_missing_or_invalid")
+            assert gate["reason"] == expected_reason
+            return
+        expected = (
+            "training_policy_snapshot" if risk_case.startswith("policy_") else
+            "training_risk_snapshot" if risk_case.startswith("training_") else "execution_condition"
+        )
+        assert expected in gate["reason"]
+        return
     assert bool(gate.get("allowed")) is True
     assert str(gate.get("status") or "") == "allowed"
     assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
@@ -3343,7 +5285,183 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner() -> None:
     assert bool(gate.get("diagnostic_only")) is False
 
 
+@pytest.mark.parametrize("case", [
+    "oos", "overlap", "missing", "bad_dates", "derived_only", "retry_recovery",
+    "wrong_training_cutoff", "missing_actual_cutoff", "wrong_actual_start", "wrong_actual_end", "conflicting_qualification",
+    "selector_rejected", "outer_permission_missing", "outer_permission_string", "incumbent_selector_rejected",
+])
+def test_policy_raw_temporal_evidence_reaches_registry_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    from copy import deepcopy
+
+    start, end = "2026-06-22", "2026-07-24"
+    cutoff = start if case == "overlap" else "" if case == "missing" else "2026-06-19"
+    from zservices.trading.production_aligned_replay_service import _apply_selector_temporal_qualification
+
+    base_fairness = _apply_selector_temporal_qualification(
+        qualification={"status": "ok", "required_for_replace_decision": True, "can_be_used_for_replace_decision": True},
+        selector_identity={"historical_override_only": case == "selector_rejected"},
+    )
+    fairness = _apply_temporal_oos_qualification(
+        fairness_window_qualification=base_fairness,
+        challenger_training_as_of_date=cutoff,
+        compare_window_start="2026-07-25" if case == "bad_dates" else start,
+        compare_window_end=end,
+    )
+    if case == "outer_permission_missing":
+        fairness.pop("can_be_used_for_replace_decision")
+    elif case == "outer_permission_string":
+        fairness["can_be_used_for_replace_decision"] = "false"
+    temporal = deepcopy(fairness["temporal_oos_qualification"])
+    offline = {"results": {"trend__25": {
+        "window_start": start, "window_end": end, "horizon": 25, "plan_coverage_ratio": 1.0,
+        "effective_25d_evidence": {"status": "ok"},
+        "candidate": {
+            "replay_mode": eval_flow_helpers.POLICY_RAW_ORDER_REPLAY_MODE,
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+            "metrics": {"total_return": 0.04, "final_value": 52000.0, "trade_count": 10},
+            "execution_diagnostics": {"cost": {"fees_total": 100.0}},
+        },
+    }}}
+    summary = _build_formal_reference_compare_summary(
+        offline_eval_payload=offline, trader_type="trend", artifact_id="challenger",
+        fairness_window_qualification=fairness, replay_report={"results": {}},
+        formal_reference_eval={"status": "executed", "evaluation_target_source": "policy_raw_seat_local",
+                               "bound_market_env": _paired_bound_market_env_identity()["challenger"],
+                               "fairness_window_qualification": deepcopy(fairness)},
+    )
+    if case in {"selector_rejected", "outer_permission_missing", "outer_permission_string"}:
+        assert summary["status"] == "degraded"
+        assert summary["promotion_metric_scope"] == "unavailable"
+    if case == "derived_only":
+        # A copied display label must never replace the original qualification.
+        summary["formal_reference_eval"] = {"status": "executed"}
+        summary["temporal_overlap_diagnostic"] = temporal
+    incumbent_summary = deepcopy(summary)
+    incumbent_summary["profitability_after_fee"] = 0.01
+    if case != "derived_only":
+        incumbent_summary["formal_reference_eval"]["bound_market_env"] = _paired_bound_market_env_identity()["incumbent"]
+    if case == "incumbent_selector_rejected":
+        incumbent_summary["formal_reference_eval"]["fairness_window_qualification"] = _apply_selector_temporal_qualification(
+            qualification=deepcopy(fairness), selector_identity={"historical_override_only": True},
+        )
+    paired = _paired_execution_evidence()["shared_execution_condition_identity"]
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(json.dumps({"evaluation_target_source": "policy_raw_seat_local"}), encoding="utf-8")
+    outcome = {
+        "status": "executed", "compare_window_start": start, "compare_window_end": end,
+        "compare_summary": summary,
+        "incumbent_compare_candidate": {"artifact_id": "incumbent", "summary": incumbent_summary},
+        "paired_input_digest_validation": {
+            "status": "ok", "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+            "shared_execution_condition_identity": paired, "evaluation_snapshot_input_receipt": _snapshot_input_receipt(end),
+        },
+        "paired_rolling_account_validation": _continuous_account_evidence(),
+    }
+    failures_remaining = 2 if case == "retry_recovery" else 0
+
+    def replay_outcome(**_kwargs):
+        nonlocal failures_remaining
+        if failures_remaining:
+            failures_remaining -= 1
+            return {"status": "error", "reason": "isolated_replay_failed"}
+        return deepcopy(outcome)
+
+    monkeypatch.setattr(eval_flow_helpers, "_execute_formal_reference_eval_sidecar_impl", replay_outcome)
+    runtime_metadata = {
+        "training_release_lane": "formal_challenger", "as_of_date": cutoff,
+        "prepared_training_data_identity": _prepared_training_identity(),
+        "training_risk_config_snapshot": paired["evaluation_risk_config_snapshot"],
+        "training_policy_config_snapshot": _training_policy_snapshot(),
+        "relative_cross_seed_prior": {
+            "identity": {"as_of_date": cutoff, "selection_identity": {
+                "prepared_training_data_identity": _prepared_training_identity(),
+                "training_risk_config_snapshot": paired["evaluation_risk_config_snapshot"],
+                "training_policy_config_snapshot": _training_policy_snapshot(),
+            }},
+            "policy_raw_compare": {
+                "compare_summary": {"policy_raw_execution_evidence": {"fairness_window_qualification": deepcopy(fairness)}},
+                "shared_execution_condition_identity": paired, "evaluation_snapshot_input_receipt": _snapshot_input_receipt(end),
+                "bound_market_env": _paired_bound_market_env_identity(),
+                "compare_window_start": start, "compare_window_end": end,
+            },
+        },
+    }
+    attempts = 4 if case == "retry_recovery" else 2
+    if case == "wrong_training_cutoff":
+        runtime_metadata["as_of_date"] = "2026-07-27"
+    elif case == "missing_actual_cutoff":
+        runtime_metadata.pop("as_of_date")
+    elif case == "conflicting_qualification":
+        summary["temporal_oos_qualification"] = {
+            **temporal, "status": "unavailable", "can_be_used_for_replace_decision": False,
+        }
+    if case == "wrong_actual_start":
+        outcome["compare_window_start"] = "2026-06-23"
+    elif case == "wrong_actual_end":
+        outcome["compare_window_end"] = "2026-07-23"
+    for attempt in range(attempts):
+        raw = _execute_policy_raw_compare_sidecar(
+            runtime_dir=tmp_path, request_path=request_path, trader_type="trend", artifact_id="challenger",
+        )
+        actual_summary = dict(raw.get("compare_summary") or {})
+        if case == "derived_only":
+            actual_summary["temporal_overlap_diagnostic"] = deepcopy(temporal)
+        actual_summary["policy_raw_compare"] = raw
+        gate = _evaluate_registry_write_gate(
+            promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                                "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                                "cross_seed_prior_run_id": "seed1"},
+            challenger_summary=actual_summary, runtime_metadata=runtime_metadata,
+        )
+        expected_allowed = case == "oos" or case == "retry_recovery" and attempt >= 2
+        assert gate["allowed"] is expected_allowed, gate
+        if case in {"selector_rejected", "outer_permission_missing", "outer_permission_string", "incumbent_selector_rejected"}:
+            assert raw["status"] == "ready"
+            assert raw["policy_raw_fairness_qualification"]["can_be_used_for_model_promotion"] is False
+            assert gate["reason"] == "formal_challenger_temporal_oos_evidence_missing"
+        persisted = json.loads((tmp_path / "policy_raw_compare_result.json").read_text(encoding="utf-8"))
+        if "compare_summary" in raw:
+            assert persisted["compare_summary"] == raw["compare_summary"]
+            restored_summary = dict(persisted["compare_summary"])
+            if case == "derived_only":
+                restored_summary["temporal_overlap_diagnostic"] = deepcopy(temporal)
+            restored_summary["policy_raw_compare"] = persisted
+            assert _evaluate_registry_write_gate(
+                promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                                    "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                                    "cross_seed_prior_run_id": "seed1"},
+                challenger_summary=restored_summary, runtime_metadata=runtime_metadata,
+            ) == gate
+        else:
+            assert persisted["status"] == "error"
+        if expected_allowed:
+            evidence = actual_summary["policy_raw_execution_evidence"]
+            assert evidence["fairness_window_qualification"]["temporal_oos_qualification"] == temporal
+            incumbent_evidence = raw["incumbent_compare_candidate"]["summary"]["policy_raw_execution_evidence"]
+            assert incumbent_evidence["fairness_window_qualification"] == fairness
+        elif case == "derived_only":
+            assert gate["reason"] == "formal_challenger_temporal_oos_evidence_missing"
+        elif case in {"overlap", "missing", "bad_dates"}:
+            expected_reason = (
+                "formal_challenger_fallback_policy_raw_evidence_not_allowed" if case == "overlap"
+                else "formal_challenger_temporal_oos_evidence_missing"
+            )
+            assert gate["reason"] == expected_reason
+        elif case == "retry_recovery":
+            assert raw["status"] == "error"
+            assert raw["reason"] == "isolated_replay_failed"
+        else:
+            assert raw["status"] == "ready"
+
+
 def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winner() -> None:
+    temporal = _apply_temporal_oos_qualification(
+        fairness_window_qualification={"required_for_replace_decision": True},
+        challenger_training_as_of_date="2026-07-24",
+        compare_window_start="2026-06-22", compare_window_end="2026-07-24",
+    )
     gate = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -3358,7 +5476,13 @@ def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winne
             "status": "ready",
             "winner": "challenger",
             "promotion_metric_scope": "overlap_diagnostic",
+            "compare_summary": {"evaluation_target_source": "policy_raw_seat_local",
+                                "policy_raw_execution_evidence": {"fairness_window_qualification": temporal}},
             "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+                "bound_market_env": _paired_bound_market_env_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "effective_25d_evidence_status": "ok",
@@ -3376,6 +5500,7 @@ def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winne
         runtime_metadata={
             "training_release_lane": "formal_challenger",
             "request_purpose": "formal_challenger",
+            "as_of_date": "2026-07-24",
         },
     )
 
@@ -3401,6 +5526,10 @@ def test_registry_write_gate_rejects_known_fallback_policy_raw_source() -> None:
                 "promotion_metric_scope": "post_training_oos",
                 "evidence_source": "research_paired_fair25d_fallback",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+                "bound_market_env": _paired_bound_market_env_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "formal_reference_eval": {
@@ -3485,6 +5614,10 @@ def test_registry_write_gate_rejects_policy_raw_single_seed_winner() -> None:
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+                "bound_market_env": _paired_bound_market_env_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
         },
@@ -3564,6 +5697,11 @@ def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_con
                 "winner": "challenger",
                 "promotion_metric_scope": "post_training_oos",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+                "compare_summary": _policy_raw_temporal_summary("2026-06-19", "2026-06-22", "2026-07-24"),
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+                "bound_market_env": _paired_bound_market_env_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "formal_reference_eval": {
@@ -3581,10 +5719,24 @@ def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_con
         runtime_metadata={
             "training_release_lane": "formal_challenger",
             "request_purpose": "formal_challenger",
-            "as_of_date": "2026-08-04",
+            "as_of_date": "2026-06-19",
             "compare_baseline_run_id": "legacy-formal-baseline",
             "compare_baseline_as_of_date": "2026-07-31",
             "compare_baseline_source": "legacy_formal_compare",
+            "prepared_training_data_identity": _prepared_training_identity(),
+            "training_policy_config_snapshot": _training_policy_snapshot(),
+            "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
+            "relative_cross_seed_prior": {"identity": {"as_of_date": "2026-06-19", "selection_identity": {
+                "prepared_training_data_identity": _prepared_training_identity(),
+                "training_policy_config_snapshot": _training_policy_snapshot(),
+                "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
+            }}, "policy_raw_compare": {
+                "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
+                "bound_market_env": _paired_bound_market_env_identity(),
+                "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
+                "compare_summary": _policy_raw_temporal_summary("2026-06-19", "2026-06-22", "2026-07-24"),
+                "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
+            }},
         },
     )
 

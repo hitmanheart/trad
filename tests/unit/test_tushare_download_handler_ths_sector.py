@@ -6,11 +6,19 @@
 
 from __future__ import annotations
 
-from typing import cast
+import json
+from collections.abc import Callable
+from hashlib import sha256
+from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
+import pytest
+import requests
+import tushare.pro.client as sdk_client
 
 from share.types import DataType
+from tools.apply_tushare_http_status_patch import patched_client_source
 from trad_data.sources.tushare.tushare_loader import TushareLoader
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
@@ -173,6 +181,13 @@ class _FakeLoader:
 
 def _as_tushare_loader(loader: _FakeLoader) -> TushareLoader:
     return cast(TushareLoader, loader)
+
+
+def _isolated_sdk_query() -> Callable[..., pd.DataFrame]:
+    source = Path(str(sdk_client.__file__)).read_bytes()
+    namespace: dict[str, Any] = {"__name__": "_tushare_http_status_contract"}
+    exec(compile(patched_client_source(source), "<isolated-tushare-client>", "exec"), namespace)
+    return cast(Callable[..., pd.DataFrame], namespace["DataApi"]("test-token").query)
 
 
 def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None:
@@ -338,3 +353,185 @@ def test_tushare_download_handler_sector_moneyflow_empty_result_retries_then_suc
     assert loader.pro.moneyflow_ind_calls == 2
     assert loader.pro.moneyflow_cnt_calls == 2
     assert len(sleep_calls) == 2
+
+
+@pytest.mark.parametrize("existing_target", [False, True])
+@pytest.mark.parametrize("response_kind", [
+    "none", "non_frame", "missing_sector", "missing_stock", "row_without_columns",
+    "wrong_sector", "null_sector", "nan_stock", "blank_stock", "exception",
+    "http_403", "http_429", "http_500",
+])
+def test_member_malformed_response_preserves_snapshot_and_recovers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, response_kind: str, existing_target: bool,
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
+    monkeypatch.setattr("zservices.data.extensions.tushare_download_handler._wait_api_slot", lambda _name: None)
+    handler = TushareDownloadHandler()
+    loader = _FakeLoader()
+    handler.tushare_loader = _as_tushare_loader(loader)
+    real_member = loader.pro.ths_member
+
+    query = _isolated_sdk_query() if response_kind.startswith("http_") else None
+    http_attempts: list[int] = []
+
+    def failed_post(url: str, **_kwargs: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = int(response_kind.removeprefix("http_"))
+        http_attempts.append(response.status_code)
+        response.url = url
+        return response
+
+    if query is not None:
+        monkeypatch.setattr(requests, "post", failed_post)
+        monkeypatch.setattr("zservices.data.extensions.tushare_download_handler.time.sleep", lambda _seconds: None)
+
+    def malformed_member(*, ts_code: str) -> object:
+        if ts_code == "885001.TI":
+            return real_member(ts_code=ts_code)
+        if query is not None:
+            return query("ths_member", ts_code=ts_code)
+        if response_kind == "exception":
+            raise RuntimeError("injected_member_provider_failure")
+        responses: dict[str, object] = {
+            "none": None,
+            "non_frame": {"error": "invalid_provider_response"},
+            "missing_sector": pd.DataFrame({"con_code": ["000001.SZ"]}),
+            "missing_stock": pd.DataFrame({"ts_code": [ts_code]}),
+            "row_without_columns": pd.DataFrame(index=[0]),
+            "wrong_sector": pd.DataFrame({"ts_code": ["885001.TI"], "con_code": ["000001.SZ"]}),
+            "null_sector": pd.DataFrame({"ts_code": [None], "con_code": ["000001.SZ"]}),
+            "nan_stock": pd.DataFrame({"ts_code": [ts_code], "con_code": [float("nan")]}),
+            "blank_stock": pd.DataFrame({"ts_code": [ts_code], "con_code": ["  "]}),
+        }
+        return responses[response_kind]
+
+    monkeypatch.setattr(loader.pro, "ths_member", malformed_member)
+
+    class Metadata(MetadataManager):
+        def __init__(self) -> None:
+            super().__init__(metadata_root=str(tmp_path / "metadata"))
+            self.updates: list[dict[str, object]] = []
+            self.saves = 0
+
+        def update_metadata(self, data_type: DataType, key: str, **kwargs: object) -> None:
+            self.updates.append(dict(kwargs))
+            super().update_metadata(data_type, key, **kwargs)
+
+        def save(self, data_type: DataType) -> None:
+            self.saves += 1
+            super().save(data_type)
+
+    metadata = Metadata()
+    MetadataManager.update_metadata(metadata, DataType.THS_MEMBER, "20260201", record_count=1)
+    MetadataManager.save(metadata, DataType.THS_MEMBER)
+    metadata_path = metadata.metadata_root / "ths_member.meta.json"
+    old_metadata = metadata_path.read_bytes()
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    monkeypatch.setattr(core, "data_root", tmp_path, raising=False)
+    monkeypatch.setattr(core, "tushare_handler", handler, raising=False)
+    monkeypatch.setattr(core, "metadata_manager", metadata, raising=False)
+    target = tmp_path / core._get_global_versioned_rel_path(data_type=DataType.THS_MEMBER)
+    target.parent.mkdir(parents=True)
+    old_bytes = b"ts_code,con_code\n885009.TI,600000.SH\n"
+    previous = target.parent / "ths_member_20260201.csv"
+    previous.write_bytes(old_bytes)
+    if existing_target:
+        target.write_bytes(old_bytes)
+
+    for _attempt in range(2):
+        result = core.download_global_versioned(DataType.THS_MEMBER, force=True)
+        assert result.status.value == "failed"
+        assert "885002.TI" in str(result.error_message)
+        assert previous.read_bytes() == old_bytes
+        assert target.exists() is existing_target
+        if existing_target:
+            assert target.read_bytes() == old_bytes
+        assert metadata.updates == []
+        assert metadata.saves == 0
+        assert metadata_path.read_bytes() == old_metadata
+
+    if query is not None:
+        assert len(http_attempts) == (4 if response_kind == "http_429" else 2)
+
+    monkeypatch.setattr(loader.pro, "ths_member", real_member)
+    recovered = core.download_global_versioned(DataType.THS_MEMBER, force=True)
+    assert recovered.status.value == "completed"
+    pd.testing.assert_frame_equal(
+        pd.read_csv(target),
+        pd.concat([real_member(ts_code="885001.TI"), real_member(ts_code="885002.TI")], ignore_index=True),
+    )
+    assert metadata.updates[-1]["record_count"] == 3
+    assert metadata.saves == 1
+    assert previous.read_bytes() == old_bytes
+    persisted_metadata = MetadataManager(metadata_root=str(metadata.metadata_root))
+    assert persisted_metadata.get_metadata(DataType.THS_MEMBER, "20260201") is not None
+    assert metadata_path.read_bytes() != old_metadata
+
+
+def test_member_zero_row_response_remains_valid(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "initialize_tushare_loader", lambda self: None)
+    monkeypatch.setattr("zservices.data.extensions.tushare_download_handler._wait_api_slot", lambda _name: None)
+    handler = TushareDownloadHandler()
+    loader = _FakeLoader()
+    handler.tushare_loader = _as_tushare_loader(loader)
+    real_member = loader.pro.ths_member
+
+    def member_with_empty_sector(*, ts_code: str) -> pd.DataFrame:
+        return real_member(ts_code=ts_code) if ts_code == "885001.TI" else pd.DataFrame()
+
+    monkeypatch.setattr(loader.pro, "ths_member", member_with_empty_sector)
+    actual = handler.download(DataType.THS_MEMBER)
+    assert isinstance(actual, pd.DataFrame)
+    pd.testing.assert_frame_equal(actual, real_member(ts_code="885001.TI"))
+
+
+@pytest.mark.parametrize("api_name", ["daily", "trade_cal", "ths_member"])
+@pytest.mark.parametrize("response_kind", ["normal", "empty", "empty_fields", "api_error"])
+def test_sdk_http_success_keeps_provider_result_semantics(
+    monkeypatch: pytest.MonkeyPatch, api_name: str, response_kind: str,
+) -> None:
+    columns = [] if response_kind == "empty_fields" else ["ts_code"]
+    items = [["000001.SZ"]] if response_kind == "normal" else []
+    calls: list[dict[str, object]] = []
+
+    def post(url: str, **kwargs: object) -> requests.Response:
+        calls.append({"url": url, **kwargs})
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url
+        response._content = json.dumps({
+            "code": 2002 if response_kind == "api_error" else 0,
+            "msg": "provider_permission_denied",
+            "data": {"fields": columns, "items": items},
+        }).encode()
+        return response
+
+    monkeypatch.setattr(requests, "post", post)
+    query = _isolated_sdk_query()
+    if response_kind == "api_error":
+        with pytest.raises(Exception, match="provider_permission_denied"):
+            query(api_name, fields="ts_code", trade_date="20261016")
+    else:
+        actual = query(api_name, fields="ts_code", trade_date="20261016")
+        pd.testing.assert_frame_equal(actual, pd.DataFrame(items, columns=columns))
+    assert len(calls) == 1
+    assert calls[0]["timeout"] == 30
+    payload = calls[0]["json"]
+    assert isinstance(payload, dict)
+    assert payload["api_name"] == api_name
+    assert payload["fields"] == "ts_code"
+    params = payload["params"]
+    assert isinstance(params, dict)
+    assert params["trade_date"] == "20261016"
+
+
+def test_sdk_http_patch_accepts_only_verified_source_and_is_idempotent() -> None:
+    source = Path(str(sdk_client.__file__)).read_bytes()
+    patched = patched_client_source(source)
+    assert sha256(patched).hexdigest() == "6954781aa8a445cb6b5dc9d697a83dfb7d6ea3bc98d6bed26530ff730805557f"
+    assert patched_client_source(patched) == patched
+    with pytest.raises(RuntimeError, match="Unrecognized Tushare client source"):
+        patched_client_source(source + b"\n# unexpected dependency change\n")

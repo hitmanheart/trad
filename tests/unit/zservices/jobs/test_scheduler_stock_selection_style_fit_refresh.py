@@ -23,12 +23,14 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _apply_score_return_blend_to_by_trader,
     _handle_stock_selection_snapshot_persist_error,
     _persist_stock_selection_snapshots,
+    _refresh_stock_selection_quality,
     _SchedulerLike,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
+from zservices.training import stock_selection_quality_service as quality_service
 
 
 def _write_json(path: Path, payload: dict[Any, Any]) -> None:
@@ -114,6 +116,244 @@ class _DummyLogger:
 
 def _dummy_scheduler() -> _SchedulerLike:
     return cast(_SchedulerLike, _DummyScheduler())
+
+
+def _prepare_live_quality_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    runtime = tmp_path / "runtime_data"
+    unified = tmp_path / "unified"
+    raw = unified / "raw" / "stock" / "stock_daily" / "daily"
+    adj = unified / "raw" / "stock" / "adj_factor" / "daily"
+    raw.mkdir(parents=True)
+    adj.mkdir(parents=True)
+    symbols = [f"S{i}" for i in range(10)]
+    for day_index, day in enumerate(("02", "05", "06", "07", "08", "09", "12", "13")):
+        rows = ["symbol,open,high,low"]
+        for index, symbol in enumerate(symbols):
+            price = (100 + index) * (1 + 0.001 * index * day_index)
+            rows.append(f"{symbol},{price},{price + 1},{price - 1}")
+        (raw / f"202601{day}_stock_daily.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (adj / f"202601{day}_adj_factor.csv").write_text(
+            "symbol,adj_factor\n" + "".join(f"{symbol},1\n" for symbol in symbols), encoding="utf-8",
+        )
+    monkeypatch.setattr(quality_service, "_resolve_unified_root", lambda explicit_root=None: explicit_root or unified)
+    traders = ("stable", "trend", "opportunistic", "explorer")
+    manifest = runtime / "manifest.json"
+    _write_json(manifest, {"models": [
+        {"trader_type": trader, "horizon_days": 5, "label_version": "label_demo"}
+        for trader in traders
+    ]})
+    _write_json(runtime / "stock_selector_registry__global.json", {
+        "current": {"version_id": "selector_demo", "metadata": {"manifest_path": str(manifest)}},
+    })
+    _write_json(runtime / "stock_selection_history" / "2026-01-02_stock_selection_by_trader.json", {
+        "as_of_date": "2026-01-02", "stock_selector_version_id": "selector_demo",
+        "stock_selection_by_trader": {trader: {
+            "selected_symbols": ["S9", "S8"], "scores": [9.0, 8.0],
+            "ranked_symbols": list(reversed(symbols)), "ranked_scores": list(range(9, -1, -1)),
+            "ranked_score_schema_version": "v1_float_aligned",
+            "diagnostics": {"label_version": "label_demo"},
+        } for trader in traders},
+    })
+    return runtime
+
+
+def _run_quality_refresh(runtime: Path, task: DataUpdateTask, *, day: str = "2026-01-13", version: str = "selector_demo") -> None:
+    _refresh_stock_selection_quality(
+        _dummy_scheduler(), task=task, runtime_dir=runtime, as_of_date=day,
+        selector_version_id=version, trace_id="quality-test",
+    )
+
+
+def test_live_quality_refresh_real_producer_persistence_and_consumer_repeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    for _ in range(2):
+        _run_quality_refresh(runtime, task)
+        summary = _require_mapping(task.metadata["stock_selection_quality_refresh"])
+        assert summary["status"] == "ok"
+        assert summary["weekly_rollup_status"] == "ok"
+        latest = json.loads((runtime / "stock_selection_quality_last.json").read_text(encoding="utf-8"))
+        assert latest["as_of_date"] == "2026-01-13"
+        assert latest["source"] == "stock_selection_history_live_scores"
+        assert set(latest["by_trader"]) == {"stable", "trend", "opportunistic", "explorer"}
+        assert latest["metadata"]["short_mature_readout"]["requested_signal_days"] == 12
+        consumer = quality_service.load_latest_trader_quality_manifest_summary(
+            runtime_dir=runtime, trader_type="stable", as_of_date="2026-01-13",
+        )
+        assert consumer["status"] == "ready"
+    assert len(list((runtime / "stock_selection_quality_history").glob("*.json"))) == 1
+
+
+@pytest.mark.parametrize("failure", ["missing_registry", "bad_registry", "missing_manifest", "missing_trader", "old_version", "missing_task_version", "market_date"])
+def test_live_quality_refresh_failure_preserves_previous_quality(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    registry_path = runtime / "stock_selector_registry__global.json"
+    if failure == "missing_registry":
+        registry_path.rename(runtime / "registry.backup")
+    elif failure == "bad_registry":
+        registry_path.write_text("{", encoding="utf-8")
+    elif failure == "missing_manifest":
+        _write_json(registry_path, {"current": {"version_id": "selector_demo"}})
+    elif failure == "missing_trader":
+        _write_json(runtime / "manifest.json", {"models": [{"trader_type": "stable", "horizon_days": 5, "label_version": "label_demo"}]})
+    _write_json(runtime / "stock_selection_quality_last.json", {"as_of_date": "2026-01-12", "previous": True})
+    previous = (runtime / "stock_selection_quality_last.json").read_bytes()
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    version = "old" if failure == "old_version" else "" if failure == "missing_task_version" else "selector_demo"
+    _run_quality_refresh(runtime, task, day="2026-01-14" if failure == "market_date" else "2026-01-13", version=version)
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "failed"
+    assert (runtime / "stock_selection_quality_last.json").read_bytes() == previous
+    assert not (runtime / "stock_selection_quality_history").exists()
+
+
+def test_live_quality_refresh_retries_after_failure_and_preserves_newer_latest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    _run_quality_refresh(runtime, task, version="old")
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "failed"
+    _run_quality_refresh(runtime, task)
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "ok"
+    before = {p: p.read_bytes() for p in runtime.rglob("*.json")}
+    _run_quality_refresh(runtime, task, day="2026-01-12")
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "skipped_newer_quality_latest"
+    assert all(p.read_bytes() == contents for p, contents in before.items())
+
+
+def test_live_quality_refresh_insufficient_trader_writes_history_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    manifest_path = runtime / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["models"][-1]["horizon_days"] = 60
+    _write_json(manifest_path, manifest)
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    _run_quality_refresh(runtime, task)
+    summary = _require_mapping(task.metadata["stock_selection_quality_refresh"])
+    assert summary["status"] == "history_only"
+    assert summary["derived_readout_eligible"] is False
+    assert not (runtime / "stock_selection_quality_last.json").exists()
+    assert not (runtime / "stock_selection_quality_weekly_rollup_last.json").exists()
+    history = list((runtime / "stock_selection_quality_history").glob("*.json"))
+    assert len(history) == 1
+    assert "explorer" not in json.loads(history[0].read_text(encoding="utf-8"))["by_trader"]
+
+
+@pytest.mark.parametrize("scenario", ["normal", "quality_failure", "partial"])
+def test_canonical_selection_persistence_calls_live_quality_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    _stub_score_return_blend_applied(monkeypatch)
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service.generate_structure_intent_phase1a_probe_report",
+        lambda **kwargs: {"status": "unavailable"},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.style_fit_shadow_report_service.generate_style_fit_shadow_report",
+        lambda **kwargs: {"status": "unavailable"},
+    )
+    if scenario == "quality_failure":
+        (runtime / "stock_selector_registry__global.json").write_text("{", encoding="utf-8")
+    task = DataUpdateTask(task_id="selection", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    by_trader = _build_full_by_trader()
+    for row in by_trader.values():
+        diagnostics = _require_mapping(row["diagnostics"])
+        diagnostics["label_version"] = "label_demo"
+        row["diagnostics"] = diagnostics
+    if scenario == "partial":
+        by_trader = {"stable": by_trader["stable"]}
+    _persist_stock_selection_snapshots(
+        _dummy_scheduler(), task=task, trace_id="selection-quality-integration",
+        as_of_date="2026-01-13", universe_source="stock_pool",
+        candidate_generation_version_id="cg_demo", selector_version_id="selector_demo",
+        selector=_DummySelector(), by_trader=by_trader, shadow_by_trader={},
+        challenger_candidate_generation_version_id=None, requested_trader_types=list(by_trader),
+    )
+    if scenario == "partial":
+        assert "stock_selection_quality_refresh" not in task.metadata
+        assert not (runtime / "stock_selection_quality_history").exists()
+        return
+    persisted_selection = json.loads((runtime / "stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    assert persisted_selection["stock_selector_version_id"] == "selector_demo"
+    assert persisted_selection["as_of_date"] == "2026-01-13"
+    summary = _require_mapping(task.metadata["stock_selection_quality_refresh"])
+    assert summary["status"] == ("ok" if scenario == "normal" else "failed"), summary
+    assert (runtime / "stock_selection_quality_last.json").exists() == (scenario == "normal")
+
+
+def test_live_quality_refresh_empty_market_data_preserves_previous_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    monkeypatch.setattr(quality_service, "_collect_trading_days_from_unified", lambda **kwargs: [])
+    before = {p: p.read_bytes() for p in runtime.rglob("*.json")}
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    _run_quality_refresh(runtime, task)
+    summary = _require_mapping(task.metadata["stock_selection_quality_refresh"])
+    assert summary["status"] == "failed"
+    assert "no_stock_daily_snapshots" in str(summary["error"])
+    assert all(p.read_bytes() == contents for p, contents in before.items())
+    assert not (runtime / "stock_selection_quality_history").exists()
+
+
+def test_live_quality_refresh_rejects_registry_change_before_persistence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    original = quality_service.build_current_live_stock_selection_quality_snapshot
+
+    def build_then_change_registry(**kwargs: object):
+        snapshot = original(**kwargs)
+        _write_json(runtime / "stock_selector_registry__global.json", {"current": {"version_id": "new_selector"}})
+        return snapshot
+
+    monkeypatch.setattr(quality_service, "build_current_live_stock_selection_quality_snapshot", build_then_change_registry)
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    _run_quality_refresh(runtime, task)
+    summary = _require_mapping(task.metadata["stock_selection_quality_refresh"])
+    assert summary["status"] == "failed"
+    assert summary["error"] == "live_quality_selector_changed_during_build"
+    assert not (runtime / "stock_selection_quality_history").exists()
+
+
+@pytest.mark.parametrize("old_contents", ["{", "{}", '{"as_of_date":"invalid"}'])
+def test_live_quality_refresh_rebuilds_invalid_previous_readout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_contents: str) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    (runtime / "stock_selection_quality_last.json").write_text(old_contents, encoding="utf-8")
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    _run_quality_refresh(runtime, task)
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "ok"
+    latest = json.loads((runtime / "stock_selection_quality_last.json").read_text(encoding="utf-8"))
+    assert latest["as_of_date"] == "2026-01-13"
+
+
+@pytest.mark.parametrize("failure_stage", ["latest", "history", "weekly"])
+def test_live_quality_refresh_reports_write_failure_and_recovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_stage: str) -> None:
+    runtime = _prepare_live_quality_inputs(tmp_path, monkeypatch)
+    task = DataUpdateTask(task_id="quality", task_type=DataUpdateTaskType.STOCK_SELECTION)
+    original_write = quality_service._write_json_atomic
+
+    def fail_target_write(path: Path, payload: Mapping[str, object]) -> None:
+        if (failure_stage == "latest" and path.name == "stock_selection_quality_last.json") or (
+            failure_stage == "history" and path.parent.name == "stock_selection_quality_history"
+        ):
+            raise OSError("isolated_quality_write_failure")
+        original_write(path, payload)
+
+    def fail_weekly(**kwargs: object) -> dict[str, object]:
+        raise OSError("isolated_weekly_write_failure")
+
+    with monkeypatch.context() as patch:
+        if failure_stage == "weekly":
+            patch.setattr(
+                "zservices.training.stock_selection_quality_weekly_rollup_service.generate_stock_selection_quality_weekly_rollup", fail_weekly,
+            )
+        else:
+            patch.setattr(quality_service, "_write_json_atomic", fail_target_write)
+        _run_quality_refresh(runtime, task)
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "failed"
+    # Existing persistence is atomic per file, not a transaction across latest,
+    # history and derivatives: later failures can leave a valid new latest.
+    assert (runtime / "stock_selection_quality_last.json").exists() == (failure_stage != "latest")
+    _run_quality_refresh(runtime, task)
+    assert _require_mapping(task.metadata["stock_selection_quality_refresh"])["status"] == "ok"
+    assert len(list((runtime / "stock_selection_quality_history").glob("*.json"))) == 1
 
 
 def _build_full_by_trader() -> dict[str, dict[str, object]]:

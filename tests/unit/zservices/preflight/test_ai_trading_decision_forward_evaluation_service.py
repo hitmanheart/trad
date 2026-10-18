@@ -17,8 +17,14 @@ from zservices.preflight import ai_trading_decision_forward_evaluation_service a
 from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
     build_ai_trading_decision_forward_evaluation,
 )
+from zservices.trading.named_seat_order_execution import (
+    _build_execution_input_identity,
+    _normalise_execution_market_snapshot,
+)
+from zservices.trading.production_aligned_replay_account_timeline import ROLLING_RESEARCH_SEED_SOURCE
 
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
+FROZEN_COST = {"model_id": "cn_a_stock_v0", "commission": 0.00012, "slippage": 0.0002}
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -49,6 +55,8 @@ def _write_epoch(account_root: Path, lane_id: str) -> None:
     _write_json(
         account_root / "account_epoch.json",
         {
+            "epoch_id": f"fixture-{lane_id}-epoch",
+            "source": ROLLING_RESEARCH_SEED_SOURCE,
             "lane_id": lane_id,
             "research_only": True,
             "initial_capital": 200_000.0,
@@ -79,8 +87,7 @@ def _fixture_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
     formal = project / "ai_trading" / "test" / "formal-account"
     _write_epoch(research / "accounts" / "R", "R")
     _write_epoch(research / "accounts" / "A", "A")
-    (formal / "account_events.jsonl").parent.mkdir(parents=True, exist_ok=True)
-    (formal / "account_events.jsonl").write_text("", encoding="utf-8")
+    _write_epoch(formal, "F")
     return project, research, formal
 
 
@@ -116,6 +123,7 @@ def test_invalid_a_seed_date_is_rejected_as_invalid_identity(tmp_path: Path) -> 
 
 def _plan_payload(*, trader: str, quantity: float, marker: str) -> dict[str, object]:
     return {
+        "plan_metadata": {"cost_model": dict(FROZEN_COST)},
         "diagnostics": {"marker": marker},
         "trading_plan": {
             "orders": [
@@ -129,6 +137,68 @@ def _plan_payload(*, trader: str, quantity: float, marker: str) -> dict[str, obj
             ]
         },
     }
+
+
+def _frozen_market(plan_day: str, outcome_day: str, symbols: tuple[str, ...]) -> dict[str, object]:
+    return _normalise_execution_market_snapshot({
+        "schema_version": "named_seat_execution_market_snapshot_v1",
+        "plan_date": plan_day, "execution_date": outcome_day,
+        "daily_by_symbol": {symbol: {
+            "symbol": symbol, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0,
+            "previous_close": 10.0, "volume": 100_000.0,
+        } for symbol in symbols},
+        "limits": {}, "suspended_symbols": [],
+        "calendar": {"trading_days": [plan_day, outcome_day]},
+    }, required_symbols=symbols, plan_date=plan_day, execution_date=outcome_day)
+
+
+def _bind_a_market_receipt(
+    research: Path, outcome_day: str, *, market: dict[str, object] | None = None,
+    clear_fills: bool = False,
+) -> None:
+    selection = json.loads((research / "execution_selections/A" / f"{outcome_day}.json").read_text())
+    plan_day = selection["plan_date"]
+    final_path = research / selection["selected_plan_path"] / "trading_plan_final.json"
+    plan = json.loads(final_path.read_text())
+    orders = plan["trading_plan"]["orders"]
+    market = market if market is not None else _frozen_market(plan_day, outcome_day, tuple(f"{index:06d}.SZ" for index in range(1, 5)))
+    cost = plan["plan_metadata"]["cost_model"]
+    identity = _build_execution_input_identity(
+        market_snapshot=market,
+        parsed_orders=[{**row, "side": row["action"], "quantity": float(row["quantity"]),
+                        "owner_trader": "A", "seat_id": "A", "source_index": index}
+                       for index, row in enumerate(orders)],
+        plan_date=plan_day, execution_date=outcome_day,
+        commission=float(cost["commission"]), slippage=float(cost["slippage"]),
+    )
+    event_path = research / "accounts/A/account_events.jsonl"
+    events = [json.loads(line) for line in event_path.read_text().splitlines()]
+    def same_day(event: dict[str, object]) -> bool:
+        payload = event["payload"]
+        return isinstance(payload, dict) and payload.get("source_execution_date") == outcome_day
+    events = [event for event in events if not (same_day(event) and (event["type"] == "execution_receipt" or clear_fills))]
+    fills = [event for event in events if same_day(event) and event["type"] == "fill"]
+    source = {
+        "source_scope": "research_track_plan", "execution_scope": "unified_a_account",
+        "source_epoch_id": "fixture-A-epoch", "source_plan_date": plan_day,
+        "source_execution_date": outcome_day, "source_plan_path": final_path.as_posix(),
+        "source_plan_sha256": _file_digest(final_path),
+    }
+    for event in fills:
+        event["payload"].update({**source, "execution_input_digest": identity["digest"]})
+    rejected = len(orders) - len(fills)
+    receipt_id = "unified_a_execution_receipt:" + hashlib.sha256(
+        f"fixture-A-epoch|{plan_day}|{outcome_day}".encode()
+    ).hexdigest()[:32]
+    events.append({
+        "event_id": receipt_id, "event_time": f"{outcome_day}T09:30:00+08:00", "type": "execution_receipt",
+        "payload": {**source, "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                    "execution_input_identity": identity, "order_count": len(orders), "fill_count": len(fills),
+                    "rejected_count": rejected, "blocked_buy_count": rejected, "skipped_sell_count": 0,
+                    "partial_fill_count": 0},
+    })
+    event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    _write_json(research / "execution_market_snapshots" / f"{outcome_day}.json", market)
 
 
 def _seed_outcome(
@@ -253,6 +323,8 @@ def _seed_outcome(
         _write_json(
             validated_root / "trading_plan_final.json",
             {
+                "plan_metadata": {"cost_model": dict(FROZEN_COST)},
+                "execution_allowed": True,
                 "trading_plan": {
                     "orders": [
                         {
@@ -315,6 +387,7 @@ def _seed_outcome(
             "plan_date": plan_day,
             "execution_date": outcome_day,
             "selection_source": "validated" if ai_call_valid else "fallback",
+            "execution_allowed": ai_call_valid,
             "selected_plan_path": selected_relative.as_posix(),
             "selected_plan_content_digest": _plan_root_digest(selected_root),
             "request_id": request_id if ai_call_valid else None,
@@ -347,6 +420,7 @@ def _seed_outcome(
                 },
             },
         )
+        _bind_a_market_receipt(research, outcome_day)
 
 
 def _seed_days(
@@ -373,6 +447,23 @@ def _seed_days(
         for day, values in zip(days, lane_values[lane], strict=True):
             _write_snapshot(root, day, values)
     for index in range(outcome_count):
+        formal_plan = formal.parent / "formal-plans" / days[index] / "trading_plan_final.json"
+        _write_json(formal_plan, {
+            "plan_metadata": {"as_of_date": days[index], "cost_model": dict(FROZEN_COST)},
+            "trading_plan": {"orders": []},
+        })
+        _append_jsonl(formal / "account_events.jsonl", {
+            "event_id": f"fixture-formal-receipt-{index}",
+            "event_time": f"{days[index + 1]}T09:30:00+08:00",
+            "type": "execution_receipt",
+            "payload": {
+                "source_scope": "official_team_plan", "source_epoch_id": "fixture-F-epoch",
+                "source_plan_date": days[index], "source_execution_date": days[index + 1],
+                "source_plan_path": formal_plan.as_posix(), "source_plan_sha256": _file_digest(formal_plan),
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "order_count": 0, "fill_count": 0, "rejected_count": 0,
+            },
+        })
         _seed_outcome(
             research=research,
             plan_day=days[index],
@@ -399,6 +490,385 @@ def _resolve(project: Path, research: Path, formal: Path) -> dict[str, object]:
         research_root=research,
         formal_account_root=formal,
     )
+
+
+def _rewrite_formal_cost_evidence(
+    formal: Path, *, first_cost: object, rebind_digest: bool = True,
+) -> None:
+    ledger_path = formal / "account_events.jsonl"
+    events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    payload = events[0]["payload"]
+    plan_path = Path(payload["source_plan_path"])
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan["plan_metadata"]["cost_model"] = first_cost
+    _write_json(plan_path, plan)
+    if rebind_digest:
+        payload["source_plan_sha256"] = _file_digest(plan_path)
+    ledger_path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+
+def _bind_f_market_receipt(
+    formal: Path, outcome_day: str, market: dict[str, object], *, symbol: str = "000001.SZ",
+) -> None:
+    ledger_path = formal / "account_events.jsonl"
+    events = [json.loads(line) for line in ledger_path.read_text().splitlines()]
+    payload = next(event["payload"] for event in events if event["type"] == "execution_receipt"
+                   and event["payload"]["source_execution_date"] == outcome_day)
+    plan_path = Path(payload["source_plan_path"])
+    plan = json.loads(plan_path.read_text())
+    order = {"symbol": symbol, "action": "buy", "quantity": 100.0,
+             "owner_trader": "stable", "seat_id": "stable"}
+    plan["trading_plan"]["orders"] = [order]
+    _write_json(plan_path, plan)
+    cost = plan["plan_metadata"]["cost_model"]
+    identity = _build_execution_input_identity(
+        market_snapshot=market, parsed_orders=[{**order, "side": "buy", "source_index": 0}],
+        plan_date=payload["source_plan_date"], execution_date=outcome_day,
+        commission=float(cost["commission"]), slippage=float(cost["slippage"]),
+    )
+    payload.update({"source_plan_sha256": _file_digest(plan_path), "order_count": 1,
+                    "fill_count": 0, "rejected_count": 1, "execution_market_snapshot": market,
+                    "execution_input_identity": identity})
+    ledger_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+
+
+@pytest.mark.parametrize("market_case", [
+    "same", "subset", "superset", "disjoint", "missing_f", "missing_a",
+    "wrong_f_digest", "wrong_a_digest", "ohlc", "limits", "suspend", "a_unbound",
+])
+def test_forward_market_comparison_requires_real_receipts_and_common_projection(
+    tmp_path: Path, market_case: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1,
+                      lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    symbols = tuple(f"{index:06d}.SZ" for index in range(1, 5))
+    symbol = "000005.SZ" if market_case in {"superset", "disjoint"} else "000001.SZ"
+    f_symbols = (symbol,) if market_case in {"subset", "disjoint"} else symbols + ((symbol,) if market_case == "superset" else ())
+    f_market = _frozen_market(days[0], days[1], f_symbols)
+    if market_case == "ohlc":
+        f_market["daily_by_symbol"]["000001.SZ"]["close"] = 11.0
+    elif market_case == "limits":
+        f_market["limits"] = {"000001.SZ": {"up_limit": 12.0, "down_limit": 8.0}}
+    elif market_case == "suspend":
+        f_market["suspended_symbols"] = ["000004.SZ"]
+    _bind_f_market_receipt(formal, days[1], f_market, symbol=symbol)
+    if market_case in {"missing_f", "wrong_f_digest"}:
+        path = formal / "account_events.jsonl"
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        payload = events[0]["payload"]
+        if market_case == "missing_f":
+            payload.pop("execution_market_snapshot")
+        else:
+            payload["execution_input_identity"]["digest"] = "0" * 64
+        path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    if market_case in {"missing_a", "a_unbound"}:
+        path = research / "execution_market_snapshots" / f"{days[1]}.json"
+        if market_case == "missing_a":
+            _write_json(path, None)
+        else:
+            market = json.loads(path.read_text())
+            market["daily_by_symbol"]["000001.SZ"]["close"] = 11.0
+            _write_json(path, market)
+    if market_case == "wrong_a_digest":
+        path = research / "accounts/A/account_events.jsonl"
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        receipt = next(row["payload"] for row in events if row["type"] == "execution_receipt")
+        receipt["execution_input_identity"]["digest"] = "0" * 64
+        path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    before = {path: _file_digest(path) for root in (research, formal) for path in root.rglob("*") if path.is_file()}
+    result = _resolve(project, research, formal)
+    if market_case in {"same", "subset", "superset"}:
+        assert result["status"] == "collecting"
+        assert result["outcome_day_count"] == 1
+    elif market_case == "wrong_a_digest":
+        assert result["status"] == "collecting"
+        assert result["outcome_day_count"] == 0
+        assert result["selection_evidence"] == []
+        assert result["excluded_selection_evidence"][0]["execution_evidence"]["status"] == "invalid_execution_receipt"
+    else:
+        assert result["status"] == "unavailable"
+        assert result["reasons"][0].startswith(f"ai_forward_evaluation_market_evidence_invalid:{days[1]}:")
+        assert "metrics_by_lane" not in result
+    assert {path: _file_digest(path) for path in before} == before
+
+
+def test_forward_fallback_with_holding_cannot_claim_marketless_cash_carry(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1, ai_valid=[False],
+                      lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    for day in days:
+        path = research / "accounts/A/account_snapshot_history" / f"{day}_account_snapshot.json"
+        snapshot = json.loads(path.read_text())
+        snapshot["positions"] = {"000001.SZ": {"shares": 100.0, "market_price": 10.0}}
+        snapshot["evidence"] = {"prices_used": {"000001.SZ": 10.0}}
+        _write_json(path, snapshot)
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"][0].startswith(f"ai_forward_evaluation_market_evidence_invalid:{days[1]}:")
+
+
+@pytest.mark.parametrize("lane", ["F", "A"])
+@pytest.mark.parametrize("valuation_case", ["correct", "shares_total", "missing_used", "wrong_used", "wrong_value", "suspended", "missing_previous_close"])
+def test_forward_market_binds_actual_holding_valuation(
+    tmp_path: Path, lane: str, valuation_case: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1,
+                      lane_values={name: _flat_values(1) for name in ("F", "R", "A")})
+    market = _frozen_market(days[0], days[1], tuple(f"{index:06d}.SZ" for index in range(1, 5)))
+    if valuation_case in {"suspended", "missing_previous_close"}:
+        market["daily_by_symbol"]["000001.SZ"].update({
+            "suspended_without_bar": True, "open": 1.0, "high": 1.0, "low": 1.0,
+            "close": 1.0, "volume": 0.0,
+            "previous_close": 0.0 if valuation_case == "missing_previous_close" else 10.0,
+        })
+        market["suspended_symbols"] = ["000001.SZ"]
+    _bind_f_market_receipt(formal, days[1], market)
+    _bind_a_market_receipt(research, days[1], market=market)
+    account = formal if lane == "F" else research / "accounts/A"
+    for day in days:
+        path = account / "account_snapshot_history" / f"{day}_account_snapshot.json"
+        snapshot = json.loads(path.read_text())
+        snapshot["positions"] = {"000001.SZ": {
+            "shares_total" if valuation_case == "shares_total" else "shares": 100.0,
+            "market_price": 10.0, "market_value": 1100.0 if valuation_case == "wrong_value" else 1000.0,
+        }}
+        snapshot["evidence"] = {"prices_used": {} if valuation_case == "missing_used" else {
+            "000001.SZ": 11.0 if valuation_case == "wrong_used" else 10.0,
+        }}
+        _write_json(path, snapshot)
+    result = _resolve(project, research, formal)
+    if valuation_case in {"correct", "shares_total", "suspended"}:
+        assert result["status"] == "collecting"
+        assert result["outcome_day_count"] == 1
+    else:
+        assert result["status"] == "unavailable"
+        assert result["reasons"][0].endswith("snapshot_valuation_market_mismatch")
+        assert "metrics_by_lane" not in result
+
+
+@pytest.mark.parametrize("field,value", [("commission", 0.9), ("slippage", 0.7), ("model_id", "different-model")])
+def test_forward_cost_mismatch_cannot_hide_behind_same_dates_and_valid_plan_hash(
+    tmp_path: Path, field: str, value: object,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(research=research, formal=formal, outcome_count=20,
+               lane_values={lane: _flat_values(20) for lane in ("F", "R", "A")})
+    assert _resolve(project, research, formal)["status"] == "ready"
+    _rewrite_formal_cost_evidence(formal, first_cost={**FROZEN_COST, field: value})
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_cost_evidence_invalid:2026-01-06:cost_model_mismatch"]
+    assert result["write_performed"] is False
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+    _rewrite_formal_cost_evidence(formal, first_cost=dict(FROZEN_COST))
+    recovered = _resolve(project, research, formal)
+    assert recovered["status"] == "ready"
+    assert _resolve(project, research, formal) == recovered
+
+
+@pytest.mark.parametrize("cost", [
+    None, {}, {"model_id": "cn_a_stock_v0", "slippage": 0.0002},
+    {**FROZEN_COST, "model_id": ""}, {**FROZEN_COST, "commission": True},
+    {**FROZEN_COST, "commission": "bad"}, {**FROZEN_COST, "commission": -1},
+    {**FROZEN_COST, "commission": 10 ** 400},
+    {**FROZEN_COST, "commission": float("nan")}, {**FROZEN_COST, "commission": float("inf")},
+    {**FROZEN_COST, "slippage": False}, {**FROZEN_COST, "slippage": -1},
+    {**FROZEN_COST, "slippage": float("nan")}, {**FROZEN_COST, "slippage": float("inf")},
+])
+def test_forward_cost_rejects_invalid_frozen_values(tmp_path: Path, cost: object) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(research=research, formal=formal, outcome_count=1,
+               lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    _rewrite_formal_cost_evidence(formal, first_cost=cost)
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_cost_evidence_invalid:2026-01-06:cost_model_invalid"]
+
+
+@pytest.mark.parametrize("mode,detail", [
+    ("missing_receipt", "formal_receipt_missing_or_ambiguous"),
+    ("duplicate_receipt", "formal_receipt_missing_or_ambiguous"),
+    ("wrong_epoch", "formal_receipt_identity_invalid"),
+    ("wrong_semantics", "formal_receipt_identity_invalid"),
+    ("wrong_plan_day", "formal_receipt_identity_invalid"),
+    ("wrong_plan_metadata_day", "formal_receipt_identity_invalid"),
+    ("missing_source", "formal_plan_source_invalid"),
+    ("outside_project", "formal_plan_source_invalid"),
+    ("digest_drift", "formal_plan_digest_mismatch"),
+])
+def test_forward_cost_requires_exact_formal_execution_source(
+    tmp_path: Path, mode: str, detail: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(research=research, formal=formal, outcome_count=1,
+               lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    ledger_path = formal / "account_events.jsonl"
+    events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    payload = events[0]["payload"]
+    if mode == "missing_receipt":
+        events = []
+    elif mode == "duplicate_receipt":
+        events.append({**events[0], "event_id": "another-receipt"})
+    elif mode == "wrong_epoch":
+        payload["source_epoch_id"] = "wrong-epoch"
+    elif mode == "wrong_semantics":
+        payload["execution_semantics"] = "other-executor"
+    elif mode == "wrong_plan_day":
+        payload["source_plan_date"] = "2026-01-04"
+    elif mode == "wrong_plan_metadata_day":
+        plan_path = Path(payload["source_plan_path"])
+        plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        plan["plan_metadata"]["as_of_date"] = "2026-01-04"
+        _write_json(plan_path, plan)
+        payload["source_plan_sha256"] = _file_digest(plan_path)
+    elif mode == "missing_source":
+        payload["source_plan_path"] = (project / "missing-plan.json").as_posix()
+    elif mode == "outside_project":
+        outside = tmp_path / "outside-plan.json"
+        outside.write_bytes(Path(payload["source_plan_path"]).read_bytes())
+        payload["source_plan_path"] = outside.as_posix()
+    else:
+        _rewrite_formal_cost_evidence(formal, first_cost={**FROZEN_COST, "commission": 0.9}, rebind_digest=False)
+        events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    ledger_path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == [f"ai_forward_evaluation_cost_evidence_invalid:2026-01-06:{detail}"]
+
+
+def test_forward_cost_checks_prior_segment_that_contributes_to_current_nav(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(research=research, formal=formal, outcome_count=2,
+               policy_versions=["old-policy", "current-policy"],
+               lane_values={lane: _flat_values(2) for lane in ("F", "R", "A")})
+    assert _resolve(project, research, formal)["outcome_day_count"] == 1
+    _rewrite_formal_cost_evidence(formal, first_cost={**FROZEN_COST, "commission": 0.9})
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_cost_evidence_invalid:2026-01-06:cost_model_mismatch"]
+
+
+@pytest.mark.parametrize("matched", [True, False])
+def test_forward_cost_formal_fill_must_match_completed_receipt(
+    tmp_path: Path, matched: bool,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(research=research, formal=formal, outcome_count=1,
+               lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    ledger_path = formal / "account_events.jsonl"
+    receipt = json.loads(ledger_path.read_text(encoding="utf-8"))
+    source = dict(receipt["payload"])
+    plan_path = Path(source["source_plan_path"])
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan["trading_plan"]["orders"] = [{
+        "symbol": "000001.SZ", "action": "buy", "quantity": 100.0,
+        "price": 10.0, "owner_trader": "stable", "seat_id": "stable",
+    }]
+    _write_json(plan_path, plan)
+    market = _frozen_market("2026-01-05", "2026-01-06", tuple(f"{index:06d}.SZ" for index in range(1, 5)))
+    identity = _build_execution_input_identity(
+        market_snapshot=market,
+        parsed_orders=[{**plan["trading_plan"]["orders"][0], "side": "buy", "source_index": 0}],
+        plan_date="2026-01-05", execution_date="2026-01-06",
+        commission=float(FROZEN_COST["commission"]), slippage=float(FROZEN_COST["slippage"]),
+    )
+    receipt["payload"].update({"source_plan_sha256": _file_digest(plan_path), "order_count": 1, "fill_count": 1,
+                               "execution_market_snapshot": market, "execution_input_identity": identity})
+    source.update(receipt["payload"])
+    for key in ("order_count", "fill_count", "rejected_count"):
+        source.pop(key, None)
+    if not matched:
+        source["source_plan_sha256"] = "0" * 64
+    fill = {
+        "event_id": "fixture-formal-fill", "type": "fill",
+        "event_time": receipt["event_time"],
+        "payload": {**source, "symbol": "000001.SZ", "side": "buy",
+                    "quantity": 100.0, "price": 10.0, "fees_total": 0.12,
+                    "execution_input_digest": identity["digest"],
+                    "owner_trader": "stable", "seat_id": "stable"},
+    }
+    ledger_path.write_text(json.dumps(fill) + "\n" + json.dumps(receipt) + "\n", encoding="utf-8")
+    result = _resolve(project, research, formal)
+    if matched:
+        assert result["status"] == "collecting"
+        assert result["metrics_by_lane"]["F"]["team"]["fees_total"] == pytest.approx(0.12)
+    else:
+        assert result["status"] == "unavailable"
+        assert result["reasons"] == ["ai_forward_evaluation_cost_evidence_invalid:2026-01-06:formal_receipt_identity_invalid"]
+
+
+def test_forward_cost_zero_order_receipt_and_fallback_need_no_a_fee(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1, ai_valid=[False],
+                      lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    selection_path = research / "execution_selections/A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    fallback_root = research / selection["selected_plan_path"]
+    for path in fallback_root.glob("trading_plan_*.json"):
+        plan = json.loads(path.read_text(encoding="utf-8"))
+        plan.pop("plan_metadata", None)
+        _write_json(path, plan)
+    selection["selected_plan_content_digest"] = _plan_root_digest(fallback_root)
+    _write_json(selection_path, selection)
+    result = _resolve(project, research, formal)
+    assert result["status"] == "collecting"
+    assert result["outcome_day_count"] == 1
+    assert result["fallback_day_count"] == 1
+    assert result["ai_call_valid_day_count"] == 0
+
+
+@pytest.mark.parametrize("cost", [None, {}, {**FROZEN_COST, "commission": False}, {**FROZEN_COST, "slippage": float("inf")}])
+def test_forward_cost_validated_zero_orders_still_require_valid_a_cost(
+    tmp_path: Path, cost: object,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1,
+                      lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    selection_path = research / "execution_selections/A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    selected_root = research / selection["selected_plan_path"]
+    final_path = selected_root / "trading_plan_final.json"
+    plan = json.loads(final_path.read_text(encoding="utf-8"))
+    plan["plan_metadata"]["cost_model"] = cost
+    plan["trading_plan"]["orders"] = []
+    _write_json(final_path, plan)
+    selection["selected_plan_content_digest"] = _plan_root_digest(selected_root)
+    _write_json(selection_path, selection)
+    (research / "accounts/A/account_events.jsonl").write_text("", encoding="utf-8")
+    result = _resolve(project, research, formal)
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_cost_evidence_invalid:2026-01-06:cost_model_invalid"]
+
+
+@pytest.mark.parametrize("cost", [
+    {"model_id": "cn_a_stock_v0", "commission": 0, "slippage": 0},
+    {"model_id": "cn_a_stock_v0", "commission": "0.00012", "slippage": "0.0002"},
+])
+def test_forward_cost_accepts_explicit_zero_and_numeric_strings(
+    tmp_path: Path, cost: dict[str, object],
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(research=research, formal=formal, outcome_count=1,
+                      lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")})
+    _rewrite_formal_cost_evidence(formal, first_cost=cost)
+    selection_path = research / "execution_selections/A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    selected_root = research / selection["selected_plan_path"]
+    final_path = selected_root / "trading_plan_final.json"
+    plan = json.loads(final_path.read_text(encoding="utf-8"))
+    plan["plan_metadata"]["cost_model"] = cost
+    plan["trading_plan"]["orders"] = []
+    _write_json(final_path, plan)
+    selection["selected_plan_content_digest"] = _plan_root_digest(selected_root)
+    _write_json(selection_path, selection)
+    (research / "accounts/A/account_events.jsonl").write_text("", encoding="utf-8")
+    result = _resolve(project, research, formal)
+    assert result["status"] == "collecting"
+    assert result["outcome_day_count"] == 1
+    assert result["technical_valid_day_count"] == 1
 
 
 def test_f_a_evaluation_does_not_read_retired_r_account(
@@ -482,9 +952,6 @@ def test_one_validated_outcome_compares_execution_orders_not_file_metadata(
     assert evidence == {
         "status": "local_only",
         "external_evidence_count": 0,
-        "capture_time": None,
-        "capture_time_scope": None,
-        "exact_tool_capture_time": None,
         "tool_activity_status": "none_observed",
         "tool_event_count": 0,
         "tool_call_count": 0,
@@ -519,13 +986,61 @@ def test_research_evidence_attribution_keeps_legacy_missing_call_summary_readabl
     )
 
     assert result["tool_event_count"] == 2
-    assert result["capture_time"] is None
-    assert result["capture_time_scope"] is None
-    assert result["exact_tool_capture_time"] is None
+    assert "capture_time" not in result
+    assert "capture_time_scope" not in result
+    assert "exact_tool_capture_time" not in result
     assert result["tool_call_count"] is None
     assert result["tool_completed_count"] is None
     assert result["tool_failed_count"] is None
     assert result["tool_incomplete_count"] is None
+
+
+@pytest.mark.parametrize(
+    "capture_fields",
+    [
+        {},
+        {"capture_time": None, "capture_time_scope": None, "exact_tool_capture_time": None},
+        {"capture_time": "", "capture_time_scope": " ", "exact_tool_capture_time": ""},
+        {"capture_time": "2026-10-16T00:50:00Z"},
+        {
+            "capture_time": "2026-10-16T00:50:00Z",
+            "capture_time_scope": "response_received",
+            "exact_tool_capture_time": "unavailable",
+        },
+    ],
+)
+def test_capture_projection_preserves_source_shape_and_changes_retro_identity(
+    tmp_path: Path, capture_fields: dict[str, object]
+) -> None:
+    from zservices.preflight import ai_trading_performance_retro_service as retro
+
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
+    )
+    manifest_path = next((research / "history").glob("*/*/manifest.json"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["research_evidence"].update(capture_fields)
+    _write_json(manifest_path, manifest)
+    before = manifest_path.read_bytes()
+
+    first = _resolve(project, research, formal)
+    second = _resolve(project, research, formal)
+    assert first == second
+    projected = first["selection_evidence"][0]["research_evidence"]
+    for key in ("capture_time", "capture_time_scope", "exact_tool_capture_time"):
+        assert (key in projected) == (key in capture_fields)
+        if key in capture_fields:
+            assert projected[key] == (str(capture_fields[key] or "").strip() or None)
+    assert manifest_path.read_bytes() == before
+
+    manifest["research_evidence"]["capture_time"] = "2026-10-16T00:51:00Z"
+    _write_json(manifest_path, manifest)
+    changed = _resolve(project, research, formal)
+    assert retro._digest(first) != retro._digest(changed)
 
 
 def test_unified_a_account_compares_team_without_fake_trader_returns(
@@ -846,6 +1361,7 @@ def test_account_final_plan_drives_modification_and_source_attribution(
         "\n".join(json.dumps(row, ensure_ascii=True) for row in events) + "\n",
         encoding="utf-8",
     )
+    _bind_a_market_receipt(research, days[1])
 
     result = _resolve(project, research, formal)
 
@@ -894,7 +1410,7 @@ def test_current_all_cash_decision_records_account_and_seat_modification(
     _write_json(fallback_root / "trading_plan_final.json", fallback_final)
     _write_json(
         selected_root / "trading_plan_final.json",
-        {"trading_plan": {"orders": []}},
+        {"plan_metadata": {"cost_model": dict(FROZEN_COST)}, "execution_allowed": True, "trading_plan": {"orders": []}},
     )
 
     history_root = research / "history" / days[0] / request_id
@@ -927,6 +1443,7 @@ def test_current_all_cash_decision_records_account_and_seat_modification(
         "\n".join(json.dumps(row, ensure_ascii=True) for row in events) + "\n",
         encoding="utf-8",
     )
+    _bind_a_market_receipt(research, days[1], clear_fills=True)
 
     result = _resolve(project, research, formal)
 
@@ -1191,6 +1708,149 @@ def test_fallback_fill_is_excluded_from_account_outcome(tmp_path: Path) -> None:
     assert excluded["execution_evidence"]["valid"] is False
 
 
+@pytest.mark.parametrize("source_date", ["matching", "missing", "wrong"])
+@pytest.mark.parametrize("event_date", ["outcome", "other"])
+@pytest.mark.parametrize("policy_changed", [False, True])
+def test_executable_selection_cannot_hide_fallback_fill_with_incomplete_source_date(
+    tmp_path: Path, source_date: str, event_date: str, policy_changed: bool,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=2,
+        lane_values={lane: _flat_values(2) for lane in ("F", "R", "A")},
+        policy_versions=["fixture-v1", "fixture-v2"] if policy_changed else None,
+    )
+    fallback_plan = research / "plans/A/fallback" / days[0] / "trading_plan_stable.json"
+    payload: dict[str, object] = {
+        "symbol": "000001.SZ", "side": "buy", "quantity": 100.0,
+        "price": 10.0, "fees_total": 0.12, "seat_id": "A", "owner_trader": "A",
+        "source_plan_date": days[0], "source_plan_path": fallback_plan.as_posix(),
+        "source_plan_sha256": _file_digest(fallback_plan),
+    }
+    if source_date != "missing":
+        payload["source_execution_date"] = days[1] if source_date == "matching" else "2025-12-30"
+    fill_day = days[1] if event_date == "outcome" else "2025-12-31"
+    _append_jsonl(
+        research / "accounts/A/account_events.jsonl",
+        {
+            "event_id": "additional-fallback-fill", "type": "fill",
+            "event_time": f"{fill_day}T09:30:00+08:00", "payload": payload,
+        },
+    )
+    before = {path: _file_digest(path) for path in research.rglob("*") if path.is_file()}
+    invalid = source_date == "matching" or event_date == "outcome"
+    for _ in range(2):
+        result = _resolve(project, research, formal)
+        if invalid and policy_changed:
+            assert result["status"] == "unavailable"
+            assert result["reasons"] == ["ai_forward_evaluation_alpha_preroll_execution_invalid"]
+            assert "metrics_by_lane" not in result
+        elif invalid:
+            assert result["outcome_dates"] == []
+            assert result["excluded_outcome_dates"] == days[1:]
+            assert result["evaluation_gaps"][0] == "fallback_fill_observed"
+            evidence = result["excluded_selection_evidence"][0]["execution_evidence"]
+            assert evidence["matched_fill_count"] == 1
+            assert evidence["fallback_fill_event_ids"] == ["additional-fallback-fill"]
+            assert evidence["valid"] is False
+        else:
+            assert result["status"] == "collecting"
+            assert result["outcome_dates"] == (days[2:] if policy_changed else days[1:])
+            assert all(row["execution_evidence"]["valid"] for row in result["selection_evidence"])
+    assert {path: _file_digest(path) for path in before} == before
+
+
+@pytest.mark.parametrize("denied_at", ["selection_false", "selection_missing", "plan_false", "plan_missing"])
+@pytest.mark.parametrize("has_fill", [True, False])
+@pytest.mark.parametrize("fill_source", ["matching", "other_hash", "missing_hash", "wrong_plan_day", "wrong_execution_day"])
+def test_nonexecutable_validated_plan_preserves_call_but_rejects_fill_attribution(
+    tmp_path: Path, denied_at: str, has_fill: bool, fill_source: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=2,
+        lane_values={lane: _flat_values(2) for lane in ("F", "R", "A")},
+        modified_traders={"stable"},
+    )
+    selection_path = research / "execution_selections/A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text())
+    plan_path = research / selection["selected_plan_path"] / "trading_plan_final.json"
+    plan = json.loads(plan_path.read_text())
+    target = selection if denied_at.startswith("selection") else plan
+    if denied_at.endswith("missing"):
+        target.pop("execution_allowed")
+    else:
+        target["execution_allowed"] = False
+    _write_json(plan_path, plan)
+    selection["selected_plan_content_digest"] = _plan_root_digest(plan_path.parent)
+    _write_json(selection_path, selection)
+    event_path = research / "accounts/A/account_events.jsonl"
+    events = [json.loads(line) for line in event_path.read_text().splitlines()]
+    for event in events:
+        if event["payload"]["source_execution_date"] == days[1]:
+            event["payload"]["source_plan_sha256"] = _file_digest(plan_path)
+            if fill_source == "other_hash":
+                event["payload"]["source_plan_sha256"] = "0" * 64
+            elif fill_source == "missing_hash":
+                event["payload"].pop("source_plan_sha256")
+            elif fill_source == "wrong_plan_day":
+                event["payload"]["source_plan_date"] = "2025-12-31"
+            elif fill_source == "wrong_execution_day":
+                event["payload"]["source_execution_date"] = "2025-12-31"
+    if not has_fill:
+        events = [event for event in events if not str(event["event_time"]).startswith(days[1])]
+    event_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    before = {path: _file_digest(path) for path in research.rglob("*") if path.is_file()}
+    for _ in range(2):
+        result = _resolve(project, research, formal)
+        if has_fill:
+            assert result["outcome_dates"] == []
+            assert result["excluded_outcome_dates"] == days[1:]
+            assert result["evaluation_gaps"][0] == "execution_not_allowed_fill_observed"
+            first = result["excluded_selection_evidence"][0]
+        else:
+            assert result["outcome_dates"] == days[1:]
+            assert result["ai_call_valid_day_count"] == 2
+            assert result["technical_valid_day_count"] == 1
+            first = result["selection_evidence"][0]
+            assert first["execution_evidence"]["status"] == "not_required_execution_not_allowed"
+        assert first["ai_call_valid"] is True
+        assert first["technical_valid"] is False
+        assert first["account_plan_modified"] is False
+        assert not any(first["modified_by_trader"].values())
+    assert {path: _file_digest(path) for path in before} == before
+
+
+def test_mature_windows_require_technical_execution_days_not_only_validated_calls(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=60,
+        lane_values={lane: _flat_values(60) for lane in ("F", "R", "A")},
+        modified_traders={"stable"},
+    )
+    denied_days = set(days[1:3])
+    for day in denied_days:
+        path = research / "execution_selections/A" / f"{day}.json"
+        selection = json.loads(path.read_text())
+        selection["execution_allowed"] = False
+        _write_json(path, selection)
+    events_path = research / "accounts/A/account_events.jsonl"
+    events = [json.loads(line) for line in events_path.read_text().splitlines()]
+    events_path.write_text("".join(
+        json.dumps(event) + "\n" for event in events
+        if event["payload"]["source_execution_date"] not in denied_days
+    ))
+    result = _resolve(project, research, formal)
+    assert result["ai_call_valid_day_count"] == 60
+    assert result["technical_valid_day_count"] == 58
+    assert result["outcome_day_count"] == 60
+    checkpoint = result["checkpoints"]["day_20"]
+    assert checkpoint["window"]["ai_call_valid_day_count"] == 20
+    assert checkpoint["window"]["technical_valid_day_count"] == 18
+    assert checkpoint["decisions_by_trader"]["stable"]["technical_ok"] is False
+    assert result["checkpoints"]["day_60"]["decisions_by_trader"]["stable"]["window_technical_ok"] is False
+
+
 def test_uncommitted_revision_selection_is_rejected(tmp_path: Path) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     values = {lane: _flat_values(1) for lane in ("F", "R", "A")}
@@ -1248,8 +1908,10 @@ def test_technical_coverage_requires_valid_call_and_leakage_safe_clock(tmp_path:
     assert result["future_leakage_zero"] is False
 
 
+@pytest.mark.parametrize("timing", ["timely", "late", "missing_runner", "selection_only", "manifest_only", "prior_invalid"])
 def test_authorized_rerun_becomes_preroll_for_later_premarket_outcome(
     tmp_path: Path,
+    timing: str,
 ) -> None:
     project, research, formal = _fixture_roots(tmp_path)
     values = {lane: _flat_values(2) for lane in ("F", "R", "A")}
@@ -1265,15 +1927,40 @@ def test_authorized_rerun_becomes_preroll_for_later_premarket_outcome(
     rerun_selection = json.loads(rerun_selection_path.read_text(encoding="utf-8"))
     rerun_selection["decision_timing"] = "authorized_rerun"
     rerun_selection["alpha_eligible"] = False
+    if timing == "manifest_only":
+        rerun_selection["decision_timing"] = "premarket"
     _write_json(rerun_selection_path, rerun_selection)
     rerun_manifest_path = research / "history" / days[0] / str(rerun_selection["request_id"]) / "manifest.json"
     rerun_manifest = json.loads(rerun_manifest_path.read_text(encoding="utf-8"))
     rerun_manifest["decision_timing"] = "authorized_rerun"
     rerun_manifest["alpha_eligible"] = False
+    if timing == "selection_only":
+        rerun_manifest["decision_timing"] = "premarket"
     _write_json(rerun_manifest_path, rerun_manifest)
+    if timing not in {"missing_runner", "selection_only", "manifest_only"}:
+        _write_json(
+            research / "inbox" / str(rerun_selection["request_id"]) / "runner_receipt.json",
+            {"request_id": rerun_selection["request_id"], "status": "success", "finished_at": f"{days[1]}T09:00:00+08:00"},
+        )
+    _write_json(
+        research / "inbox" / str(rerun_selection["request_id"]) / "validator_receipt.json",
+        {"request_id": rerun_selection["request_id"], "status": "validated", "validated_at": f"{days[1]}T{'09:30:00' if timing == 'late' else '09:05:00'}+08:00"},
+    )
+    if timing == "prior_invalid":
+        # A prior nonexecutable fill must not be laundered by a later boundary.
+        later_path = research / "execution_selections/A" / f"{days[2]}.json"
+        later = json.loads(later_path.read_text())
+        later["alpha_eligible"] = False
+        _write_json(later_path, later)
+        rerun_selection["execution_allowed"] = False
+        _write_json(rerun_selection_path, rerun_selection)
 
     result = _resolve(project, research, formal)
 
+    if timing != "timely":
+        assert result["status"] == "unavailable"
+        assert result["reasons"] == ["ai_forward_evaluation_alpha_preroll_execution_invalid"]
+        return
     assert result["status"] == "collecting"
     assert result["preroll_date"] == days[1]
     assert result["outcome_dates"] == [days[2]]
@@ -1383,6 +2070,48 @@ def test_day_21_does_not_rewrite_fixed_first_20_day_window(tmp_path: Path) -> No
     assert len(day_20["outcome_dates"]) == 20
     assert day_20["comparisons"]["A-F"]["stable"]["total_return_after_fee"] == pytest.approx(0.04)
     assert result["comparisons"]["A-F"]["stable"]["total_return_after_fee"] < 0.0
+
+
+@pytest.mark.parametrize("identity_change", ["policy", "model"])
+@pytest.mark.parametrize("first_execution", ["allowed", "denied", "fallback_fill"])
+def test_identity_change_cannot_hide_prior_nonexecutable_fill(
+    tmp_path: Path, identity_change: str, first_execution: str,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=2,
+        lane_values={lane: _flat_values(2) for lane in ("F", "R", "A")},
+        policy_versions=["fixture-v1", "fixture-v2"] if identity_change == "policy" else None,
+        models=["gpt-a", "gpt-b"] if identity_change == "model" else None,
+        ai_valid=[first_execution != "fallback_fill", True],
+    )
+    selection_path = research / "execution_selections/A" / f"{days[1]}.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    if first_execution == "denied":
+        selection["execution_allowed"] = False
+        _write_json(selection_path, selection)
+    elif first_execution == "fallback_fill":
+        _append_jsonl(
+            research / "accounts/A/account_events.jsonl",
+            {
+                "event_id": "prior-fallback-fill", "type": "fill",
+                "event_time": f"{days[1]}T09:30:00+08:00",
+                "payload": {
+                    "source_execution_date": days[1],
+                    "source_plan_path": f"plans/A/fallback/{days[0]}/trading_plan_final.json",
+                },
+            },
+        )
+
+    result = _resolve(project, research, formal)
+
+    if first_execution == "allowed":
+        assert result["status"] == "collecting"
+        assert result["outcome_dates"] == [days[2]]
+    else:
+        assert result["status"] == "unavailable"
+        assert result["reasons"] == ["ai_forward_evaluation_alpha_preroll_execution_invalid"]
+        assert "metrics_by_lane" not in result
 
 
 def test_policy_change_restarts_preroll_and_outcome_count(tmp_path: Path) -> None:

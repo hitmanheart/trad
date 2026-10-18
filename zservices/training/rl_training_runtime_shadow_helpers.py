@@ -62,6 +62,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -95,6 +96,7 @@ def _build_latest_seat_shadow_observation(
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_holding_age_context=bool(enable_holding_age_context),
+            enable_execution_lot_context=bool(enable_execution_lot_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
@@ -102,7 +104,7 @@ def _build_latest_seat_shadow_observation(
             state_standardization_mode=str(state_standardization_mode or "window"),
         ),
     )
-    env.reset(seed=0, options={"fixed_active_symbols": active_symbols})
+    env.reset(seed=0, options={"fixed_active_symbols": active_symbols, "observation_only": True})
     try:
         obs, runtime_meta, active_symbols = env.build_latest_observation_sample(
             target_symbol=str(target_symbol)
@@ -137,6 +139,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -189,6 +192,7 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
         enable_holding_age_context=bool(enable_holding_age_context),
+        enable_execution_lot_context=bool(enable_execution_lot_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,

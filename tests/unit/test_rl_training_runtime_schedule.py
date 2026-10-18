@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -11,11 +12,283 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_search_signature,
     build_repeat_selection_reuse_overrides_from_candidate_reports,
     build_training_repeat_plan,
+    extract_policy_raw_consensus_identity,
     merge_best_repeat_candidate_reports,
+    primary_policy_raw_repeat_preliminary_passed,
     resolve_canonical_repeat_result,
+    resolve_policy_raw_bound_market_env_digest,
     resolve_training_repeat_selection_mode,
     summarize_training_repeat_results,
 )
+
+
+def _bound_market_env_identity() -> dict[str, object]:
+    def lane(version: str, sha: str) -> dict[str, object]:
+        return {"trend": {
+            "model_version_id": version, "index_symbol": "000001.SH",
+            "range_start": "2026-01-01", "range_end": "2026-07-16",
+            "frame": {
+                "contract_version": "pandas_hash_pandas_object_le_u64_active_basket_warmup_v2",
+                "stage": "replay_bound_market_env", "sha256": sha * 64,
+                "pandas_version": "2.3.0", "symbol_count": 1, "row_count": 100,
+                "column_count_min": 9, "column_count_max": 9,
+                "covers": ["symbol", "index", "columns", "dtype", "values"],
+            },
+        }}
+    return {"challenger": lane("candidate-market-env", "a"), "incumbent": lane("incumbent-market-env", "b")}
+
+
+@pytest.mark.parametrize("case", [
+    "normal", "disabled", "missing", "empty", "missing_lane", "empty_lane", "different_traders",
+    "unknown_trader", "unknown_lane", "missing_model", "bad_date", "reversed_date", "bad_sha",
+    "bad_contract", "bad_stage", "empty_pandas", "zero_rows", "bool_rows", "nonfinite_rows",
+    "inconsistent_columns", "extra_field", "disabled_extra",
+])
+def test_policy_raw_bound_market_env_digest_validates_both_lane_facts(case: str) -> None:
+    paired = _bound_market_env_identity()
+    challenger = _require_object(paired["challenger"])
+    node = _require_object(challenger["trend"])
+    frame = _require_object(node["frame"])
+    compare: dict[str, object] = {"bound_market_env": paired}
+    if case == "disabled":
+        paired["challenger"] = {"trend": {"status": "disabled"}}
+    elif case == "missing":
+        compare.clear()
+    elif case == "empty":
+        paired.clear()
+    elif case == "missing_lane":
+        paired.pop("incumbent")
+    elif case == "empty_lane":
+        paired["incumbent"] = {}
+    elif case == "different_traders":
+        paired["incumbent"] = {"stable": node}
+    elif case == "unknown_trader":
+        paired.update({key: {"aggressive": node} for key in ("challenger", "incumbent")})
+    elif case == "unknown_lane":
+        paired["other"] = paired["incumbent"]
+    elif case == "missing_model":
+        node.pop("model_version_id")
+    elif case == "bad_date":
+        node["range_start"] = "2026-99-01"
+    elif case == "reversed_date":
+        node["range_start"] = "2026-08-01"
+    elif case == "bad_sha":
+        frame["sha256"] = "g" * 64
+    elif case == "bad_contract":
+        frame["contract_version"] = "unknown"
+    elif case == "bad_stage":
+        frame["stage"] = "training"
+    elif case == "empty_pandas":
+        frame["pandas_version"] = ""
+    elif case == "zero_rows":
+        frame["row_count"] = 0
+    elif case == "bool_rows":
+        frame["row_count"] = True
+    elif case == "nonfinite_rows":
+        frame["row_count"] = float("nan")
+    elif case == "inconsistent_columns":
+        frame["column_count_max"] = 10
+    elif case == "extra_field":
+        frame["extra"] = float("inf")
+    elif case == "disabled_extra":
+        paired["challenger"] = {"trend": {"status": "disabled", "frame": frame}}
+    if case not in {"disabled", "empty", "missing", "missing_lane", "unknown_lane", "unknown_trader", "disabled_extra"}:
+        node["frame"] = frame
+        challenger["trend"] = node
+        paired["challenger"] = challenger
+    digest = resolve_policy_raw_bound_market_env_digest(compare)
+    assert bool(digest) is (case in {"normal", "disabled"})
+
+
+def test_policy_raw_bound_market_env_digest_is_order_stable_and_content_sensitive() -> None:
+    paired = _bound_market_env_identity()
+    original = resolve_policy_raw_bound_market_env_digest({"bound_market_env": paired})
+    reordered = json.loads(json.dumps(paired, sort_keys=True))
+    assert resolve_policy_raw_bound_market_env_digest({"bound_market_env": reordered}) == original
+    changed = deepcopy(paired)
+    challenger = _require_object(changed["challenger"])
+    node = _require_object(challenger["trend"])
+    frame = _require_object(node["frame"])
+    frame["sha256"] = "c" * 64
+    node["frame"] = frame
+    challenger["trend"] = node
+    changed["challenger"] = challenger
+    assert resolve_policy_raw_bound_market_env_digest({"bound_market_env": changed}) != original
+
+
+@pytest.mark.parametrize("present", [True, False])
+@pytest.mark.parametrize("fairness", ["qualified", "denied", "missing", "nonbool", "incumbent_denied"])
+def test_policy_raw_repeat_preliminary_consumes_bound_market_env(
+    present: bool, fairness: str, tmp_path: Path,
+) -> None:
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+
+    compare = _policy_raw_compare()
+    if present:
+        compare["bound_market_env"] = _bound_market_env_identity()
+    else:
+        compare.pop("bound_market_env", None)
+    normalized = extract_policy_raw_consensus_identity(compare)
+    assert bool(normalized["bound_market_env_content_digest"]) is present
+    summary = _require_object(compare["compare_summary"])
+    evidence = _require_object(summary["policy_raw_execution_evidence"])
+    qualification = _require_object(evidence["fairness_window_qualification"])
+    if fairness == "denied":
+        qualification["can_be_used_for_replace_decision"] = False
+    elif fairness == "missing":
+        qualification.pop("can_be_used_for_replace_decision")
+    elif fairness == "nonbool":
+        qualification["can_be_used_for_replace_decision"] = "false"
+    elif fairness == "incumbent_denied":
+        compare["incumbent_policy_raw_execution_evidence"] = {"fairness_window_qualification": {
+            "can_be_used_for_replace_decision": False,
+        }}
+    evidence["fairness_window_qualification"] = qualification
+    summary["policy_raw_execution_evidence"] = evidence
+    compare["compare_summary"] = summary
+    result = {"success": True, "promotion_decision": {"policy_raw_compare": compare}}
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"as_of_date": "2026-06-10", "metadata": {"as_of_date": "2026-06-10"}}), encoding="utf-8")
+    result["manifest_path"] = str(manifest)
+    assert primary_policy_raw_repeat_preliminary_passed(result=result) is (present and fairness == "qualified")
+
+
+def test_policy_raw_market_env_binding_preserves_first_read_and_failed_retry(tmp_path: Path) -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        bind_policy_raw_bound_market_env_identity,
+        resolve_policy_raw_sidecar_bound_market_env_identity,
+    )
+
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps({"trace_id": "isolated"}), encoding="utf-8")
+    identity = _bound_market_env_identity()
+    assert resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=None) == {}
+    payload: dict[str, object] = {"trace_id": "isolated"}
+    first = bind_policy_raw_bound_market_env_identity(request_path=request, request_payload=payload, identities=identity)
+    original = request.read_bytes()
+    assert first == identity == payload["bound_market_env"]
+    assert json.loads(original)["trace_id"] == "isolated"
+    first.clear()
+    assert resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=None) == identity
+    # A failed lane can leave partial outputs; its already-bound request remains reusable.
+    output = tmp_path / "generated_plans" / "incumbent"
+    output.mkdir(parents=True)
+    (output / "partial.json").write_text("{}", encoding="utf-8")
+    assert bind_policy_raw_bound_market_env_identity(request_path=request, request_payload=payload, identities=identity) == identity
+    assert request.read_bytes() == original
+    changed = _bound_market_env_identity()
+    changed["challenger"] = {"trend": {"status": "disabled"}}
+    with pytest.raises(ValueError, match="policy_raw_bound_market_env_identity_mismatch"):
+        bind_policy_raw_bound_market_env_identity(request_path=request, request_payload=payload, identities=changed)
+    assert request.read_bytes() == original
+    assert bind_policy_raw_bound_market_env_identity(request_path=request, request_payload=payload, identities=identity) == identity
+
+
+@pytest.mark.parametrize("case", ["inherit", "existing_same", "existing_conflict", "prior_missing", "prior_invalid"])
+def test_policy_raw_market_env_binding_inherits_prior_without_live_rebinding(tmp_path: Path, case: str) -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import resolve_policy_raw_sidecar_bound_market_env_identity
+
+    request = tmp_path / "request.json"
+    identity = _bound_market_env_identity()
+    prior: dict[str, object] = {"policy_raw_compare": {"bound_market_env": identity}}
+    if case == "prior_missing":
+        prior = {}
+    elif case == "prior_invalid":
+        prior = {"policy_raw_compare": {"bound_market_env": {}}}
+    if case in {"existing_same", "existing_conflict"}:
+        existing = deepcopy(identity)
+        if case == "existing_conflict":
+            existing["challenger"] = {"trend": {"status": "disabled"}}
+        request.write_text(json.dumps({"bound_market_env": existing}), encoding="utf-8")
+    before = request.read_bytes() if request.exists() else None
+    if case == "existing_conflict":
+        with pytest.raises(ValueError, match="policy_raw_existing_bound_market_env_identity_mismatch"):
+            resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=prior)
+    elif case in {"prior_missing", "prior_invalid"}:
+        with pytest.raises(ValueError, match="policy_raw_prior_bound_market_env_identity_invalid"):
+            resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=prior)
+    else:
+        resolved = resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=prior)
+        assert resolved == identity
+        resolved.clear()
+        assert _require_object(prior["policy_raw_compare"])["bound_market_env"] == identity
+    assert (request.read_bytes() if request.exists() else None) == before
+
+
+@pytest.mark.parametrize("case", ["empty", "invalid", "non_object", "legacy_default", "legacy_explicit", "bad_current_input"])
+def test_policy_raw_market_env_binding_rejects_unproven_inputs_without_writing(tmp_path: Path, case: str) -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        bind_policy_raw_bound_market_env_identity,
+        resolve_policy_raw_sidecar_bound_market_env_identity,
+    )
+
+    request = tmp_path / "request.json"
+    content: object = {}
+    expected = "policy_raw_existing_bound_market_env_identity_invalid"
+    if case == "empty":
+        content = {"bound_market_env": {}}
+    elif case == "invalid":
+        content = {"bound_market_env": {"challenger": {"trend": {"status": "unknown"}}}}
+    elif case == "non_object":
+        content = []
+        expected = "policy_raw_existing_request_invalid"
+    elif case in {"legacy_default", "legacy_explicit"}:
+        root = tmp_path / "generated_plans" / "challenger" if case == "legacy_default" else tmp_path / "custom_plans"
+        root.mkdir(parents=True)
+        (root / "old.json").write_text("{}", encoding="utf-8")
+        content = {} if case == "legacy_default" else {"generated_plan_root_base": str(root)}
+        expected = "policy_raw_legacy_outputs_without_bound_market_env_identity"
+    request.write_text(json.dumps(content), encoding="utf-8")
+    before = request.read_bytes()
+    if case == "bad_current_input":
+        with pytest.raises(ValueError, match="policy_raw_bound_market_env_identity_invalid"):
+            bind_policy_raw_bound_market_env_identity(request_path=request, request_payload={}, identities={})
+    else:
+        with pytest.raises(ValueError, match=expected):
+            resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request, prior=None)
+        with pytest.raises(ValueError, match=expected):
+            bind_policy_raw_bound_market_env_identity(request_path=request, request_payload={}, identities=_bound_market_env_identity())
+    assert request.read_bytes() == before
+
+
+def test_policy_raw_market_env_new_oos_request_captures_its_own_group(tmp_path: Path) -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import bind_policy_raw_bound_market_env_identity
+
+    identity = _bound_market_env_identity()
+    other = deepcopy(identity)
+    other["incumbent"] = {"trend": {"status": "disabled"}}
+    for name, binding in (("training_overlap", identity), ("new_oos", other)):
+        root = tmp_path / name
+        root.mkdir()
+        path = root / "request.json"
+        path.write_text("{}", encoding="utf-8")
+        assert bind_policy_raw_bound_market_env_identity(request_path=path, request_payload={}, identities=binding) == binding
+    assert json.loads((tmp_path / "training_overlap" / "request.json").read_text())["bound_market_env"] == identity
+    assert json.loads((tmp_path / "new_oos" / "request.json").read_text())["bound_market_env"] == other
+
+
+def test_policy_raw_market_env_failed_write_releases_lock_and_can_retry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zinfra.utils.process_lock import try_acquire_process_lock
+    from zservices.training.rl_training_runtime_training_setup_helpers import bind_policy_raw_bound_market_env_identity
+
+    path = tmp_path / "request.json"
+    path.write_text("{}", encoding="utf-8")
+    payload: dict[str, object] = {}
+    identity = _bound_market_env_identity()
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("isolated_write_failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AtomicFileWriter, "write_text", fail)
+        with pytest.raises(OSError, match="isolated_write_failure"):
+            bind_policy_raw_bound_market_env_identity(request_path=path, request_payload=payload, identities=identity)
+    assert path.read_text() == "{}" and payload == {}
+    lock = try_acquire_process_lock(path=str(path.with_suffix(".risk.lock")))
+    assert lock is not None
+    lock.release()
+    assert bind_policy_raw_bound_market_env_identity(request_path=path, request_payload=payload, identities=identity) == identity
 
 
 def _require_object(value: object) -> dict[str, object]:

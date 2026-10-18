@@ -4,20 +4,24 @@
 文件职责：
 - 承载 `rl_training_runtime.py` 中 compare summary、promotion decision、registry write gate 相关纯 helper；
 - 保持 `zservices/training/rl_training_runtime.py` 作为正式训练入口；
-- 不读取、不写入 runtime_data，不改变模型训练、reward、observation、动作空间或 registry 落盘路径；registry write gate 的时间证据校验在本模块集中实现。
+- 不读取、不写入 runtime_data，不改变模型训练、reward、observation、动作空间或 registry 落盘路径；registry write gate 复用 schedule 的纯时间资格解析。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
 from typing import SupportsFloat, SupportsIndex
 
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_SERVING_DATE_SEMANTICS,
 )
 from zservices.training.rl_training_runtime_schedule import (
+    _parse_iso_date,
+    _resolve_formal_temporal_oos_status,
+    _resolve_sector_calibration_temporal_status,
     extract_policy_raw_consensus_identity,
+    validate_cross_seed_training_input_identity,
 )
 
 _FORMAL_CHALLENGER_LANE = "formal_challenger"
@@ -49,16 +53,6 @@ def _as_dict(value: object) -> JsonDict:
     if isinstance(value, Mapping):
         return dict(value)
     return {}
-
-
-def _parse_iso_date(raw: object) -> date | None:
-    text = str(raw or "").strip()
-    if not text:
-        return None
-    try:
-        return date.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
 
 
 def _resolve_compare_config(meta: object) -> JsonDict:
@@ -320,61 +314,6 @@ def _is_registry_write_diagnostic_only(runtime_metadata: Mapping[str, object] | 
     }
 
 
-def _resolve_formal_temporal_oos_status(
-    challenger_summary: Mapping[str, object],
-) -> str:
-    """Return the persisted temporal qualification for a formal challenger.
-
-    The qualification was nested differently across completed sidecar payloads.
-    Keep this read-only compatibility adapter here so the registry gate does not
-    infer temporal safety from a generic ``status=ready`` field.
-    """
-    formal_reference = _as_dict(challenger_summary.get("formal_reference_eval"))
-    execution_evidence = _as_dict(challenger_summary.get("policy_raw_execution_evidence"))
-    candidates: list[JsonDict] = []
-    for parent in (formal_reference, execution_evidence, challenger_summary):
-        direct = _as_dict(parent.get("temporal_oos_qualification"))
-        if direct:
-            candidates.append(direct)
-        fairness = _as_dict(parent.get("fairness_window_qualification"))
-        nested = _as_dict(fairness.get("temporal_oos_qualification"))
-        if nested:
-            candidates.append(nested)
-        elif fairness.get("temporal_oos_status"):
-            candidates.append(fairness)
-
-    overlap_seen = False
-    for candidate in candidates:
-        status = str(
-            candidate.get("status") or candidate.get("temporal_oos_status") or ""
-        ).strip().lower()
-        if status == "research_current_overlap":
-            overlap_seen = True
-            continue
-        if status != "ok":
-            continue
-        # A generic status is not temporal evidence.  For formal OOS, the
-        # persisted qualification must carry the dates and its own positive
-        # replacement assertion; otherwise a copied/flattened diagnostic can
-        # accidentally authorize registry writes.
-        training_cutoff = _parse_iso_date(candidate.get("challenger_training_as_of_date"))
-        compare_start = _parse_iso_date(candidate.get("compare_window_start"))
-        compare_end = _parse_iso_date(candidate.get("compare_window_end"))
-        if (
-            training_cutoff is not None
-            and compare_start is not None
-            and compare_end is not None
-            and compare_end >= compare_start > training_cutoff
-            and bool(candidate.get("can_be_used_for_replace_decision"))
-        ):
-            return "ok"
-    # ``temporal_overlap_diagnostic`` is deliberately not read here.  It is a
-    # derived diagnostic field and can never establish post-training OOS.
-    if overlap_seen:
-        return "research_current_overlap"
-    return ""
-
-
 def _resolve_formal_promotion_metric_scope(
     challenger_summary: Mapping[str, object],
 ) -> str:
@@ -631,7 +570,24 @@ def _evaluate_relative_cross_seed_consensus(
 
     prior_policy_raw = extract_policy_raw_consensus_identity(prior)
     current_policy_raw = extract_policy_raw_consensus_identity(challenger_summary)
+    for label, summary, identity, compare in (
+        ("prior", _as_dict(prior.get("challenger_compare_summary")), prior_identity, _as_dict(prior.get("policy_raw_compare"))),
+        ("current", challenger_summary, current_identity, _as_dict(challenger_summary.get("policy_raw_compare"))),
+    ):
+        if _resolve_formal_temporal_oos_status(
+            summary or _as_dict(compare.get("compare_summary")),
+            training_as_of_date=identity.get("as_of_date"), policy_raw_compare=compare,
+        ) != "ok":
+            _append_unique_reason(reasons, f"{label}_policy_raw_temporal_oos_binding_invalid")
     for label, identity in (("prior", prior_policy_raw), ("current", current_policy_raw)):
+        if not identity.get("bound_market_env_content_digest"):
+            _append_unique_reason(reasons, f"{label}_policy_raw_bound_market_env_identity_invalid")
+        if not identity.get("evaluation_snapshot_input_content_digest"):
+            _append_unique_reason(reasons, f"{label}_policy_raw_snapshot_input_receipt_invalid")
+        if not identity.get("shared_execution_condition_content_digest"):
+            _append_unique_reason(reasons, f"{label}_policy_raw_execution_condition_identity_invalid")
+        if str(identity.get("rl_serving_date_semantics") or "") != RL_SERVING_DATE_SEMANTICS:
+            _append_unique_reason(reasons, f"{label}_policy_raw_serving_date_semantics_invalid")
         if str(identity.get("status") or "") != "ready":
             _append_unique_reason(reasons, f"{label}_policy_raw_compare_not_ready")
         if str(identity.get("winner") or "") != "challenger":
@@ -674,6 +630,9 @@ def _evaluate_relative_cross_seed_consensus(
         "account_seed_content_digest",
         "account_seed_contract_version",
         "selector_snapshot_content_digest",
+        "shared_execution_condition_content_digest",
+        "evaluation_snapshot_input_content_digest",
+        "bound_market_env_content_digest",
         "rolling_account_semantics_version",
         "rolling_account_effective_execution_day_count",
         "rolling_account_continuity_contract_digest",
@@ -683,6 +642,15 @@ def _evaluate_relative_cross_seed_consensus(
         if not prior_value or prior_value != current_value:
             _append_unique_reason(reasons, f"policy_raw_cross_seed_{key}_mismatch")
 
+    prior_selection = _as_dict(prior_identity.get("selection_identity"))
+    current_selection = _as_dict(current_identity.get("selection_identity"))
+    try:
+        validate_cross_seed_training_input_identity(
+            current=current_selection,
+            prior=prior_selection,
+        )
+    except ValueError as exc:
+        _append_unique_reason(reasons, str(exc))
     return {
         "passed": not reasons,
         "reason": "policy_raw_cross_seed_consensus_passed" if not reasons else str(reasons[0]),
@@ -2382,6 +2350,11 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": True,
         }
+    sector_fit_status = _resolve_sector_calibration_temporal_status(
+        metadata=runtime_metadata, training_as_of_date=str(runtime_metadata.get("as_of_date") or ""),
+    )
+    if sector_fit_status not in {"ok", "unused", "legacy_unproven"}:
+        return {"allowed": False, "status": "blocked", "reason": f"sector_calibration_{sector_fit_status}"}
     if compare_status != "ready" or promotion_reason == "challenger_compare_summary_not_ready":
         return {
             "allowed": False,
@@ -2481,7 +2454,10 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
         }
     if formal_challenger:
-        temporal_oos_status = _resolve_formal_temporal_oos_status(challenger_summary)
+        temporal_oos_status = _resolve_formal_temporal_oos_status(
+            challenger_summary, training_as_of_date=runtime_metadata.get("as_of_date"),
+            policy_raw_compare=policy_raw_compare,
+        )
         promotion_metric_scope = _resolve_formal_promotion_metric_scope(challenger_summary)
         if temporal_oos_status != "ok" or promotion_metric_scope != "post_training_oos":
             return {
@@ -2499,6 +2475,48 @@ def _evaluate_registry_write_gate(
                 "temporal_oos_status": str(temporal_oos_status or "missing"),
                 "promotion_metric_scope": str(promotion_metric_scope),
             }
+        current_compare_identity = extract_policy_raw_consensus_identity(policy_raw_compare)
+        prior = _as_dict(runtime_metadata.get("relative_cross_seed_prior"))
+        prior_compare = _as_dict(prior.get("policy_raw_compare"))
+        prior_identity = _as_dict(prior.get("identity"))
+        prior_summary = _as_dict(prior.get("challenger_compare_summary")) or _as_dict(prior_compare.get("compare_summary"))
+        if (
+            _parse_iso_date(prior_identity.get("as_of_date")) != current_as_of_date
+            or _resolve_formal_temporal_oos_status(
+                prior_summary, training_as_of_date=runtime_metadata.get("as_of_date"), policy_raw_compare=prior_compare,
+            ) != "ok"
+            or any(prior_compare.get(key) != policy_raw_compare.get(key) for key in ("compare_window_start", "compare_window_end"))
+        ):
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_prior_temporal_oos_binding_invalid"}
+        prior_compare_identity = extract_policy_raw_consensus_identity(prior)
+        current_market_env_digest = current_compare_identity.get("bound_market_env_content_digest")
+        prior_market_env_digest = prior_compare_identity.get("bound_market_env_content_digest")
+        if not current_market_env_digest or not prior_market_env_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_bound_market_env_identity_invalid"}
+        if current_market_env_digest != prior_market_env_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_bound_market_env_identity_mismatch"}
+        current_execution_digest = current_compare_identity.get("shared_execution_condition_content_digest")
+        prior_execution_digest = prior_compare_identity.get("shared_execution_condition_content_digest")
+        if not current_execution_digest or not prior_execution_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_execution_condition_identity_invalid"}
+        if current_execution_digest != prior_execution_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_execution_condition_identity_mismatch"}
+        current_snapshot_digest = current_compare_identity.get("evaluation_snapshot_input_content_digest")
+        prior_snapshot_digest = prior_compare_identity.get("evaluation_snapshot_input_content_digest")
+        if not current_snapshot_digest or not prior_snapshot_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_snapshot_input_receipt_invalid"}
+        if current_snapshot_digest != prior_snapshot_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_snapshot_input_receipt_mismatch"}
+        prior = _as_dict(runtime_metadata.get("relative_cross_seed_prior"))
+        prior_identity = _as_dict(prior.get("identity"))
+        selection = _as_dict(prior_identity.get("selection_identity"))
+        try:
+            validate_cross_seed_training_input_identity(
+                current=runtime_metadata,
+                prior=selection,
+            )
+        except ValueError as exc:
+            return {"allowed": False, "status": "blocked", "reason": str(exc)}
     if (
         not formal_challenger
         and has_compare_baseline_identity

@@ -15,6 +15,9 @@ import sys
 from pathlib import Path
 
 import config.path_manager as _path_manager
+from zservices.training.stock_selection_quality_service import (
+    resolve_current_selector_quality_lineage as _resolve_current_selector_lineage,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -75,83 +78,6 @@ def _split_csv(text: str) -> list[str]:
     return [item.strip().lower() for item in str(text or "").split(",") if item.strip()]
 
 
-def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int], dict[str, str]]:
-    from share.utils.stock_selection_supervised_features import resolve_ranker_label_maturity_horizon_days
-
-    def _resolve_manifest_path(raw_path: object) -> Path | None:
-        manifest_text = str(raw_path or "").strip().replace("\\", "/")
-        if not manifest_text:
-            return None
-        if manifest_text.startswith("/app/"):
-            manifest_text = manifest_text[len("/app/") :]
-        manifest_path = Path(manifest_text)
-        if not manifest_path.is_absolute() and not manifest_path.exists():
-            repo_relative = runtime_dir.parent / manifest_path
-            if repo_relative.exists():
-                manifest_path = repo_relative
-        return manifest_path
-
-    def _merge_manifest_horizons(
-        *,
-        manifest_path: Path | None,
-        horizons: dict[str, int],
-        label_versions: dict[str, str],
-        trader_filter: str = "",
-    ) -> None:
-        if manifest_path is None or not manifest_path.exists():
-            return
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        models = manifest.get("models") if isinstance(manifest, dict) else []
-        if not isinstance(models, list):
-            return
-        for model in models:
-            if not isinstance(model, dict):
-                continue
-            trader = str(model.get("trader_type") or "").strip().lower()
-            if not trader or (trader_filter and trader != trader_filter):
-                continue
-            horizon = model.get("horizon_days")
-            if isinstance(horizon, int | float) and int(horizon) > 0:
-                horizons[trader] = resolve_ranker_label_maturity_horizon_days(
-                    label_family=str(model.get("label_family") or ""),
-                    fallback_horizon_days=int(horizon),
-                )
-            label_version = str(model.get("label_version") or "").strip()
-            if label_version:
-                label_versions[trader] = label_version
-
-    registry_path = runtime_dir / "stock_selector_registry__global.json"
-    if not registry_path.exists():
-        return "", {}, {}
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    current = registry.get("current") if isinstance(registry, dict) else None
-    if not isinstance(current, dict):
-        return "", {}, {}
-    version_id = str(current.get("version_id") or "").strip()
-    metadata = current.get("metadata")
-    manifest_raw = metadata.get("manifest_path") if isinstance(metadata, dict) else ""
-    horizons: dict[str, int] = {}
-    label_versions: dict[str, str] = {}
-    _merge_manifest_horizons(
-        manifest_path=_resolve_manifest_path(manifest_raw),
-        horizons=horizons,
-        label_versions=label_versions,
-    )
-    manifest_paths_by_trader = metadata.get("manifest_path_by_trader") if isinstance(metadata, dict) else None
-    if isinstance(manifest_paths_by_trader, dict):
-        for trader_raw, trader_manifest_raw in manifest_paths_by_trader.items():
-            trader = str(trader_raw or "").strip().lower()
-            if not trader:
-                continue
-            _merge_manifest_horizons(
-                manifest_path=_resolve_manifest_path(trader_manifest_raw),
-                horizons=horizons,
-                label_versions=label_versions,
-                trader_filter=trader,
-            )
-    return version_id, horizons, label_versions
-
-
 def main() -> int:
     args = _build_parser().parse_args()
 
@@ -162,8 +88,8 @@ def main() -> int:
         generate_stock_selection_quality_regime_slice,
     )
     from zservices.training.stock_selection_quality_service import (
+        build_current_live_stock_selection_quality_snapshot,
         build_stock_selection_quality_snapshot_from_frozen_selector_snapshots,
-        build_stock_selection_quality_snapshot_from_live_selector_history,
         build_stock_selection_quality_snapshot_from_training_manifest,
         build_trader_quality_manifest_summary,
         persist_stock_selection_quality_snapshot,
@@ -185,37 +111,15 @@ def main() -> int:
         )
 
     if source == "stock_selection_history_live":
-        current_selector_version, mature_horizons, label_versions = _resolve_current_selector_lineage(runtime_dir)
-        requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
-        if not requested_selector_version:
-            raise RuntimeError("stock_selection_history_live_requires_current_selector_version")
-        snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
+        snapshot = build_current_live_stock_selection_quality_snapshot(
             runtime_dir=runtime_dir,
             as_of_date=(args.as_of_date or None),
-            selector_version_id=requested_selector_version,
-            mature_horizon_days_by_trader=mature_horizons,
-            expected_label_versions_by_trader=label_versions,
+            selector_version_id=(args.selector_version_id or None),
             recent_mature_signal_days=int(args.recent_mature_signal_days),
+            short_mature_signal_days=int(args.short_mature_signal_days),
             topk=int(args.topk),
             quality_run_id=(job_id or "stock_selection_history_live_scores"),
         )
-        short_window_days = max(0, int(args.short_mature_signal_days))
-        if short_window_days > 0:
-            short_snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
-                runtime_dir=runtime_dir,
-                as_of_date=(args.as_of_date or None),
-                selector_version_id=requested_selector_version,
-                mature_horizon_days_by_trader=mature_horizons,
-                expected_label_versions_by_trader=label_versions,
-                recent_mature_signal_days=short_window_days,
-                topk=int(args.topk),
-                quality_run_id=f"{job_id or 'stock_selection_history_live_scores'}__short{short_window_days}",
-            )
-            snapshot.metadata["short_mature_readout"] = {
-                "requested_signal_days": int(short_window_days),
-                "window_by_trader": short_snapshot.metadata.get("recent_mature_window_by_trader") or {},
-                "by_trader": short_snapshot.to_dict().get("by_trader") or {},
-            }
     elif source == "frozen_selector_snapshot":
         if not bool(args.history_only):
             raise RuntimeError("frozen_selector_snapshot_requires_history_only")

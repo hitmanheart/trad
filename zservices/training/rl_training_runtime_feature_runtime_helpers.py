@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from typing import TypedDict
 
+from share.contracts.model_version_contracts import RL_SECTOR_CALIBRATION_BINDING_VERSION
 from share.utils.runtime_parse_utils import safe_int
+from zservices.sector.sector_feature_provider import resolve_training_sector_calibration_snapshot
 from zservices.training.rl_training_runtime_eval import _build_eval_summary_payload
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads as _eval_diagnostics_build_post_eval_gate_and_compare_payloads,
@@ -47,6 +50,7 @@ def _initialize_sector_feature_runtime(
     *,
     meta: JsonDict,
     observation_profile_diag: Mapping[str, object],
+    training_as_of_date: str = "",
 ) -> SectorFeatureRuntime:
     requested_switches = _dict_or_empty(observation_profile_diag.get("requested_switches"))
     enable_sector_features_requested = bool(
@@ -64,16 +68,39 @@ def _initialize_sector_feature_runtime(
     sector_provider = None
     sector_disabled_reason: str | None = None
     sector_calibration_snapshot: JsonDict | None = None
+    sector_features = _dict_or_empty(meta.get("sector_features"))
+    existing_calibration = _dict_or_empty(sector_features.get("calibration"))
+    calibration_values: JsonDict | None = None
     if enable_sector_features:
+        from zservices.sector.sector_feature_provider import (
+            SectorFeatureProvider,
+            load_sector_env_calibration_snapshot,
+            resolve_rl_sector_calibration_binding,
+            resolve_sector_heat_thresholds,
+        )
+
+        if not enable_sector_raw_facts and "binding_version" in existing_calibration:
+            sector_calibration_snapshot = deepcopy(existing_calibration)
+        else:
+            sector_calibration_snapshot = _dict_or_empty(load_sector_env_calibration_snapshot())
+        if not enable_sector_raw_facts and training_as_of_date:
+            sector_calibration_snapshot = resolve_training_sector_calibration_snapshot(
+                snapshot=sector_calibration_snapshot, training_as_of_date=training_as_of_date,
+                frozen="binding_version" in existing_calibration,
+            )
+        if "binding_version" not in existing_calibration:
+            if not enable_sector_raw_facts:
+                high, low = resolve_sector_heat_thresholds(_dict_or_empty(sector_calibration_snapshot.get("calibration")))
+                sector_calibration_snapshot["binding_version"] = RL_SECTOR_CALIBRATION_BINDING_VERSION
+                sector_calibration_snapshot["calibration"] = {"heat_strength_high": high, "heat_strength_low": low}
+        if not enable_sector_raw_facts:
+            binding = resolve_rl_sector_calibration_binding({"sector_features": {"calibration": sector_calibration_snapshot}})
+            calibration_values = {"heat_strength_high": binding["heat_strength_high"], "heat_strength_low": binding["heat_strength_low"]}
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.sector.sector_feature_provider import (
-                SectorFeatureProvider,
-                load_sector_env_calibration_snapshot,
+            sector_provider = SectorFeatureProvider(
+                get_local_unified_data_manager(), calibration=calibration_values,
             )
-
-            sector_provider = SectorFeatureProvider(get_local_unified_data_manager())
-            sector_calibration_snapshot = _dict_or_empty(load_sector_env_calibration_snapshot())
         except _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS as exc:
             enable_sector_features = False
             sector_provider = None
@@ -88,7 +115,6 @@ def _initialize_sector_feature_runtime(
                 "source": "runtime_data/sector_env_model_last.json",
             }
 
-    sector_features = _dict_or_empty(meta.get("sector_features"))
     if not sector_features:
         sector_features = {
             "enabled_requested": bool(enable_sector_features_requested),
@@ -106,6 +132,16 @@ def _initialize_sector_feature_runtime(
             "artifact_path": str(sector_calibration_snapshot.get("artifact_path") or ""),
             "source": str(sector_calibration_snapshot.get("source") or ""),
         }
+        if sector_calibration_snapshot.get("binding_version"):
+            calibration_node = _dict_or_empty(sector_features["calibration"])
+            calibration_node["binding_version"] = str(sector_calibration_snapshot["binding_version"])
+            calibration_node["calibration"] = _dict_or_empty(sector_calibration_snapshot.get("calibration"))
+            sector_features["calibration"] = calibration_node
+        calibration_node = _dict_or_empty(sector_features["calibration"])
+        for field in ("data_start_date", "data_end_date", "created_at_utc"):
+            if field in sector_calibration_snapshot:
+                calibration_node[field] = sector_calibration_snapshot[field]
+        sector_features["calibration"] = calibration_node
         meta["sector_env_calibration_ready"] = bool(sector_calibration_snapshot.get("ready"))
         meta["sector_env_calibration_status"] = str(sector_calibration_snapshot.get("status") or "default")
         meta["sector_env_model_version_id"] = str(sector_calibration_snapshot.get("model_version_id") or "")

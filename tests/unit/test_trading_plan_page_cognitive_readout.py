@@ -43,6 +43,8 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
     _write_json(
         tmp_path / "runtime_data" / "review" / "review_memory_history" / f"{as_of_date}__demo.json",
         {
+            "as_of_date": as_of_date,
+            "status": "ok",
             "active_experience_warnings": [
                 {
                     "code": "low_conviction_or_no_valid_order",
@@ -58,6 +60,8 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
     _write_json(
         tmp_path / "runtime_data" / "review" / "strategy_quality_history" / f"{as_of_date}__demo.json",
         {
+            "as_of_date": as_of_date,
+            "status": "ok",
             "summary": {
                 "case_count": 5,
                 "issue_type_count": 2,
@@ -183,7 +187,7 @@ def test_build_trading_plan_experience_display_keeps_empty_state_clean() -> None
     assert display["source_caption"] == ""
 
 
-def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_history_missing(
+def test_build_view_plan_from_raw_plan_accepts_same_date_latest_when_history_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -192,6 +196,8 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
     _write_json(
         tmp_path / "runtime_data" / "review" / "review_memory_last.json",
         {
+            "as_of_date": as_of_date,
+            "status": "ok",
             "active_experience_warnings": [
                 {
                     "code": "latest_only",
@@ -207,6 +213,8 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
     _write_json(
         tmp_path / "runtime_data" / "review" / "strategy_quality_last.json",
         {
+            "as_of_date": as_of_date,
+            "status": "ok",
             "summary": {
                 "case_count": 1,
                 "issue_type_count": 1,
@@ -230,6 +238,64 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
     source = _require_object(out["_source"])
     assert str(source["review_memory_path"]).endswith("review_memory_last.json")
     assert str(source["strategy_quality_path"]).endswith("strategy_quality_last.json")
+
+
+@pytest.mark.parametrize("use_history", [False, True])
+@pytest.mark.parametrize(("content_date", "status"), [
+    ("2026-03-02", "ok"), ("2026-03-04", "ok"), (None, "ok"),
+    ("2026-02-30", "ok"), ("20260303", "ok"), ("2026-03-03", "failed"),
+    ("2026-03-03", None),
+])
+def test_view_plan_does_not_present_wrong_date_or_failed_cognition_as_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    content_date: str | None, status: str | None, use_history: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of_date = "2026-03-03"
+    paths: list[Path] = []
+    for name in ("review_memory", "strategy_quality"):
+        path = tmp_path / "runtime_data" / "review"
+        path = path / f"{name}_history" / f"{as_of_date}__demo.json" if use_history else path / f"{name}_last.json"
+        payload: dict[str, object] = {
+            "as_of_date": content_date, "status": status,
+            "active_experience_warnings": [{"code": "stale", "last_hit_date": as_of_date}],
+            "summary": {"primary_focus_summary": "stale focus", "case_count": 5},
+        }
+        _write_json(path, payload)
+        paths.append(path)
+    original = [path.read_bytes() for path in paths]
+    for _attempt in range(2):
+        out = _build_view_plan_from_raw_plan(
+            as_of_date=as_of_date,
+            raw_plan={"trading_plan": {"orders": []}, "diagnostics": {}},
+            plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
+        )
+        assert out["active_experience_warnings"] == []
+        assert out["review_memory_summary"] == {}
+        assert out["strategy_quality"] == {}
+        display = _build_trading_plan_experience_display(out)
+        assert display["warning_header"] == ""
+        assert display["primary_focus_line"] == ""
+        source = _require_object(out["_source"])
+        assert str(source["review_memory_path"]).endswith(paths[0].name)
+        assert str(source["strategy_quality_path"]).endswith(paths[1].name)
+    assert [path.read_bytes() for path in paths] == original
+    for path in paths:
+        _write_json(path, {
+            "as_of_date": as_of_date, "status": "ok",
+            "active_experience_warnings": [{"code": "recovered", "last_hit_date": "2025-01-01"}],
+            "summary": {"primary_focus_summary": "recovered focus"},
+        })
+    recovered = _build_view_plan_from_raw_plan(
+        as_of_date=as_of_date,
+        raw_plan={"trading_plan": {"orders": []}, "diagnostics": {}},
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
+    )
+    warnings = _require_object_rows(recovered["active_experience_warnings"])
+    assert warnings[0]["code"] == "recovered"
+    assert warnings[0]["last_hit_date"] == "2025-01-01"
+    quality = _require_object(recovered["strategy_quality"])
+    assert _require_object(quality["summary"])["primary_focus_summary"] == "recovered focus"
 
 
 def test_build_opening_overview_readout_separates_assigned_signals_from_current_positions() -> None:

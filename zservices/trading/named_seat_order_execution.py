@@ -237,7 +237,7 @@ def _load_execution_market_context(
                     "low": 1.0,
                     "close": 1.0,
                     "volume": 0.0,
-                    "previous_close": 1.0,
+                    "previous_close": 0.0,
                     "suspended_without_bar": True,
                 }
                 continue

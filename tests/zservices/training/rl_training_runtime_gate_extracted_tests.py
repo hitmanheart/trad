@@ -6,16 +6,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from datetime import date, timedelta
+
 import pytest
 
 # ruff: noqa: F403,F405
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_SECTOR_CALIBRATION_BINDING_VERSION,
+    RL_SERVING_DATE_SEMANTICS,
 )
 from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
-from zservices.training.rl_training_runtime_promotion import _resolve_model_gate_profile
+from zservices.training.rl_training_runtime_promotion import (
+    _evaluate_registry_write_gate,
+    _resolve_model_gate_profile,
+    _resolve_sector_calibration_temporal_status,
+)
+from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_identity
 
 _apply_training_model_gate = main_tests._apply_training_model_gate
 _apply_training_release_gate = main_tests._apply_training_release_gate
@@ -34,19 +45,184 @@ def _require_float(value: object) -> float:
     return float(value)
 
 
+def _training_policy_snapshot():
+    config = {"schema_version": 1, "stop_loss_policy": {"enabled": True}}
+    encoded = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    return {"schema_version": 1, "config": config, "config_sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def _prepared_training_data_identity(*, suspended: bool = False):
+    return {"execution_facts": build_training_tradability_identity({
+        "20260610": {"as_of_date": "20260610", "suspended": ["000001.SZ"] if suspended else [],
+                     "stk_limit": {"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}}},
+    })}
+
+
+def _shared_execution_identity():
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+    days = [(date(2026, 6, 10) + timedelta(days=index)).isoformat() for index in range(26)]
+    from dataclasses import asdict
+
+    from config.unified_schema import RiskManagementConfig
+    risk_config = asdict(RiskManagementConfig())
+    body = {
+        "identity_version": "production_aligned_shared_execution_conditions_v1",
+        "evaluation_risk_config_snapshot": {"schema_version": 1, "config": risk_config, "config_sha256": digest(risk_config)},
+        "evaluation_policy_config_snapshot": _training_policy_snapshot(),
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
+        "calendar_digest": digest(days), "expected_transition_count": 25,
+        "transition_market_identities": [{
+            "plan_date": days[index], "execution_date": days[index + 1], "universe_count": 1,
+            "universe_digest": digest(["000001.SZ"]),
+            "daily_digest": digest({"000001.SZ": {"open": 10.0 + index / 10}}),
+            "limit_digest": digest({"000001.SZ": {"up_limit": 11.0}}),
+            "suspend_digest": digest([]), "calendar_digest": digest(days[index:index + 2]),
+        } for index in range(25)],
+    }
+    return {**body, "status": "ok", "reasons": [], "facts_only": True, "content_digest": digest(body)}
+
+
+def _snapshot_input_receipt(*, start="2026-06-10", end="2026-07-16", generation="fixture-generation"):
+    marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+              "generation_id": generation, "required_end_ymd": end.replace("-", "")}
+    marker_bytes = json.dumps(marker, sort_keys=True).encode()
+    body = {
+        "schema_version": "trad_data_snapshot_input_receipt_v1",
+        "coverage_start_date": start, "coverage_end_date": end,
+        "files": [{"family": "snapshot_generation", "trade_date": "",
+                   "relative_path": ".trad_snapshot_generation.json", "required_columns": [],
+                   "expected_json_values": {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"},
+                   "status": "ready", "size_bytes": len(marker_bytes),
+                   "sha256": hashlib.sha256(marker_bytes).hexdigest(),
+                   "observed_json_schema": {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready"}}],
+    }
+    return {**body, "status": "ready", "file_count": 1, "issues": [], "facts_only": True,
+            "content_digest": hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True,
+                                                        separators=(",", ":")).encode()).hexdigest()}
+
+
+@pytest.mark.parametrize("case, expected_status", [
+    ("fit_before", "ok"), ("fit_equal_created_later", "ok"),
+    ("future", "fit_after_training_cutoff"), ("missing_fit", "unavailable"),
+    ("missing_identity", "unavailable"), ("default", "ok"),
+    ("raw7", "unused"), ("disabled", "unused"), ("legacy", "legacy_unproven"),
+    ("research_future", "fit_after_training_cutoff"),
+    ("contract_enabled_top_disabled", "fit_after_training_cutoff"),
+    ("contract_disabled_top_enabled", "unused"),
+    ("contract_raw7", "unused"), ("effective_disabled", "unused"),
+    ("contract_enabled_effective_disabled", "fit_after_training_cutoff"),
+])
+def test_registry_gate_rechecks_sector_calibration_fit_despite_claimed_oos(case, expected_status):
+    compare = _policy_raw_compare(
+        training_as_of_date="2026-07-24", compare_window_start="2026-07-27", compare_window_end="2026-08-28",
+    )
+    node = {
+        "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+        "ready": True, "model_version_id": "sector-model", "artifact_path": "sector-model/manifest.json",
+        "data_start_date": "2026-01-01", "data_end_date": "2026-07-24",
+        "created_at_utc": "2026-08-01T00:00:00Z",
+        "calibration": {"heat_strength_high": 0.3, "heat_strength_low": -0.2},
+    }
+    metadata = {"training_release_lane": "formal_challenger", "as_of_date": "2026-07-24",
+                "enable_sector_features": True, "sector_features": {"calibration": node},
+                "training_policy_config_snapshot": _training_policy_snapshot(),
+                "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                "prepared_training_data_identity": _prepared_training_data_identity(),
+                "relative_cross_seed_prior": {"policy_raw_compare": compare, "identity": {"as_of_date": "2026-07-24", "selection_identity": {
+                    "training_policy_config_snapshot": _training_policy_snapshot(),
+                    "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                    "prepared_training_data_identity": _prepared_training_data_identity(),
+                }}}}
+    if case == "fit_before":
+        node["data_end_date"] = "2026-07-23"
+    elif case in {"future", "raw7", "disabled", "research_future"}:
+        node["data_end_date"] = "2026-07-25"
+        if case == "raw7":
+            metadata["enable_sector_raw_facts"] = True
+        elif case == "disabled":
+            metadata["enable_sector_features"] = False
+        elif case == "research_future":
+            metadata["training_release_lane"] = "research_only"
+    elif case == "missing_fit":
+        node.pop("data_end_date")
+    elif case == "missing_identity":
+        node.pop("artifact_path")
+    elif case == "default":
+        node.clear()
+        node.update({"binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION, "ready": False,
+                     "calibration": {"heat_strength_high": 0.2, "heat_strength_low": -0.2}})
+    elif case == "legacy":
+        node.pop("binding_version")
+    elif case in {
+        "contract_enabled_top_disabled", "contract_disabled_top_enabled", "contract_raw7",
+        "effective_disabled", "contract_enabled_effective_disabled",
+    }:
+        node["data_end_date"] = "2026-07-25"
+        if case == "contract_enabled_top_disabled":
+            metadata["enable_sector_features"] = False
+            metadata["observation_contract"] = {"enable_sector_features": True}
+        elif case == "contract_disabled_top_enabled":
+            metadata["observation_contract"] = {"enable_sector_features": False}
+        elif case == "contract_raw7":
+            metadata["observation_contract"] = {"enable_sector_features": True, "enable_sector_raw_facts": True}
+        elif case == "effective_disabled":
+            metadata["observation_profile_effective_switches"] = {"enable_sector_features": False}
+        else:
+            metadata["observation_profile_effective_switches"] = {"enable_sector_features": False}
+            metadata["observation_contract"] = {"enable_sector_features": True}
+    assert _resolve_sector_calibration_temporal_status(metadata=metadata, training_as_of_date="2026-07-24") == expected_status
+    summary = {
+        "status": "ready", "promotion_metric_scope": "post_training_oos",
+        "policy_raw_compare": compare,
+    }
+    decision = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                            "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                            "cross_seed_prior_run_id": "seed-1"},
+        challenger_summary=summary, runtime_metadata=metadata,
+    )
+    if case == "research_future":
+        assert decision["allowed"] is False
+        assert decision["reason"] == "research_only_lane_forbids_registry_write"
+    elif expected_status in {"ok", "unused", "legacy_unproven"}:
+        assert decision["allowed"] is True
+    else:
+        assert decision["allowed"] is False
+        assert decision["reason"] == f"sector_calibration_{expected_status}"
+
+
 def _policy_raw_compare(
     *,
     account_seed_content_digest: str = "paired-account-v1",
     selector_snapshot_content_digest: str = "selector-v1",
+    training_as_of_date: str = "2026-06-10",
+    compare_window_start: str = "2026-06-11",
+    compare_window_end: str = "2026-07-16",
 ) -> dict[str, object]:
     return {
         "status": "ready",
         "winner": "challenger",
+        "shared_execution_condition_identity": _shared_execution_identity(),
+        "bound_market_env": {"challenger": {"trend": {"status": "disabled"}}, "incumbent": {"trend": {"status": "disabled"}}},
+        "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start=training_as_of_date, end=compare_window_end),
+        "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
         "promotion_metric_scope": "post_training_oos",
         "evaluation_target_source": "policy_raw_seat_local",
         "incumbent_artifact_id": "incumbent-artifact",
-        "compare_window_start": "2026-06-11",
-        "compare_window_end": "2026-07-16",
+        "compare_window_start": compare_window_start,
+        "compare_window_end": compare_window_end,
+        "compare_summary": {
+            "policy_raw_execution_evidence": {"fairness_window_qualification": {
+                "status": "ok", "required_for_replace_decision": True, "can_be_used_for_replace_decision": True,
+                "temporal_oos_qualification": {
+                "status": "ok", "can_be_used_for_replace_decision": True,
+                "challenger_training_as_of_date": training_as_of_date,
+                "compare_window_start": compare_window_start, "compare_window_end": compare_window_end,
+            }}},
+        },
         "account_seed_content_digest": account_seed_content_digest,
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
         "selector_snapshot_content_digest": selector_snapshot_content_digest,
@@ -57,6 +233,191 @@ def _policy_raw_compare(
             "continuity_contract_digest": "continuous-account-contract-v1",
         },
     }
+
+
+@pytest.mark.parametrize("change", [
+    "same", "missing", "old_unstamped", "bad_hash", "status_incomplete", "short_rows",
+    "daily_resigned", "fee_resigned", "suspend_resigned", "different_both_same",
+])
+def test_model_gate_requires_same_verified_execution_conditions_for_independent_seeds(change):
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
+    context = {**_relative_consensus_context(), "confirmation_required": True, "promotion_final": True}
+    prior = _require_mapping(context["prior"])
+    current_compare = _require_mapping(challenger["policy_raw_compare"])
+    prior_compare = _require_mapping(prior["policy_raw_compare"])
+    shared = _require_mapping(current_compare["shared_execution_condition_identity"])
+    if change == "missing":
+        current_compare.pop("shared_execution_condition_identity")
+    elif change == "old_unstamped":
+        shared.pop("content_digest")
+    elif change == "bad_hash":
+        shared["content_digest"] = "0" * 64
+    elif change == "status_incomplete":
+        shared["status"] = "incomplete"
+    elif change == "short_rows":
+        shared["transition_market_identities"] = shared["transition_market_identities"][:-1]
+    elif change in {"daily_resigned", "fee_resigned", "suspend_resigned", "different_both_same"}:
+        if change == "fee_resigned":
+            shared["commission"] = 0.0005
+        else:
+            field = "suspend_digest" if change == "suspend_resigned" else "daily_digest"
+            shared["transition_market_identities"][0][field] = "changed-actual-facts"
+        body = {key: value for key, value in shared.items() if key not in {"status", "reasons", "content_digest", "facts_only"}}
+        shared["content_digest"] = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+    if change != "missing":
+        current_compare["shared_execution_condition_identity"] = shared
+    if change == "different_both_same":
+        prior_compare["shared_execution_condition_identity"] = json.loads(json.dumps(shared))
+    challenger["policy_raw_compare"] = current_compare
+    prior["policy_raw_compare"] = prior_compare
+    context["prior"] = prior
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="", release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context=context,
+    )
+    consensus = _require_mapping(_require_mapping(decision["model_gate_metric_breakdown"])["relative_cross_seed_consensus"])
+    if change in {"same", "different_both_same"}:
+        assert decision["promoted"] is True
+        assert consensus["passed"] is True
+    else:
+        assert decision["promoted"] is False
+        assert consensus["passed"] is False
+        expected = (
+            "policy_raw_cross_seed_shared_execution_condition_content_digest_mismatch"
+            if change.endswith("_resigned") else "current_policy_raw_execution_condition_identity_invalid"
+        )
+        assert expected in consensus["reasons"]
+
+
+@pytest.mark.parametrize("change", [
+    "same", "current_missing", "prior_missing", "current_unstamped", "prior_bad_hash",
+    "daily_resigned", "fee_resigned", "suspend_resigned", "different_both_same", "research_missing",
+])
+def test_registry_write_gate_independently_rechecks_execution_conditions(change):
+    current = _policy_raw_compare()
+    prior = _policy_raw_compare()
+    if change in {"current_missing", "research_missing"}:
+        current.pop("shared_execution_condition_identity")
+    elif change == "prior_missing":
+        prior.pop("shared_execution_condition_identity")
+    elif change == "current_unstamped":
+        current["shared_execution_condition_identity"].pop("content_digest")
+    elif change == "prior_bad_hash":
+        prior["shared_execution_condition_identity"]["content_digest"] = "0" * 64
+    elif change in {"daily_resigned", "fee_resigned", "suspend_resigned", "different_both_same"}:
+        shared = current["shared_execution_condition_identity"]
+        if change == "fee_resigned":
+            shared["slippage"] = 0.002
+        else:
+            field = "suspend_digest" if change == "suspend_resigned" else "daily_digest"
+            shared["transition_market_identities"][0][field] = "changed-actual-facts"
+        body = {key: value for key, value in shared.items() if key not in {"status", "reasons", "content_digest", "facts_only"}}
+        shared["content_digest"] = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+        if change == "different_both_same":
+            prior["shared_execution_condition_identity"] = json.loads(json.dumps(shared))
+    result = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                            "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                            "cross_seed_prior_run_id": "seed-1"},
+        challenger_summary={
+            "status": "ready", "promotion_metric_scope": "post_training_oos", "policy_raw_compare": current,
+            "formal_reference_eval": {"temporal_oos_qualification": {
+                "status": "ok", "can_be_used_for_replace_decision": True,
+                "challenger_training_as_of_date": "2026-06-10",
+                "compare_window_start": "2026-06-11", "compare_window_end": "2026-07-16",
+            }},
+        },
+        runtime_metadata={"training_release_lane": "research_only" if change == "research_missing" else "formal_challenger",
+                          "as_of_date": "2026-06-10",
+                          "training_policy_config_snapshot": _training_policy_snapshot(),
+                          "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                          "prepared_training_data_identity": _prepared_training_data_identity(),
+                          "relative_cross_seed_prior": {"policy_raw_compare": prior, "identity": {"as_of_date": "2026-06-10", "selection_identity": {
+                              "training_policy_config_snapshot": _training_policy_snapshot(),
+                              "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                              "prepared_training_data_identity": _prepared_training_data_identity(),
+                          }}}},
+    )
+    if change in {"same", "different_both_same"}:
+        assert result["allowed"] is True
+    else:
+        assert result["allowed"] is False
+        expected = (
+            "research_only_lane_forbids_registry_write" if change == "research_missing"
+            else "formal_challenger_execution_condition_identity_mismatch" if change.endswith("_resigned")
+            else "formal_challenger_execution_condition_identity_invalid"
+        )
+        assert result["reason"] == expected
+
+
+@pytest.mark.parametrize("change", ["same", "current_missing", "prior_missing", "bad_hash", "resigned_generation", "wrong_window"])
+def test_relative_consensus_requires_verified_same_evaluation_snapshot(change):
+    from zservices.training.rl_training_runtime_promotion import _evaluate_relative_cross_seed_consensus
+
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    context = _relative_consensus_context()
+    current = challenger["policy_raw_compare"]
+    prior = context["prior"]["policy_raw_compare"]
+    if change == "current_missing":
+        current.pop("evaluation_snapshot_input_receipt")
+    elif change == "prior_missing":
+        prior.pop("evaluation_snapshot_input_receipt")
+    elif change == "bad_hash":
+        current["evaluation_snapshot_input_receipt"]["content_digest"] = "0" * 64
+    elif change == "resigned_generation":
+        current["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(generation="different-generation")
+    elif change == "wrong_window":
+        current["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(end="2026-07-15")
+    result = _evaluate_relative_cross_seed_consensus(
+        context=context, challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact"},
+    )
+    assert result["passed"] is (change == "same")
+    if change != "same":
+        assert any("snapshot" in reason for reason in result["reasons"])
+
+
+@pytest.mark.parametrize("change", ["same", "missing", "bad_hash", "resigned_generation", "wrong_window", "research"])
+def test_registry_gate_independently_checks_evaluation_snapshot(change):
+    current = _policy_raw_compare()
+    prior = _policy_raw_compare()
+    if change in {"missing", "research"}:
+        current.pop("evaluation_snapshot_input_receipt")
+    elif change == "bad_hash":
+        prior["evaluation_snapshot_input_receipt"]["content_digest"] = "0" * 64
+    elif change == "resigned_generation":
+        current["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(generation="different-generation")
+    elif change == "wrong_window":
+        current["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(start=current["compare_window_start"])
+    result = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "cross_seed_confirmation_required": True,
+                            "cross_seed_promotion_final": True, "cross_seed_prior_run_id": "seed1"},
+        challenger_summary={"status": "ready", "promotion_metric_scope": "post_training_oos",
+                            "policy_raw_compare": current, "formal_reference_eval": {"temporal_oos_qualification": {
+                                "status": "ok", "can_be_used_for_replace_decision": True,
+                                "challenger_training_as_of_date": "2026-06-10",
+                                "compare_window_start": "2026-06-11", "compare_window_end": "2026-07-16"}}},
+        runtime_metadata={"training_release_lane": "research_only" if change == "research" else "formal_challenger",
+                          "as_of_date": "2026-06-10",
+                          "training_policy_config_snapshot": _training_policy_snapshot(),
+                          "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                          "prepared_training_data_identity": _prepared_training_data_identity(),
+                          "relative_cross_seed_prior": {"policy_raw_compare": prior, "identity": {"as_of_date": "2026-06-10", "selection_identity": {
+                              "training_policy_config_snapshot": _training_policy_snapshot(),
+                              "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                              "prepared_training_data_identity": _prepared_training_data_identity(),
+                          }}}},
+    )
+    assert result["allowed"] is (change == "same")
+    if change == "research":
+        assert result["reason"] == "research_only_lane_forbids_registry_write"
+    elif change != "same":
+        assert "snapshot" in result["reason"]
 
 
 def _relative_consensus_summary(*, total_return: float, rolling20: float, max_drawdown: float) -> dict[str, object]:
@@ -106,13 +467,16 @@ def _relative_consensus_context(
             "artifact_id": "prior-artifact",
             "identity": {
                 "trader_type": "trend",
-                "as_of_date": "2026-07-16",
+                "selection_identity": {"training_policy_config_snapshot": _training_policy_snapshot(),
+                    "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                    "prepared_training_data_identity": _prepared_training_data_identity()},
+                "as_of_date": "2026-06-10",
                 "seed": prior_seed,
                 "repeat_group_id": "batch:trend:formal",
                 "repeat_index": 1,
                 "repeat_total": 2,
-                "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
-                "candidate_snapshot_as_of_date": "2026-07-16",
+                "candidate_snapshot_path": "runtime_data/candidate_history/2026-06-10_candidate_symbols_by_trader.json",
+                "candidate_snapshot_as_of_date": "2026-06-10",
                 "incumbent_artifact_id": "incumbent-artifact",
             },
             "challenger_compare_summary": prior,
@@ -133,20 +497,216 @@ def _relative_consensus_context(
         },
         "current": {
             "trader_type": "trend",
+            "selection_identity": {"training_policy_config_snapshot": _training_policy_snapshot(),
+                "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                "prepared_training_data_identity": _prepared_training_data_identity()},
             "schedule_mode": "formal",
-            "as_of_date": "2026-07-16",
+            "as_of_date": "2026-06-10",
             "seed": current_seed,
             "repeat_group_id": "batch:trend:formal",
             "repeat_index": 2,
             "repeat_total": 2,
-            "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
-            "candidate_snapshot_as_of_date": "2026-07-16",
+            "candidate_snapshot_path": "runtime_data/candidate_history/2026-06-10_candidate_symbols_by_trader.json",
+            "candidate_snapshot_as_of_date": "2026-06-10",
             "incumbent_artifact_id": "incumbent-artifact",
         },
     }
 
 
-def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_score_is_low() -> None:
+@pytest.mark.parametrize("change", [
+    "same", "current_training_missing", "current_training_changed", "current_window_missing",
+    "current_cutoff_claim_changed", "current_start_claim_changed", "current_end_claim_changed",
+    "current_conflicting_native_qualification", "current_replacement_flag_string",
+    "prior_training_missing", "prior_training_changed", "prior_cutoff_claim_changed",
+    "prior_start_claim_changed", "prior_qualification_missing", "prior_different_valid_window",
+    "current_fairness_denied", "current_fairness_missing_permission", "current_fairness_nonbool_permission",
+    "current_fairness_empty", "current_fairness_malformed",
+    "prior_fairness_denied", "prior_fairness_missing_permission", "prior_fairness_nonbool_permission",
+    "prior_fairness_empty", "prior_fairness_malformed",
+    "current_incumbent_summary_denied", "current_incumbent_evidence_denied",
+    "prior_incumbent_summary_denied", "prior_incumbent_evidence_denied",
+    "current_incumbent_summary_allowed", "current_incumbent_evidence_allowed",
+    "prior_incumbent_summary_allowed", "prior_incumbent_evidence_allowed",
+])
+def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training_and_compare(change):
+    """A ready label and another valid OOS window cannot authorize these metrics."""
+    context = _relative_consensus_context()
+    current = _policy_raw_compare()
+    prior = context["prior"]["policy_raw_compare"]
+    current_qualification = current["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
+    prior_qualification = prior["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
+    summary = {"status": "ready", "promotion_metric_scope": "post_training_oos",
+               "evaluation_target_source": "policy_raw_seat_local", "policy_raw_compare": current}
+    metadata = {**context["current"]["selection_identity"], "training_release_lane": "formal_challenger",
+                "as_of_date": "2026-06-10", "relative_cross_seed_prior": context["prior"]}
+    if change == "current_training_missing":
+        metadata.pop("as_of_date")
+    elif change == "current_training_changed":
+        metadata["as_of_date"] = "2026-06-11"
+    elif change == "current_window_missing":
+        current.pop("compare_window_start")
+    elif change == "current_cutoff_claim_changed":
+        current_qualification["challenger_training_as_of_date"] = "2026-06-09"
+    elif change == "current_start_claim_changed":
+        current_qualification["compare_window_start"] = "2026-06-12"
+    elif change == "current_end_claim_changed":
+        current_qualification["compare_window_end"] = "2026-07-15"
+    elif change == "current_conflicting_native_qualification":
+        conflicting = {**current_qualification, "compare_window_start": "2026-06-12"}
+        summary["formal_reference_eval"] = {"temporal_oos_qualification": conflicting}
+    elif change == "current_replacement_flag_string":
+        current_qualification["can_be_used_for_replace_decision"] = "false"
+    elif change == "prior_training_missing":
+        context["prior"]["identity"].pop("as_of_date")
+    elif change == "prior_training_changed":
+        context["prior"]["identity"]["as_of_date"] = "2026-06-09"
+    elif change == "prior_cutoff_claim_changed":
+        prior_qualification["challenger_training_as_of_date"] = "2026-06-09"
+    elif change == "prior_start_claim_changed":
+        prior_qualification["compare_window_start"] = "2026-06-12"
+    elif change == "prior_qualification_missing":
+        prior["compare_summary"].clear()
+    elif change == "prior_different_valid_window":
+        prior["compare_window_start"] = prior_qualification["compare_window_start"] = "2026-06-12"
+    elif "_fairness_" in change:
+        compare = prior if change.startswith("prior_") else current
+        evidence = compare["compare_summary"]["policy_raw_execution_evidence"]
+        fairness = evidence["fairness_window_qualification"]
+        # Retain a valid direct claim: a malformed native fairness node must
+        # not disappear during normalization and fall back to this claim.
+        evidence["temporal_oos_qualification"] = dict(fairness["temporal_oos_qualification"])
+        if change.endswith("denied"):
+            fairness.update({"status": "historical_selector_override", "can_be_used_for_replace_decision": False,
+                             "reason": "current_fair25d_requires_post_explicit_activation_selector_window"})
+        elif change.endswith("missing_permission"):
+            fairness.pop("can_be_used_for_replace_decision")
+        elif change.endswith("nonbool_permission"):
+            fairness["can_be_used_for_replace_decision"] = "false"
+        elif change.endswith("empty"):
+            evidence["fairness_window_qualification"] = {}
+        else:
+            evidence["fairness_window_qualification"] = ["not-a-fairness-object"]
+    elif "_incumbent_" in change:
+        compare = prior if change.startswith("prior_") else current
+        permission = change.endswith("allowed")
+        evidence = {"evaluation_target_source": "policy_raw_seat_local", "fairness_window_qualification": {
+            "status": "ok" if permission else "historical_selector_override",
+            "required_for_replace_decision": True, "can_be_used_for_replace_decision": permission,
+        }}
+        if "_summary_" in change:
+            compare["incumbent_compare_candidate"] = {"summary": {"policy_raw_execution_evidence": evidence}}
+        else:
+            compare["incumbent_policy_raw_execution_evidence"] = evidence
+    result = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                            "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                            "cross_seed_prior_run_id": "prior-run"},
+        challenger_summary=summary, runtime_metadata=metadata,
+    )
+    expected_allowed = change == "same" or change.endswith("_allowed")
+    assert result["allowed"] is expected_allowed, result
+    if not expected_allowed:
+        expected = (
+            "formal_challenger_prior_temporal_oos_binding_invalid" if change.startswith("prior_")
+            else "formal_challenger_temporal_oos_evidence_missing"
+        )
+        assert result["reason"] == expected
+
+
+@pytest.mark.parametrize("consumer", ["consensus", "registry"])
+@pytest.mark.parametrize("change", [
+    "normal", "current_missing", "prior_missing", "both_missing", "bad_hash", "changed",
+    "risk_first", "policy_first",
+])
+def test_training_execution_facts_reach_consensus_and_registry_gate(consumer, change):
+    from zservices.training.rl_training_runtime_promotion import _evaluate_relative_cross_seed_consensus
+
+    context = _relative_consensus_context()
+    current = context["current"]["selection_identity"]
+    prior = context["prior"]["identity"]["selection_identity"]
+    expected_reason = "training_tradability_identity_missing_or_invalid"
+    if change in {"current_missing", "both_missing", "risk_first", "policy_first"}:
+        current["prepared_training_data_identity"].pop("execution_facts")
+    if change in {"prior_missing", "both_missing", "risk_first", "policy_first"}:
+        prior["prepared_training_data_identity"].pop("execution_facts")
+    if change == "bad_hash":
+        current["prepared_training_data_identity"]["execution_facts"]["sha256"] = "not-a-sha256"
+    elif change == "changed":
+        current["prepared_training_data_identity"] = _prepared_training_data_identity(suspended=True)
+        expected_reason = "formal_repeat_training_execution_facts_mismatch"
+    elif change in {"risk_first", "policy_first"}:
+        field = change.removesuffix("_first")
+        current.pop(f"training_{field}_config_snapshot")
+        prior.pop(f"training_{field}_config_snapshot")
+        expected_reason = f"formal_repeat_training_{field}_snapshot_invalid:prior"
+
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    if consumer == "consensus":
+        result = _evaluate_relative_cross_seed_consensus(
+            context=context, challenger_summary=challenger,
+            incumbent_candidate={"artifact_id": "incumbent-artifact"},
+        )
+        assert result["passed"] is (change == "normal")
+    else:
+        challenger["promotion_metric_scope"] = "post_training_oos"
+        challenger["formal_reference_eval"] = {"temporal_oos_qualification": {
+            "status": "ok", "can_be_used_for_replace_decision": True,
+            "challenger_training_as_of_date": "2026-06-10",
+            "compare_window_start": "2026-06-11", "compare_window_end": "2026-07-16",
+        }}
+        result = _evaluate_registry_write_gate(
+            promotion_decision={"promoted": True, "cross_seed_confirmation_required": True,
+                                "cross_seed_promotion_final": True, "cross_seed_prior_run_id": "prior-run"},
+            challenger_summary=challenger,
+            runtime_metadata={**current, "as_of_date": "2026-06-10", "training_release_lane": "formal_challenger",
+                              "relative_cross_seed_prior": context["prior"]},
+        )
+        assert result["allowed"] is (change == "normal")
+    if change != "normal":
+        assert result["reason"] == expected_reason
+
+
+@pytest.mark.parametrize("field", ["risk", "policy"])
+@pytest.mark.parametrize("change", ["normal", "missing", "both_missing", "changed", "bad_hash"])
+def test_relative_consensus_checks_actual_training_risk_identity(change, field):
+    from zservices.training.rl_training_runtime_promotion import _evaluate_relative_cross_seed_consensus
+
+    context = _relative_consensus_context()
+    key = f"training_{field}_config_snapshot"
+    current = context["current"]["selection_identity"][key]
+    if change in {"missing", "both_missing"}:
+        context["current"]["selection_identity"].pop(key)
+        if change == "both_missing":
+            context["prior"]["identity"]["selection_identity"].pop(key)
+    elif change == "changed":
+        if field == "risk":
+            current["config"]["max_position_size"] = 0.2
+        else:
+            current["config"]["stop_loss_policy"]["enabled"] = False
+        current["config_sha256"] = hashlib.sha256(json.dumps(current["config"], ensure_ascii=True,
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    elif change == "bad_hash":
+        current["config_sha256"] = "0" * 64
+    result = _evaluate_relative_cross_seed_consensus(context=context, challenger_summary={"policy_raw_compare": _policy_raw_compare()},
+        incumbent_candidate={"artifact_id": "incumbent-artifact"})
+    assert result["passed"] is (change == "normal")
+    if change != "normal":
+        assert any(f"training_{field}_snapshot" in reason for reason in result["reasons"])
+
+
+@pytest.mark.parametrize("current_semantics, prior_semantics", [
+    (RL_SERVING_DATE_SEMANTICS, RL_SERVING_DATE_SEMANTICS),
+    (None, RL_SERVING_DATE_SEMANTICS),
+    ("first_window_v0", RL_SERVING_DATE_SEMANTICS),
+    (RL_SERVING_DATE_SEMANTICS, None),
+    (RL_SERVING_DATE_SEMANTICS, "first_window_v0"),
+    ("first_window_v0", "first_window_v0"),
+    ("as_of_aligned_latest_window_v1", RL_SERVING_DATE_SEMANTICS),
+    (RL_SERVING_DATE_SEMANTICS, "as_of_aligned_latest_window_v1"),
+    ("as_of_aligned_latest_window_v1", "as_of_aligned_latest_window_v1"),
+    (None, None),
+])
+def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_score_is_low(current_semantics, prior_semantics) -> None:
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
@@ -156,6 +716,22 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
         "selector_snapshot_content_digest": "selector-v1",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
+    context = {
+        **_relative_consensus_context(),
+        "confirmation_required": True,
+        "promotion_final": True,
+    }
+    prior = _require_mapping(context["prior"])
+    current_compare = _require_mapping(challenger["policy_raw_compare"])
+    prior_compare = _require_mapping(prior["policy_raw_compare"])
+    for payload, semantics in ((current_compare, current_semantics), (prior_compare, prior_semantics)):
+        if semantics is None:
+            payload.pop("rl_serving_date_semantics")
+        else:
+            payload["rl_serving_date_semantics"] = semantics
+    challenger["policy_raw_compare"] = current_compare
+    prior["policy_raw_compare"] = prior_compare
+    context["prior"] = prior
     decision = _apply_training_model_gate(
         promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
         challenger_summary=challenger,
@@ -163,13 +739,21 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
         compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
         training_release_lane="",
         release_gate_version="unified_champion_replace_gate_v1",
-        relative_cross_seed_context={
-            **_relative_consensus_context(),
-            "confirmation_required": True,
-            "promotion_final": True,
-        },
+        relative_cross_seed_context=context,
     )
 
+    if current_semantics != RL_SERVING_DATE_SEMANTICS or prior_semantics != RL_SERVING_DATE_SEMANTICS:
+        assert not bool(decision.get("promoted"))
+        breakdown = _require_mapping(decision["model_gate_metric_breakdown"])
+        consensus = _require_mapping(breakdown["relative_cross_seed_consensus"])
+        assert not bool(consensus["passed"])
+        expected_reason = (
+            "current_policy_raw_serving_date_semantics_invalid"
+            if current_semantics != RL_SERVING_DATE_SEMANTICS
+            else "prior_policy_raw_serving_date_semantics_invalid"
+        )
+        assert expected_reason in consensus["reasons"]
+        return
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "policy_raw_cross_seed_consensus_passed"
     consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})

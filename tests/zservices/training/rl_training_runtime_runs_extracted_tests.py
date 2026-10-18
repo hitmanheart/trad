@@ -263,6 +263,7 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "algo": "PPO",
         "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
         "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+        "training_calendar_semantics": "market_calendar_active_basket_warmup_v2",
         "training_symbol_holdout_scope": "stage1_only_v1",
     }
 

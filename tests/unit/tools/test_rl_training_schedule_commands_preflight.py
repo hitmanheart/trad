@@ -13,6 +13,7 @@ from typing import cast
 import pytest
 
 from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -849,9 +850,11 @@ def test_build_trader_plan_context_keeps_promoted_v11_smoke_research_only() -> N
     assert repeat_plan[0]["extra_metadata"]["training_release_lane"] == "research_only"
 
 
-def test_build_trader_plan_context_forces_v12_observation_to_research_only() -> None:
+@pytest.mark.parametrize("schema", [RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
+                                   RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE])
+def test_build_trader_plan_context_forces_candidate_observation_to_research_only(schema: str) -> None:
     args = _build_args(
-        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE
+        observation_schema_version=schema
     )
 
     meta, planned, repeat_plan = _build_trader_plan_context(
@@ -867,7 +870,7 @@ def test_build_trader_plan_context_forces_v12_observation_to_research_only() -> 
 
     assert (
         meta["observation_schema_version"]
-        == RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE
+        == schema
     )
     assert meta["training_release_lane"] == "research_only"
     assert meta["registry_write_enabled"] is False
@@ -1208,21 +1211,26 @@ def test_build_training_preflight_or_blocked_allows_older_model_for_current_repl
     assert training_preflight["status"] != "blocked"
 
 
+@pytest.mark.parametrize("resume", [False, True])
 def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_snapshot(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, resume: bool,
 ) -> None:
     from tools import run_rl_training_from_schedule as mod
 
     monkeypatch.chdir(tmp_path)
+    refresh_calls = {}
+    def market_facts(**kwargs):
+        refresh_calls["market"] = kwargs["allow_refresh"]
+        return {"status": "ready", "ready": True, "effective_source": "cache"}
     monkeypatch.setattr(
         mod,
         "ensure_active_market_env_daily_facts_ready",
-        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+        market_facts,
     )
     monkeypatch.setattr(
         mod,
         "_ensure_latest_trading_plan_input_consistency",
-        lambda **kwargs: {
+        lambda **kwargs: refresh_calls.update({"plan": kwargs["allow_refresh"]}) or {
             "status": "blocked",
             "latest_plan_window_end": "2026-07-24",
             "stale_plan_inputs": True,
@@ -1260,11 +1268,12 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
 
     args = _build_args(
         dry_run=False,
-        mode="smoke",
+        mode="formal" if resume else "smoke",
         inner_child_run=False,
-        formal_candidate_snapshot_path="runtime_data/research_snapshot/2026-07-24.json",
-        formal_candidate_selector_version_id="selector_v1",
-        formal_reference_selector_snapshot_root="runtime_data/research_snapshot",
+        resume_formal_repeat_run_id="rl_trend_seed1" if resume else "",
+        formal_candidate_snapshot_path="" if resume else "runtime_data/research_snapshot/2026-07-24.json",
+        formal_candidate_selector_version_id="" if resume else "selector_v1",
+        formal_reference_selector_snapshot_root="" if resume else "runtime_data/research_snapshot",
     )
     training_preflight, blocked = mod._build_training_preflight_or_blocked(
         args=args,
@@ -1288,7 +1297,8 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     assert blocked is None
     assert plan_check["status"] == "attention"
     assert plan_check["stale_plan_inputs"] is True
-    assert plan_check["refresh_status"] == "skipped_explicit_current_selector_snapshot"
+    assert plan_check["refresh_status"] == ("skipped_frozen_repeat_resume" if resume else "skipped_explicit_current_selector_snapshot")
+    assert refresh_calls == {"market": not resume, "plan": False}
     assert plan_check["blocked"] is False
     assert plan_check["reason"] == ""
 

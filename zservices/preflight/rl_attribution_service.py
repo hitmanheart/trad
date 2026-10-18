@@ -10,8 +10,9 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -154,8 +155,14 @@ def _try_read_json(path: Path) -> dict[str, object] | None:
 
 
 def _quality_snapshot_as_of(payload: Mapping[str, object]) -> str:
-    value = payload.get("as_of_date") or payload.get("window_end") or ""
-    return str(value).strip()
+    value = payload.get("as_of_date")
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    try:
+        return text if date.fromisoformat(text).isoformat() == text else ""
+    except ValueError:
+        return ""
 
 
 def _quality_snapshot_has_ranked_metrics(payload: Mapping[str, object]) -> bool:
@@ -192,19 +199,18 @@ def _resolve_selector_quality_snapshot(
         payload = _try_read_json(path)
         if payload is not None:
             candidates.append((_quality_snapshot_as_of(payload), path, payload))
+    if expected_as_of_date:
+        candidates = [
+            item
+            for item in candidates
+            if item[0] and item[0] <= expected_as_of_date
+        ]
     if not candidates:
         return None, ""
     candidates.sort(key=lambda item: (item[0], item[1].name), reverse=True)
-    if expected_as_of_date:
-        eligible = [
-            item
-            for item in candidates
-            if item[0] >= expected_as_of_date
-            and _quality_snapshot_has_ranked_metrics(item[2])
-        ]
-        if eligible:
-            as_of, path, payload = eligible[0]
-            return payload, path.as_posix()
+    exact_date = [item for item in candidates if item[0] == expected_as_of_date]
+    if expected_as_of_date and exact_date:
+        candidates = exact_date
     ranked = [item for item in candidates if _quality_snapshot_has_ranked_metrics(item[2])]
     if ranked:
         as_of, path, payload = ranked[0]
@@ -301,13 +307,16 @@ def _build_selection_quality_summary(
 ) -> SelectionQualitySummary:
     quality = _as_dict(stock_selection_quality)
     source = str(quality.get("source") or "")
-    quality_as_of_date = str(
-        quality.get("as_of_date") or quality.get("window_end") or ""
-    ).strip()
-    # 质量快照的 ``as_of_date`` 是 selector 信号快照日期；其 forward
-    # label 的 ``window_end`` 可能因成熟期落后于该日期。只要快照没有
-    # 早于当前 fair25d 末日，就可以作为该席位的只读上游证据，不能因为
-    # 标签成熟滞后而把较新的快照误判为过期。
+    quality_as_of_date = _quality_snapshot_as_of(quality)
+    # live selector 质量快照的 ``as_of_date`` 是可用行情评价截止日；
+    # ``window_end`` 是已成熟信号末日，可能因成熟期落后。评价截止日
+    # 必须匹配当前窗口，不能用未来快照或信号末日替代同日评价证据。
+    if expected_as_of_date and not quality_as_of_date:
+        return {
+            "status": "missing",
+            "headline": "选股质量快照缺少合法评价日期，不能用于当前 RL 根因归因。",
+            "source": source,
+        }
     if (
         expected_as_of_date
         and quality_as_of_date
@@ -317,6 +326,15 @@ def _build_selection_quality_summary(
             "status": "missing",
             "headline": (
                 f"选股质量快照日期 {quality_as_of_date} 落后当前窗口 "
+                f"{expected_as_of_date}，不能用于当前 RL 根因归因。"
+            ),
+            "source": source,
+        }
+    if expected_as_of_date and quality_as_of_date > expected_as_of_date:
+        return {
+            "status": "missing",
+            "headline": (
+                f"选股质量快照日期 {quality_as_of_date} 晚于当前窗口 "
                 f"{expected_as_of_date}，不能用于当前 RL 根因归因。"
             ),
             "source": source,
@@ -407,6 +425,86 @@ def _build_selection_quality_summary(
         "headline": headline,
         "source": source,
     }
+
+
+def _build_short_selection_quality_hint(
+    quality: Mapping[str, object] | None,
+    trader_type: str,
+    *,
+    main_summary: SelectionQualitySummary,
+    expected_selector_version: str,
+    expected_as_of_date: str,
+) -> str:
+    """Expose the producer's short window as a hint, preserving the main verdict."""
+    payload = _as_dict(quality)
+    as_of = _quality_snapshot_as_of(payload)
+    if (
+        main_summary["status"] != "missing"
+        or payload.get("source") != "stock_selection_history_live_scores"
+        or not as_of
+        or (expected_as_of_date and as_of != expected_as_of_date)
+    ):
+        return ""
+    metadata = _as_dict(payload.get("metadata"))
+    version = str(metadata.get("stock_selector_version_id") or "")
+    if not version or (expected_selector_version and version != expected_selector_version):
+        return ""
+    main_trader = _as_dict(_as_dict(payload.get("by_trader")).get(trader_type))
+    main_diagnostics = _as_dict(main_trader.get("diagnostics"))
+    main_window = _as_dict(main_diagnostics.get("mature_window"))
+    maturity_horizon = main_window.get("label_maturity_horizon_days")
+    if (
+        main_window.get("status") != "ready"
+        or main_diagnostics.get("full_ranked_rows") is not False
+        or not isinstance(maturity_horizon, int) or isinstance(maturity_horizon, bool)
+        or maturity_horizon <= 0
+    ):
+        return ""
+    short = _as_dict(metadata.get("short_mature_readout"))
+    window = _as_dict(_as_dict(short.get("window_by_trader")).get(trader_type))
+    short_by_trader = _as_dict(short.get("by_trader"))
+    short_trader = _as_dict(short_by_trader.get(trader_type))
+    diagnostics = _as_dict(short_trader.get("diagnostics"))
+    requested = short.get("requested_signal_days")
+    count = window.get("mature_signal_days")
+    if (
+        not isinstance(requested, int) or isinstance(requested, bool)
+        or not isinstance(count, int) or isinstance(count, bool)
+        or not 0 < count <= requested
+        or window.get("status") != "ready"
+        or window != _as_dict(diagnostics.get("mature_window"))
+        or window.get("label_maturity_horizon_days") != maturity_horizon
+        or diagnostics.get("full_ranked_rows") is not True
+    ):
+        return ""
+    start = _quality_snapshot_as_of({"as_of_date": window.get("window_start")})
+    end = _quality_snapshot_as_of({"as_of_date": window.get("window_end")})
+    main_start = _quality_snapshot_as_of({"as_of_date": main_window.get("window_start")})
+    main_end = _quality_snapshot_as_of({"as_of_date": main_window.get("window_end")})
+    if not all((start, end, main_start, main_end)) or not main_start <= start <= end <= main_end <= as_of:
+        return ""
+    summary = _build_selection_quality_summary(
+        {**payload, "by_trader": dict(short_by_trader)}, trader_type,
+        expected_selector_version=expected_selector_version, expected_as_of_date=expected_as_of_date,
+    )
+    ic_ir = summary.get("ic_ir")
+    rank_ic_mean = summary.get("rank_ic_mean")
+    selected_metric = _as_dict(
+        _as_dict(short_trader.get("rank_ic_by_horizon")).get(summary.get("selected_horizon", ""))
+    )
+    sample_days = selected_metric.get("sample_days")
+    if (
+        summary["status"] == "missing"
+        or not _is_number(ic_ir) or not math.isfinite(_as_float(ic_ir))
+        or (rank_ic_mean is not None and not math.isfinite(_as_float(rank_ic_mean)))
+        or not isinstance(sample_days, int) or isinstance(sample_days, bool)
+        or not 0 < sample_days <= count
+    ):
+        return ""
+    return (
+        f"主窗排名证据仍缺失；已有短窗{count}个成熟信号日（{start}..{end}）："
+        f"{summary['headline']}（指标有效日{sample_days}）；仅作辅助，不能替代主窗判断。"
+    )
 
 
 def _read_channel_selector_version(channel: EvidenceChannelSummary) -> str:
@@ -847,12 +945,6 @@ def generate_rl_attribution(
     out_hist_dir = output_root_path / "rl_attribution_history"
 
     formal_evidence_summary, formal_input_sources = build_formal_evidence_summary(input_root=input_root_path)
-    # 共享 latest 只代表四席完整读板；RL 归因按席位复用现有 history
-    # 解析较新的正式 selector 快照，避免 explorer 尚未成熟时把其他席位
-    # 的当前证据一并冻结在旧 latest。
-    stock_selection_quality, stock_selection_quality_path = (
-        _resolve_selector_quality_snapshot(input_root_path)
-    )
     regime_slice = _try_read_json(input_root_path / "stock_selection_quality_regime_slice_last.json")
     review_case_pack = _try_read_json(input_root_path / "review" / "review_case_pack_last.json")
     evidence_channels = {
@@ -873,6 +965,19 @@ def generate_rl_attribution(
         "offline_eval": research_offline_eval,
         "claim_boundary": "研究 fair25d 只用于 RL 归因与训练假设，不构成 formal-current 晋级或替换证据。",
     }
+    offline_eval = _as_dict(formal_evidence_summary.get("offline_eval"))
+    evaluation_window_end = str(
+        offline_eval.get("window_end")
+        or _as_dict(research_offline_eval).get("window_end")
+        or ""
+    )
+    # 共享 latest 可能等待四席成熟；复用 history，但先按实际评价日解析，
+    # 让缺失状态、来源路径和席位结论消费同一对象。
+    stock_selection_quality, stock_selection_quality_path = (
+        _resolve_selector_quality_snapshot(
+            input_root_path, expected_as_of_date=evaluation_window_end,
+        )
+    )
 
     missing_inputs = [
         key
@@ -891,7 +996,6 @@ def generate_rl_attribution(
     review_case_meta = _as_dict(_as_dict(review_case_pack).get("case_meta"))
     stock_selection_quality_payload = _as_dict(stock_selection_quality)
     regime_slice_payload = _as_dict(regime_slice)
-    offline_eval = _as_dict(formal_evidence_summary.get("offline_eval"))
     as_of_date = _latest_evidence_date(
         review_case_meta.get("as_of_date"),
         stock_selection_quality_payload.get("as_of_date"),
@@ -899,18 +1003,7 @@ def generate_rl_attribution(
         _as_dict(research_offline_eval).get("window_end"),
         offline_eval.get("window_end"),
     )
-    window_end = str(
-        offline_eval.get("window_end")
-        or _as_dict(research_offline_eval).get("window_end")
-        or as_of_date
-        or ""
-    )
-    stock_selection_quality, stock_selection_quality_path = (
-        _resolve_selector_quality_snapshot(
-            input_root_path,
-            expected_as_of_date=window_end,
-        )
-    )
+    window_end = evaluation_window_end or as_of_date
 
     by_trader: dict[str, RlAttributionTraderRow] = {}
     expected_selector_version = _read_channel_selector_version(
@@ -950,6 +1043,13 @@ def generate_rl_attribution(
             risk_status=str(risk_control_summary.get("status") or ""),
             regime_status=str(regime_slice_summary.get("status") or ""),
         )
+        next_focus = _build_next_focus(root_cause_code=root_cause_code, trader_type=trader_type)
+        short_hint = _build_short_selection_quality_hint(
+            stock_selection_quality, trader_type, main_summary=selection_quality_summary,
+            expected_selector_version=expected_selector_version, expected_as_of_date=window_end,
+        )
+        if short_hint:
+            next_focus = f"{next_focus} {short_hint}"
         by_trader[trader_type] = {
             "trader_type": trader_type,
             "selection_quality_summary": selection_quality_summary,
@@ -960,10 +1060,7 @@ def generate_rl_attribution(
             "current_claim_boundary": _build_claim_boundary(
                 root_cause_code=root_cause_code,
             ),
-            "recommended_next_focus": _build_next_focus(
-                root_cause_code=root_cause_code,
-                trader_type=trader_type,
-            ),
+            "recommended_next_focus": next_focus,
         }
 
     root_cause_priority = _build_root_cause_priority(by_trader)

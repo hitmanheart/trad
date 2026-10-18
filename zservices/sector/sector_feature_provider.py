@@ -12,21 +12,28 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypedDict
 
 import numpy as np
 import pandas as pd
 
 from config.path_manager import get_path_manager
+from share.contracts.model_version_contracts import RL_SECTOR_CALIBRATION_BINDING_VERSION
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
-_SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 1
+_SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 2
 SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV = "SECTOR_FEATURE_PROVIDER_CACHE_ROOT"
 JsonDict = dict[str, object]
+_CALIBRATION_SNAPSHOT: ContextVar[Mapping[Path, JsonDict] | None] = ContextVar("sector_calibration_snapshot", default=None)
 
 
 def _resolve_sector_feature_provider_cache_root() -> Path:
@@ -100,6 +107,9 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> Js
     """读取 sector_env latest 校准快照（facts-only）。"""
 
     path = last_path or (Path("runtime_data") / "sector_env_model_last.json")
+    frozen = _CALIBRATION_SNAPSHOT.get()
+    if frozen is not None and path.resolve() in frozen:
+        return deepcopy(frozen[path.resolve()])
     default_payload: JsonDict = {
         "ready": False,
         "status": "default",
@@ -137,6 +147,149 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> Js
         "calibration": calibration,
         "source": str(path).replace("\\", "/"),
     }
+
+
+@contextmanager
+def freeze_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> Iterator[JsonDict]:
+    """Freeze the existing loader within one run; nested scopes reuse its value."""
+    path = last_path or (Path("runtime_data") / "sector_env_model_last.json")
+    snapshot = load_sector_env_calibration_snapshot(last_path=path)
+    token = _CALIBRATION_SNAPSHOT.set({**(_CALIBRATION_SNAPSHOT.get() or {}), path.resolve(): deepcopy(snapshot)})
+    try:
+        yield deepcopy(snapshot)
+    finally:
+        _CALIBRATION_SNAPSHOT.reset(token)
+
+
+def resolve_sector_heat_thresholds(calibration: Mapping[str, object]) -> tuple[float, float]:
+    """Share the effective thresholds between feature calculation and replay identity."""
+    high = calibration.get("heat_strength_high", 0.2) or 0.2
+    low = calibration.get("heat_strength_low", -0.2) or -0.2
+    if not isinstance(high, (str, int, float)) or not isinstance(low, (str, int, float)):
+        raise TypeError("sector_heat_threshold_requires_json_number_or_numeric_string")
+    return float(high), float(low)
+
+
+class RlSectorCalibrationBinding(TypedDict):
+    binding_version: str
+    heat_strength_high: float
+    heat_strength_low: float
+
+
+def resolve_rl_sector_calibration_binding(metadata: Mapping[str, object]) -> RlSectorCalibrationBinding:
+    """Read actual frozen RL parameters; legacy models keep their external input."""
+    raw_features = metadata.get("sector_features")
+    features = dict(raw_features) if isinstance(raw_features, Mapping) else {}
+    raw_node = features.get("calibration")
+    node = dict(raw_node) if isinstance(raw_node, Mapping) else {}
+    if "binding_version" not in node:
+        snapshot = load_sector_env_calibration_snapshot()
+        high, low = resolve_sector_heat_thresholds(_dict_value(snapshot.get("calibration")))
+        return {"binding_version": "legacy_runtime_snapshot", "heat_strength_high": high, "heat_strength_low": low}
+    version = node.get("binding_version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("rl_sector_calibration_binding_version_invalid")
+    if version != RL_SECTOR_CALIBRATION_BINDING_VERSION:
+        raise ValueError(f"rl_sector_calibration_binding_version_unsupported:{version}")
+    raw_values = node.get("calibration")
+    if not isinstance(raw_values, Mapping):
+        raise ValueError("rl_sector_calibration_values_missing")
+    values: dict[str, float] = {}
+    for key in ("heat_strength_high", "heat_strength_low"):
+        value = raw_values.get(key)
+        if isinstance(value, bool) or not isinstance(value, (float, int, str)):
+            raise ValueError(f"rl_sector_calibration_value_invalid:{key}")
+        number = float(value)
+        if not np.isfinite(number):
+            raise ValueError(f"rl_sector_calibration_value_nonfinite:{key}")
+        values[key] = number
+    return {"binding_version": version, "heat_strength_high": values["heat_strength_high"], "heat_strength_low": values["heat_strength_low"]}
+
+
+def resolve_training_sector_calibration_snapshot(
+    *, snapshot: Mapping[str, object], training_as_of_date: str, frozen: bool = False,
+) -> JsonDict:
+    """Choose a fit on <=T data without changing an already bound run."""
+    cutoff = date.fromisoformat(training_as_of_date)
+    original = deepcopy(dict(snapshot))
+    version = str(original.get("model_version_id") or "")
+    artifact_text = str(original.get("artifact_path") or "")
+    if not version and not artifact_text and not original.get("ready"):
+        values = _dict_value(original.get("calibration"))
+        pair = ((values.get("heat_strength_high"), values.get("heat_strength_low")) if frozen
+                else resolve_sector_heat_thresholds(values))
+        if pair != (0.2, -0.2):
+            raise ValueError("rl_sector_calibration_default_values_unproven")
+        return original
+    if not version or not artifact_text:
+        raise ValueError("rl_sector_calibration_source_identity_missing")
+    now = datetime.now(timezone.utc)
+
+    def read_artifact(path: Path) -> tuple[date, datetime, JsonDict]:
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(row, dict) or row.get("status") != "completed":
+            raise ValueError("rl_sector_calibration_source_not_completed")
+        if not isinstance(row.get("job_id"), str) or row["job_id"] != path.parent.name:
+            raise ValueError("rl_sector_calibration_source_job_identity_invalid")
+        start = date.fromisoformat(str(row.get("data_start_date") or ""))
+        end = date.fromisoformat(str(row.get("data_end_date") or ""))
+        published = datetime.fromisoformat(str(row.get("created_at_utc") or ""))
+        if end < start or published.tzinfo is None or published > now:
+            raise ValueError("rl_sector_calibration_source_dates_invalid")
+        source_values = _dict_value(row.get("calibration"))
+        if any(key not in source_values for key in ("heat_strength_high", "heat_strength_low")):
+            raise ValueError("rl_sector_calibration_source_values_missing")
+        high, low = resolve_sector_heat_thresholds(source_values)
+        # The shared binding resolver also rejects nonfinite fitted values.
+        resolve_rl_sector_calibration_binding({"sector_features": {"calibration": {
+            "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION,
+            "calibration": {"heat_strength_high": high, "heat_strength_low": low},
+        }}})
+        selected: JsonDict = {
+            "ready": True, "status": "ready", "reason": "",
+            "model_version_id": str(row["job_id"]), "artifact_path": path.as_posix(),
+            "source": path.as_posix(), "calibration": _dict_value(row.get("calibration")),
+            "data_start_date": start.isoformat(), "data_end_date": end.isoformat(),
+            "created_at_utc": published.isoformat(),
+        }
+        return end, published, selected
+
+    path = Path(artifact_text)
+    try:
+        fitted_end, _, selected = read_artifact(path)
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"rl_sector_calibration_source_unavailable:{exc}") from exc
+    if selected["model_version_id"] != version:
+        raise ValueError("rl_sector_calibration_source_version_mismatch")
+    original_values = _dict_value(original.get("calibration"))
+    original_pair = (
+        (original_values.get("heat_strength_high"), original_values.get("heat_strength_low"))
+        if frozen else resolve_sector_heat_thresholds(original_values)
+    )
+    if original_pair != resolve_sector_heat_thresholds(_dict_value(selected.get("calibration"))):
+        raise ValueError("rl_sector_calibration_source_values_mismatch")
+    if fitted_end <= cutoff:
+        return {**original, **{key: selected[key] for key in ("data_start_date", "data_end_date", "created_at_utc")}}
+    if frozen:
+        raise ValueError("rl_sector_calibration_fit_after_training_cutoff")
+    candidates: list[tuple[date, datetime, str, JsonDict]] = []
+    for historical_path in Path("runtime_data/sector_env_training_runs").glob("*/manifest.json"):
+        try:
+            end, published, historical = read_artifact(historical_path)
+        except (OSError, TypeError, ValueError):
+            continue
+        if end <= cutoff:
+            candidates.append((end, published, str(historical["model_version_id"]), historical))
+    if not candidates:
+        raise ValueError("rl_sector_calibration_no_fit_before_training_cutoff")
+    return max(candidates, key=lambda item: item[:3])[3]
+
+
+def encode_sector_heat_level(strength: float, *, high_thr: float, low_thr: float) -> float:
+    """Preserve the summary's high-first formula and missing-input semantics."""
+    if not np.isfinite(strength):
+        return float("nan")
+    return 1.0 if strength >= high_thr else (-1.0 if strength <= low_thr else 0.0)
 
 
 def _normalize_yyyymmdd(date: str | None) -> str | None:
@@ -244,11 +397,13 @@ def _build_sector_summary_frame(
     daily_df: pd.DataFrame | None,
     industry_moneyflow_df: pd.DataFrame | None,
     concept_moneyflow_df: pd.DataFrame | None,
+    calibration: JsonDict | None = None,
+    effective_thresholds: tuple[float, float] | None = None,
 ) -> pd.DataFrame:
-    raw_calibration = load_sector_env_calibration_snapshot().get("calibration")
-    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
-    high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
-    low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
+    if calibration is None:
+        raw_calibration = load_sector_env_calibration_snapshot().get("calibration")
+        calibration = _dict_value(raw_calibration)
+    high_thr, low_thr = effective_thresholds if effective_thresholds is not None else resolve_sector_heat_thresholds(calibration)
     if not isinstance(daily_df, pd.DataFrame) or daily_df.empty:
         return pd.DataFrame()
     df = daily_df.copy()
@@ -280,7 +435,7 @@ def _build_sector_summary_frame(
         else:
             weights = np.asarray(abs_pct / denom, dtype=float)
             concentration = float(np.sum(np.square(weights)))
-        heat_level = 1.0 if strength >= high_thr else (-1.0 if strength <= low_thr else 0.0)
+        heat_level = encode_sector_heat_level(strength, high_thr=high_thr, low_thr=low_thr)
         return pd.Series(
             {
                 "sector_heat_level_code": heat_level,
@@ -480,8 +635,15 @@ class SectorFeatureDataManagerLike(Protocol):
 class SectorFeatureProvider:
     """板块特征提供器（股票 -> 板块集合 -> 板块日行情聚合）。"""
 
-    def __init__(self, udm: SectorFeatureDataManagerLike, cache_root: Path | None = None) -> None:
+    def __init__(self, udm: SectorFeatureDataManagerLike, cache_root: Path | None = None, *, calibration: Mapping[str, object] | None = None) -> None:
         self._udm = udm
+        self._calibration_override = deepcopy(dict(calibration)) if calibration is not None else None
+        self._effective_thresholds: tuple[float, float] | None = None
+        if calibration is not None:
+            binding = resolve_rl_sector_calibration_binding({"sector_features": {"calibration": {
+                "binding_version": RL_SECTOR_CALIBRATION_BINDING_VERSION, "calibration": dict(calibration),
+            }}})
+            self._effective_thresholds = (binding["heat_strength_high"], binding["heat_strength_low"])
         self._cache_root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir("default")
         self._cache_root.mkdir(parents=True, exist_ok=True)
         # Per-day caches
@@ -502,6 +664,8 @@ class SectorFeatureProvider:
         self._concept_moneyflow_df: pd.DataFrame | None = None
         self._range_summary_frame: pd.DataFrame | None = None
         self._range_summary_cache_path: Path | None = None
+        self._range_input_digest = ""
+        self._range_calibration: JsonDict = {}
         self._stock_feature_frame_mem_cache: dict[tuple[str, str, str, str], pd.DataFrame] = {}
         # Facts-only diagnostics (not SSOT): record member snapshot coverage gaps.
         self._member_snapshot_fallback_used: bool = False
@@ -668,7 +832,7 @@ class SectorFeatureProvider:
         if (self._range_start, self._range_end, self._range_member_date) == (start, end, md):
             return
 
-        self._range_start, self._range_end, self._range_member_date = start, end, md
+        self._range_start, self._range_end, self._range_member_date = None, None, None
         self._member_df = None
         self._daily_df = None
         self._sector_index_df = None
@@ -676,18 +840,8 @@ class SectorFeatureProvider:
         self._concept_moneyflow_df = None
         self._range_summary_frame = None
         self._stock_feature_frame_mem_cache = {}
-        self._range_summary_cache_path = _build_sector_feature_provider_cache_path(
-            kind="range_summary",
-            payload={
-                "start_date": str(start),
-                "end_date": str(end),
-                "member_date": str(md),
-            },
-            cache_root=self._cache_root / "range_summary",
-        )
-        cached_summary = _try_read_cached_frame(self._range_summary_cache_path)
-        if isinstance(cached_summary, pd.DataFrame) and not cached_summary.empty:
-            self._range_summary_frame = cached_summary
+        self._range_summary_cache_path = None
+        self._range_input_digest = ""
         self._member_df = self._load_member_snapshot_with_policy(md)
 
         try:
@@ -716,6 +870,10 @@ class SectorFeatureProvider:
             logger.debug("prepare_range load_sector_moneyflow_cnt failed: %s", exc)
             self._concept_moneyflow_df = pd.DataFrame()
 
+        # Own the loaded frames: this prepared window stays fixed within the instance.
+        self._member_df = self._member_df.copy() if isinstance(self._member_df, pd.DataFrame) else pd.DataFrame()
+        self._daily_df = self._daily_df.copy() if isinstance(self._daily_df, pd.DataFrame) else pd.DataFrame()
+        self._sector_index_df = self._sector_index_df.copy() if isinstance(self._sector_index_df, pd.DataFrame) else pd.DataFrame()
         # Normalize common columns (best-effort; keep raw columns otherwise).
         if isinstance(self._member_df, pd.DataFrame) and not self._member_df.empty:
             for c in ("con_code", "ts_code"):
@@ -736,6 +894,31 @@ class SectorFeatureProvider:
         self._sector_type_map = _build_sector_type_map(self._sector_index_df)
         self._industry_moneyflow_df = _normalize_sector_moneyflow_df(self._industry_moneyflow_df)
         self._concept_moneyflow_df = _normalize_sector_moneyflow_df(self._concept_moneyflow_df)
+        self._range_calibration = (deepcopy(self._calibration_override) if self._calibration_override is not None
+                                   else _dict_value(load_sector_env_calibration_snapshot().get("calibration")))
+        digest = hashlib.sha256()
+        digest.update(b"frozen_effective_thresholds" if self._calibration_override is not None else b"legacy_threshold_defaults")
+        digest.update(json.dumps(self._range_calibration, sort_keys=True, ensure_ascii=True).encode("utf-8"))
+        digest.update(pd.__version__.encode("ascii"))
+        for name, frame in (
+            ("member", self._member_df), ("daily", self._daily_df), ("index", self._sector_index_df),
+            ("industry", self._industry_moneyflow_df), ("concept", self._concept_moneyflow_df),
+        ):
+            header = {
+                "name": name, "shape": list(frame.shape), "columns": [repr(c) for c in frame.columns],
+                "dtypes": [str(t) for t in frame.dtypes], "index_type": type(frame.index).__name__,
+                "index_name": repr(frame.index.name), "index_dtype": str(frame.index.dtype),
+            }
+            digest.update(json.dumps(header, sort_keys=True, ensure_ascii=True).encode("utf-8"))
+            values = pd.util.hash_pandas_object(frame, index=True, categorize=False).to_numpy(dtype="uint64")
+            digest.update(values.astype("<u8", copy=False).tobytes())
+        self._range_input_digest = digest.hexdigest()
+        self._range_summary_cache_path = _build_sector_feature_provider_cache_path(
+            kind="range_summary",
+            payload={"start_date": start, "end_date": end, "member_date": md, "input_digest": self._range_input_digest},
+            cache_root=self._cache_root / "range_summary",
+        )
+        self._range_start, self._range_end, self._range_member_date = start, end, md
 
     def _get_or_build_range_summary_frame(self) -> pd.DataFrame:
         if isinstance(self._range_summary_frame, pd.DataFrame) and not self._range_summary_frame.empty:
@@ -748,6 +931,8 @@ class SectorFeatureProvider:
             daily_df=self._daily_df,
             industry_moneyflow_df=self._industry_moneyflow_df,
             concept_moneyflow_df=self._concept_moneyflow_df,
+            calibration=self._range_calibration,
+            effective_thresholds=self._effective_thresholds,
         )
         if isinstance(built, pd.DataFrame) and not built.empty:
             self._range_summary_frame = built
@@ -771,6 +956,7 @@ class SectorFeatureProvider:
                 "start_date": str(start_date or "").strip(),
                 "end_date": str(end_date or "").strip(),
                 "member_date": str(member_date or "").strip(),
+                "input_digest": self._range_input_digest,
             },
             cache_root=self._cache_root / "stock_feature_frame",
         )
@@ -791,6 +977,7 @@ class SectorFeatureProvider:
         if not start or not end or not md or not code:
             return pd.DataFrame()
 
+        self.prepare_range(start_date=start, end_date=end, member_date=md)
         mem_key = (str(code), str(start), str(end), str(md))
         cached_mem = self._stock_feature_frame_mem_cache.get(mem_key)
         if isinstance(cached_mem, pd.DataFrame) and not cached_mem.empty:
@@ -804,14 +991,9 @@ class SectorFeatureProvider:
         )
         cached_disk = _try_read_cached_frame(cache_path)
         if isinstance(cached_disk, pd.DataFrame) and not cached_disk.empty:
-            try:
-                self._load_member_snapshot_with_policy(md)
-            except TypeError:
-                pass
             self._stock_feature_frame_mem_cache[mem_key] = cached_disk
             return cached_disk.copy()
 
-        self.prepare_range(start_date=start, end_date=end, member_date=md)
         member = self._member_df if isinstance(self._member_df, pd.DataFrame) else pd.DataFrame()
         daily = self._daily_df if isinstance(self._daily_df, pd.DataFrame) else pd.DataFrame()
         if member.empty or daily.empty:
@@ -876,7 +1058,7 @@ class SectorFeatureProvider:
             out = out.join(summary_feat, how="left")
         self._stock_feature_frame_mem_cache[mem_key] = out.copy()
         _best_effort_write_cached_frame(cache_path, out)
-        return out
+        return out.copy()
 
     def build_global_sector_summary_feature_frame(
         self,

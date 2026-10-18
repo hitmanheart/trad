@@ -301,7 +301,9 @@ from zservices.training.rl_training_runtime_training_flow_helpers import (
     run_training_flow as _helper_run_training_flow,
 )
 from zservices.training.rl_training_runtime_training_setup_helpers import (
+    _validate_formal_repeat_prepared_data_identity,
     build_training_setup_context as _helper_build_training_setup_context,
+    hold_training_snapshot_read_lease,
 )
 from zservices.training.serving_model_snapshots import (
     sync_rl_serving_model_snapshots_for_trader,  # noqa: F401 - indirectly passed via runtime_context
@@ -654,6 +656,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -682,6 +685,7 @@ def _build_latest_seat_shadow_observation(
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
+        enable_execution_lot_context=enable_execution_lot_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -716,6 +720,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -752,6 +757,7 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
+        enable_execution_lot_context=enable_execution_lot_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -788,6 +794,7 @@ from zservices.training.rl_training_runtime_seat_env import (
     EPISODE_START_SEEDED_RANDOM,
     _SeatPortfolioEnv,
 )
+from zservices.training.rl_training_runtime_tradability_helpers import FrozenTrainingTradabilitySnapshot
 
 
 def _build_training_env_kwargs(
@@ -804,6 +811,8 @@ def _build_training_env_kwargs(
     policy_config_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
+    risk_config_override: Mapping[str, object] | None = None,
+    training_tradability_snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot] | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
@@ -815,6 +824,7 @@ def _build_training_env_kwargs(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -848,6 +858,8 @@ def _build_training_env_kwargs(
         policy_config_override=policy_config_override,
         disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
+        risk_config_override=risk_config_override,
+        training_tradability_snapshots=training_tradability_snapshots,
         enable_fundamental=enable_fundamental,
         enable_sector_features=enable_sector_features,
         enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
@@ -859,6 +871,7 @@ def _build_training_env_kwargs(
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
+        enable_execution_lot_context=enable_execution_lot_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -922,6 +935,8 @@ def _build_training_env(
     policy_config_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
+    risk_config_override: Mapping[str, object] | None = None,
+    training_tradability_snapshots: Mapping[str, FrozenTrainingTradabilitySnapshot] | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
@@ -933,6 +948,7 @@ def _build_training_env(
     enable_market_env_raw_breadth: bool = False,
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
+    enable_execution_lot_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -972,6 +988,8 @@ def _build_training_env(
         policy_config_override=policy_config_override,
         disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
+        risk_config_override=risk_config_override,
+        training_tradability_snapshots=training_tradability_snapshots,
         enable_fundamental=enable_fundamental,
         enable_sector_features=enable_sector_features,
         enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
@@ -983,6 +1001,7 @@ def _build_training_env(
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
+        enable_execution_lot_context=enable_execution_lot_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -1026,18 +1045,11 @@ def _select_algo(
 ) -> tuple[type[BaseAlgorithm], JsonDict]:
     tt = normalize_trader_type(trader_type)
     algo_family_override = str((meta.get("algo_family_override") if isinstance(meta, MutableMapping) else "") or "").strip().lower()
-    if tt == "opportunistic":
-        algo_cfg: JsonDict = {"gamma": 0.99, "ent_coef": 0.02}
-        algo_cls: type[BaseAlgorithm] = PPO
-    elif tt == "explorer":
-        algo_cls = A2C if algo_family_override == "a2c" else PPO
-        algo_cfg = {"gamma": 0.99, "ent_coef": 0.03}
-    elif tt == "trend":
-        algo_cls = A2C if algo_family_override == "a2c" else PPO
-        algo_cfg = {"gamma": 0.995, "ent_coef": 0.01}
-    else:
-        algo_cls = A2C if algo_family_override == "a2c" else PPO
-        algo_cfg = {"gamma": 0.99, "ent_coef": 0.005}
+    algo_cls: type[BaseAlgorithm] = A2C if algo_family_override == "a2c" and tt != "opportunistic" else PPO
+    algo_cfg: JsonDict = {
+        "gamma": 0.995 if tt == "trend" else 0.99,
+        "ent_coef": {"opportunistic": 0.02, "explorer": 0.03, "trend": 0.01}.get(tt, 0.005),
+    }
     if isinstance(meta, MutableMapping):
         meta["algo_family_override"] = str(algo_family_override or "")
         meta["algo_family_effective"] = str(algo_cls.__name__).lower()
@@ -1065,16 +1077,12 @@ def _select_algo(
 
 def _detach_env(model: BaseAlgorithm) -> None:
     # Default artifact store uses pickle; detach env refs to avoid serializing large OHLCV payloads.
-    try:
-        if hasattr(model, "env"):
-            model.env = None
-    except (TypeError, AttributeError):
-        pass
-    try:
-        if hasattr(model, "_vec_normalize_env"):
-            model._vec_normalize_env = None
-    except (TypeError, AttributeError):
-        pass
+    for attribute in ("env", "_vec_normalize_env"):
+        try:
+            if hasattr(model, attribute):
+                setattr(model, attribute, None)
+        except (TypeError, AttributeError):
+            pass
 
 
 def _build_formal_candidate_snapshot_alignment(
@@ -1215,6 +1223,7 @@ class TraderRLTrainingRunManifest:
     warm_start: JsonDict
 
 
+@hold_training_snapshot_read_lease()
 def run_scheduled_trader_rl_training_job(
     *,
     trader_type: str,
@@ -1382,6 +1391,7 @@ def run_scheduled_trader_rl_training_job(
     sector_runtime = _initialize_sector_feature_runtime(
         meta=meta,
         observation_profile_diag=observation_profile_diag,
+        training_as_of_date=as_of_date,
     )
     enable_sector_features = bool(sector_runtime.get("enable_sector_features"))
     enable_sector_weak_moneyflow_features = bool(sector_runtime.get("enable_sector_weak_moneyflow_features"))
@@ -1471,7 +1481,9 @@ def run_scheduled_trader_rl_training_job(
     meta["market_env_placement"] = str(observation_profile_diag.get("market_env_placement") or "slot_repeated_v1")
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
     enable_holding_age_context = bool(observation_profile_diag.get("enable_holding_age_context", False))
+    enable_execution_lot_context = bool(observation_profile_diag.get("enable_execution_lot_context", False))
     meta["enable_holding_age_context"] = bool(enable_holding_age_context)
+    meta["enable_execution_lot_context"] = bool(enable_execution_lot_context)
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
@@ -1484,6 +1496,7 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_market_env_global_once": bool(enable_market_env_global_once),
         "enable_holding_age_context": bool(enable_holding_age_context),
+        "enable_execution_lot_context": bool(enable_execution_lot_context),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
         "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
     }
@@ -1811,6 +1824,7 @@ def run_scheduled_trader_rl_training_job(
     broad_map, broad_calendar_alignment = _align_symbol_map_to_market_calendar(
         symbol_map=broad_map,
         market_env_frame=training_market_calendar,
+        preserve_symbol_history=active_symbol_permutation_policy_eff != "selector_daily_held_first_v1",
     )
     training_market_calendar_meta["broad_alignment"] = dict(broad_calendar_alignment)
     meta["training_market_calendar"] = dict(training_market_calendar_meta)
@@ -2049,6 +2063,7 @@ def run_scheduled_trader_rl_training_job(
     fine_map, fine_calendar_alignment = _align_symbol_map_to_market_calendar(
         symbol_map=fine_map,
         market_env_frame=training_market_calendar,
+        preserve_symbol_history=active_symbol_permutation_policy_eff != "selector_daily_held_first_v1",
     )
     training_market_calendar_meta["fine_alignment"] = dict(fine_calendar_alignment)
     meta["training_market_calendar"] = dict(training_market_calendar_meta)
@@ -2185,6 +2200,7 @@ def run_scheduled_trader_rl_training_job(
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_market_env_global_once=bool(enable_market_env_global_once),
         enable_holding_age_context=bool(enable_holding_age_context),
+        enable_execution_lot_context=bool(enable_execution_lot_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         universe_source=universe_source,
@@ -2240,32 +2256,6 @@ def run_scheduled_trader_rl_training_job(
     seed_contract["active_symbol_permutation_policy"] = str(
         active_symbol_permutation_policy_eff
     )
-    prepared_data_identity = meta.get("prepared_training_data_identity")
-    prepared_data_payload = (
-        dict(prepared_data_identity)
-        if isinstance(prepared_data_identity, Mapping)
-        else {}
-    )
-    compact_data_digest: JsonDict = {}
-    for stage_key in ("stage1_broad", "stage2_fine"):
-        stage_payload_raw = prepared_data_payload.get(stage_key)
-        stage_payload = (
-            dict(stage_payload_raw)
-            if isinstance(stage_payload_raw, Mapping)
-            else {}
-        )
-        compact_data_digest[stage_key] = {
-            key: stage_payload.get(key)
-            for key in (
-                "contract_version",
-                "sha256",
-                "symbol_count",
-                "row_count",
-                "column_count_min",
-                "column_count_max",
-            )
-        }
-    seed_contract["effective_data_digest"] = compact_data_digest
     meta["training_seed_contract"] = seed_contract
     stage2_ranked_symbols_by_date: dict[str, list[str]] = {}
     if active_symbol_permutation_policy_eff == "selector_daily_held_first_v1":
@@ -2342,6 +2332,7 @@ def run_scheduled_trader_rl_training_job(
     final_artifact_metadata: JsonDict = {}
 
     try:
+        _validate_formal_repeat_prepared_data_identity(meta=meta)
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)
         compare_cfg = _resolve_compare_config(meta)
         compatibility_signature = _metadata_build_model_compatibility_signature(
@@ -2360,9 +2351,7 @@ def run_scheduled_trader_rl_training_job(
         artifact_store_instance_name = str(meta.get("model_artifact_store_instance_name") or "").strip()
         if not artifact_store_instance_name:
             artifact_store_instance_name = f"rl_training:{run_id}"
-        artifact_store_config: JsonDict | None = None
-        if artifact_store_base_dir:
-            artifact_store_config = {"base_dir": artifact_store_base_dir}
+        artifact_store_config: JsonDict | None = {"base_dir": artifact_store_base_dir} if artifact_store_base_dir else None
         meta["model_artifact_store"] = {
             "persistence_type": "filesystem",
             "base_dir": artifact_store_base_dir,
@@ -2388,30 +2377,19 @@ def run_scheduled_trader_rl_training_job(
                 compare_cfg=compare_cfg,
                 allow_registry_signature_mismatch_for_compare=bool(disable_incumbent_continue),
             )
-        if str(incumbent_source) == "registry_training_step_timing_mismatch_compare_only":
-            disable_incumbent_continue = True
-            meta["disable_incumbent_continue"] = True
-            meta["training_step_timing_migration"] = {
-                "status": "scratch_required",
-                "reason": "incumbent_training_step_timing_semantics_mismatch",
-                "incumbent_use": "paired_compare_only",
-            }
-        if str(incumbent_source) == "registry_reward_contract_mismatch_compare_only":
-            disable_incumbent_continue = True
-            meta["disable_incumbent_continue"] = True
-            meta["reward_contract_migration"] = {
-                "status": "scratch_required",
-                "reason": "incumbent_reward_contract_version_mismatch",
-                "incumbent_use": "paired_compare_only",
-            }
-        if str(incumbent_source) == "registry_execution_contract_mismatch_compare_only":
-            disable_incumbent_continue = True
-            meta["disable_incumbent_continue"] = True
-            meta["execution_contract_migration"] = {
-                "status": "scratch_required",
-                "reason": "incumbent_timing_and_reward_contract_mismatch",
-                "incumbent_use": "paired_compare_only",
-            }
+        for mismatch_source, migration_key, mismatch_reason in (
+            ("registry_training_step_timing_mismatch_compare_only", "training_step_timing_migration", "incumbent_training_step_timing_semantics_mismatch"),
+            ("registry_reward_contract_mismatch_compare_only", "reward_contract_migration", "incumbent_reward_contract_version_mismatch"),
+            ("registry_execution_contract_mismatch_compare_only", "execution_contract_migration", "incumbent_execution_contract_mismatch"),
+        ):
+            if str(incumbent_source) == mismatch_source:
+                disable_incumbent_continue = True
+                meta["disable_incumbent_continue"] = True
+                meta[migration_key] = {
+                    "status": "scratch_required",
+                    "reason": mismatch_reason,
+                    "incumbent_use": "paired_compare_only",
+                }
         forced_continue_candidate, forced_continue_source = _resolve_forced_continue_candidate(
             meta=meta,
             required_signature=compatibility_signature,
@@ -2546,6 +2524,7 @@ def run_scheduled_trader_rl_training_job(
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_holding_age_context=bool(enable_holding_age_context),
+            enable_execution_lot_context=bool(enable_execution_lot_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
@@ -2572,6 +2551,7 @@ def run_scheduled_trader_rl_training_job(
             vector_env_config=dict(vector_env_config),
             broad_train_map_effective=cast(dict[str, pd.DataFrame], dict(broad_train_map_effective)),
             fine_map_effective=cast(dict[str, pd.DataFrame], dict(fine_map_effective)),
+            training_tradability_snapshots=setup_context["training_tradability_snapshots"],
             seed=int(seed),
             algorithm_seed=int(algorithm_seed),
             observation_contract=dict(observation_contract),

@@ -66,6 +66,10 @@ from zservices.training.rl_training_runtime_eval import (
 )
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
+from zservices.training.rl_training_runtime_progress import (
+    _build_progress_callback_factory,
+    _run_training_stage_with_progress,
+)
 from zservices.training.rl_training_runtime_promotion import (
     _apply_training_model_gate as _apply_training_model_gate_impl,
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
@@ -1173,6 +1177,9 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
 
 
 def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_raw_winner() -> None:
+    shared = extracted_tests._shared_execution_identity()
+    snapshot = {"evaluation_snapshot_input_receipt": extracted_tests._snapshot_input_receipt(start="2026-06-05", end="2026-07-10"),
+                "compare_window_start": "2026-06-08", "compare_window_end": "2026-07-10"}
     out = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -1185,6 +1192,8 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
             "status": "ready",
             "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
+                **snapshot,
+                "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
                 "promotion_metric_scope": "post_training_oos",
@@ -1206,7 +1215,15 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
                 }
             },
         },
-        runtime_metadata={"training_release_lane": "formal_challenger"},
+        runtime_metadata={"training_release_lane": "formal_challenger",
+            "training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+            "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+            "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"], "relative_cross_seed_prior": {
+            "identity": {"selection_identity": {"training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+                "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+                "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"]}},
+            "policy_raw_compare": {**snapshot, "shared_execution_condition_identity": shared},
+        }},
     )
 
     assert bool(out.get("allowed")) is True
@@ -1298,6 +1315,9 @@ def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_form
 
 
 def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_formal_reference() -> None:
+    shared = extracted_tests._shared_execution_identity()
+    snapshot = {"evaluation_snapshot_input_receipt": extracted_tests._snapshot_input_receipt(start="2026-06-05", end="2026-07-10"),
+                "compare_window_start": "2026-06-08", "compare_window_end": "2026-07-10"}
     out = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -1310,6 +1330,8 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
             "status": "ready",
             "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
+                **snapshot,
+                "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
                 "promotion_metric_scope": "post_training_oos",
@@ -1340,6 +1362,13 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
             },
         },
         runtime_metadata={
+            "training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+            "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"],
+            "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+            "relative_cross_seed_prior": {"policy_raw_compare": {**snapshot, "shared_execution_condition_identity": shared},
+                "identity": {"selection_identity": {"training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+                    "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+                    "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"]}}},
             "training_release_lane": "formal_challenger",
             "as_of_date": "2026-06-16",
             "compare_baseline_as_of_date": "2026-06-16",
@@ -1398,6 +1427,9 @@ def test_evaluate_registry_write_gate_rejects_metric_scope_mismatch_even_when_te
 
 
 def test_evaluate_registry_write_gate_prefers_valid_oos_when_overlap_is_also_present() -> None:
+    shared = extracted_tests._shared_execution_identity()
+    snapshot = {"evaluation_snapshot_input_receipt": extracted_tests._snapshot_input_receipt(start="2026-07-31", end="2026-09-04"),
+                "compare_window_start": "2026-08-03", "compare_window_end": "2026-09-04"}
     out = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -1410,6 +1442,8 @@ def test_evaluate_registry_write_gate_prefers_valid_oos_when_overlap_is_also_pre
             "status": "ready",
             "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
+                **snapshot,
+                "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
@@ -1438,6 +1472,13 @@ def test_evaluate_registry_write_gate_prefers_valid_oos_when_overlap_is_also_pre
             },
         },
         runtime_metadata={
+            "training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+            "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"],
+            "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+            "relative_cross_seed_prior": {"policy_raw_compare": {**snapshot, "shared_execution_condition_identity": shared},
+                "identity": {"selection_identity": {"training_policy_config_snapshot": extracted_tests._training_policy_snapshot(),
+                    "prepared_training_data_identity": extracted_tests._prepared_training_data_identity(),
+                    "training_risk_config_snapshot": shared["evaluation_risk_config_snapshot"]}}},
             "training_release_lane": "formal_challenger",
             "as_of_date": "2026-09-04",
         },
@@ -2222,6 +2263,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
+        "enable_execution_lot_context": False,
     }
 
 
@@ -2279,6 +2321,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_stock_behavior_features": False,
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
+        "enable_execution_lot_context": False,
     }
 
 
@@ -2309,6 +2352,7 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
+        "enable_execution_lot_context": False,
     }
 
 
@@ -2375,5 +2419,91 @@ def test_resolve_observation_profile_prefers_schema_version_over_profile() -> No
     assert str(out.get("observation_schema_version") or "") == "d1_observation_v1"
     assert str(out.get("selector_source") or "") == "observation_schema_version"
     assert str(out.get("profile_alias_status") or "") == "profile_alias_filled_from_schema"
+
+
+@pytest.mark.parametrize("budgets,num_envs", [((8, 8), 1), ((3, 2), 1), ((3, 2), 2)])
+def test_training_progress_preserves_real_rollout_steps_and_stage_origin(
+    budgets: tuple[int, int], num_envs: int,
+) -> None:
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.vec_env import DummyVecEnv
+
+    from tests.zservices.training.rl_training_runtime_env_test_helpers import (
+        build_env_market_frame,
+        build_single_symbol_env,
+    )
+    from zservices.training.rl_training_runtime_metadata import _build_completed_manifest_stages
+
+    env = DummyVecEnv([
+        lambda: build_single_symbol_env(build_env_market_frame(close=[10.0] * 45))
+        for _ in range(num_envs)
+    ])
+    model = PPO("MlpPolicy", env, n_steps=8, batch_size=8, n_epochs=1, seed=7, device="cpu")
+    payloads: list[dict[str, object]] = []
+    timing: list[dict[str, object]] = []
+    factory = _build_progress_callback_factory(
+        write_progress=payloads.append, utc_now_iso_fn=lambda: "2026-10-17T00:00:00Z",
+        diagnostic_exceptions=(OSError,), write_every_steps=1,
+    )
+
+    def record_vector(stage: str, **values: object) -> None:
+        timing.append({"stage": stage, **values})
+
+    actual: list[int] = []
+    try:
+        for index, budget in enumerate(budgets):
+            start = len(payloads)
+            steps, _ = _run_training_stage_with_progress(
+                model=model, stage_name=f"stage{index + 1}", stage_total=budget,
+                overall_total=sum(budgets), base_offset=budgets[0] if index else 0,
+                selection_mode="test", env_obj=env, write_progress=payloads.append,
+                record_timing=lambda *_args, **_kwargs: None,
+                set_timing_segment=lambda *_args, **_kwargs: None,
+                record_vector_env_stage=record_vector, progress_callback_factory=factory,
+                reset_num_timesteps=index == 0,
+            )
+            actual.append(steps)
+            stage_payloads = [row for row in payloads[start:] if "stage_progress" in row]
+            assert _as_object_dict(stage_payloads[0]["stage_progress"])["timesteps_done"] == 0
+            assert _as_object_dict(stage_payloads[-1]["stage_progress"])["timesteps_done"] == budget
+            assert all(0 <= float(_as_object_dict(row["stage_progress"])["percent"]) <= 100
+                       for row in stage_payloads)
+        expected = 8 * num_envs
+        assert actual == [expected, expected]
+        assert model.num_timesteps == sum(actual)
+        assert [row["timesteps"] for row in timing] == actual
+        stages = _build_completed_manifest_stages(
+            stage1_steps=actual[0], stage2_steps=actual[1],
+            stage1_budget_steps=budgets[0], stage2_budget_steps=budgets[1],
+            broad_stats={}, fine_stats={}, model_key="unit-test", artifact_id="no-artifact",
+        )
+        assert _as_object_dict(stages["stage1"])["timesteps"] == expected
+        assert _as_object_dict(stages["stage2"])["timesteps"] == expected
+        assert _as_object_dict(stages["stage2"])["timesteps_budget"] == budgets[1]
+        if budgets == (3, 2) and num_envs == 1:
+            reference = PPO("MlpPolicy", env, n_steps=8, batch_size=8, n_epochs=1, seed=7, device="cpu")
+            reference.learn(total_timesteps=budgets[0])
+            reference.learn(total_timesteps=budgets[1], reset_num_timesteps=False)
+            expected_state = reference.policy.state_dict()
+            for name, parameter in model.policy.state_dict().items():
+                assert parameter.equal(expected_state[name]), name
+    finally:
+        env.close()
+
+
+def test_training_progress_incomplete_stage_uses_actual_counter_origin() -> None:
+    payloads: list[dict[str, object]] = []
+    factory = _build_progress_callback_factory(
+        write_progress=payloads.append, utc_now_iso_fn=lambda: "2026-10-17T00:00:00Z",
+        diagnostic_exceptions=(OSError,),
+    )
+    callback = factory(stage="stage2", stage_total=8, overall_total=11, base_offset=3)
+    callback.num_timesteps = 99
+    callback._on_training_start()
+    callback.num_timesteps = 101
+    callback._on_training_end()
+    final = payloads[-1]
+    assert _as_object_dict(final["stage_progress"])["timesteps_done"] == 2
+    assert _as_object_dict(final["overall"])["timesteps_done"] == 5
 
 

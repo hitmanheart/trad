@@ -48,6 +48,10 @@ RUN pip install --no-cache-dir -r requirements-dev.txt -i ${PIP_MIRROR_URL} || \
 RUN pip install --no-cache-dir TA-Lib -i ${PIP_MIRROR_URL} || \
     (echo "Failed to install TA-Lib wrapper from mirror, trying primary..." && pip install --no-cache-dir TA-Lib -i ${PIP_PRIMARY_URL})
 
+# Apply the source-verified local SDK HTTP fix after all dependency installers.
+COPY tools/apply_tushare_http_status_patch.py /tmp/apply_tushare_http_status_patch.py
+RUN python /tmp/apply_tushare_http_status_patch.py
+
 
 # Stage 2: Final image
 FROM python:3.11.9-slim-bookworm

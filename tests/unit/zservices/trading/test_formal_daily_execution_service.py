@@ -415,3 +415,30 @@ def test_earlier_unexecuted_formal_plan_blocks_later_slot(
             reset_at="2026-08-01",
             current_plan_date="2026-08-11",
         )
+
+
+def test_earlier_fill_prefix_does_not_complete_formal_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+    from zservices.trading.formal_daily_execution_service import _assert_no_earlier_unexecuted_formal_plan
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports/trader_plans/2026-08-10"
+    plan_dir.mkdir(parents=True)
+    (plan_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "accounting"))
+    ledger.append_event({
+        "event_id": "partial-fill", "event_time": "2026-08-11T09:30:00+08:00", "type": "fill",
+        "payload": {
+            "symbol": "000001.SZ", "side": "buy", "quantity": 100, "price": 10.0,
+            "owner_trader": "stable", "seat_id": "stable", "source_scope": "official_team_plan",
+            "source_epoch_id": "epoch-1", "source_plan_date": "2026-08-10",
+            "source_execution_date": "2026-08-11", "source_plan_path": (plan_dir / "trading_plan_final.json").as_posix(),
+            "source_plan_sha256": "source-hash",
+        },
+    })
+    with pytest.raises(RuntimeError, match="earlier_slot_missing:2026-08-10"):
+        _assert_no_earlier_unexecuted_formal_plan(
+            ledger=ledger, epoch_id="epoch-1", reset_at="2026-08-01", current_plan_date="2026-08-12",
+        )

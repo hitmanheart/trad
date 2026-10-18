@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -93,6 +94,65 @@ def _forbid_default_market_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(execution, "get_local_unified_data_manager", _unexpected)
     monkeypatch.setattr(execution, "load_stk_limit_snapshot", _unexpected)
     monkeypatch.setattr(execution, "load_suspend_snapshot", _unexpected)
+
+
+def test_actual_snapshot_builder_reloads_revised_sources_and_keeps_frozen_execution(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    import json
+
+    import pandas as pd
+
+    from share.utils import tradability_snapshot_loaders as loader
+    from zservices.training.rl_training_runtime_tradability_helpers import get_tradability_snapshot_bundle
+
+    raw_root = tmp_path / "raw"
+    monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(raw_root))
+    loader.clear_tradability_snapshot_loader_caches()
+    limit = raw_root / "stock/stk_limit/daily/20260106_stk_limit.csv"
+    suspend = raw_root / "stock/suspend/daily/20260106_suspend.csv"
+    limit.parent.mkdir(parents=True)
+    suspend.parent.mkdir(parents=True)
+
+    class Market:
+        def get_stock_data(self, *_args: object, **_kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame({"open": [10.0], "high": [10.2], "low": [9.8], "close": [10.1],
+                "volume": [100000.0], "pre_close": [9.9]}, index=pd.to_datetime([EXECUTION_DATE]))
+
+    monkeypatch.setattr(execution, "get_local_unified_data_manager", lambda: Market())
+    limit.write_text(f"symbol,up_limit,down_limit\n{SYMBOL},10.89,8.91\n", encoding="utf8")
+    suspend.write_text("symbol\n", encoding="utf8")
+    frozen = execution.build_named_seat_execution_market_snapshot(
+        symbols=[SYMBOL], plan_date=PLAN_DATE, execution_date=EXECUTION_DATE,
+    )
+    first = _execute(snapshot=frozen)
+    assert len(first["fills"]) == 1
+    old_env_cache: dict[str, dict[str, object]] = {}
+
+    def training_bundle(cache: dict[str, dict[str, object]]) -> dict[str, object]:
+        return get_tradability_snapshot_bundle(current_date=pd.Timestamp(EXECUTION_DATE),
+            tradability_snapshot_cache=cache, load_suspend_snapshot_fn=loader.load_suspend_snapshot,
+            load_stk_limit_snapshot_fn=loader.load_stk_limit_snapshot, diagnostic_exceptions=(OSError, ValueError))
+
+    assert training_bundle(old_env_cache)["suspended"] == set()
+    limit.write_text(f"symbol,up_limit,down_limit\n{SYMBOL},11.89,7.91\n", encoding="utf8")
+    suspend.write_text(f"symbol\n{SYMBOL}\n", encoding="utf8")
+    revised = execution.build_named_seat_execution_market_snapshot(
+        symbols=[SYMBOL], plan_date=PLAN_DATE, execution_date=EXECUTION_DATE,
+    )
+    assert _require_dict(_require_dict(revised["limits"])[SYMBOL])["up_limit"] == 11.89
+    assert revised["suspended_symbols"] == [SYMBOL]
+    fresh_result = _execute(snapshot=revised)
+    assert fresh_result["fills"] == []
+    assert first["execution_input_identity"] != fresh_result["execution_input_identity"]
+    # A running env owns its already-read daily facts; a new env gets the current file.
+    assert training_bundle(old_env_cache)["suspended"] == set()
+    assert training_bundle({})["suspended"] == {SYMBOL}
+    saved = tmp_path / "frozen.json"
+    saved.write_text(json.dumps(frozen), encoding="utf8")
+    _forbid_default_market_reads(monkeypatch)
+    assert _execute(snapshot=json.loads(saved.read_text(encoding="utf8"))) == first
+    loader.clear_tradability_snapshot_loader_caches()
 
 
 def test_frozen_execution_input_identity_is_stable_and_binds_each_market_component(

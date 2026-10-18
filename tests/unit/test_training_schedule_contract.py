@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     get_formal_rl_observation_schema_version,
 )
+from tools.rl_training_schedule_audit_helpers import _build_curriculum_window_design_preflight
 from zservices.training.rl_training_runtime import _ALGO_OVERRIDE_ALLOWED_KEYS, _select_algo
 from zservices.training.rl_training_runtime_data import _build_curriculum_window_plan
 from zservices.training.rl_training_runtime_metadata import _resolve_fine_selection_policy
@@ -302,3 +305,24 @@ def test_regular_schedule_curriculum_windows_are_consumed_by_window_plan() -> No
             node.get("recent_adaptation_window_days") or 0
         )
         assert _require_int(plan.get("current_market_window_days")) == int(node.get("current_market_window_days") or 0)
+
+
+@pytest.mark.parametrize(
+    ("window_days", "recent_override", "expected_recent"),
+    [(80, None, 45), (40, None, 40), (80, 38, 38), (80, 60, 60), (80, 20, 30)],
+)
+def test_curriculum_preflight_and_runtime_agree_on_recent_window(
+    window_days: int, recent_override: int | None, expected_recent: int,
+) -> None:
+    cfg: dict[str, object] = {"window_days": window_days, "window_size": 20, "min_rows_required": 30}
+    if recent_override is not None:
+        cfg["recent_adaptation_window_days"] = recent_override
+    preflight = _build_curriculum_window_design_preflight(sched={"stable": cfg}, traders=["stable"])
+    by_trader = _require_object(preflight.get("by_trader"))
+    stable = _require_object(by_trader.get("stable"))
+    for _ in range(2):
+        plan = _build_curriculum_window_plan(meta=cfg, window_days=window_days, min_rows_required=30)
+        assert plan["recent_adaptation_window_days"] == expected_recent
+        assert plan["recent_adaptation_window_days"] == stable["effective_recent_adaptation_window_days"]
+        assert plan["current_market_window_days"] == 30
+        assert plan["current_market_window_days"] == stable["effective_current_market_window_days"]

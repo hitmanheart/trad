@@ -1410,7 +1410,7 @@ def test_price_position_source_content_changes_input_fingerprint(tmp_path: Path)
     assert before_ref["content_digest"] != after_ref["content_digest"]
 
 
-def test_incomplete_price_position_symbol_becomes_gap(tmp_path: Path) -> None:
+def test_price_position_without_exact_date_row_becomes_gap(tmp_path: Path) -> None:
     fixture = _build_fixture(tmp_path)
     source_path = (
         tmp_path
@@ -1441,6 +1441,106 @@ def test_incomplete_price_position_symbol_becomes_gap(tmp_path: Path) -> None:
     price_ref = _dict(refs["price_position"])
     assert price_ref["status"] == "ready"
     assert price_ref["ready_symbol_count"] == 4
+
+
+@pytest.mark.parametrize("history_gap", ["missing_row", "", "nan", "-100", "current_change"])
+def test_price_position_keeps_exact_price_when_history_is_incomplete(
+    tmp_path: Path,
+    history_gap: str,
+) -> None:
+    from zservices.preflight.ai_trading_decision_shadow_service import _frozen_plan_prices
+
+    fixture = _build_fixture(tmp_path)
+    before = _build_request(tmp_path, fixture)
+    source_date = "20260826" if history_gap == "current_change" else "20260825"
+    source_path = (
+        tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily"
+        / "daily" / f"{source_date}_stock_daily.csv"
+    )
+    with source_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if history_gap == "missing_row":
+        rows = [row for row in rows if row["symbol"] != "000001.SZ"]
+    else:
+        rows[0]["pct_chg"] = "" if history_gap == "current_change" else history_gap
+    _write_csv(source_path, rows)
+
+    result = _build_request(tmp_path, fixture)
+    repeated = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    assert result["ai_input_fingerprint"] != before["ai_input_fingerprint"]
+    assert result["ai_input_fingerprint"] == repeated["ai_input_fingerprint"]
+    model_input = _dict(result["model_input"])
+    symbols = _dict(_dict(model_input["evidence"])["symbols"])
+    assert _dict(symbols["000001.SZ"])["price_position"] == {"last_close": 10.1}
+    before_symbols = _dict(_dict(_dict(before["model_input"])["evidence"])["symbols"])
+    assert symbols["000002.SZ"] == before_symbols["000002.SZ"]
+    assert "price_position_evidence_partial" in _list(model_input["evidence_gaps"])
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    price_ref = _dict(refs["price_position"])
+    assert price_ref["status"] == "ready"
+    assert price_ref["ready_symbol_count"] == 4
+    assert _frozen_plan_prices(compact_request=result)["000001.SZ"] == 10.1
+
+
+@pytest.mark.parametrize("invalid_close", ["", "0", "-1", "nan", "inf"])
+def test_price_position_rejects_invalid_exact_date_price(
+    tmp_path: Path,
+    invalid_close: str,
+) -> None:
+    from zservices.preflight.ai_trading_decision_shadow_service import _frozen_plan_prices
+
+    fixture = _build_fixture(tmp_path)
+    source_path = (
+        tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily"
+        / "daily" / "20260826_stock_daily.csv"
+    )
+    with source_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    rows[0]["close"] = invalid_close
+    _write_csv(source_path, rows)
+
+    result = _build_request(tmp_path, fixture)
+
+    model_input = _dict(result["model_input"])
+    symbols = _dict(_dict(model_input["evidence"])["symbols"])
+    assert "price_position" not in _dict(symbols["000001.SZ"])
+    assert "price_position_evidence_partial" in _list(model_input["evidence_gaps"])
+    assert "000001.SZ" not in _frozen_plan_prices(compact_request=result)
+
+
+@pytest.mark.parametrize("invalid_source", ["wrong_date", "duplicate", "missing_column"])
+def test_price_position_rejects_invalid_window_source(
+    tmp_path: Path,
+    invalid_source: str,
+) -> None:
+    fixture = _build_fixture(tmp_path)
+    source_path = (
+        tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily"
+        / "daily" / "20260826_stock_daily.csv"
+    )
+    with source_path.open("r", encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if invalid_source == "wrong_date":
+        rows[0]["trade_date"] = "2026-08-27"
+    elif invalid_source == "duplicate":
+        duplicate = dict(rows[0])
+        rows[0]["pct_chg"] = ""
+        rows.append(duplicate)
+    else:
+        for row in rows:
+            row.pop("pct_chg")
+    _write_csv(source_path, rows)
+
+    result = _build_request(tmp_path, fixture)
+
+    model_input = _dict(result["model_input"])
+    symbols = _dict(_dict(model_input["evidence"])["symbols"])
+    assert all("price_position" not in _dict(row) for row in symbols.values())
+    assert "price_position_evidence_missing" in _list(model_input["evidence_gaps"])
+    refs = _dict(_dict(result["upstream_identity_refs"])["evidence_sources"])
+    assert _dict(refs["price_position"])["status"] == "invalid"
 
 
 def test_compact_request_uses_latest_structure_source_not_after_cutoff(

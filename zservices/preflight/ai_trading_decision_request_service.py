@@ -1231,6 +1231,7 @@ def _load_price_position_evidence(
     source_ready = True
     for source_date, path in selected:
         observed_dates: set[str] = set()
+        seen_symbols: set[str] = set()
         duplicate_symbols: set[str] = set()
         try:
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
@@ -1247,9 +1248,10 @@ def _load_price_position_evidence(
                     symbol = str(raw.get("symbol") or "").strip()
                     if symbol not in eligible_symbols:
                         continue
-                    if symbol in changes_by_symbol and row_date in changes_by_symbol[symbol]:
+                    if symbol in seen_symbols:
                         duplicate_symbols.add(symbol)
                         continue
+                    seen_symbols.add(symbol)
                     change_pct = _finite_number(_csv_scalar(raw.get("pct_chg")))
                     if change_pct is not None and change_pct > -100.0:
                         changes_by_symbol[symbol][row_date] = change_pct
@@ -1269,22 +1271,27 @@ def _load_price_position_evidence(
 
     source_dates = [source_date for source_date, _ in selected]
     rows: dict[str, JsonDict] = {}
+    ready_symbol_count = 0
     for symbol in sorted(eligible_symbols):
+        last_close = last_close_by_symbol.get(symbol)
+        if last_close is None:
+            continue
+        row: JsonDict = {"last_close": float(last_close)}
+        rows[symbol] = row
         symbol_changes = changes_by_symbol[symbol]
         if set(symbol_changes) != set(source_dates):
             continue
         projected = _build_price_position_row(
             [symbol_changes[source_date] for source_date in source_dates]
         )
-        last_close = last_close_by_symbol.get(symbol)
-        if projected is not None and last_close is not None:
-            projected["last_close"] = float(last_close)
-            rows[symbol] = projected
+        if projected is not None:
+            row.update(projected)
+            ready_symbol_count += 1
     identity["status"] = "ready"
-    identity["ready_symbol_count"] = len(rows)
+    identity["ready_symbol_count"] = ready_symbol_count
     gaps = (
         []
-        if len(rows) == len(eligible_symbols)
+        if ready_symbol_count == len(eligible_symbols)
         else ["price_position_evidence_partial"]
     )
     return rows, identity, gaps, source_path

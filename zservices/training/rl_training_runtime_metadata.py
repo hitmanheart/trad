@@ -25,6 +25,7 @@ from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_REWARD_CONTRACT_VERSION,
+    RL_TRAINING_CALENDAR_VERSION,
     RL_TRAINING_STEP_TIMING_SEMANTICS,
     get_formal_rl_observation_schema_version,
     get_rl_observation_schema_lifecycle_for_trader,
@@ -1089,6 +1090,11 @@ def _build_model_compatibility_signature(
         "algo": str(algo_name or ""),
         "training_step_timing_semantics": str(RL_TRAINING_STEP_TIMING_SEMANTICS),
         "reward_contract_version": str(RL_REWARD_CONTRACT_VERSION),
+        "training_calendar_semantics": (
+            "market_calendar_ffill_no_backfill_v1"
+            if str(active_symbol_permutation_policy) == "selector_daily_held_first_v1"
+            else RL_TRAINING_CALENDAR_VERSION
+        ),
     }
     if str(buy_execution_projection_mode) != "training_cash_only_v1":
         signature["buy_execution_projection_mode"] = str(buy_execution_projection_mode)

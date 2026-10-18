@@ -23,7 +23,17 @@ from zservices.preflight.ai_trading_decision_forward_evaluation_quality import (
     _validated_decision_quality_facts,
 )
 from zservices.preflight.ai_trading_decision_selection_contract import (
+    validate_ai_execution_selection_open_timing,
     validate_ai_execution_selection_revision_commit,
+)
+from zservices.trading.formal_daily_execution_service import _validate_formal_orders
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+    _build_execution_input_identity,
+    _normalise_execution_market_snapshot,
+)
+from zservices.trading.production_aligned_replay_account_timeline import (
+    load_unified_a_execution_receipt,
 )
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
 from zservices.trading.trading_plan_offline_evaluation_service import avg_nav
@@ -200,16 +210,9 @@ def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
     completed_count = _finite_float(runner.get("tool_completed_count"))
     failed_count = _finite_float(runner.get("tool_failed_count"))
     incomplete_count = _finite_float(runner.get("tool_incomplete_count"))
-    return {
+    attribution: JsonDict = {
         "status": str(evidence.get("status") or "").strip() or "unknown",
         "external_evidence_count": int(count) if count is not None else None,
-        "capture_time": str(evidence.get("capture_time") or "").strip() or None,
-        "capture_time_scope": str(evidence.get("capture_time_scope") or "").strip()
-        or None,
-        "exact_tool_capture_time": str(
-            evidence.get("exact_tool_capture_time") or ""
-        ).strip()
-        or None,
         "tool_activity_status": str(runner.get("tool_activity_status") or "").strip() or None,
         "tool_event_count": int(event_count) if event_count is not None else None,
         "tool_call_count": int(call_count) if call_count is not None else None,
@@ -217,6 +220,11 @@ def _research_evidence_attribution(manifest: Mapping[str, object]) -> JsonDict:
         "tool_failed_count": int(failed_count) if failed_count is not None else None,
         "tool_incomplete_count": int(incomplete_count) if incomplete_count is not None else None,
     }
+    # Preserve legacy manifest shape so read-only projection cannot change sealed evidence.
+    for key in ("capture_time", "capture_time_scope", "exact_tool_capture_time"):
+        if key in evidence:
+            attribution[key] = str(evidence[key] or "").strip() or None
+    return attribution
 
 
 def _fallback_without_request_identity() -> JsonDict:
@@ -369,13 +377,13 @@ def _a_execution_evidence(
     selected_root: Path,
     plan_day: str,
     outcome_day: str,
-) -> JsonDict:
-    """Prove that the sealed A plan produced at least one attributable fill.
+    research_root: Path,
+    selection: Mapping[str, object],
+) -> tuple[JsonDict, bool]:
+    """Prove executable fills or an explicitly nonexecuting carry-forward.
 
-    Research execution historically persisted fills but not rejection receipts.
-    A non-empty plan with no matching fill is therefore an execution-evidence
-    gap, not a zero-return outcome. One matching fill is sufficient because
-    the remaining orders may have been legitimately rejected.
+    New unified A receipts prove completion even when every order was rejected.
+    Historical plans without a receipt retain their original fill evidence.
     """
 
     final_path = selected_root / "trading_plan_final.json"
@@ -385,11 +393,20 @@ def _a_execution_evidence(
         len(_execution_order_signature(path)) for path in legacy_paths if path.is_file()
     )
     selected_is_fallback = _is_fallback_plan_path(selected_root.as_posix())
-    # Fallback orders are audit-only by contract.  Their presence in the
-    # sealed plan must not create a false expectation of executable fills.
+    selected_final = _read_json(final_path) or {}
+    timing_error = validate_ai_execution_selection_open_timing(
+        research_root=research_root, selection=selection,
+    ) if not selected_is_fallback else None
+    execution_allowed = (
+        not selected_is_fallback
+        and selection.get("execution_allowed") is True
+        and selected_final.get("execution_allowed") is True
+        and timing_error is None
+    )
+    # Nonexecutable orders are audit-only and cannot imply expected fills.
     expected_order_count = (
         0
-        if selected_is_fallback
+        if not execution_allowed
         else (final_order_count if final_path.is_file() else legacy_order_count)
     )
     plan_hash_modes: dict[str, str] = {}
@@ -402,6 +419,8 @@ def _a_execution_evidence(
     matched_fill_count = 0
     observed_modes: set[str] = set()
     fallback_fill_event_ids: list[str] = []
+    nonexecutable_fill_observed = False
+    receipt_observed = False
     event_path = account_root / "account_events.jsonl"
     if event_path.is_file():
         for line in event_path.read_text(encoding="utf-8").splitlines():
@@ -411,11 +430,23 @@ def _a_execution_evidence(
                 event = json.loads(line)
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-            if not isinstance(event, dict) or str(event.get("type") or "") != "fill":
+            if not isinstance(event, dict):
                 continue
             payload = _dict_or_empty(event.get("payload"))
-            if (
+            event_on_outcome_day = (
                 str(payload.get("source_execution_date") or "") == outcome_day
+                or str(event.get("event_time") or "")[:10] == outcome_day
+            )
+            if (event.get("type") == "execution_receipt"
+                    and payload.get("source_scope") == "research_track_plan"
+                    and event_on_outcome_day):
+                receipt_observed = True
+            if event.get("type") != "fill":
+                continue
+            if not execution_allowed and event_on_outcome_day:
+                nonexecutable_fill_observed = True
+            if (
+                event_on_outcome_day
                 and _is_fallback_plan_path(payload.get("source_plan_path"))
             ):
                 event_id = str(event.get("event_id") or "").strip()
@@ -431,9 +462,34 @@ def _a_execution_evidence(
             matched_fill_count += 1
             observed_modes.add(mode)
 
+    receipt: JsonDict | None = None
+    receipt_error: str | None = None
+    if execution_allowed and receipt_observed:
+        try:
+            receipt = load_unified_a_execution_receipt(
+                account_root=account_root, plan_root=selected_root,
+                plan_date=plan_day, execution_date=outcome_day,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            receipt_error = str(exc)
+        if receipt is None and receipt_error is None:
+            receipt_error = "unified_a_execution_receipt_missing"
+
     if fallback_fill_event_ids:
         status = "fallback_fill_observed"
         valid = False
+    elif nonexecutable_fill_observed:
+        status = "execution_not_allowed_fill_observed"
+        valid = False
+    elif not execution_allowed:
+        status = "not_required_no_orders" if selected_is_fallback else "not_required_execution_not_allowed"
+        valid = True
+    elif receipt_error is not None:
+        status = "invalid_execution_receipt"
+        valid = False
+    elif receipt is not None:
+        status = "execution_receipt_observed"
+        valid = True
     elif expected_order_count == 0:
         status = "not_required_no_orders"
         valid = True
@@ -443,7 +499,7 @@ def _a_execution_evidence(
     else:
         status = "missing_corresponding_fill"
         valid = False
-    return {
+    evidence: JsonDict = {
         "status": status,
         "valid": valid,
         "expected_order_count": expected_order_count,
@@ -454,6 +510,275 @@ def _a_execution_evidence(
         "plan_date": plan_day,
         "execution_date": outcome_day,
     }
+    if timing_error is not None:
+        evidence["execution_boundary_reason"] = timing_error
+    if receipt_error is not None:
+        evidence["execution_boundary_reason"] = receipt_error
+    return evidence, execution_allowed
+
+
+def _declared_cost_model(plan: Mapping[str, object]) -> tuple[str, float, float] | None:
+    cost = _dict_or_empty(_dict_or_empty(plan.get("plan_metadata")).get("cost_model"))
+    model_id = cost.get("model_id")
+    commission_raw, slippage_raw = cost.get("commission"), cost.get("slippage")
+    try:
+        commission, slippage = _finite_float(commission_raw), _finite_float(slippage_raw)
+    except OverflowError:
+        return None
+    if (
+        not isinstance(model_id, str) or not model_id.strip()
+        or isinstance(commission_raw, bool) or isinstance(slippage_raw, bool)
+        or commission is None or slippage is None or commission < 0.0 or slippage < 0.0
+    ):
+        return None
+    return model_id.strip(), commission, slippage
+
+
+def _market_symbols_for_outcome(
+    *, account: Path, plan: Mapping[str, object], plan_day: str,
+    day: str, execution_allowed: bool, fills: Sequence[Mapping[str, object]],
+) -> set[str]:
+    symbols: set[str] = set()
+    if execution_allowed:
+        for row in _list_or_empty(_dict_or_empty(plan.get("trading_plan")).get("orders")):
+            order = _dict_or_empty(row)
+            symbol = str(order.get("symbol") or order.get("asset_id") or "").strip()
+            if not symbol:
+                raise ValueError("order_symbol_invalid")
+            symbols.add(symbol)
+    for fill in fills:
+        symbol = str(fill.get("symbol") or "").strip()
+        if not symbol:
+            raise ValueError("fill_symbol_invalid")
+        symbols.add(symbol)
+    for snapshot_day in (plan_day, day):
+        snapshot = _read_json(account / "account_snapshot_history" / f"{snapshot_day}_account_snapshot.json")
+        if snapshot is None or snapshot.get("status") != "ok" or snapshot.get("as_of_date") != snapshot_day:
+            raise ValueError("account_snapshot_invalid")
+        positions = snapshot.get("positions")
+        if not isinstance(positions, Mapping):
+            raise ValueError("account_positions_invalid")
+        for symbol, raw in positions.items():
+            position = _dict_or_empty(raw)
+            shares = _finite_float(position.get("shares_total", position.get("shares")))
+            if shares is None or shares < 0.0:
+                raise ValueError("account_position_shares_invalid")
+            if shares > 0.0:
+                symbols.add(str(symbol))
+    return symbols
+
+
+def _bound_execution_market(
+    *, market: Mapping[str, object], identity: Mapping[str, object],
+    symbols: set[str], plan_day: str, day: str, commission: float, slippage: float,
+    account: Path,
+) -> JsonDict:
+    frozen = _normalise_execution_market_snapshot(
+        market, required_symbols=sorted(symbols), plan_date=plan_day, execution_date=day,
+    )
+    observed = dict(identity)
+    digest = observed.pop("digest", None)
+    if digest != _content_digest(observed):
+        raise ValueError("market_identity_digest_invalid")
+    expected = _build_execution_input_identity(
+        market_snapshot=frozen, parsed_orders=[], plan_date=plan_day,
+        execution_date=day, commission=commission, slippage=slippage,
+    )
+    if any(observed.get(key) != value for key, value in expected.items() if key not in {"digest", "plan_set_digest"}):
+        raise ValueError("market_identity_binding_invalid")
+    current = _read_json(account / "account_snapshot_history" / f"{day}_account_snapshot.json") or {}
+    prices = _dict_or_empty(_dict_or_empty(current.get("evidence")).get("prices_used"))
+    daily = _dict_or_empty(frozen.get("daily_by_symbol"))
+    for symbol, raw in _dict_or_empty(current.get("positions")).items():
+        position = _dict_or_empty(raw)
+        shares = _finite_float(position.get("shares_total", position.get("shares")))
+        if shares is None or shares <= 0.0:
+            continue
+        row = _dict_or_empty(daily.get(symbol))
+        price = _finite_float(row.get("previous_close" if row.get("suspended_without_bar") else "close"))
+        used = _finite_float(prices.get(symbol))
+        value = _position_market_value(position)
+        if price is None or price <= 0.0 or used is None or value is None or (
+            not math.isclose(price, used, rel_tol=1e-10, abs_tol=1e-8)
+            or not math.isclose(shares * price, value, rel_tol=1e-10, abs_tol=1e-6)
+        ):
+            raise ValueError("snapshot_valuation_market_mismatch")
+    return frozen
+
+
+def _f_a_market_evidence_error(
+    *, selection: Mapping[str, object], receipt: Mapping[str, object],
+    f_plan: Mapping[str, object], fills: Sequence[Mapping[str, object]],
+    research: Path, formal: Path, f_cost: tuple[str, float, float],
+) -> str | None:
+    day = str(selection.get("execution_date") or "")
+    plan_day = str(selection.get("plan_date") or "")
+    prefix = f"ai_forward_evaluation_market_evidence_invalid:{day}:"
+    a_account = research / "accounts" / "A"
+    a_allowed = selection.get("selection_source") == "validated" and _dict_or_empty(
+        selection.get("execution_evidence")
+    ).get("status") != "not_required_execution_not_allowed"
+    a_plan_root = research / "plans" / "A" / "validated" / plan_day / str(selection.get("request_id") or "")
+    a_plan = (_read_json(a_plan_root / "trading_plan_final.json") or {}) if a_allowed else {}
+    try:
+        formal_orders = _validate_formal_orders(plan=f_plan, plan_date=plan_day)
+        order_count = receipt.get("order_count")
+        fill_count = receipt.get("fill_count")
+        rejected_count = receipt.get("rejected_count")
+        if (not isinstance(order_count, int) or not isinstance(fill_count, int)
+                or not isinstance(rejected_count, int)
+                or any(isinstance(value, bool) or value < 0 for value in (order_count, fill_count, rejected_count))):
+            return prefix + "formal_execution_counts_invalid"
+        if order_count != len(formal_orders) or fill_count != len(fills) or order_count != fill_count + rejected_count:
+            return prefix + "formal_execution_counts_invalid"
+        f_symbols = _market_symbols_for_outcome(
+            account=formal, plan=f_plan, plan_day=plan_day, day=day,
+            execution_allowed=True, fills=fills,
+        )
+        a_fills = _load_fill_events(a_account, {day}, None)
+        a_symbols = _market_symbols_for_outcome(
+            account=a_account, plan=a_plan, plan_day=plan_day, day=day,
+            execution_allowed=a_allowed, fills=a_fills,
+        )
+        markets: list[JsonDict] = []
+        if f_symbols:
+            market_raw = receipt.get("execution_market_snapshot")
+            identity = _dict_or_empty(receipt.get("execution_input_identity"))
+            if not isinstance(market_raw, Mapping):
+                return prefix + "formal_market_missing"
+            frozen = _bound_execution_market(
+                market=market_raw, identity=identity, symbols=f_symbols,
+                plan_day=plan_day, day=day, commission=f_cost[1], slippage=f_cost[2], account=formal,
+            )
+            orders = [dict(row, source_index=index) for index, row in enumerate(formal_orders)]
+            expected = _build_execution_input_identity(
+                market_snapshot=frozen, parsed_orders=orders, plan_date=plan_day,
+                execution_date=day, commission=f_cost[1], slippage=f_cost[2],
+            )
+            if identity != expected or receipt.get("fill_count") != len(fills) or any(
+                fill.get("execution_input_digest") != identity.get("digest") for fill in fills
+            ):
+                return prefix + "formal_execution_binding_invalid"
+            markets.append(frozen)
+        if a_symbols:
+            if not a_allowed:
+                return prefix + "a_carry_forward_market_unbound"
+            a_receipt = load_unified_a_execution_receipt(
+                account_root=a_account, plan_root=a_plan_root,
+                plan_date=plan_day, execution_date=day,
+            )
+            a_market = _read_json(research / "execution_market_snapshots" / f"{day}.json")
+            if a_receipt is None or a_market is None:
+                return prefix + "a_market_receipt_missing"
+            markets.append(_bound_execution_market(
+                market=a_market, identity=_dict_or_empty(a_receipt.get("execution_input_identity")),
+                symbols=a_symbols, plan_day=plan_day, day=day,
+                commission=f_cost[1], slippage=f_cost[2], account=a_account,
+            ))
+        if len(markets) == 2:
+            daily = [_dict_or_empty(market.get("daily_by_symbol")) for market in markets]
+            union = f_symbols | a_symbols
+            if not any(union <= set(rows) for rows in daily):
+                return prefix + "common_market_coverage_missing"
+            if any(markets[0].get(key) != markets[1].get(key) for key in (
+                "limits", "suspended_symbols", "calendar",
+            )) or any(daily[0][symbol] != daily[1][symbol] for symbol in union & set(daily[0]) & set(daily[1])):
+                return prefix + "market_facts_mismatch"
+    except (OSError, TypeError, ValueError, OverflowError) as exc:
+        return prefix + str(exc)
+    return None
+
+
+def _f_a_execution_condition_evidence_error(
+    *, project: Path, research: Path, formal: Path,
+    selections: Sequence[Mapping[str, object]],
+) -> str | None:
+    """Check inherited NAV costs and actual frozen market inputs without writes."""
+    if not selections:
+        return None
+    epoch = _read_json(formal / "account_epoch.json") or {}
+    epoch_id = str(epoch.get("epoch_id") or "")
+    receipts: dict[str, JsonRows] = {}
+    fills: dict[str, JsonRows] = {}
+    plans: dict[str, JsonDict] = {}
+    costs: dict[str, tuple[str, float, float]] = {}
+    try:
+        for line in (formal / "account_events.jsonl").read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            event = _dict_or_empty(json.loads(line))
+            payload = _dict_or_empty(event.get("payload"))
+            if payload.get("source_scope") != "official_team_plan":
+                continue
+            day = str(payload.get("source_execution_date") or "")
+            if event.get("type") == "execution_receipt":
+                receipts.setdefault(day, []).append(payload)
+            elif event.get("type") == "fill":
+                fills.setdefault(day, []).append(payload)
+    except (OSError, ValueError):
+        return "ai_forward_evaluation_cost_evidence_invalid:formal_events_unavailable"
+    for selection in selections:
+        day = str(selection.get("execution_date") or "")
+        prefix = f"ai_forward_evaluation_cost_evidence_invalid:{day}:"
+        daily_receipts = receipts.get(day, [])
+        if len(daily_receipts) != 1:
+            return prefix + "formal_receipt_missing_or_ambiguous"
+        receipt = daily_receipts[0]
+        plan_day = str(selection.get("plan_date") or "")
+        if (
+            not epoch_id or receipt.get("source_epoch_id") != epoch_id
+            or receipt.get("source_plan_date") != plan_day
+            or receipt.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS
+        ):
+            return prefix + "formal_receipt_identity_invalid"
+        source = str(receipt.get("source_plan_path") or "")
+        path = Path(source)
+        if not path.is_absolute():
+            path = project / path
+        if not source or not _is_relative_to(path, project):
+            return prefix + "formal_plan_source_invalid"
+        try:
+            content = path.read_bytes()
+            if hashlib.sha256(content).hexdigest() != receipt.get("source_plan_sha256"):
+                return prefix + "formal_plan_digest_mismatch"
+            f_plan = _dict_or_empty(json.loads(content))
+        except (OSError, ValueError):
+            return prefix + "formal_plan_source_invalid"
+        if _dict_or_empty(f_plan.get("plan_metadata")).get("as_of_date") != plan_day:
+            return prefix + "formal_receipt_identity_invalid"
+        for fill in fills.get(day, []):
+            if any(fill.get(key) != receipt.get(key) for key in (
+                "source_epoch_id", "source_plan_date", "source_execution_date",
+                "source_plan_path", "source_plan_sha256", "execution_semantics",
+            )):
+                return prefix + "formal_receipt_identity_invalid"
+        f_cost = _declared_cost_model(f_plan)
+        if f_cost is None:
+            return prefix + "cost_model_invalid"
+        plans[day] = f_plan
+        costs[day] = f_cost
+        evidence = _dict_or_empty(selection.get("execution_evidence"))
+        if selection.get("selection_source") == "fallback" or evidence.get("status") == "not_required_execution_not_allowed":
+            # Explicit carry-forward has no executable A cost declaration.
+            continue
+        selected = _read_json(
+            research / "plans" / "A" / "validated" / plan_day
+            / str(selection.get("request_id") or "") / "trading_plan_final.json"
+        )
+        a_cost = _declared_cost_model(selected or {})
+        if a_cost is None:
+            return prefix + "cost_model_invalid"
+        if f_cost != a_cost:
+            return prefix + "cost_model_mismatch"
+    for selection in selections:
+        day = str(selection.get("execution_date") or "")
+        market_error = _f_a_market_evidence_error(
+            selection=selection, receipt=receipts[day][0], f_plan=plans[day],
+            fills=fills.get(day, []), research=research, formal=formal, f_cost=costs[day],
+        )
+        if market_error is not None:
+            return market_error
+    return None
 
 
 def _lane_metrics(
@@ -664,14 +989,6 @@ def _selection_rows(
         actual_plan_digest = _plan_root_digest(selected_root)
         if actual_plan_digest != str(selection.get("selected_plan_content_digest") or ""):
             raise ValueError(f"ai_forward_evaluation_selection_digest_mismatch:{outcome_day}")
-        execution_evidence = _a_execution_evidence(
-            account_root=a_account_root,
-            selected_root=selected_root,
-            plan_day=plan_day,
-            outcome_day=outcome_day,
-        )
-        outcome_valid = leakage_safe and execution_evidence.get("valid") is True
-
         ai_call_valid = False
         research_evidence_attribution: JsonDict = {
             "status": "not_applicable_fallback",
@@ -703,10 +1020,11 @@ def _selection_rows(
             validator_receipt = _read_json(research_root / "inbox" / outbox_request_id / "validator_receipt.json")
             validator_status = str(validator_receipt.get("status") or "") if validator_receipt is not None else ""
             manifest_payload = _dict_or_empty(manifest)
-            decision_timing = str(
-                manifest_payload.get("decision_timing")
-                or decision_timing
-                or "premarket"
+            manifest_timing = str(manifest_payload.get("decision_timing") or "")
+            decision_timing = (
+                "authorized_rerun"
+                if "authorized_rerun" in {manifest_timing, decision_timing}
+                else manifest_timing or decision_timing or "premarket"
             )
             alpha_eligible = (
                 manifest_payload.get("alpha_eligible") is not False
@@ -742,6 +1060,16 @@ def _selection_rows(
                 ai_call_valid=ai_call_valid,
                 compact_request=compact,
             )
+        execution_evidence, execution_allowed = _a_execution_evidence(
+            account_root=a_account_root,
+            selected_root=selected_root,
+            plan_day=plan_day,
+            outcome_day=outcome_day,
+            research_root=research_root,
+            selection={**selection, "decision_timing": decision_timing},
+        )
+        outcome_valid = leakage_safe and execution_evidence.get("valid") is True
+        executable_ai_call = ai_call_valid and execution_allowed
         modified: JsonDict = {}
         executed_discovery: JsonDict = {}
         discovery_symbols = _discovery_symbols_by_trader(outbox)
@@ -762,7 +1090,7 @@ def _selection_rows(
             selected_account_signature = set(_account_order_signature(selected_final))
             fallback_account_signature = set(_account_order_signature(fallback_final))
             account_plan_modified = bool(
-                ai_call_valid
+                executable_ai_call
                 and selected_account_signature != fallback_account_signature
             )
             account_modified_symbols = sorted(
@@ -798,7 +1126,7 @@ def _selection_rows(
                         & discovery_symbols[trader]
                         & attributed_symbols
                     )
-                    if ai_call_valid
+                    if executable_ai_call
                     else []
                 )
         else:
@@ -809,14 +1137,14 @@ def _selection_rows(
                 fallback_file = fallback_root / f"trading_plan_{trader}.json"
                 selected_seat_signature = _execution_order_signature(selected_file)
                 modified[trader] = bool(
-                    ai_call_valid
+                    executable_ai_call
                     and selected_seat_signature
                     != _execution_order_signature(fallback_file)
                 )
                 executed_symbols = {item[0] for item in selected_seat_signature}
                 executed_discovery[trader] = (
                     sorted(executed_symbols & discovery_symbols[trader])
-                    if ai_call_valid
+                    if executable_ai_call
                     else []
                 )
             account_plan_modified = any(bool(value) for value in modified.values())
@@ -843,7 +1171,7 @@ def _selection_rows(
                     for symbol, sources in sorted(portfolio_sources.items())
                 },
                 "fallback_used": source == "fallback",
-                "technical_valid": ai_call_valid and outcome_valid,
+                "technical_valid": executable_ai_call and outcome_valid,
                 "decision_timing": decision_timing or None,
                 "alpha_eligible": alpha_eligible,
                 "leakage_safe": leakage_safe,
@@ -880,6 +1208,12 @@ def _current_policy_segment(
         == identity_digest
     ):
         start -= 1
+    if any(
+        _dict_or_empty(row.get("execution_evidence")).get("status")
+        in {"execution_not_allowed_fill_observed", "fallback_fill_observed"}
+        for row in selection_rows[:start]
+    ):
+        raise _ForwardEvaluationUnavailable("ai_forward_evaluation_alpha_preroll_execution_invalid")
     segment_rows = [dict(row) for row in selection_rows[start:]]
     outcomes = [str(row.get("execution_date") or "") for row in segment_rows]
     preroll = account_days[start]
@@ -904,6 +1238,11 @@ def _current_policy_segment(
     )
     alpha_ineligible_rows: JsonRows = []
     if alpha_boundary_index is not None:
+        if any(
+            _dict_or_empty(row.get("execution_evidence")).get("valid") is not True
+            for row in segment_rows[: alpha_boundary_index + 1]
+        ):
+            raise _ForwardEvaluationUnavailable("ai_forward_evaluation_alpha_preroll_execution_invalid")
         alpha_ineligible_rows = [dict(row) for row in segment_rows[: alpha_boundary_index + 1]]
         preroll = outcomes[alpha_boundary_index]
         segment_rows = segment_rows[alpha_boundary_index + 1 :]
@@ -1040,6 +1379,7 @@ def _window_view(
     )
     outcome_valid_count = sum(1 for row in selection_rows if row.get("outcome_valid") is True)
     ai_call_valid_count = sum(1 for row in selection_rows if row.get("ai_call_valid") is True)
+    technical_valid_count = sum(1 for row in selection_rows if row.get("technical_valid") is True)
     fallback_count = sum(1 for row in selection_rows if row.get("fallback_used") is True)
     return {
         "preroll_date": preroll_date,
@@ -1047,6 +1387,7 @@ def _window_view(
         "outcome_day_count": len(outcome_dates),
         "outcome_valid_day_count": outcome_valid_count,
         "ai_call_valid_day_count": ai_call_valid_count,
+        "technical_valid_day_count": technical_valid_count,
         "fallback_day_count": fallback_count,
         "future_leakage_zero": all(row.get("leakage_safe") is True for row in selection_rows),
         "metrics_by_lane": metrics_by_lane,
@@ -1095,7 +1436,9 @@ def _twenty_day_decisions(
     af = _dict_or_empty(comparisons.get("A-F"))
     decisions: JsonDict = {}
     common_technical = (
-        int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20 and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19 and window.get("future_leakage_zero") is True
+        int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20
+        and int(_finite_float(window.get("technical_valid_day_count")) or 0) >= 19
+        and window.get("future_leakage_zero") is True
     )
     unified_a_account = not all(
         trader in _dict_or_empty(metrics_by_lane.get("A")) for trader in _TRADERS
@@ -1243,7 +1586,7 @@ def _fixed_checkpoints(
             )
             window_technical = all(
                 int(_finite_float(window.get("outcome_valid_day_count")) or 0) == 20
-                and int(_finite_float(window.get("ai_call_valid_day_count")) or 0) >= 19
+                and int(_finite_float(window.get("technical_valid_day_count")) or 0) >= 19
                 and window.get("future_leakage_zero") is True
                 for window in windows[:required_windows]
             )
@@ -1427,6 +1770,23 @@ def build_ai_trading_decision_forward_evaluation(
         segment_selections = segment_selections[:first_invalid_index]
         outcomes = outcomes[:first_invalid_index]
     dates = [preroll, *outcomes]
+    cost_error = _f_a_execution_condition_evidence_error(
+        project=project, research=research, formal=formal,
+        selections=[row for row in selection_rows if str(row.get("execution_date") or "") <= dates[-1]] if outcomes else [],
+    )
+    if cost_error is not None:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "reasons": [cost_error],
+            "outcome_dates": list(outcomes),
+            "outcome_day_count": len(outcomes),
+            "ai_call_valid_day_count": 0,
+            "technical_valid_day_count": 0,
+            "selection_evidence": selection_rows,
+        }
     snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
     seed_snapshots_by_lane = {lane: _load_snapshots(root, [seed_date]) for lane, root in lane_roots.items()}
     initial_values = {

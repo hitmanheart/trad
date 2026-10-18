@@ -143,13 +143,13 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
     )
 
     assert display["lane_priority_line"] == "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
-    assert display["primary_focus_line"] == "- 当前最该优先修： 近期门禁阻断偏多，应先核对是不是该放宽，还是市场本来就不适合出手。"
-    assert display["warning_header"] == "- 开盘前经验提醒："
+    assert display["primary_focus_line"] == "- 快照首要修复点（日期=unavailable）： 近期门禁阻断偏多，应先核对是不是该放宽，还是市场本来就不适合出手。"
+    assert display["warning_header"] == "- 快照经验提醒（日期=unavailable）："
     assert display["warning_lines"] == [
         "  - 风控或门禁阻断较多，先确认是否属于该出手环境。｜范围=probability_market_top1=trend_down｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-28"
     ]
     assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
-    assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
+    assert display["rl_attribution_headline_line"] == "  - 快照判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert display["rl_attribution_claim_boundary_line"] == "  - 结论边界：该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。"
     assert display["rl_attribution_next_focus_line"] == "  - 下一步：先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。"
     assert display["rl_attribution_priority_header"] == "- RL 根因优先级："
@@ -162,7 +162,7 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
     ]
     assert (
         display["source_caption"]
-        == "来源：memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；rl=`runtime_data/rl_attribution_last.json`；RL归因窗口终点=2026-09-18；生成时间=2026-09-27T16:16:58+00:00"
+        == "来源：memory=`runtime_data/review/review_memory_last.json`（日期=unavailable）；quality=`runtime_data/review/strategy_quality_last.json`（日期=unavailable）；rl=`runtime_data/rl_attribution_last.json`；RL归因窗口终点=2026-09-18；生成时间=2026-09-27T16:16:58+00:00"
     )
 
 

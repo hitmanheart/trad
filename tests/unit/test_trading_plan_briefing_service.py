@@ -30,6 +30,56 @@ def _required_dict_rows(value: object) -> list[dict[str, object]]:
     return [row for row in rows if isinstance(row, dict)]
 
 
+@pytest.mark.parametrize(
+    ("memory_date", "status", "history", "active"),
+    [
+        ("2026-03-03", "ok", False, True),
+        ("2026-03-02", "ok", False, False),
+        ("2026-03-04", "ok", False, False),
+        (None, "ok", False, False),
+        (20260303, "ok", False, False),
+        ("2026-02-30", "ok", False, False),
+        ("20260303", "ok", False, False),
+        ("2026-03-03", "error", False, False),
+        ("2026-03-02", "ok", True, False),
+    ],
+)
+def test_briefing_only_activates_same_date_memory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    memory_date: object,
+    status: str,
+    history: bool,
+    active: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-03-03"
+    plan_path = tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_final.json"
+    write_json(plan_path, {"trading_plan": {"orders": [], "status": "ok"}})
+    review_root = tmp_path / "runtime_data" / "test" / "review"
+    memory_path = (
+        review_root / "review_memory_history" / f"{as_of}__demo.json"
+        if history
+        else review_root / "review_memory_last.json"
+    )
+    memory: dict[str, object] = {
+        "status": status,
+        "as_of_date": memory_date,
+        "active_experience_warnings": [{"code": "old_lesson", "last_hit_date": "2025-01-01"}],
+    }
+    write_json(memory_path, memory)
+    original = memory_path.read_bytes()
+    for _ in range(2):
+        out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
+        warnings = _required_dict_rows(out["active_experience_warnings"])
+        assert bool(warnings) is active
+        assert _required_dict(out["input_sources"])["review_memory_last"] == memory_path.relative_to(tmp_path).as_posix()
+        if active:
+            assert warnings[0]["last_hit_date"] == "2025-01-01"
+    assert memory_path.read_bytes() == original
+    assert not (review_root.parent / "trading_plan_brief_last.json").exists()
+
+
 
 
 def test_trading_plan_briefing_input_sources_expose_governed_final_key(

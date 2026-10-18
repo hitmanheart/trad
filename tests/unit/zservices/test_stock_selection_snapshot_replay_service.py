@@ -1533,6 +1533,123 @@ def test_formal_current_identity_fingerprints_execution_history_gate(
     assert len(fingerprints) == 4
 
 
+@pytest.mark.parametrize("current_available", [True, False])
+def test_frozen_replay_identity_and_consumer_share_runtime_bindings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current_available: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from zservices.data import trad_data_snapshot_runtime
+    from zservices.trading import stock_selection_snapshot_replay_service as m, stock_selector_config_registry as registry
+    from zservices.trading.candidate_generation_config import index_service
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    model = tmp_path / "selector.bin"
+    manifest = tmp_path / "manifest.json"
+    model.write_bytes(b"frozen-model")
+    manifest.write_text("{}", encoding="utf-8")
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    bindings = {trader: "frozen-env" for trader in traders}
+    config = {"lgbm_ranker_market_env_model_version_ids": bindings}
+    candidate = {"config_version_id": "frozen-candidate"}
+    frozen = {
+        "status": "ready", "selector_version_id": "frozen-selector",
+        "selector_config": config,
+        "selector_config_digest": m.calculate_stock_selection_replay_fingerprint(config),
+        "selector_manifest_content_identity": m._file_content_identity(manifest),
+        "model_content_identities_by_trader": {trader: m._file_content_identity(model) for trader in traders},
+        "candidate_generation_config": candidate,
+        "candidate_generation_config_digest": m.calculate_stock_selection_replay_fingerprint(candidate),
+        "candidate_generation_version_id": "frozen-candidate",
+    }
+
+    def _current(*_args: object, **_kwargs: object) -> tuple[dict[str, object], str]:
+        if not current_available:
+            raise RuntimeError("current registry unavailable")
+        return {
+            "lgbm_ranker_model_paths": {trader: str(model) for trader in traders},
+            "lgbm_ranker_market_env_model_version_ids": {trader: "current-env" for trader in traders},
+        }, "current-selector"
+
+    monkeypatch.setattr(registry, "load_effective_stock_selector_config", _current)
+    monkeypatch.setattr(registry, "get_stock_selector_config_registry", lambda **_kw: Mock())
+    monkeypatch.setattr(index_service, "load_effective_candidate_generation_config", _current)
+    receipt = {"status": "ready", "content_digest": "fixture-data"}
+    monkeypatch.setattr(m, "build_stock_selection_replay_input_receipt", lambda **_kw: dict(receipt))
+    monkeypatch.setattr(trad_data_snapshot_runtime, "hold_unified_snapshot_read_lease", lambda **_kw: nullcontext({}))
+    bindings_seen: list[dict[str, object]] = []
+    runtime_root = tmp_path / "runtime"
+    env_file = runtime_root / "market_env_daily_facts" / "market_env_daily_facts__20260825__frozen-env.csv"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("trade_date,value\n20260825,1\n", encoding="utf-8")
+    structure = runtime_root / "tmp" / "structure_intent_fullscope" / "structure_intent_report_history" / "2026-08-25_fixture.json"
+    structure.parent.mkdir(parents=True)
+    structure.write_text(json.dumps({"results": {"windows": [{"status": "ready", "trade_date": "2026-08-25"}]}}), encoding="utf-8")
+    runtime_builder = m.build_stock_selection_replay_runtime_inputs_identity
+
+    def _runtime(**kwargs: object) -> dict[str, object]:
+        bindings = kwargs["market_env_bindings"]
+        assert isinstance(bindings, dict)
+        bindings_seen.append(dict(bindings))
+        return runtime_builder(**kwargs)
+
+    monkeypatch.setattr(m, "build_stock_selection_replay_runtime_inputs_identity", _runtime)
+    monkeypatch.setattr(m, "_build_selection_runner_context", lambda **_kw: SimpleNamespace(selector_version_id="frozen-selector"))
+    def _selection(**kwargs: object) -> dict[str, object]:
+        row = _successful_replay_row(**kwargs)
+        row["diagnostics"] = {
+            "market_env_daily_facts": {"status": "ready", "model_version_id": "frozen-env"},
+            "candidate_generation": {"config": candidate},
+        }
+        return row
+
+    monkeypatch.setattr(m, "_run_sl_selection", _selection)
+    monkeypatch.setattr(m, "apply_score_return_blend_to_by_trader", lambda *_args, **_kw: {"status": "applied"})
+    identity = m.build_formal_current_replay_request_identity(
+        trading_days=["2026-08-25"], trader_types=traders, unified_root=tmp_path,
+        runtime_root=runtime_root,
+        selector_replay_identity=frozen, execution_short_history_calendar_lookback_days=180,
+    )
+    root = tmp_path / "replay"
+    kwargs = {
+        "trading_days": ["2026-08-25"], "trader_types": traders,
+        "snapshot_out_dir": root, "overwrite": False,
+        "progress_path": root / "progress.json", "symbol_service_provider": lambda: Mock(),
+        "replay_request_identity": identity, "replay_unified_root": tmp_path,
+        "replay_runtime_root": runtime_root,
+        "selector_config_override": config, "selector_version_id_override": "frozen-selector",
+        "candidate_generation_config_override": candidate,
+    }
+    result = m.replay_stock_selection_history_for_days(**kwargs)
+    assert result["success"] is True, result.get("errors")
+    output = json.loads((root / "2026-08-25_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    assert output["replay"]["request_identity"] == identity
+    assert bindings_seen and all(row == bindings for row in bindings_seen)
+    assert m.replay_stock_selection_history_for_days(**kwargs)["resume_status"] == "completed_batch_reused"
+    env_file.write_text("trade_date,value\n20260825,2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="replay_runtime_inputs_changed_before_run"):
+        m.replay_stock_selection_history_for_days(**{**kwargs, "snapshot_out_dir": tmp_path / "changed-env", "progress_path": tmp_path / "changed-env" / "progress.json"})
+    env_file.write_text("trade_date,value\n20260825,1\n", encoding="utf-8")
+    model.write_bytes(b"changed-model")
+    with pytest.raises(ValueError, match="replay_artifacts_changed_before_run"):
+        m.replay_stock_selection_history_for_days(**{**kwargs, "snapshot_out_dir": tmp_path / "changed", "progress_path": tmp_path / "changed" / "progress.json"})
+
+
+@pytest.mark.parametrize("identity", [{"status": "blocked"}, {"status": "ready"}])
+def test_frozen_replay_identity_never_falls_back_to_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: dict[str, object],
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(m, "build_stock_selection_replay_input_receipt", lambda **_kw: {"status": "ready"})
+    with pytest.raises(ValueError, match="formal_current_selector_replay_identity_(not_ready|incomplete)"):
+        m.build_formal_current_replay_request_identity(
+            trading_days=["2026-08-25"], trader_types=["stable"], unified_root=tmp_path,
+            selector_replay_identity=identity,
+        )
+
+
 def test_replay_config_identity_is_resolved_once_and_frozen(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

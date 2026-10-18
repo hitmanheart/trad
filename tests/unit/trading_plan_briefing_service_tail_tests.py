@@ -130,6 +130,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
         tmp_path / "runtime_data" / "test" / "review" / "review_memory_history" / f"{as_of}__demo.json",
         {
             "status": "ok",
+            "as_of_date": as_of,
             "active_experience_warnings": [
                 {
                     "code": "history_match",
@@ -199,14 +200,15 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
         tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
         {
             "status": "ok",
+            "as_of_date": as_of,
             "active_experience_warnings": [
                 {
                     "code": "latest_only",
-                    "summary": "没有同日 history 时应回退到 latest。",
+                    "summary": "没有同日 history 时可使用内容同日的 latest。",
                     "scope": "probability_market_top1=trend_up",
                     "source_lane": "real",
                     "hit_count": 1,
-                    "last_hit_date": "2026-03-05",
+                    "last_hit_date": "2026-02-05",
                 }
             ],
         },

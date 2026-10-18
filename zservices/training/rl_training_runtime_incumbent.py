@@ -165,6 +165,7 @@ def _is_known_execution_contract_mismatch(
     migration_keys = {
         "training_step_timing_semantics",
         "reward_contract_version",
+        "training_calendar_semantics",
     }
     mismatched_keys = {
         key
@@ -172,7 +173,7 @@ def _is_known_execution_contract_mismatch(
         if required_signature.get(key) not in (None, "")
         and candidate.get(key) != required_signature.get(key)
     }
-    if len(mismatched_keys) < 2:
+    if not mismatched_keys or (len(mismatched_keys) == 1 and "training_calendar_semantics" not in mismatched_keys):
         return False
     required_without_migration = {
         str(name): value

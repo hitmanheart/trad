@@ -874,6 +874,9 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     if not files:
         raise ValueError("no_canonical_frozen_selector_snapshot_files")
     trading_days = _collect_trading_days_from_unified(raw_daily_dir=raw_daily_dir)
+    if str(as_of_date or "").strip():
+        cutoff = _normalize_yyyymmdd(as_of_date)
+        trading_days = [day for day in trading_days if day <= cutoff]
     if not trading_days:
         raise ValueError("no_stock_daily_snapshots")
     day_to_index = {day: idx for idx, day in enumerate(trading_days)}
@@ -1224,7 +1227,7 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
     return StockSelectionQualitySnapshot(
         quality_run_id=str(quality_run_id or "frozen_selector_topk_posterior"),
         generated_at=_utc_now_iso(),
-        as_of_date=max(date for date, _index, _payload in parsed_rows),
+        as_of_date=f"{trading_days[-1][:4]}-{trading_days[-1][4:6]}-{trading_days[-1][6:]}",
         window_start=str(report_dates[0]) if report_dates else "",
         window_end=str(report_dates[-1]) if report_dates else "",
         design_version=FORWARD_ADJUSTED_QUALITY_DESIGN_VERSION,
@@ -1265,6 +1268,144 @@ def build_stock_selection_quality_snapshot_from_frozen_selector_snapshots(
             "price_adjustment_coverage": adjustment_coverage,
         },
     )
+
+
+def resolve_current_selector_quality_lineage(runtime_dir: Path) -> tuple[str, dict[str, int], dict[str, str]]:
+    """Resolve current selector maturity and labels from each trader manifest."""
+    from share.utils.stock_selection_supervised_features import resolve_ranker_label_maturity_horizon_days
+
+    def _resolve_manifest_path(raw_path: object) -> Path | None:
+        manifest_text = str(raw_path or "").strip().replace("\\", "/")
+        if not manifest_text:
+            return None
+        if manifest_text.startswith("/app/"):
+            manifest_text = manifest_text[len("/app/") :]
+        manifest_path = Path(manifest_text)
+        if not manifest_path.is_absolute() and not manifest_path.exists():
+            repo_relative = runtime_dir.parent / manifest_path
+            if repo_relative.exists():
+                manifest_path = repo_relative
+        return manifest_path
+
+    def _merge_manifest_horizons(
+        *,
+        manifest_path: Path | None,
+        horizons: dict[str, int],
+        label_versions: dict[str, str],
+        trader_filter: str = "",
+    ) -> None:
+        if manifest_path is None or not manifest_path.exists():
+            return
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        models = manifest.get("models") if isinstance(manifest, dict) else []
+        if not isinstance(models, list):
+            return
+        for model in models:
+            if not isinstance(model, dict):
+                continue
+            trader = str(model.get("trader_type") or "").strip().lower()
+            if not trader or (trader_filter and trader != trader_filter):
+                continue
+            horizon = model.get("horizon_days")
+            if isinstance(horizon, int | float) and int(horizon) > 0:
+                horizons[trader] = resolve_ranker_label_maturity_horizon_days(
+                    label_family=str(model.get("label_family") or ""),
+                    fallback_horizon_days=int(horizon),
+                )
+            label_version = str(model.get("label_version") or "").strip()
+            if label_version:
+                label_versions[trader] = label_version
+
+    registry_path = runtime_dir / "stock_selector_registry__global.json"
+    if not registry_path.exists():
+        return "", {}, {}
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    current = registry.get("current") if isinstance(registry, dict) else None
+    if not isinstance(current, dict):
+        return "", {}, {}
+    version_id = str(current.get("version_id") or "").strip()
+    metadata = current.get("metadata")
+    manifest_raw = metadata.get("manifest_path") if isinstance(metadata, dict) else ""
+    horizons: dict[str, int] = {}
+    label_versions: dict[str, str] = {}
+    _merge_manifest_horizons(
+        manifest_path=_resolve_manifest_path(manifest_raw),
+        horizons=horizons,
+        label_versions=label_versions,
+    )
+    manifest_paths_by_trader = metadata.get("manifest_path_by_trader") if isinstance(metadata, dict) else None
+    if isinstance(manifest_paths_by_trader, dict):
+        for trader_raw, trader_manifest_raw in manifest_paths_by_trader.items():
+            trader = str(trader_raw or "").strip().lower()
+            if not trader:
+                continue
+            _merge_manifest_horizons(
+                manifest_path=_resolve_manifest_path(trader_manifest_raw),
+                horizons=horizons,
+                label_versions=label_versions,
+                trader_filter=trader,
+            )
+    return version_id, horizons, label_versions
+
+
+def build_current_live_stock_selection_quality_snapshot(
+    *,
+    runtime_dir: Path,
+    as_of_date: str | None,
+    selector_version_id: str | None = None,
+    recent_mature_signal_days: int = 20,
+    short_mature_signal_days: int = 12,
+    topk: int = 10,
+    quality_run_id: str = "stock_selection_history_live_scores",
+    unified_root: Path | None = None,
+) -> StockSelectionQualitySnapshot:
+    """Build the shared live readout without persisting or refreshing derivatives."""
+    current_selector_version, mature_horizons, label_versions = resolve_current_selector_quality_lineage(runtime_dir)
+    if not current_selector_version:
+        raise RuntimeError("stock_selection_history_live_requires_current_selector_version")
+    requested_selector_version = str(selector_version_id or current_selector_version).strip()
+    if requested_selector_version != current_selector_version:
+        raise RuntimeError("stock_selection_history_live_maturity_lineage_requires_current_selector_version")
+    missing_horizons = sorted(_SHARED_QUALITY_TRADERS - mature_horizons.keys())
+    missing_labels = sorted(_SHARED_QUALITY_TRADERS - label_versions.keys())
+    if missing_horizons or missing_labels:
+        raise ValueError(
+            "stock_selection_history_live_maturity_lineage_incomplete:"
+            f"missing_horizons={missing_horizons}:missing_labels={missing_labels}"
+        )
+    effective_run_id = str(quality_run_id or "stock_selection_history_live_scores")
+    snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
+        runtime_dir=runtime_dir,
+        unified_root=unified_root,
+        as_of_date=as_of_date,
+        selector_version_id=requested_selector_version,
+        mature_horizon_days_by_trader=mature_horizons,
+        expected_label_versions_by_trader=label_versions,
+        trader_types=_SHARED_QUALITY_TRADERS,
+        recent_mature_signal_days=recent_mature_signal_days,
+        topk=topk,
+        quality_run_id=effective_run_id,
+    )
+    short_window_days = max(0, int(short_mature_signal_days))
+    if short_window_days > 0:
+        short_snapshot = build_stock_selection_quality_snapshot_from_live_selector_history(
+            runtime_dir=runtime_dir,
+            unified_root=unified_root,
+            as_of_date=as_of_date,
+            selector_version_id=requested_selector_version,
+            mature_horizon_days_by_trader=mature_horizons,
+            expected_label_versions_by_trader=label_versions,
+            trader_types=_SHARED_QUALITY_TRADERS,
+            recent_mature_signal_days=short_window_days,
+            topk=topk,
+            quality_run_id=f"{effective_run_id}__short{short_window_days}",
+        )
+        snapshot.metadata["short_mature_readout"] = {
+            "requested_signal_days": int(short_window_days),
+            "window_by_trader": short_snapshot.metadata.get("recent_mature_window_by_trader") or {},
+            "by_trader": short_snapshot.to_dict().get("by_trader") or {},
+        }
+    return snapshot
 
 
 def build_stock_selection_quality_snapshot_from_live_selector_history(
@@ -2088,6 +2229,7 @@ def load_latest_trader_quality_manifest_summary(
 
 
 __all__ = [
+    "build_current_live_stock_selection_quality_snapshot",
     "build_stock_selection_quality_snapshot_from_candidate_history",
     "build_stock_selection_quality_snapshot_from_frozen_selector_snapshots",
     "build_stock_selection_quality_snapshot_from_live_selector_history",
@@ -2096,4 +2238,5 @@ __all__ = [
     "build_trader_quality_manifest_summary",
     "load_latest_trader_quality_manifest_summary",
     "persist_stock_selection_quality_snapshot",
+    "resolve_current_selector_quality_lineage",
 ]

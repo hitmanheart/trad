@@ -338,3 +338,37 @@ def test_formal_market_data_types_are_registered_with_valid_pandera_contracts(da
     report = validate_dataframe_contract(frame, data_type)
     assert report is not None
     assert report.is_valid is True
+
+
+@pytest.mark.parametrize("winner_rate", [0.0, 0.31, 1.0, 3.52, 83.11, 100.0])
+def test_unified_validation_service_accepts_cyq_percentage_without_rescaling(winner_rate: float) -> None:
+    frame = pd.DataFrame({
+        "trade_date": ["20261016"], "ts_code": ["000001.SZ"],
+        "cost_15pct": [10.2], "cost_50pct": [11.0], "cost_85pct": [11.6],
+        "winner_rate": [winner_rate],
+    })
+    before = frame.copy(deep=True)
+
+    report = UnifiedDataValidationService().validate_dataframe(frame, "cyq_perf", pandera_enabled=True)
+
+    assert report.is_valid is True
+    assert report.summary["contract_name"] == "cyq_perf"
+    pd.testing.assert_frame_equal(frame, before)
+
+
+@pytest.mark.parametrize("winner_rate", [-0.01, 100.04, 100.27, float("inf"), float("-inf"), float("nan")])
+def test_unified_validation_service_reports_invalid_cyq_percentage_without_repair(winner_rate: float) -> None:
+    frame = pd.DataFrame({
+        "trade_date": ["20261016"], "ts_code": ["601225.SH"],
+        "cost_15pct": [10.2], "cost_50pct": [11.0], "cost_85pct": [11.6],
+        "winner_rate": [winner_rate],
+    })
+    before = frame.copy(deep=True)
+
+    report = UnifiedDataValidationService().validate_dataframe(frame, "cyq_perf", pandera_enabled=True)
+
+    assert report.is_valid is False
+    assert report.error_files == 1
+    assert any(isinstance(issue.details, dict) and issue.details.get("column") == "winner_rate"
+               for issue in report.issues)
+    pd.testing.assert_frame_equal(frame, before)

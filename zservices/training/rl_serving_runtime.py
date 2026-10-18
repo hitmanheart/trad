@@ -19,11 +19,11 @@ from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, runtime_
 import pandas as pd
 
 from share.contracts.market_env_contracts import (
-    D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
     D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
     D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
 )
 from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -32,8 +32,17 @@ from share.contracts.model_version_contracts import (
 from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
 from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 from zservices.training.rl_serving_runtime_observation import (
+    TraderRlServingRuntimeError as TraderRlServingRuntimeError,
+    align_serving_symbol_frames,
     apply_live_state_to_seat_env,
+    bind_serving_sector_calibration,
     build_live_seat_runtime_state,
+    clone_symbol_to_df_frames as _clone_symbol_to_df_frames,
+    frame_trade_dates_for_market_env as _frame_trade_dates_for_market_env,
+    get_bound_serving_policy_snapshot,
+    get_bound_serving_risk_snapshot,
+    prepare_serving_symbol_frames,
+    required_market_env_feature_names_for_serving as _required_market_env_feature_names_for_serving,
 )
 from zservices.training.rl_training_runtime_env import _normalize_action_ids, _normalize_target_position_ratios
 from zservices.training.rl_training_runtime_helpers import _extract_runtime_risk_meta_from_env
@@ -54,11 +63,6 @@ from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,
 )
 from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
-
-
-class TraderRlServingRuntimeError(RuntimeError):
-    """Trader RL incumbent serving runtime error."""
-
 
 _STRICT_SIGNATURE_KEYS = (
     "observation_schema_version",
@@ -119,7 +123,6 @@ _READ_JSON_DICT_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
-_GROUP_COUNT_PARSE_EXCEPTIONS = (TypeError, ValueError)
 _SIGNATURE_VALUE_PARSE_EXCEPTIONS = (TypeError, ValueError)
 _RESEARCH_CANDIDATE_PURCHASE_LOTS_EXCEPTIONS = (TypeError, AttributeError)
 _RESEARCH_CANDIDATE_DATE_PARSE_EXCEPTIONS = (TypeError, ValueError, AttributeError)
@@ -186,54 +189,6 @@ def _round_shadow_value(value: object) -> object:
     if isinstance(value, float):
         return round(float(value), 8)
     return value
-
-
-def _clone_symbol_to_df_frames(symbol_to_df: Mapping[str, pd.DataFrame] | None) -> SymbolDataFrames:
-    frames = dict(symbol_to_df or {})
-    cloned: SymbolDataFrames = {}
-    for sym, value in frames.items():
-        if isinstance(value, pd.DataFrame):
-            cloned[str(sym)] = value.copy(deep=True)
-    return cloned
-
-
-def _frame_trade_dates_for_market_env(*, symbol: str, frame: pd.DataFrame) -> pd.DatetimeIndex:
-    if "trade_date" in frame.columns:
-        raw_dates = frame["trade_date"]
-    elif "date" in frame.columns:
-        raw_dates = frame["date"]
-    elif isinstance(frame.index, pd.DatetimeIndex):
-        raw_dates = pd.Series(frame.index, index=frame.index)
-    else:
-        raise TraderRlServingRuntimeError(f"market_env_symbol_trade_date_missing:{symbol}")
-    parsed = pd.to_datetime(raw_dates, errors="coerce")
-    if bool(parsed.isna().any()):
-        raise TraderRlServingRuntimeError(f"market_env_symbol_trade_date_invalid:{symbol}")
-    return pd.DatetimeIndex(parsed).normalize()
-
-
-def _required_market_env_feature_names_for_serving(
-    *,
-    meta: Mapping[str, object],
-    observation_switches: Mapping[str, object],
-) -> tuple[str, ...]:
-    if bool(observation_switches.get("enable_market_env_raw_breadth")):
-        base_names = D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
-    elif bool(observation_switches.get("enable_market_env_raw_facts")):
-        base_names = D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
-    else:
-        base_names = D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
-    if not bool(observation_switches.get("enable_market_env_probe_features")):
-        return tuple(base_names)
-    probe_meta = _as_dict(meta.get("market_env_probe_features"))
-    probe_names = tuple(
-        str(value).strip()
-        for value in _list_or_empty(probe_meta.get("feature_names"))
-        if str(value).strip()
-    )
-    if not probe_names:
-        raise TraderRlServingRuntimeError("market_env_probe_feature_names_missing")
-    return tuple(dict.fromkeys((*base_names, *probe_names)))
 
 
 def _attach_manifest_bound_market_env_features_for_serving(
@@ -727,11 +682,15 @@ def _resolve_host_path(path: Path) -> Path:
     return path
 
 
-def _path_fingerprint(path: Path) -> tuple[str, int, int] | tuple[str, str]:
+def _path_fingerprint(path: Path) -> tuple[str, int, int, str] | tuple[str, str]:
     resolved = _resolve_host_path(path)
     try:
         stat = resolved.stat()
-        return (str(resolved.as_posix()), int(stat.st_mtime_ns), int(stat.st_size))
+        digest = hashlib.sha256()
+        with resolved.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+        return (str(resolved.as_posix()), int(stat.st_mtime_ns), int(stat.st_size), digest.hexdigest())
     except OSError:
         return (str(resolved.as_posix()), "missing")
 
@@ -799,6 +758,7 @@ def _resolve_observation_contract(*, meta: Mapping[str, object], signature: Mapp
         enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
         enable_market_env_global_once=bool(profile.get("enable_market_env_global_once")),
         enable_holding_age_context=bool(profile.get("enable_holding_age_context")),
+        enable_execution_lot_context=bool(profile.get("enable_execution_lot_context")),
         enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             profile.get("enable_distribution_risk_candidate_features")
@@ -821,41 +781,42 @@ def _resolve_serving_observation_switches(
     def _contract_or_profile_bool(key: str, *, group_count_key: str | None = None) -> bool:
         if key in contract:
             return bool(contract.get(key))
-        if group_count_key:
-            try:
-                if _safe_int_or_default(group_counts.get(group_count_key), 0) > 0:
-                    return True
-            except _GROUP_COUNT_PARSE_EXCEPTIONS:
-                pass
+        if group_count_key and _safe_int_or_default(group_counts.get(group_count_key), 0) > 0:
+            return True
         return bool(profile.get(key))
 
-    return {
-        "enable_fundamental": _contract_or_profile_bool("enable_fundamental", group_count_key="fundamental"),
-        "enable_sector_features": _contract_or_profile_bool("enable_sector_features", group_count_key="sector"),
-        "enable_sector_weak_moneyflow_features": _contract_or_profile_bool("enable_sector_weak_moneyflow_features"),
-        "enable_sector_raw_facts": _contract_or_profile_bool("enable_sector_raw_facts"),
-        "enable_cyq_features": _contract_or_profile_bool("enable_cyq_features", group_count_key="cyq"),
-        "enable_market_env_features": _contract_or_profile_bool("enable_market_env_features", group_count_key="market_env"),
-        "enable_market_env_probe_features": _contract_or_profile_bool(
-            "enable_market_env_probe_features",
-            group_count_key="market_env_probe",
-        ),
-        "enable_market_env_raw_facts": _contract_or_profile_bool("enable_market_env_raw_facts"),
-        "enable_market_env_raw_breadth": _contract_or_profile_bool("enable_market_env_raw_breadth"),
-        "enable_market_env_global_once": _contract_or_profile_bool("enable_market_env_global_once"),
-        "enable_holding_age_context": _contract_or_profile_bool(
-            "enable_holding_age_context",
-            group_count_key="seat_holding_age_context",
-        ),
-        "enable_stock_behavior_features": _contract_or_profile_bool(
-            "enable_stock_behavior_features",
-            group_count_key="stock_behavior",
-        ),
-        "enable_distribution_risk_candidate_features": _contract_or_profile_bool(
-            "enable_distribution_risk_candidate_features",
-            group_count_key="distribution_risk_candidate",
-        ),
+    switch_groups = {
+        "enable_fundamental": "fundamental",
+        "enable_sector_features": "sector",
+        "enable_sector_weak_moneyflow_features": None,
+        "enable_sector_raw_facts": None,
+        "enable_cyq_features": "cyq",
+        "enable_market_env_features": "market_env",
+        "enable_market_env_probe_features": "market_env_probe",
+        "enable_market_env_raw_facts": None,
+        "enable_market_env_raw_breadth": None,
+        "enable_market_env_global_once": None,
+        "enable_holding_age_context": "seat_holding_age_context",
+        "enable_execution_lot_context": "seat_execution_lot_context",
+        "enable_stock_behavior_features": "stock_behavior",
+        "enable_distribution_risk_candidate_features": "distribution_risk_candidate",
     }
+    switches = {
+        key: _contract_or_profile_bool(key, group_count_key=group)
+        for key, group in switch_groups.items()
+    }
+    if switches["enable_execution_lot_context"] != bool(profile.get("enable_execution_lot_context")):
+        raise TraderRlServingRuntimeError("execution_lot_context_requires_candidate_profile")
+    contract_schema = str(contract.get("schema_version") or "").strip()
+    if (
+        switches["enable_execution_lot_context"] and contract_schema
+        and contract_schema != RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    ):
+        raise TraderRlServingRuntimeError(
+            f"signature_mismatch:observation_schema_version:contract={contract_schema}:"
+            f"profile={RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE}"
+        )
+    return switches
 
 
 def _normalize_signature_value(key: str, value: object) -> int | str | None:
@@ -907,6 +868,15 @@ def _validate_formal_serving_observation_schema(
     trader_type: str | None = None,
 ) -> None:
     effective_schema = str(signature_summary.get("observation_schema_version") or "").strip()
+    safe_meta = _as_dict(meta)
+    metadata_schema = str(safe_meta.get("observation_schema_version") or "").strip()
+    if (
+        metadata_schema == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+        and effective_schema != metadata_schema
+    ):
+        raise TraderRlServingRuntimeError(
+            f"signature_mismatch:observation_schema_version:signature={effective_schema}:metadata={metadata_schema}"
+        )
     trader_lifecycle = get_rl_observation_schema_lifecycle_for_trader(
         effective_schema,
         trader_type=trader_type,
@@ -914,7 +884,6 @@ def _validate_formal_serving_observation_schema(
     )
     if bool(trader_lifecycle.get("is_formal")):
         return
-    safe_meta = _as_dict(meta)
     safe_flags = _as_dict(research_experiment_flags)
     authorized_schema = str(safe_flags.get(_RESEARCH_ONLY_OBSERVATION_SCHEMA_FLAG) or "").strip()
     is_research_candidate = (
@@ -922,6 +891,7 @@ def _validate_formal_serving_observation_schema(
         in {
             str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE),
             str(RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE),
+            str(RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE),
         }
         and authorized_schema == effective_schema
         and str(safe_meta.get("training_release_lane") or "").strip().lower() == "research_only"
@@ -1010,6 +980,7 @@ def _load_serving_bundle(
         _path_fingerprint(manifest_path),
         str(artifact_id),
         _path_fingerprint(model_path),
+        hashlib.sha256(json.dumps(artifact_metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
     )
     cached = _SERVING_BUNDLE_CACHE.get(cache_key)
     if isinstance(cached, dict):
@@ -1064,6 +1035,8 @@ def _build_runtime_env(
     entry = _as_dict(bundle.get("entry"))
     observation_contract = _as_dict(bundle.get("observation_contract"))
     seat_target_position_buckets = _list_or_empty(bundle.get("seat_target_position_buckets"))
+    risk_snapshot = get_bound_serving_risk_snapshot()
+    policy_snapshot = get_bound_serving_policy_snapshot()
     observation_switches = _resolve_serving_observation_switches(
         meta=dict(meta),
         observation_contract=dict(observation_contract),
@@ -1088,6 +1061,7 @@ def _build_runtime_env(
         enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
         enable_market_env_global_once=bool(observation_switches.get("enable_market_env_global_once")),
         enable_holding_age_context=bool(observation_switches.get("enable_holding_age_context")),
+        enable_execution_lot_context=bool(observation_switches.get("enable_execution_lot_context")),
         enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             observation_switches.get("enable_distribution_risk_candidate_features")
@@ -1098,8 +1072,10 @@ def _build_runtime_env(
         risk_pressure_reward_scale=_safe_float(meta.get("risk_pressure_reward_scale"), 0.0),
         target_position_buckets=[_safe_float(value, 0.0) for value in seat_target_position_buckets],
         state_standardization_mode=str(meta.get("state_standardization_mode") or "window"),
+        risk_config_override=_as_dict(risk_snapshot.get("config")) if risk_snapshot is not None else None,
+        policy_config_override=_as_dict(policy_snapshot.get("config")) if policy_snapshot is not None else None,
     )
-    env.reset(seed=0, options={"fixed_active_symbols": list(active_symbols)})
+    env.reset(seed=0, options={"fixed_active_symbols": list(active_symbols), "observation_only": True})
     return env
 
 
@@ -1128,7 +1104,10 @@ def _predict_live_target_position_ratios(
         symbol_to_df=dict(symbol_to_df),
         initial_balance=_safe_float(live_state.get("total_capital_estimate"), 1.0),
     )
-    apply_live_state_to_seat_env(env=env, live_state=dict(live_state))
+    apply_live_state_to_seat_env(
+        env=env, live_state=live_state,
+        current_step=len(symbol_to_df[active_symbols[0]]) - env._window_size,
+    )
     risk_symbols = list(active_symbols)[: int(seat_symbol_count)]
     obs, risk_meta_by_symbol = env.build_current_runtime_observation_sample(
         risk_symbols=list(risk_symbols),
@@ -1199,7 +1178,10 @@ def predict_trader_rl_target_rows(
     research_experiment_flags: Mapping[str, object] | None = None,
     registry_path: str | Path,
 ) -> JsonDict:
-    safe_symbol_to_df = _clone_symbol_to_df_frames(symbol_to_df)
+    try:
+        safe_symbol_to_df = prepare_serving_symbol_frames(symbol_to_df=symbol_to_df, as_of_date=as_of_date)
+    except ValueError as exc:
+        raise TraderRlServingRuntimeError(str(exc)) from exc
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     safe_research_experiment_flags = (
         dict(research_experiment_flags)
@@ -1220,6 +1202,9 @@ def predict_trader_rl_target_rows(
     observation_switches = _resolve_serving_observation_switches(
         meta=dict(bundle_meta),
         observation_contract=dict(bundle_observation_contract),
+    )
+    safe_symbol_to_df, sector_calibration_binding = bind_serving_sector_calibration(
+        symbol_to_df=safe_symbol_to_df, meta=bundle_meta, observation_switches=observation_switches,
     )
     if bool(observation_switches.get("enable_distribution_risk_candidate_features")):
         safe_symbol_to_df = _attach_distribution_risk_candidate_features_for_serving(
@@ -1250,10 +1235,18 @@ def predict_trader_rl_target_rows(
     missing_frames = [str(sym) for sym in active_symbols if str(sym) not in safe_symbol_to_df]
     if missing_frames:
         raise TraderRlServingRuntimeError(f"missing_symbol_frames:{','.join(missing_frames)}")
+    try:
+        active_symbol_to_df = align_serving_symbol_frames(
+            symbol_to_df={sym: safe_symbol_to_df[sym] for sym in active_symbols},
+            as_of_date=as_of_date, window_size=max(1, _safe_int_or_default(bundle_meta.get("window_size"), 20)),
+            observation_switches=observation_switches,
+        )
+    except ValueError as exc:
+        raise TraderRlServingRuntimeError(str(exc)) from exc
     active_symbol_to_df, market_env_binding = _attach_manifest_bound_market_env_features_for_serving(
         bundle=dict(bundle),
         data_manager=data_manager,
-        symbol_to_df={str(sym): safe_symbol_to_df[str(sym)] for sym in active_symbols},
+        symbol_to_df=active_symbol_to_df,
         observation_switches=dict(observation_switches),
     )
     prediction = _predict_live_target_position_ratios(
@@ -1508,6 +1501,7 @@ def predict_trader_rl_target_rows(
             "projection": dict(projection),
             "portfolio_context_guard": dict(portfolio_context_guard),
             "market_env_binding": dict(market_env_binding),
+            "sector_calibration_binding": dict(sector_calibration_binding),
             "research_experiment_flags": dict(safe_research_experiment_flags),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": _safe_float(live_state.get("total_capital_estimate"), 0.0),
@@ -1520,18 +1514,12 @@ def predict_trader_rl_target_rows(
             "approved_buying_power": _safe_float(live_state.get("approved_buying_power"), 0.0),
             "observation_feature_count": _safe_int_or_default(prediction.get("observation_feature_count"), 0),
             "action_counts": {
-                "buy": int(sum(1 for row in rows if str(row.get("action_hint")) == "buy")),
-                "reduce": int(sum(1 for row in rows if str(row.get("action_hint")) == "reduce")),
-                "sell": int(sum(1 for row in rows if str(row.get("action_hint")) == "sell")),
-                "hold": int(sum(1 for row in rows if str(row.get("action_hint")) == "hold")),
+                action: int(sum(1 for row in rows if str(row.get("action_hint")) == action))
+                for action in ("buy", "reduce", "sell", "hold")
             },
             "seat_action_mode_counts": {
-                "active_buy": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "active_buy")),
-                "limited_buy": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "limited_buy")),
-                "blocked": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "blocked")),
-                "held_keep": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_keep")),
-                "held_reduce": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_reduce")),
-                "held_exit": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_exit")),
+                mode: int(sum(1 for row in rows if str(row.get("seat_action_mode")) == mode))
+                for mode in ("active_buy", "limited_buy", "blocked", "held_keep", "held_reduce", "held_exit")
             },
             "research_experiment_candidate_a_counts": {
                 "enabled": int(sum(1 for row in rows if bool(row.get("research_experiment_candidate_a_applied")))),

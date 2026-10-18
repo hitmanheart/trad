@@ -22,6 +22,7 @@ from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 import numpy as np
 import pandas as pd
 
+from share.contracts.model_version_contracts import RL_TRAINING_CALENDAR_VERSION
 from zservices.market_env.daily_facts_runtime import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
     load_bound_market_env_daily_facts_frame,
@@ -745,6 +746,7 @@ def _align_symbol_map_to_market_calendar(
     *,
     symbol_map: dict[str, pd.DataFrame],
     market_env_frame: pd.DataFrame,
+    preserve_symbol_history: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], JsonDict]:
     """Align every symbol to one market calendar without inventing a tradable bar.
 
@@ -771,7 +773,8 @@ def _align_symbol_map_to_market_calendar(
     if market_calendar.empty or not valid_frames:
         return dict(symbol_map), {"status": "skipped", "reason": "symbol_map_empty"}
 
-    start = max(pd.Timestamp(df.index.min()).normalize() for df in valid_frames)
+    start_dates = [pd.Timestamp(df.index.min()).normalize() for df in valid_frames]
+    start = min(start_dates) if preserve_symbol_history else max(start_dates)
     end = min(
         pd.Timestamp(market_calendar.max()).normalize(),
         max(pd.Timestamp(df.index.max()).normalize() for df in valid_frames),
@@ -815,6 +818,10 @@ def _align_symbol_map_to_market_calendar(
         stale_days = (~real_bar).groupby(real_bar.cumsum()).cumsum().astype(int)
         aligned["rl_real_trading_bar"] = real_bar
         aligned["rl_calendar_stale_days"] = stale_days
+        if preserve_symbol_history:
+            for date_col in ("date", "trade_date"):
+                if date_col in aligned:
+                    aligned[date_col] = aligned.index
         out_map[str(sym)] = aligned
         synthesized = int(synthetic_mask.sum())
         synthetic_rows += synthesized
@@ -839,7 +846,10 @@ def _align_symbol_map_to_market_calendar(
     return out_map, {
         "status": "aligned" if not incomplete_symbols else "blocked",
         "reason": "" if not incomplete_symbols else "symbol_calendar_alignment_incomplete",
-        "alignment_version": "market_calendar_ffill_no_backfill_v1",
+        "alignment_version": (
+            RL_TRAINING_CALENDAR_VERSION if preserve_symbol_history
+            else "market_calendar_ffill_no_backfill_v1"
+        ),
         "calendar_start": str(calendar.min().date()),
         "calendar_end": str(calendar.max().date()),
         "calendar_rows": int(len(calendar)),
