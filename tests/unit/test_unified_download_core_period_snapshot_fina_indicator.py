@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pandas as pd
+import pytest
 
 
 class _StubMeta:
@@ -174,12 +175,15 @@ def test_download_period_snapshot_merges_existing_file_during_disclosure_window(
     assert str(getattr(r.status, "value", r.status)) == "completed"
     df = pd.read_csv(p)
     assert set(df["symbol"].tolist()) == {"000001.SZ", "000002.SZ"}
-    row1 = df[df["symbol"] == "000001.SZ"].iloc[0]
-    assert str(row1["ann_date"]) == "20240415"
-    assert float(row1["roe"]) == 1.5
+    assert len(df) == 3
+    from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+    provider = FinaIndicatorPitProvider(data_root=tmp_path)
+    assert provider.get_snapshot_map(as_of_date="20240410")["000001.SZ"]["roe"] == 1.0
+    assert provider.get_snapshot_map(as_of_date="20240415")["000001.SZ"]["roe"] == 1.5
     meta = core.metadata_manager.get_metadata(DataType.FINA_INDICATOR, "20240331")
     assert meta is not None
-    assert meta["record_count"] == 2
+    assert meta["record_count"] == 3
     assert core.tushare_handler.calls == 1
 
 
@@ -277,3 +281,188 @@ def test_repair_period_snapshot_atomically_replaces_with_adequate_coverage(tmp_p
     written = pd.read_csv(tmp_path / rel)
     assert set(written["symbol"]) == {"000001.SZ", "000002.SZ"}
     assert not list((tmp_path / rel).parent.glob("*.csv.tmp"))
+
+
+def _make_period_case(
+    tmp_path: Path,
+    incoming: pd.DataFrame,
+    *,
+    existing: bool,
+) -> tuple[Any, Path, Path]:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    metadata_root = tmp_path / "metadata"
+    core.metadata_manager = MetadataManager(metadata_root=str(metadata_root))
+    core.tushare_handler = _StubPeriodHandler(incoming)
+    core._should_refresh_existing_period_snapshot = lambda **kwargs: True
+    relative_path = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20240331")
+    path = tmp_path / relative_path
+    if existing:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(
+            [{"symbol": "000001.SZ", "ann_date": "20240401", "end_date": "20240331", "roe": 1.0}]
+        ).to_csv(path, index=False)
+        core._update_snapshot_metadata_from_file(
+            data_type=DataType.FINA_INDICATOR,
+            key="20240331",
+            file_path=relative_path,
+            start_date="20240331",
+            end_date="20240331",
+        )
+    return core, path, metadata_root / "fina_indicator.meta.json"
+
+
+def _run_period_case(core: Any, mode: str) -> Any:
+    from share.types import DataType
+
+    if mode == "repair":
+        return core.repair_period_snapshot(
+            DataType.FINA_INDICATOR, period="20240331", symbols=["000001.SZ"]
+        )
+    return core.download_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20240331",
+        symbols=["000001.SZ"],
+        force=mode == "force",
+    )
+
+
+@pytest.mark.parametrize("mode", ["initial", "force", "refresh", "repair"])
+@pytest.mark.parametrize(
+    "invalid",
+    ["wrong_period", "missing_ann", "empty_ann", "bad_ann", "missing_end", "bad_end", "empty_symbol", "conflict"],
+)
+def test_period_snapshot_rejects_invalid_response_without_publishing(
+    tmp_path: Path, mode: str, invalid: str
+) -> None:
+    row: dict[str, object] = {
+        "ts_code": "000001.SZ", "ann_date": "20240415", "end_date": "20240331", "roe": 1.5
+    }
+    if invalid == "wrong_period":
+        row["end_date"] = "20231231"
+    elif invalid == "missing_ann":
+        row.pop("ann_date")
+    elif invalid == "empty_ann":
+        row["ann_date"] = None
+    elif invalid == "bad_ann":
+        row["ann_date"] = "20240230"
+    elif invalid == "missing_end":
+        row.pop("end_date")
+    elif invalid == "bad_end":
+        row["end_date"] = "20240331.5"
+    elif invalid == "empty_symbol":
+        row["ts_code"] = None
+    incoming = pd.DataFrame([row, {**row, "roe": 2.0}] if invalid == "conflict" else [row])
+    core, path, metadata_path = _make_period_case(tmp_path, incoming, existing=mode != "initial")
+    before_csv = path.read_bytes() if path.exists() else None
+    before_meta = metadata_path.read_bytes() if metadata_path.exists() else None
+
+    result = _run_period_case(core, mode)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert (path.read_bytes() if path.exists() else None) == before_csv
+    assert (metadata_path.read_bytes() if metadata_path.exists() else None) == before_meta
+    assert not path.parent.exists() or list(path.parent.iterdir()) == ([path] if before_csv is not None else [])
+
+
+@pytest.mark.parametrize("mode", ["initial", "force", "refresh", "repair"])
+def test_period_snapshot_preserves_announcements_and_exact_duplicates_are_idempotent(
+    tmp_path: Path, mode: str
+) -> None:
+    from share.types import DataType
+    from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+    old_row = {"ts_code": "000001.SZ", "ann_date": "20240401", "end_date": "20240331", "roe": 1.0}
+    new_row = {**old_row, "ann_date": "20240415", "roe": 1.5}
+    incoming = pd.DataFrame([old_row, new_row, new_row] if mode == "initial" else [new_row, new_row])
+    core, path, _metadata_path = _make_period_case(tmp_path, incoming, existing=mode != "initial")
+
+    for _attempt in range(2):
+        result = _run_period_case(core, mode)
+        assert str(getattr(result.status, "value", result.status)) == "completed"
+        assert len(pd.read_csv(path)) == 2
+        provider = FinaIndicatorPitProvider(data_root=tmp_path)
+        assert provider.get_snapshot_map(as_of_date="20240410")["000001.SZ"]["roe"] == 1.0
+        assert provider.get_snapshot_map(as_of_date="20240415")["000001.SZ"]["roe"] == 1.5
+        metadata = core.metadata_manager.get_metadata(DataType.FINA_INDICATOR, "20240331")
+        assert metadata["record_count"] == 2
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("mode", ["force", "refresh", "repair"])
+def test_period_snapshot_rejects_conflict_with_existing_announcement(tmp_path: Path, mode: str) -> None:
+    incoming = pd.DataFrame(
+        [{"ts_code": "000001.SZ", "ann_date": "20240401", "end_date": "20240331", "roe": 99.0}]
+    )
+    core, path, metadata_path = _make_period_case(tmp_path, incoming, existing=True)
+    before_csv, before_meta = path.read_bytes(), metadata_path.read_bytes()
+
+    result = _run_period_case(core, mode)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert path.read_bytes() == before_csv
+    assert metadata_path.read_bytes() == before_meta
+
+
+@pytest.mark.parametrize("mode", ["initial", "force", "refresh", "repair"])
+def test_period_snapshot_partial_csv_write_preserves_old_state_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    incoming = pd.DataFrame(
+        [{"ts_code": "000001.SZ", "ann_date": "20240415", "end_date": "20240331", "roe": 1.5}]
+    )
+    core, path, metadata_path = _make_period_case(tmp_path, incoming, existing=mode != "initial")
+    before_csv = path.read_bytes() if path.exists() else None
+    before_meta = metadata_path.read_bytes() if metadata_path.exists() else None
+
+    def fail_to_csv(frame: pd.DataFrame, target: Any, *args: object, **kwargs: object) -> None:
+        _ = frame, args, kwargs
+        target.write("partial csv")
+        raise OSError("simulated disk write failure")
+
+    monkeypatch.setattr(pd.DataFrame, "to_csv", fail_to_csv)
+    result = _run_period_case(core, mode)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert (path.read_bytes() if path.exists() else None) == before_csv
+    assert (metadata_path.read_bytes() if metadata_path.exists() else None) == before_meta
+    assert list(path.parent.iterdir()) == ([path] if before_csv is not None else [])
+
+
+@pytest.mark.parametrize("mode", ["force", "refresh", "repair"])
+def test_period_snapshot_does_not_replace_unreadable_existing_file(tmp_path: Path, mode: str) -> None:
+    incoming = pd.DataFrame(
+        [{"ts_code": "000001.SZ", "ann_date": "20240415", "end_date": "20240331", "roe": 1.5}]
+    )
+    core, path, metadata_path = _make_period_case(tmp_path, incoming, existing=True)
+    path.write_bytes(b"\xff\xfe\xff")
+    before_csv, before_meta = path.read_bytes(), metadata_path.read_bytes()
+
+    result = _run_period_case(core, mode)
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert path.read_bytes() == before_csv
+    assert metadata_path.read_bytes() == before_meta
+
+
+@pytest.mark.parametrize("mode", ["force", "repair"])
+def test_period_snapshot_replaces_empty_existing_file(tmp_path: Path, mode: str) -> None:
+    from share.types import DataType
+
+    incoming = pd.DataFrame(
+        [{"ts_code": "000001.SZ", "ann_date": "20240415", "end_date": "20240331", "roe": 1.5}]
+    )
+    core, path, _metadata_path = _make_period_case(tmp_path, incoming, existing=True)
+    path.write_bytes(b"")
+
+    result = _run_period_case(core, mode)
+
+    assert str(getattr(result.status, "value", result.status)) == "completed"
+    assert len(pd.read_csv(path)) == 1
+    metadata = core.metadata_manager.get_metadata(DataType.FINA_INDICATOR, "20240331")
+    assert metadata["record_count"] == 1
+    assert list(path.parent.iterdir()) == [path]

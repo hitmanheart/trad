@@ -185,7 +185,7 @@ services:
   # 用于替代直接在 scheduler（数据更新调度器，可能需要写入 unified）里跑长回测。
   # 说明：不修改 scheduler 服务本身，避免把数据下载/更新任务意外跑在只读快照上。
   scheduler_iofast:
-    image: trad-scheduler:latest
+    image: ${TRAD_SCHEDULER_IOFAST_IMAGE:-trad-scheduler:latest}
     command: ["sh", "-lc", "sleep infinity"]
     logging: *logging_defaults
     volumes:
@@ -207,6 +207,9 @@ services:
       - SCHEDULER_EXECUTION_LANE=research_iofast
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
+      # Keep ordinary `python` invocations on immutable image code even when
+      # /app is bind-mounted as the runtime-data surface.
+      - PYTHONSAFEPATH=1
       # Research code must come from the immutable image release.  /app remains
       # the runtime-data and artifact surface, while the snapshot and tmpfs
       # mounts keep the iofast read path unchanged.

@@ -624,6 +624,8 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
 
 
 @pytest.mark.parametrize("tamper", ["", "cutoff", "end", "overlap", "digest",
+    "artifact_missing", "artifact_malformed", "artifact_stages_malformed", "artifact_nonstr", "artifact_blank",
+    "artifact_mismatch", "artifact_request_mismatch", "artifact_result_mismatch",
     "cli:observation_schema_version", "cli:observation_profile", "cli:force_disable_fundamental",
     "cli:buy_execution_projection_mode", "cli:new_standard_precheck", "cli:formal_candidate_snapshot_path",
     "cli:formal_candidate_selector_version_id", "cli:formal_reference_selector_snapshot_root",
@@ -719,6 +721,11 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     elif tamper == "execution_bad_hash":
         result["shared_execution_condition_identity"]["content_digest"] = "0" * 64
     result_path.write_text(json.dumps(result), encoding="utf-8")
+    original_compare = {
+        "compare_window_start": "2026-07-13",
+        "compare_window_end": "2026-08-14",
+    }
+    _bind_temporal_compare_fixture(original_compare, cutoff="2026-08-14")
     metadata = {
         "schedule_mode": "formal",
         "as_of_date": "2026-08-14",
@@ -736,6 +743,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "selection_artifact_path": selection_path.as_posix(),
         "training_symbol_holdout_scope": "all_training_stages_v1",
         "promotion_decision": {"incumbent_artifact_id": "trend-incumbent"},
+        "compare_summary": original_compare["compare_summary"],
         "repeat_seed_stride": 1,
         "stage1_timesteps": 1234,
         "training_policy_config_snapshot": _training_policy_snapshot(),
@@ -744,6 +752,17 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "candidate_snapshot_path": "frozen-candidate.json",
         "expected_candidate_stock_selector_version_id": "frozen-selector",
     }
+    artifact_stage: dict[str, object] | list[object] = {"artifact_id": "trend-seed1"}
+    if tamper == "artifact_missing":
+        artifact_stage = {}
+    elif tamper == "artifact_malformed":
+        artifact_stage = []
+    elif tamper in {"artifact_nonstr", "artifact_blank"}:
+        artifact_stage = {"artifact_id": 123 if tamper == "artifact_nonstr" else " "}
+    source_stages: object = [] if tamper == "artifact_stages_malformed" else {"artifact": artifact_stage}
+    if tamper in {"artifact_missing", "artifact_malformed"}:
+        # An annotation cannot replace the actual completed artifact stage.
+        metadata["artifact_id"] = "trend-seed1"
     (run_dir / "manifest.json").write_text(
         json.dumps(
             {
@@ -752,6 +771,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
                 "trader_type": "trend",
                 "as_of_date": "2026-08-14",
                 "metadata": metadata,
+                "stages": source_stages,
                 "selection": {},
                 "metrics": {},
             }
@@ -759,6 +779,19 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         encoding="utf-8",
     )
 
+    if tamper.startswith("artifact_"):
+        if tamper in {"artifact_nonstr", "artifact_blank"}:
+            request["artifact_id"] = result["challenger_artifact_id"] = "123" if tamper == "artifact_nonstr" else " "
+        elif tamper == "artifact_mismatch":
+            request["artifact_id"] = "unrelated-candidate"
+            result["challenger_artifact_id"] = "unrelated-candidate"
+        elif tamper == "artifact_request_mismatch":
+            request["artifact_id"] = "unrelated-candidate"
+        elif tamper == "artifact_result_mismatch":
+            result["challenger_artifact_id"] = "unrelated-candidate"
+        result["request_sha256"] = helpers._json_sha256(request)
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        result_path.write_text(json.dumps(result), encoding="utf-8")
     if tamper in {"cutoff", "end", "overlap", "digest"}:
         if tamper == "cutoff":
             request["training_as_of_date"] = "2026-08-15"
@@ -781,8 +814,8 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         field = tamper.removeprefix("cli:")
         setattr(args, field, True if field in {"force_disable_fundamental", "new_standard_precheck"} else "changed")
     before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
-    if tamper in {"cutoff", "end", "overlap", "digest", "lane", "date_semantics_missing", "date_semantics_old", "date_semantics_v1", "execution_missing", "execution_unstamped", "execution_bad_hash"}:
-        with pytest.raises(ValueError, match="formal_repeat_resume_"):
+    if tamper.startswith("artifact_") or tamper in {"cutoff", "end", "overlap", "digest", "lane", "date_semantics_missing", "date_semantics_old", "date_semantics_v1", "execution_missing", "execution_unstamped", "execution_bad_hash"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_artifact_identity_mismatch" if tamper.startswith("artifact_") else "formal_repeat_resume_"):
             helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
         assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
         return
@@ -793,6 +826,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     )
 
     assert out["run_id"] == run_id
+    assert out["primary_result"]["artifact_id"] == "trend-seed1"
     assert out["repeat_group_id"] == "old-batch:trend:formal"
     assert out["primary_result"]["policy_raw_compare"]["winner"] == "challenger"
     assert out["primary_result"]["policy_raw_compare"]["rl_serving_date_semantics"] == RL_SERVING_DATE_SEMANTICS
@@ -857,6 +891,16 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     assert seed2["repeat_group_id"] == "old-batch:trend:formal"
     assert seed2["selection_artifact_path"] == str(selection_path)
     assert seed2["stage1_timesteps"] == 1234
+    from zservices.training.rl_training_runtime_schedule import _resolve_formal_temporal_oos_status
+
+    prior = _as_str_object_dict(seed2["relative_cross_seed_prior"])
+    persisted_prior = _as_str_object_dict(json.loads(json.dumps(prior)))
+    prior_summary = _as_str_object_dict(persisted_prior["challenger_compare_summary"])
+    prior_compare = _as_str_object_dict(persisted_prior["policy_raw_compare"])
+    assert prior_summary == result["compare_summary"]
+    assert _resolve_formal_temporal_oos_status(
+        prior_summary, training_as_of_date="2026-08-14", policy_raw_compare=prior_compare,
+    ) == "ok"
     assert contexts["trend"]["meta"]["formal_candidate_snapshot_binding"] == metadata["formal_candidate_snapshot_binding"]
     assert contexts["trend"]["planned"]["meta"]["candidate_snapshot_path"] == "frozen-candidate.json"
     assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
@@ -964,6 +1008,78 @@ def test_projection_mode_override_is_research_only() -> None:
     )
     assert meta["buy_execution_projection_mode"] == (
         "research_lot_floor_projection_candidate_v1"
+    )
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+
+
+def test_risk_reserve_projection_mode_override_is_research_only() -> None:
+    args = _build_args(
+        buy_execution_projection_mode="risk_reserve_shared_projection_candidate_v1"
+    )
+    with pytest.raises(
+        ValueError,
+        match="buy_execution_projection_mode_requires_research_only_schedule",
+    ):
+        _build_trader_plan_context(
+            trader_type="stable",
+            cfg={"formal_repeat_runs": 1},
+            args=args,
+            mode="formal",
+            batch_id="formal_risk_reserve_projection_rejected",
+            as_of_date="2026-07-10",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={"formal_repeat_runs": 1},
+        args=args,
+        mode="smoke",
+        batch_id="smoke_risk_reserve_projection_allowed",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+    assert meta["buy_execution_projection_mode"] == (
+        "risk_reserve_shared_projection_candidate_v1"
+    )
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+
+
+def test_budget_lot_priority_projection_mode_override_is_research_only() -> None:
+    args = _build_args(
+        buy_execution_projection_mode="research_budget_lot_priority_projection_candidate_v1"
+    )
+    with pytest.raises(
+        ValueError,
+        match="buy_execution_projection_mode_requires_research_only_schedule",
+    ):
+        _build_trader_plan_context(
+            trader_type="stable",
+            cfg={"formal_repeat_runs": 1},
+            args=args,
+            mode="formal",
+            batch_id="formal_budget_lot_priority_rejected",
+            as_of_date="2026-07-10",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={"formal_repeat_runs": 1},
+        args=args,
+        mode="smoke",
+        batch_id="smoke_budget_lot_priority_allowed",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+    assert meta["buy_execution_projection_mode"] == (
+        "research_budget_lot_priority_projection_candidate_v1"
     )
     assert meta["training_release_lane"] == "research_only"
     assert meta["registry_write_enabled"] is False

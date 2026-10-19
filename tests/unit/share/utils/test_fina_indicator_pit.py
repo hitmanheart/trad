@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -233,3 +234,158 @@ def test_fina_indicator_pit_can_disable_pandera_validation_per_call(
 
     assert not df.empty
     assert calls == [False]
+
+
+@pytest.mark.parametrize("cache_kind", ["current", "legacy"])
+@pytest.mark.parametrize(
+    "corruption",
+    ["future_ann", "future_end", "wrong_pit", "invalid_date", "missing_date", "duplicate_symbol", "empty_symbol"],
+)
+def test_fina_indicator_pit_rejects_invalid_cache_without_rewriting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_kind: str, corruption: str,
+) -> None:
+    from share.utils import fina_indicator_pit as pit
+
+    current = tmp_path / "cache" / "20240401_fina_pit.csv"
+    monkeypatch.setattr(pit, "get_fina_indicator_pit_path", lambda **kwargs: current)
+    legacy = tmp_path / "stock" / "fina_indicator" / "pit" / current.name
+    path = current if cache_kind == "current" else legacy
+    row: dict[str, object] = {
+        "symbol": "000001.SZ", "pit_date": "20240401", "ann_date": "20240315",
+        "end_date": "20231231", "roe": 999.0,
+    }
+    if corruption == "future_ann":
+        row["ann_date"] = "20240402"
+    elif corruption == "future_end":
+        row["end_date"] = "20240630"
+    elif corruption == "wrong_pit":
+        row["pit_date"] = "20240329"
+    elif corruption == "invalid_date":
+        row["ann_date"] = "20240230"
+    elif corruption == "missing_date":
+        del row["ann_date"]
+    elif corruption == "empty_symbol":
+        row["symbol"] = ""
+    rows = [row, dict(row)] if corruption == "duplicate_symbol" else [row]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(path, index=False)
+    original = path.read_bytes()
+    for _ in range(2):
+        with pytest.raises(ValueError, match="fina_indicator_pit_"):
+            pit.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+        assert path.read_bytes() == original
+    # Repair only the temporary fixture; retry must consume its current contents.
+    pd.DataFrame([{
+        "symbol": "000001.SZ", "pit_date": "20240401", "ann_date": "20240315",
+        "end_date": "20231231", "roe": 1.5,
+    }]).to_csv(path, index=False)
+    out = pit.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+    assert float(out.iloc[0]["roe"]) == 1.5
+
+
+def test_fina_indicator_pit_preserves_valid_historical_cache(tmp_path: Path) -> None:
+    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot, get_fina_indicator_pit_path
+
+    _write_quarterly(tmp_path, period="20231231", rows=[{
+        "symbol": "000001.SZ", "ann_date": "20240315", "end_date": "20231231", "roe": 99.0,
+    }])
+    path = get_fina_indicator_pit_path(as_of_date="20240401", data_root=tmp_path)
+    path.parent.mkdir(parents=True)
+    pd.DataFrame([{
+        "symbol": "000001.SZ", "pit_date": "20240401", "ann_date": "20240315",
+        "end_date": "20231231", "roe": 1.5,
+    }]).to_csv(path, index=False)
+    original = path.read_bytes()
+    out = build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+    assert float(out.iloc[0]["roe"]) == 1.5
+    assert path.read_bytes() == original
+
+
+def test_fina_indicator_pit_does_not_publish_invalid_generated_dates(tmp_path: Path) -> None:
+    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot, get_fina_indicator_pit_path
+
+    _write_quarterly(tmp_path, period="20231231", rows=[{
+        "symbol": "000001.SZ", "ann_date": "20240230", "end_date": "20231231", "roe": 1.5,
+    }])
+    with pytest.raises(ValueError, match="fina_indicator_pit_invalid_date:ann_date"):
+        build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+    assert not get_fina_indicator_pit_path(as_of_date="20240401", data_root=tmp_path).exists()
+
+
+def test_frozen_fina_provider_reads_once_and_never_uses_or_writes_pit_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from share.utils import fina_indicator_pit as m
+
+    quarter = _write_quarterly(tmp_path, period="20231231", rows=[{
+        "symbol": "000001.SZ", "ann_date": "20240315", "end_date": "20231231", "roe": 1.0,
+    }])
+    legacy = m.get_fina_indicator_pit_path(as_of_date="20240401", data_root=tmp_path)
+    legacy.parent.mkdir(parents=True)
+    pd.DataFrame([{
+        "symbol": "000001.SZ", "pit_date": "20240401", "ann_date": "20240315",
+        "end_date": "20231231", "roe": 99.0,
+    }]).to_csv(legacy, index=False)
+    cache_before = legacy.read_bytes()
+    loader = Mock(wraps=m.load_fina_indicator_quarterly_frame)
+    monkeypatch.setattr(m, "load_fina_indicator_quarterly_frame", loader)
+    monkeypatch.setattr(m, "_path_manager", Mock(side_effect=AssertionError("live path read")))
+
+    with m.freeze_fina_indicator_pit_provider(data_root=tmp_path):
+        first = m.build_fina_indicator_pit_snapshot(as_of_date="20240401")
+        assert float(first.iloc[0]["roe"]) == 1.0
+        changed = pd.read_csv(quarter)
+        changed["roe"] = 2.0
+        changed.to_csv(quarter, index=False)
+        with m.freeze_fina_indicator_pit_provider(data_root=tmp_path):
+            later = m.build_fina_indicator_pit_snapshot(as_of_date="20240402", force=True)
+            assert float(later.iloc[0]["roe"]) == 1.0
+        first.loc[:, "roe"] = 50.0
+        earlier = m.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+        assert float(earlier.iloc[0]["roe"]) == 1.0
+
+    assert loader.call_count == 1
+    assert legacy.read_bytes() == cache_before
+    assert not (legacy.parent / "20240402_fina_pit.csv").exists()
+    # A later independent consumer retains the existing cache contract.
+    independent = m.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path)
+    assert float(independent.iloc[0]["roe"]) == 99.0
+    # A new run sees its own source generation rather than the previous memory.
+    with m.freeze_fina_indicator_pit_provider(data_root=tmp_path):
+        assert float(m.build_fina_indicator_pit_snapshot(as_of_date="20240401").iloc[0]["roe"]) == 2.0
+
+
+def test_frozen_empty_financial_input_never_falls_back_to_live_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from share.utils import fina_indicator_pit as m
+
+    monkeypatch.setattr(m, "_path_manager", Mock(side_effect=AssertionError("live fallback")))
+    with m.freeze_fina_indicator_pit_provider(data_root=tmp_path):
+        assert m.build_fina_indicator_pit_snapshot(as_of_date="20240401").empty
+        _write_quarterly(tmp_path, period="20231231", rows=[{
+            "symbol": "000001.SZ", "ann_date": "20240315", "end_date": "20231231", "roe": 2.0,
+        }])
+        assert m.build_fina_indicator_pit_snapshot(as_of_date="20240401", force=True).empty
+
+
+@pytest.mark.parametrize("failure", ["nested_root", "explicit_root", "consumer_failure"])
+def test_frozen_financial_context_cleans_up_after_failure(
+    tmp_path: Path, failure: str,
+) -> None:
+    from share.utils import fina_indicator_pit as m
+
+    _write_quarterly(tmp_path, period="20231231", rows=[{
+        "symbol": "000001.SZ", "ann_date": "20240315", "end_date": "20231231", "roe": 1.0,
+    }])
+    with pytest.raises(ValueError):
+        with m.freeze_fina_indicator_pit_provider(data_root=tmp_path):
+            if failure == "nested_root":
+                with m.freeze_fina_indicator_pit_provider(data_root=tmp_path / "other"):
+                    pytest.fail("different source root accepted")
+            elif failure == "explicit_root":
+                m.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path / "other")
+            else:
+                raise ValueError("simulated consumer failure")
+    # An independent root is usable after the failed scope; no frozen state leaks.
+    assert m.build_fina_indicator_pit_snapshot(as_of_date="20240401", data_root=tmp_path / "other").empty

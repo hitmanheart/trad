@@ -25,6 +25,7 @@ class _StatusManager:
 class _Core:
     def __init__(self, result: object) -> None:
         self.result = result
+        self.conversion_calls: list[tuple[str, str, str]] = []
 
     def download_global_versioned(self, *, data_type: DataType, force: bool) -> object:  # noqa: ARG002
         return self.result
@@ -36,6 +37,7 @@ class _Core:
         start_date: str,
         end_date: str,
     ) -> dict[str, object]:  # noqa: ARG002
+        self.conversion_calls.append((data_type.value, start_date, end_date))
         return {"status": "success"}
 
 
@@ -64,7 +66,8 @@ def test_initial_download_global_failure_is_not_reported_as_success() -> None:
 
 
 def test_initial_download_failed_trading_day_is_not_reported_as_success() -> None:
-    svc = _service(core=_Core(SimpleNamespace()))
+    core = _Core(SimpleNamespace())
+    svc = _service(core=core)
     svc.calendar = SimpleNamespace(
         get_trading_dates=lambda start, end: ["2026-09-01"],
     )
@@ -78,3 +81,4 @@ def test_initial_download_failed_trading_day_is_not_reported_as_success() -> Non
     assert result["status"] == "failed"
     assert result["failed_days"] == 1
     assert "failed_days=1" in str(result["error"])
+    assert core.conversion_calls == []

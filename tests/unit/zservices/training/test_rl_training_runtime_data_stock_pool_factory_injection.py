@@ -28,4 +28,5 @@ def test_load_universe_symbols_from_stock_pool_uses_injected_factory() -> None:
     assert symbols == ["000001.SZ", "600000.SH"]
     stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
     stock_pool_manager.initialize.assert_called_once_with()
+    stock_pool_manager.get_stock_pool.assert_called_once_with(persist_runtime_meta=False)
     global_getter.assert_not_called()

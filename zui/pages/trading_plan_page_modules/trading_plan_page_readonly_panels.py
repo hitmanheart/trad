@@ -499,7 +499,7 @@ def render_ai_trading_decision_comparison_panel(
             st.caption("事件风险扫描状态：未知（历史请求未提供）。")
 
     historical_reference = (
-        status in {"no_ai_plan", "ready"}
+        status == "no_ai_plan"
         and account_readout.get("status") == "history_missing"
         and continuity_readout is not None
         and continuity_readout.get("status") == "ok"

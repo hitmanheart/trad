@@ -11,6 +11,7 @@ from pathlib import Path
 from zservices.trading.candidate_generation_config.index_service import (
     DEFAULT_CANDIDATE_GENERATION_VERSION_ID,
     CandidateGenerationConfigRegistry,
+    load_effective_candidate_generation_config_readonly,
     resolve_candidate_generation_config_for_trader,
 )
 
@@ -162,3 +163,33 @@ def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_pa
     reg.ensure_bootstrap_defaults(env_tag="global")
     current = reg.get_current("global") or {}
     assert str(current.get("version_id") or "") == DEFAULT_CANDIDATE_GENERATION_VERSION_ID
+
+
+def test_candidate_generation_registry_bootstrap_does_not_rewrite_unchanged_data(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    writes: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(reg, "_save", lambda env_tag, data: writes.append((env_tag, data)))
+
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    assert writes == []
+
+
+def test_candidate_generation_readonly_loader_does_not_bootstrap_registry(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.candidate_generation_config.index_service as index_service
+
+    reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
+    monkeypatch.setattr(index_service, "_get_default_candidate_generation_config_registry", lambda: reg)
+
+    config, version_id = load_effective_candidate_generation_config_readonly({}, env_tag="global")
+
+    assert config == {}
+    assert version_id is None
+    assert not (tmp_path / "runtime_data" / "candidate_generation_registry__global.json").exists()

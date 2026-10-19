@@ -27,19 +27,30 @@ def main() -> int:
     parser.add_argument("--execution-date", required=True)
     parser.add_argument("--recovery-id", required=True)
     args = parser.parse_args()
-    kwargs = {
-        "project_root": Path(str(args.project_root)),
-        "research_root": Path(str(args.research_root)),
-        "formal_account_root": Path(str(args.formal_account_root)),
-        "seed_date": str(args.seed_date),
-        "execution_date": str(args.execution_date),
-        "recovery_id": str(args.recovery_id),
-    }
-    result = (
-        plan_ai_trading_decision_epoch_recovery(**kwargs)
-        if args.command == "plan"
-        else execute_ai_trading_decision_epoch_recovery(**kwargs)
-    )
+    project_root = Path(str(args.project_root))
+    research_root = Path(str(args.research_root))
+    formal_account_root = Path(str(args.formal_account_root))
+    seed_date = str(args.seed_date)
+    execution_date = str(args.execution_date)
+    recovery_id = str(args.recovery_id)
+    if args.command == "plan":
+        result = plan_ai_trading_decision_epoch_recovery(
+            project_root=project_root,
+            research_root=research_root,
+            formal_account_root=formal_account_root,
+            seed_date=seed_date,
+            execution_date=execution_date,
+            recovery_id=recovery_id,
+        )
+    else:
+        result = execute_ai_trading_decision_epoch_recovery(
+            project_root=project_root,
+            research_root=research_root,
+            formal_account_root=formal_account_root,
+            seed_date=seed_date,
+            execution_date=execution_date,
+            recovery_id=recovery_id,
+        )
     sys.stdout.write(json.dumps(result, ensure_ascii=False, sort_keys=True) + "\n")
     return 0 if str(result.get("status") or "") in {"ready", "completed", "busy"} else 2
 

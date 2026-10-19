@@ -4297,6 +4297,63 @@ def test_seat_portfolio_env_research_lot_floor_projection_keeps_zero_and_cash_sh
     }
 
 
+def test_research_budget_lot_priority_projection_prefers_affordable_lots() -> None:
+    prices = {
+        "000001.SZ": 165.10,
+        "000002.SZ": 287.94,
+        "000003.SZ": 465.01,
+    }
+    frames = {
+        symbol: build_env_market_frame(
+            close=np.full(60, price),
+            symbol=symbol,
+        )
+        for symbol, price in prices.items()
+    }
+
+    def run(mode: str) -> list[dict[str, object]]:
+        env = _SeatPortfolioEnv(
+            symbol_to_df=frames,
+            window_size=20,
+            initial_balance=50_000.0,
+            trader_id="stable_rl_trainer",
+            seed=42,
+            seat_symbol_count=3,
+            action_space_family="continuous_target_position",
+            risk_params_override={"max_position_size": 0.8},
+            disable_dynamic_risk_scaling=True,
+            enable_fundamental=False,
+            enable_sector_features=False,
+            enable_cyq_features=False,
+            buy_execution_projection_mode=mode,
+        )
+        env.reset(seed=1, options={"fixed_active_symbols": list(prices)})
+        _obs, _reward, _terminated, _truncated, info = env.step(
+            np.asarray([0.05, 0.05, 0.052], dtype=np.float32)
+        )
+        return [
+            _as_dict(row)
+            for row in _as_list(info.get("trades") or [])
+            if isinstance(row, dict) and str(row.get("action") or "") == "buy"
+        ]
+
+    lot_floor_trades = run("research_lot_floor_projection_candidate_v1")
+    priority_trades = run("research_budget_lot_priority_projection_candidate_v1")
+    lot_floor_executed = [
+        str(row.get("symbol") or "")
+        for row in lot_floor_trades
+        if bool(row.get("executed"))
+    ]
+    priority_executed = [
+        str(row.get("symbol") or "")
+        for row in priority_trades
+        if bool(row.get("executed"))
+    ]
+
+    assert lot_floor_executed == ["000003.SZ"]
+    assert priority_executed == ["000001.SZ", "000002.SZ"]
+
+
 def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> None:
     out = _build_action_space_identity(
         env_family="seat_portfolio_v1",

@@ -55,3 +55,34 @@ def test_stock_pool_manager_status_readouts_keep_fixed_payload_shape() -> None:
     }
     assert manager.get_retry_status()["max_daily_retries"] == 3
     assert manager.get_fallback_status()["alert_level"] == "NORMAL"
+
+
+def test_stock_pool_build_can_skip_shared_runtime_metadata() -> None:
+    manager = object.__new__(StockPoolManager)
+    manager.logger = MagicMock()
+    manager.stock_pool = pd.DataFrame()
+    manager.last_update_date = None
+    manager.cache = None
+    manager._persist_last_built_stock_pool_meta = MagicMock()
+    stocks = pd.DataFrame({"symbol": ["000001.SZ"]})
+    filtered = stocks.copy()
+
+    with (
+        patch.object(manager, "get_all_stocks", return_value=stocks),
+        patch.object(manager, "filter_junk_stocks_with_report", return_value=(filtered, [])),
+    ):
+        result = manager.build_stock_pool(persist_runtime_meta=False)
+
+    pd.testing.assert_frame_equal(result, filtered)
+    manager._persist_last_built_stock_pool_meta.assert_not_called()
+
+    with (
+        patch.object(manager, "get_all_stocks", return_value=stocks),
+        patch.object(manager, "filter_junk_stocks_with_report", return_value=(filtered, [])),
+    ):
+        manager.build_stock_pool()
+
+    manager._persist_last_built_stock_pool_meta.assert_called_once_with(
+        stock_pool=filtered,
+        filter_report=[],
+    )

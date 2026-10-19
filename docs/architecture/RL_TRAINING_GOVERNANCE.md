@@ -61,6 +61,8 @@
 
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。formal 计划层拒绝大于 2 的 repeat；发布层还必须防御性确认身份严格为 `repeat_total=2`、`repeat_index=1 -> 2`，不得让第三 seed 成为发布者。
 - paired RAW 汇总从 `formal_reference_eval` 转为 `policy_raw_execution_evidence` 时，必须原样保留两 lane 的 `fairness_window_qualification`，使最终登记门能复验其中的训练截止日、评价窗口和替换资格。`temporal_overlap_diagnostic` 仅作展示，不能替代原生时间资格；缺失或重叠仍不得登记，不用当前日期补认历史结果。
+- seed1 lineage 的 `challenger_compare_summary` 必须与此次 `policy_raw_compare` 同源，优先使用其中的 `compare_summary`；旧格式缺少该摘要时才沿用 manifest 原摘要。独立 OOS 补评不改写原训练 manifest，故不得将原 overlap 摘要拼入新 OOS prior；同一比较报告内部的日期或资格矛盾仍按原门禁拒绝。
+- 独立 OOS 恢复 seed2 前，原 completed seed1 的 `stages.artifact.artifact_id` 必须为非空字符串，且与 request 的 `artifact_id`、结果的 `challenger_artifact_id` 完全一致；request/result 彼此相同不能替代原训练产物身份。缺失或畸形的 artifact stage 不从 metadata 或当前 registry 补认，须在启动 seed2 前拒绝，保持原 run 不变。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired policy RAW compare，并复用同日候选池、同窗、同隔离账户和同一费用/滑点语义。
 - seed1 lineage 生产者与 seed2 context 必须复用同一个有效 selection 身份构造，传递已有 `selection_identity`（实际 broad/fine 标的、候选日、观察版本、槽位和抽样语义）；不得仅在手工测试 payload 中补齐，也不得为缺字段放松晋级消费者。该身份内同时传递已有 `prepared_training_data_identity`，绑定附加特征、课程裁剪后的 stage1_broad/stage2_fine 内容摘要。formal seed2 在数据准备完成、模型学习前必须核对两阶段与 seed1 一致；缺失、非法或不一致即停止，不得把当前数据摘要补写成历史事实。最终既有 selection 身份一致性检查继续消费同一摘要。摘要不创建原始数据副本，只有重建结果一致才可恢复；不一致时原输入 unavailable，保留冠军并停止本次恢复，不自动刷新快照、重跑 seed1 或降低要求。训练前核验不限制显式 research-only/diagnostic-only 运行（含多 seed）；研究结果仍不能绕过正式晋级的一致性核验。缺少旧摘要不得成为所有后续训练的门禁，也不要求整个全局快照在训练 T 与 OOS E 之间永久不变。
 - 冻结实现必须只读复制一次 `trader_rl_incumbent_registry.json`，同一批次所有 repeat 的 policy RAW sidecar 只使用该批次快照，并在各自 run 内复制留痕，不得逐轮重读实时 registry。显式 `compare_baseline_run_id` 与冻结席位 manifest 的 run_id 不一致时必须在训练前拒绝；最终发布还必须在 registry 文件锁内核对当前席位 artifact 仍等于冻结 incumbent，若中途已变化则拒绝旧批次覆盖，避免两 seed 比较不同冠军、白跑或并发回退。
@@ -70,6 +72,7 @@
 - 当 challenger 已冻结 current selector，但 canonical `stock_selection_history` 在公平窗口内仍保留旧 selector 版本时，sidecar 必须复用现有选股历史重放能力，在本 run 的 `policy_raw_compare/current_selector_snapshot_history/` 重建最近 25 个交易日的隔离快照；不得改写 canonical history、正式 selector 或正式计划。重建后必须逐日核验 `as_of_date` 与冻结 selector 身份。registry 允许四席定向晋级，因此顶层 `stock_selector_version_id` 可能只是混合 registry 的聚合版本：单 trader challenger 必须优先比较该 trader 既有 `stock_selection_by_trader.<trader>.diagnostics.model_path`，不能拿其他席位更新形成的顶层版本号误判本席模型漂移；旧快照缺少席位模型路径时才回退严格比较顶层版本。任何缺日、被评估席位模型路径不符、旧口径顶层版本不符或重放失败均 fail-closed，不得退回读取旧快照或将训练侧评估冒充 paired policy RAW evidence。
 - paired policy RAW sidecar 的 challenger/incumbent 模型身份只允许来自本 run 冻结的 registry override、manifest 与 current-incumbents snapshot；不得借用 replay `research_experiment_flags` 授权 observation schema 或行为分支。schema 不属于该 trader 当前 formal/rollback 生命周期时必须在 serving 校验处 fail-closed，不得通过 replay 实验开关绕过。
 - policy RAW 的 `use_resume=true` 只允许复用语义完整的计划和 25d 证据：计划文件存在但缺少完整 `policy_raw_target_rows`，或历史 replay item 为 partial/error/证据不足时，必须重新生成/重放；不得把旧缺证产物恢复成候选能力失败，也不得把普通 formal/current 回放的恢复规则扩大到 RAW。
+- receipt-bound current-selector 重建的财报来源固定为 reader lease 内 unified 季度原表的单次内存 PIT provider，不读写工作区财报缓存；实际季度文件进入既有输入receipt，selector replay身份升级为v2以隔离旧缓存来源。缺财报仍保留既有缺失特征语义；同代部分恢复和seed2沿相同源输入，源内容变化须使用新研究身份，不覆盖旧产物。此项不恢复历史vintage、不改变模型/reward/正式selector，也不新增全局训练门。
 - iofast 的 policy RAW sidecar 在读取租约内首次执行时，须将实际 unified 根目录的 ready 快照代次保存为既有 request 的 `evaluation_snapshot_input_receipt`，并通过 replay 的 `selection_identity` 纳入计划指纹。恢复必须复读并匹配原 receipt；换代、缺失或无代次证据的旧产物不得补认或混用，须保留原证据并另行生成研究 recheck。此身份依赖唯一刷新器和读取租约，只约束该 sidecar 的快照恢复；不代表 live SSOT、历史 PIT 或双 seed 全部观察输入已经冻结。
 - 上述 receipt 必须来自各 lane 实际 replay 报告的 request，原样进入既有 policy RAW compare；任一 lane 有证据时，两份完整 receipt 必须有效且相同。正式 repeat 预判、双 seed 共识与 registry 写入独立校验标准摘要和评价日期，并要求两个 seed 相同。seed2 在回放前沿用 seed1 已验证的 receipt，快照换代不得自动改绑。已完成模型的新 OOS 补评属于新评价组，只保留该次 request 自己的恢复绑定，不继承旧训练期 overlap prior，也不据此自动取得双 seed 资格。旧结果或 live 研究缺证仍可用于诊断，但不具备正式晋级资格；不得读取当前 marker 为旧结果补证。该摘要是输入一致性证明，不能替代原始数据 PIT、全部外部观察输入冻结或模型效果证据。
 - 显式使用冻结 execution snapshot 的 RAW rolling 账户，成交与当日账户估值须消费同一份已验证行情；账户快照服务复用当次可选价格输入，不再为该次估值重读 UDM。空映射不能触发默认行情回退；持仓缺价格、价格非法或停牌无 bar 仅有撮合占位值时，须在追加成交前明确拒绝，保留原研究状态。无真实行情日期的前日估值不能延长原 30 日回看范围。默认正式 F/A 估值入口不变；该读取语义须进入现有 RAW 恢复指纹，旧估值产物不得混用。此项只证明 rolling 账户接线，不替代独立评价器、历史 PIT 或正式晋级全链证明。
@@ -148,6 +151,15 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 - 2026-10-10 单席同输入/seed/selection、同 `512/256` smoke 对照 `6b1a3c6828e8`（默认）与 `9d60f74b76b6`（投影）：买入请求/成交/整手阻塞分别为 `49/21/28` 与 `36/36/0`，但投影侧 20 笔中 3 笔的执行金额超过原始请求 10 倍，最大 22.74 倍，且成交总额高于原始请求总额。投影改变训练环境及后续动作，不能把成交率或单 episode 盈亏差解释为策略改善。该单变量假设在当前窗口已关闭，候选维持 `not_ready`；正式 schedule、request 与自动消费者均不配置此模式，显式 research-only 入口仅保留旧批次复现能力，不再据此同窗扩跑或正式晋级。隔离产物保持不可变；代码退役需另行完成消费者与历史复现边界核对。
 - 2026-10-10 消费者闭包核对确认：正式 `config/training_schedule.json`、task request、receipt、自动 scheduler 和正式模型入口均未配置该候选；现存有效消费者仅为显式 research CLI、runtime 兼容路径及隔离测试。候选代码因此继续保留为旧批次复现兼容面，不得被解释为可用研究假设，也不得接入正式 selector、reward、registry、账户、订单或调度。
 
+### 3.2B.1 research-only 预算感知一手排序候选
+
+- 单变量假设：在复用 `research_lot_floor_projection_candidate_v1` 的一手投影和现金约束时，仅把缩放后仍低于一手的买入请求按一手金额升序处理；已经达到一手的请求继续按原始目标金额优先。目的只是减少预算被高价一手先占用后造成的可避免整手拒单，不改变 selector、reward、正式资金仲裁、订单或账户语义。
+- 现有结构已足够承载该假设：沿用 `buy_execution_projection_mode`、同一 `execute_buy_requests`、既有执行诊断和隔离 batch；不新增训练链、账户、registry 或长期比较脚本。新模式为 `research_budget_lot_priority_projection_candidate_v1`，只允许 research-only smoke/diagnostic，formal 入口拒绝。
+- 当前确定性反例来自 2026-10-09 stable research trace：现金 50,000 时，按目标金额先买 300502.SZ（一手约 46,501）只成交 1 笔；按一手金额升序先买 603259.SH 与 688041.SH（含手续费合计约 45,314）可成交 2 笔。该反例只证明执行排序损耗，不证明收益改善。
+- 验收标准：同一冻结日期、seed、候选池和费用口径下，覆盖低于一手、已达一手、现金不足、零目标和不可交易边界；比较有效成交数、整手阻塞、拒单原因、现金不超支及原始请求/执行金额留痕。任一现金越界、优先级语义漂移、拒单原因无法逐单解释或小批量没有稳定执行改善时停止候选。
+- 研究产物必须继续留在隔离 batch/run，不能写正式 registry、latest/history、账户、订单、计划或调度；即使 smoke 的收益指标变化，也不能作为盈利或正式晋级证据。
+- 2026-10-19 严格 paired smoke（2026-10-09、seed=42、四席、同 selection reuse、同 64+64 budget、同费用与输入身份）确认 baseline `training_cash_only_v1` 与该候选仅执行模式不同：候选买入 lot blocking 下降，但 48 笔投影请求的执行金额至少达到原请求 10 倍，最大约 `147.54x`。该结果触发停止标准；候选维持 `not_ready` 并关闭扩跑，不能据此宣称成交、收益或模型能力改善。正式 schedule、request、registry、账户和订单消费者均未接入该模式。
+
 ### 3.2C research-only 一手尺度输入候选
 
 - 单变量假设：以现行 v11 为基线，只增加各 active slot 的 `slot_reference_buy_lot_nav_ratio`，使相同价格形态但不同本金的空仓状态可区分。现有比例字段不表达这一共同尺度，v12 的持仓天数字段也不能改作金额；不叠加 holding_age，不改 action、reward、资金仲裁、订单下限或费用。
@@ -155,6 +167,10 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：严格训练后�
 - 有效 active slot 在空仓和持仓时均生成尺度；空补位槽继续全零。有效候选缺价、非有限或非正价格/净值、不能以float32表示的比值明确拒绝，不用零伪装可负担；原持仓上下文的空仓零语义保留。训练与 serving 必须调用同一构造函数和请求日价格口径。
 - 八槽候选为493维，与v12可能同维但语义不同，必须由独立schema、特征名和feature_set_id进入既有兼容签名；不得加载v11/v12权重续训。现行四席formal map保持v11，正式serving与registry继续拒绝该候选。仅显式候选授权、research-only lane、registry_write_enabled=false及既有研究override文件身份同时成立时允许研究serving；批次继续强制scratch和隔离产物。
 - 当前消费者仅为输入可辨识性及训练/serving一致性验证，不启动优化或实际回放。验收覆盖v11原值不变、空仓尺度变化、空槽、缺失/非法输入、复读及重复调用、worker透传、训练/serving同义、同维v12签名不兼容和正式拒绝；任何接线不一致先停止，不新增兼容兜底。此阶段不提供盈利或晋级证据。验收不能成立或后续单变量实验无增益时停止该候选，按消费者闭包退役；回滚仅撤本候选增量，不回退已有修复或正式历史。
+- 2026-10-19 四席 research-only smoke `d1f0d6acb26a`（2026-10-09、seed=42、64+64、同 selection reuse、baseline `training_cash_only_v1`）确认 v13 输入链和研究隔离成立：stable/trend/opportunistic/explorer 的买入成交分别为 `0/53`、`11/71`、`23/48`、`2/76`；逐单 `projected_buy_value` 均未超过原始 `requested_buy_value`，每步执行总额也未超过该步原始请求预算，投影放大问题未复现。该小批量只证明执行金额边界恢复，不能证明成交机会、收益或模型能力改善；stable 与 explorer 仍有明显整手阻塞，候选继续保持 research-only/collecting，不进入正式晋级。
+- 同一批次的严格 PIT 资格目前为 `unavailable`：四席均绑定 `kmeans_transformer_20261018_034022_e8fac2d9_7cb8b028`，其 registry `sample_dates.end=2026-10-16`，晚于该 smoke 的 `as_of_date=2026-10-09`。Docker 复读确认实际逐日 facts 行可截到 10-09，但不能把一个在截止日之后拟合的模型当作历史 PIT 模型；当前 manifest 也没有记录或阻断该模型拟合截止日。因此上述成交统计只能作为执行机制/隔离的暂时诊断，不能作为严格 PIT 的执行证据、训练证据或晋级依据。
+- 同一 batch 的逐单归因显示：stable `53/53`、trend `60/71`、opportunistic `25/48`、explorer `74/76` 的原始买入请求低于一手；stable 请求时现金约 50,000 且全部为 `lot_size_blocked`，opportunistic 另有 1 笔 `limit_up_block_buy`。因此当前主要矛盾是动作/目标仓位产生的金额与一手尺度不匹配，不能归因给候选过滤、共享现金分配或 reward；后续单变量研究应继续保持 baseline 执行器，优先验证动作/目标仓位表达，避免恢复整手金额放大投影。
+- 进一步只读核验四席共 248 个买入请求：212 个原始请求低于一手，211 个最终为 `lot_size_blocked`；其中 182 个在 trace 可见现金足够覆盖一手金额加 5 元最低佣金，29 个是一手金额本身超过当时可用现金。`execute_buy_requests` 对 `lot_size_blocked` 不增加 `invalid_action_count`，因此本 batch 的整手阻塞没有进入既有无效动作罚项。Docker 既有边界测试和 `RL_MAINLINE_GUIDE` 均确认：一手舍入导致的买入未成交只保留执行诊断，不计为无效策略动作。按当前 `invalid_action_penalty=0.001` 做 no-write 反事实，四席额外罚项约为 `0.053/0.060/0.025/0.074`，足以改变动作行为；因此“把整手阻塞计入 reward 惩罚”的假设与现有 reward 契约冲突，本轮关闭，不训练、不改 reward。后续唯一研究方向回到动作/目标仓位表达层，保持 baseline 执行器和正式 reward 不变。
 
 ### 3.3 只读训练快照的本地数据缓存
 

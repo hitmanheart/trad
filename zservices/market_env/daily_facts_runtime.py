@@ -171,6 +171,8 @@ def _build_active_context_from_pointer_payload(pointer_payload: dict[str, object
     perf = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
     raw_feature_names = perf.get("feature_names")
     feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
+    raw_sample_dates = perf.get("sample_dates")
+    sample_dates = raw_sample_dates if isinstance(raw_sample_dates, dict) else {}
     feature_profile = (
         str(payload.get("model_feature_profile") or "").strip()
         or str(perf.get("model_feature_profile") or "").strip()
@@ -190,6 +192,9 @@ def _build_active_context_from_pointer_payload(pointer_payload: dict[str, object
         "model_path": str(model_path).replace("\\", "/"),
         "model_feature_profile": str(feature_profile),
         "model_feature_count": int(feature_count),
+        "model_training_sample_start_date": str(sample_dates.get("start") or ""),
+        "model_training_sample_end_date": str(sample_dates.get("end") or ""),
+        "model_training_sample_dates_source": "registry.performance_metrics.sample_dates",
         "tags": list(tags),
         "source": "formal_pointer",
         "pointer_generated_at": str(payload.get("generated_at_utc") or "").strip() or None,
@@ -218,6 +223,8 @@ def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]
     performance = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
     raw_feature_names = performance.get("feature_names")
     feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
+    raw_sample_dates = performance.get("sample_dates")
+    sample_dates = raw_sample_dates if isinstance(raw_sample_dates, dict) else {}
     feature_profile = str(
         performance.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE
     )
@@ -237,6 +244,9 @@ def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]
             len(feature_names)
             or len(get_market_env_model_feature_names(profile=feature_profile))
         ),
+        "model_training_sample_start_date": str(sample_dates.get("start") or ""),
+        "model_training_sample_end_date": str(sample_dates.get("end") or ""),
+        "model_training_sample_dates_source": "registry.performance_metrics.sample_dates",
         "tags": tags,
         "source": "registry_bound_version",
     }
@@ -1168,16 +1178,31 @@ def load_bound_market_env_daily_facts_frame(
             "actual_end_date": str(pd.Timestamp(indexed.index.max()).date()),
             "path": str(path).replace("\\", "/"),
         }
-    return indexed, {
+    scoped = indexed
+    if start_ts is not None:
+        scoped = scoped.loc[scoped.index >= start_ts]
+    if end_ts is not None:
+        scoped = scoped.loc[scoped.index <= end_ts]
+    if scoped.empty:
+        return pd.DataFrame(), {
+            "status": "bound_range_empty",
+            "model_version_id": version_id,
+            "required_start_date": str(start_ts.date()) if start_ts is not None else "",
+            "required_end_date": str(end_ts.date()) if end_ts is not None else "",
+            "path": str(path).replace("\\", "/"),
+        }
+    return scoped, {
         "status": "ready",
         "source": "bound_market_env_daily_facts",
         "binding_semantics": "immutable_consumer_model_version",
         "path": str(path).replace("\\", "/"),
         "model_version_id": version_id,
         "index_symbol": str(index_symbol),
-        "row_count": int(len(indexed)),
-        "trade_date_min": str(pd.Timestamp(indexed.index.min()).date()),
-        "trade_date_max": str(pd.Timestamp(indexed.index.max()).date()),
+        "row_count": int(len(scoped)),
+        "trade_date_min": str(pd.Timestamp(scoped.index.min()).date()),
+        "trade_date_max": str(pd.Timestamp(scoped.index.max()).date()),
+        "requested_start_date": str(start_ts.date()) if start_ts is not None else "",
+        "requested_end_date": str(end_ts.date()) if end_ts is not None else "",
     }
 
 

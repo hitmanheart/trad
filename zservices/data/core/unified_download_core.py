@@ -12,7 +12,6 @@
 import logging
 import os
 import re
-import tempfile
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -1043,25 +1042,15 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 )
 
             full_path.parent.mkdir(parents=True, exist_ok=True)
-            if full_path.exists() and force:
-                try:
-                    full_path.unlink()
-                except (RuntimeError, OSError, TypeError, ValueError):
-                    pass
-            elif full_path.exists() and allow_existing_refresh:
-                try:
-                    import pandas as pd
-
-                    existing_df = pd.read_csv(full_path)
-                except (OSError, TypeError, ValueError, AttributeError):
-                    existing_df = None
+            if full_path.exists() and full_path.stat().st_size > 0:
+                existing_df = pd.read_csv(full_path)
                 df = self._merge_period_snapshot_data(
                     data_type=data_type,
                     period_yyyymmdd=period_yyyymmdd,
                     existing_df=existing_df,
                     new_df=df,
                 )
-            df.to_csv(full_path, index=False, encoding="utf-8")
+            AtomicFileWriter.write_csv(df, full_path)
 
             try:
                 file_size_kb = round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
@@ -1127,7 +1116,6 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         rel_path = self._get_period_rel_path(data_type=data_type, period=period_yyyymmdd)
         full_path = self.data_root / rel_path
-        tmp_path: Path | None = None
         try:
             requested_symbols = symbols
             if requested_symbols is None:
@@ -1189,19 +1177,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 existing_df=existing_df,
                 new_df=new_df,
             )
-            full_path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                newline="",
-                suffix=".csv.tmp",
-                dir=full_path.parent,
-                delete=False,
-            ) as tmp_file:
-                tmp_path = Path(tmp_file.name)
-                merged_df.to_csv(tmp_file, index=False)
-            os.replace(tmp_path, full_path)
-            tmp_path = None
+            AtomicFileWriter.write_csv(merged_df, full_path)
             self._update_snapshot_metadata_from_file(
                 data_type=data_type,
                 key=period_yyyymmdd,
@@ -1225,11 +1201,6 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 },
             )
         except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
             return DownloadResult(
                 status=DownloadStatus.FAILED,
                 data_type=data_type.value,
@@ -1282,18 +1253,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         data_type: DataType,
         period_yyyymmdd: str,
-        existing_df,
-        new_df,
-    ):
-        import pandas as pd
-
-        if existing_df is None or getattr(existing_df, "empty", True):
-            return new_df
-        if new_df is None or getattr(new_df, "empty", True):
-            return existing_df
-
+        existing_df: pd.DataFrame | None,
+        new_df: pd.DataFrame | None,
+    ) -> pd.DataFrame:
         if data_type != DataType.FINA_INDICATOR:
-            return new_df
+            return new_df if new_df is not None else pd.DataFrame()
 
         existing_norm = cls._normalize_period_snapshot_df(
             data_type=data_type,
@@ -1310,33 +1274,12 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if new_norm.empty:
             return existing_norm
 
-        combined = pd.concat([existing_norm, new_norm], ignore_index=True)
-        if "symbol" not in combined.columns:
-            return new_norm
-
-        if "end_date" not in combined.columns:
-            combined["end_date"] = str(period_yyyymmdd)
-        if "ann_date" not in combined.columns:
-            combined["ann_date"] = ""
-
-        combined["symbol"] = combined["symbol"].astype(str)
-        combined["end_date"] = combined["end_date"].astype(str)
-        combined["ann_date"] = combined["ann_date"].astype(str)
-
-        combined = combined.sort_values(
-            by=["symbol", "end_date", "ann_date"],
-            kind="mergesort",
+        combined = cls._normalize_period_snapshot_df(
+            data_type=data_type,
+            df=pd.concat([existing_norm, new_norm], ignore_index=True),
+            period_yyyymmdd=period_yyyymmdd,
         )
-        combined = combined.drop_duplicates(
-            subset=["symbol", "end_date"],
-            keep="last",
-        ).reset_index(drop=True)
-
-        cols: list[str] = list(existing_norm.columns)
-        for col in list(new_norm.columns):
-            if col not in cols:
-                cols.append(col)
-        return combined.reindex(columns=cols)
+        return combined.sort_values(by=["symbol", "end_date", "ann_date"], kind="mergesort").reset_index(drop=True)
 
     def _derive_share_capital_snapshot_from_fundamental_snapshot(
         self,
@@ -2202,11 +2145,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
         return df
 
     @staticmethod
-    def _normalize_period_snapshot_df(*, data_type: DataType, df, period_yyyymmdd: str):
+    def _normalize_period_snapshot_df(
+        *, data_type: DataType, df: pd.DataFrame | None, period_yyyymmdd: str,
+    ) -> pd.DataFrame:
         """将 provider 返回的 period snapshot DataFrame 归一到既有落盘口径（列名/列集合）。"""
-        import pandas as pd
-
-        if df is None or getattr(df, "empty", True):
+        if df is None or df.empty:
             return pd.DataFrame()
 
         df = df.copy()
@@ -2214,6 +2157,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if data_type == DataType.FINA_INDICATOR:
             # 约束：保留用于 PIT 对齐与特征工程的子集字段，避免文件膨胀。
             df = df.rename(columns={"ts_code": "symbol"})
+            if not df.columns.is_unique or not {"symbol", "ann_date", "end_date"}.issubset(df.columns):
+                raise ValueError("fina_indicator_missing_or_duplicate_identity_columns")
             cols = [
                 "symbol",
                 "ann_date",
@@ -2228,16 +2173,25 @@ class UnifiedDataDownloadCore(UnifiedManager):
             # IMPORTANT: ann_date/end_date must be stable YYYYMMDD strings.
             # Provider data may contain NaN which makes pandas infer float and write "20230425.0".
             # Fix it at the source so PIT gating works and files are audit-friendly.
-            def _fmt_yyyymmdd(col: str) -> None:
-                if col not in df.columns:
-                    return
+            for col in ("ann_date", "end_date"):
                 s = pd.to_numeric(df[col], errors="coerce").astype("Int64")
                 df[col] = s.map(lambda v: f"{int(v):08d}" if pd.notna(v) else "")
 
-            _fmt_yyyymmdd("ann_date")
-            _fmt_yyyymmdd("end_date")
-            if "symbol" in df.columns:
-                df["symbol"] = df["symbol"].astype(str)
+            symbols = df["symbol"].astype("string").str.strip()
+            if symbols.isna().any() or symbols.eq("").any():
+                raise ValueError("fina_indicator_empty_symbol")
+            df["symbol"] = symbols
+            for column in ("ann_date", "end_date"):
+                dates = df[column]
+                if not dates.str.fullmatch(r"[0-9]{8}", na=False).all() or pd.to_datetime(
+                    dates, format="%Y%m%d", errors="coerce",
+                ).isna().any():
+                    raise ValueError(f"fina_indicator_invalid_date:{column}")
+            if not df["end_date"].eq(str(period_yyyymmdd)).all():
+                raise ValueError("fina_indicator_report_period_mismatch")
+            df = df.drop_duplicates().reset_index(drop=True)
+            if df.duplicated(subset=["symbol", "ann_date", "end_date"]).any():
+                raise ValueError("fina_indicator_conflicting_disclosure_identity")
             return df
 
         raise ValueError(f"unsupported period snapshot normalize: {data_type} period={period_yyyymmdd}")

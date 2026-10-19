@@ -232,6 +232,7 @@ def test_ensure_current_outbox_reprepares_when_execution_day_outbox_is_stale_pol
             "status": "sealed",
             "research_only": True,
             "track_id": "A",
+            "plan_date": "2026-09-10",
             "execution_date": "2026-09-11",
         },
     )
@@ -377,6 +378,7 @@ def test_ensure_current_outbox_does_not_stop_at_prior_day_selection(
             "status": "sealed",
             "research_only": True,
             "track_id": "A",
+            "plan_date": "2026-09-10",
             "execution_date": "2026-09-11",
         },
     )
@@ -414,6 +416,7 @@ def test_ensure_current_outbox_stops_when_execution_day_account_is_advanced(
             "status": "sealed",
             "research_only": True,
             "track_id": "A",
+            "plan_date": "2026-09-10",
             "execution_date": "2026-09-11",
         },
     )
@@ -862,6 +865,46 @@ def _target_plan(*, include_account_portfolio: bool = False) -> dict[str, object
     return target_plan
 
 
+def _write_real_request_account(research: Path) -> dict[str, object]:
+    """Freeze identity through the real isolated account producer."""
+    from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+    from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
+
+    project = next(parent.parent for parent in research.parents if parent.name == "ai_trading")
+    account_root = research / "accounts" / "A"
+    if not (account_root / "account_epoch.json").exists():
+        seed_root = project / "fixture_cash_seed"
+        _write_json(
+            seed_root / "account_epoch.json",
+            {"schema_version": 1, "epoch_id": "fixture_formal_seed", "reset_at": "2026-01-02", "initial_capital": 200000.0},
+        )
+        seed_service = AccountSnapshotService(
+            ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=seed_root)),
+            snapshot_paths=AccountSnapshotPaths(base_dir=seed_root),
+        )
+        assert seed_service.try_build_account_config(as_of_date="2026-01-02") is not None
+        svc.prepare_rolling_research_account(
+            seed_account_root=seed_root,
+            output_root=account_root,
+            first_day="2026-01-02",
+            lane_id="A",
+            copy_event_prefix=False,
+        )
+        svc.carry_forward_research_account_snapshot(
+            account_root=account_root,
+            prior_snapshot_date="2026-01-02",
+            execution_date="2026-01-05",
+            lane_id="A",
+        )
+    _inputs, identity, blockers = svc.build_ai_trading_decision_account_input(
+        project_root=project,
+        a_track_account_root=account_root,
+        a_track_account_snapshot_path=account_root / "account_snapshot_history" / "2026-01-05_account_snapshot.json",
+        as_of_date="2026-01-05",
+    )
+    return identity if not blockers else {}
+
+
 def _write_validated_exchange_history(
     research: Path,
     *,
@@ -871,6 +914,7 @@ def _write_validated_exchange_history(
     validated_at: str = "2026-01-06T09:29:01+08:00",
 ) -> None:
     compact = _compact_request()
+    compact["upstream_identity_refs"] = {"account_state": _write_real_request_account(research)}
     if current_request:
         compact["schema_version"] = "ai_trading_decision_compact_request_v4"
         compact["input_schema_version"] = "ai_trading_decision_input_v4"
@@ -936,6 +980,254 @@ def _patch_enabled_policy(monkeypatch: pytest.MonkeyPatch) -> None:
             "portfolio_gross_exposure_account": 0.8,
         },
     )
+
+
+def _account_guard_fixture_bytes(research: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(research).as_posix(): path.read_bytes()
+        for path in research.rglob("*")
+        if path.is_file() and "locks" not in path.relative_to(research).parts
+    }
+
+
+@pytest.mark.parametrize("scenario", ["old_first", "old_last", "advanced", "stale_only"])
+def test_ensure_current_outbox_scans_past_stale_account_without_repreparing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    identity = _write_real_request_account(research)
+    assert identity["account_scope"] == "unified_a_account"
+    stale_id = "atd_" + ("f" if scenario == "old_last" else "0") * 32
+    current_id = "atd_" + ("0" if scenario == "old_last" else "f") * 32
+    current_compact = _compact_request()
+    current_compact["upstream_identity_refs"] = {"account_state": identity}
+    stale_compact = json.loads(json.dumps(current_compact))
+    stale_compact["upstream_identity_refs"]["account_state"]["epoch_id"] = "old_account_epoch"
+
+    def expected_envelope(**kwargs: object) -> dict[str, object]:
+        compact = kwargs["compact_request"]
+        assert isinstance(compact, dict)
+        refs = compact["upstream_identity_refs"]
+        request_id = current_id if refs["account_state"]["epoch_id"] == identity["epoch_id"] else stale_id
+        return {
+            "request_id": request_id,
+            "policy_sha256": "current-policy",
+            "bundle": {"bundle_sha256": "current-bundle"},
+            "compact_request": compact,
+        }
+
+    for compact in (
+        [stale_compact, current_compact]
+        if scenario in {"old_first", "old_last"}
+        else [stale_compact]
+    ):
+        envelope = expected_envelope(compact_request=compact)
+        _write_json(research / "outbox" / f"{envelope['request_id']}.json", envelope)
+    _write_json(
+        research / "execution_selections/A/2026-01-06.json",
+        {
+            "status": "sealed", "research_only": True, "track_id": "A",
+            "plan_date": "2026-01-05", "execution_date": "2026-01-06",
+            "account_epoch_id": identity["epoch_id"],
+        },
+    )
+    if scenario == "advanced":
+        svc.carry_forward_research_account_snapshot(
+            account_root=research / "accounts/A",
+            prior_snapshot_date="2026-01-05", execution_date="2026-01-06", lane_id="A",
+        )
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(svc, "build_ai_trading_decision_outbox_envelope", expected_envelope)
+    monkeypatch.setattr(
+        svc, "prepare_ai_trading_decision_shadow_day",
+        lambda **_kwargs: pytest.fail("stale outbox must not trigger a new preparation"),
+    )
+    before = _account_guard_fixture_bytes(research)
+    for _attempt in range(2):
+        result = svc.ensure_current_ai_trading_decision_outbox(
+            execution_date="2026-01-06", project_root=project, research_root=research,
+            calendar_service=_EnsureCalendar(["2026-01-02", "2026-01-05", "2026-01-06"]),
+            now=datetime(2026, 1, 6, 0, 40, tzinfo=timezone.utc),
+        )
+        if scenario == "stale_only":
+            assert result["status"] == "input_unavailable"
+            assert "a_request_account_identity_mismatch:epoch_id" in result["blockers"]
+        else:
+            assert result["status"] == "idle"
+            assert result["reason"] == (
+                "execution_day_account_already_advanced"
+                if scenario == "advanced"
+                else "execution_day_outbox_already_prepared"
+            )
+        assert result["write_performed"] is False
+        assert _account_guard_fixture_bytes(research) == before
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "epoch_id", "seed_state_digest", "snapshot_content_digest",
+        "seat_state_content_digest", "source_events_sha256", "source_event_count",
+        "account_root", "account_snapshot_path", "missing_identity", "empty_identity",
+        "missing_snapshot", "wrong_snapshot_date", "empty_snapshot",
+    ],
+)
+def test_finalize_rejects_stale_account_before_validator_without_business_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_validated_exchange_history(research, current_request=True)
+    outbox_path = research / "outbox" / f"{REQUEST_ID}.json"
+    outbox = json.loads(outbox_path.read_text(encoding="utf-8"))
+    compact = outbox["compact_request"]
+    identity = compact["upstream_identity_refs"]["account_state"]
+    assert identity["account_scope"] == "unified_a_account"
+    snapshot_path = research / "accounts/A/account_snapshot_history/2026-01-05_account_snapshot.json"
+    if case == "missing_identity":
+        compact.pop("upstream_identity_refs")
+    elif case == "empty_identity":
+        compact["upstream_identity_refs"]["account_state"] = {}
+    elif case == "missing_snapshot":
+        snapshot_path.unlink()
+    elif case == "wrong_snapshot_date":
+        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        snapshot["as_of_date"] = "2026-01-02"
+        _write_json(snapshot_path, snapshot)
+    elif case == "empty_snapshot":
+        _write_json(snapshot_path, {})
+    elif case == "source_event_count":
+        identity[case] += 1
+    else:
+        identity[case] = "incorrect"
+    _write_json(outbox_path, outbox)
+    if case == "epoch_id":
+        _write_json(
+            research / "inbox" / REQUEST_ID / "shadow_finalize_receipt.json",
+            {"request_id": REQUEST_ID, "status": "materialized", "account_write_performed": False},
+        )
+    _patch_enabled_policy(monkeypatch)
+    monkeypatch.setattr(
+        svc, "validate_and_publish_ai_trading_decision_response",
+        lambda **_kwargs: pytest.fail("stale account reached writable validator"),
+    )
+    before = _account_guard_fixture_bytes(research)
+    for _attempt in range(2):
+        result = svc.finalize_ai_trading_decision_shadow_plan(
+            request_id=REQUEST_ID, project_root=project, research_root=research,
+        )
+        assert result["status"] == "input_unavailable"
+        assert result["blockers"]
+        assert result["write_performed"] is False
+        assert result["account_write_performed"] is False
+        assert _account_guard_fixture_bytes(research) == before
+
+
+@pytest.mark.parametrize("later_event", [False, True])
+def test_current_request_account_guard_uses_exact_date_prefix_and_stable_epoch_identity(
+    tmp_path: Path, later_event: bool,
+) -> None:
+    from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+
+    project, research = _project_and_research(tmp_path)
+    _write_validated_exchange_history(research, current_request=True)
+    outbox = json.loads((research / "outbox" / f"{REQUEST_ID}.json").read_text(encoding="utf-8"))
+    account_root = research / "accounts/A"
+    epoch_path = account_root / "account_epoch.json"
+    epoch = json.loads(epoch_path.read_text(encoding="utf-8"))
+    epoch["administrative_note"] = "metadata only"
+    _write_json(epoch_path, epoch)
+    if later_event:
+        AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).append_event(
+            {"event_id": "later_account_deposit", "event_time": "2026-01-06T20:00:00+08:00", "type": "deposit", "payload": {"amount": 1.0}}
+        )
+    before = _account_guard_fixture_bytes(research)
+    for _attempt in range(2):
+        assert svc._current_request_account_errors(
+            compact_request=outbox["compact_request"], project_root=project, research_root=research,
+        ) == []
+    assert _account_guard_fixture_bytes(research) == before
+
+
+def test_finalize_current_account_reaches_real_order_builder_after_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_plan_root(research / "plans/A/fallback/2026-01-05")
+    _write_validated_exchange_history(research, current_request=True)
+    _patch_enabled_policy(monkeypatch)
+    validations: list[str] = []
+
+    def validated(**kwargs: object) -> dict[str, object]:
+        validations.append(str(kwargs["request_id"]))
+        return {"status": "validated"}
+
+    monkeypatch.setattr(svc, "validate_and_publish_ai_trading_decision_response", validated)
+    monkeypatch.setattr(svc, "build_replay_plan_generation_config", lambda **_kwargs: TradingPlanGenerationConfig())
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID, project_root=project, research_root=research,
+    )
+    assert result["status"] == "materialized"
+    assert validations == [REQUEST_ID]
+    plan_path = research / "plans/A/validated/2026-01-05" / REQUEST_ID / "trading_plan_final.json"
+    final = json.loads(plan_path.read_text(encoding="utf-8"))
+    assert len(final["trading_plan"]["orders"]) == 4
+    assert all(row["quantity"] == 4000 for row in final["trading_plan"]["orders"])
+    assert final["execution_allowed"] is True
+    before = _account_guard_fixture_bytes(research)
+    repeated = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID, project_root=project, research_root=research,
+    )
+    assert repeated["write_status"] == "exists"
+    assert _account_guard_fixture_bytes(research) == before
+
+
+@pytest.mark.parametrize("request_id", [None, REQUEST_ID])
+def test_seal_does_not_adopt_old_account_validated_plan_into_current_epoch(
+    tmp_path: Path, request_id: str | None,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    _write_validated_exchange_history(research, current_request=True)
+    outbox_path = research / "outbox" / f"{REQUEST_ID}.json"
+    envelope = json.loads(outbox_path.read_text(encoding="utf-8"))
+    identity = envelope["compact_request"]["upstream_identity_refs"]["account_state"]
+    current_epoch = identity["epoch_id"]
+    fallback = research / "plans/A/fallback/2026-01-05"
+    validated = research / "plans/A/validated/2026-01-05" / REQUEST_ID
+    _write_plan_root(fallback)
+    _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
+    for path in svc._plan_files(fallback):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["account_identity"] = dict(identity)
+        payload["plan_metadata"]["account_epoch_id"] = current_epoch
+        _write_json(path, payload)
+    identity["epoch_id"] = "old_account_epoch"
+    _write_json(outbox_path, envelope)
+    for path in svc._plan_files(validated):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["account_identity"] = dict(identity)
+        payload["plan_metadata"]["account_epoch_id"] = "old_account_epoch"
+        payload["execution_allowed"] = True
+        _write_json(path, payload)
+    before = _account_guard_fixture_bytes(research)
+    if request_id is not None:
+        with pytest.raises(ValueError, match="a_execution_selection_request_account_invalid"):
+            svc.seal_ai_trading_decision_execution_selection(
+                project_root=project, research_root=research,
+                plan_date="2026-01-05", execution_date="2026-01-06", request_id=request_id,
+            )
+        assert _account_guard_fixture_bytes(research) == before
+        return
+    selection = svc.seal_ai_trading_decision_execution_selection(
+        project_root=project, research_root=research,
+        plan_date="2026-01-05", execution_date="2026-01-06", request_id=request_id,
+    )
+    assert selection["selection_source"] == "fallback"
+    assert selection["execution_allowed"] is False
+    assert selection["account_epoch_id"] == current_epoch
+    after = _account_guard_fixture_bytes(research)
+    added = set(after) - set(before)
+    assert added == {"execution_selections/A/2026-01-06.json"}
+    assert all(after[path] == content for path, content in before.items())
 
 
 def test_export_formal_f_raw_preserves_each_trader_raw_rows(tmp_path: Path) -> None:
@@ -1883,6 +2175,7 @@ def test_execution_selection_prefers_normal_validated_plan_and_is_idempotent(
     expected_source: str,
 ) -> None:
     project, research = _project_and_research(tmp_path)
+    _write_validated_exchange_history(research)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
@@ -1934,6 +2227,7 @@ def test_execution_selection_loads_with_relative_project_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project, research = _project_and_research(tmp_path)
+    _write_validated_exchange_history(research)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     validated = research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     _write_plan_root(validated, plan_kind="a_validated", request_id=REQUEST_ID)
@@ -2546,6 +2840,13 @@ def test_finalize_early_rejection_closes_only_current_normal_execution_window(
     _write_validated_exchange_history(research)
     competitor_id = "req-20260105-valid-new"
     if validated_competitor:
+        current_outbox = json.loads(
+            (research / "outbox" / f"{REQUEST_ID}.json").read_text(encoding="utf-8")
+        )
+        _write_json(
+            research / "outbox" / f"{competitor_id}.json",
+            {**current_outbox, "request_id": competitor_id},
+        )
         _write_plan_root(
             research / "plans" / "A" / "validated" / "2026-01-05" / competitor_id,
             plan_kind="a_validated",
@@ -2640,6 +2941,7 @@ def test_finalize_rejection_reuses_existing_execution_selection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project, research = _project_and_research(tmp_path)
+    identity = _write_real_request_account(research)
     _write_plan_root(research / "plans" / "A" / "fallback" / "2026-01-05")
     existing_request_id = "req-20260105-existing1"
     rejected_request_id = "req-20260105-rejected1"
@@ -2669,7 +2971,7 @@ def test_finalize_rejection_reuses_existing_execution_selection(
         research / "outbox" / f"{rejected_request_id}.json",
         {
             "request_id": rejected_request_id,
-            "compact_request": _compact_request(),
+            "compact_request": {**_compact_request(), "upstream_identity_refs": {"account_state": identity}},
             "policy": {"policy_version": "policy-v1"},
         },
     )
@@ -2782,26 +3084,17 @@ def _setup_authorized_rerun_before_execution_state(
         research / "plans" / "A" / "validated" / "2026-01-05" / REQUEST_ID
     )
     _write_plan_root(target_root, plan_kind="a_validated", request_id=REQUEST_ID)
+    _write_validated_exchange_history(
+        research,
+        decision_timing="authorized_rerun",
+    )
     svc.seal_ai_trading_decision_execution_selection(
         project_root=project,
         research_root=research,
         plan_date="2026-01-05",
         execution_date="2026-01-06",
     )
-    _write_validated_exchange_history(
-        research,
-        decision_timing="authorized_rerun",
-    )
     account_root = research / "accounts" / "A"
-    snapshot = {"status": "ok", "as_of_date": "2026-01-05"}
-    _write_json(
-        account_root
-        / "account_snapshot_history"
-        / "2026-01-05_account_snapshot.json",
-        snapshot,
-    )
-    _write_json(account_root / "account_snapshot_last.json", snapshot)
-    (account_root / "account_events.jsonl").write_text("", encoding="utf-8")
     return project, research, account_root, target_root
 
 
@@ -3244,10 +3537,6 @@ def test_existing_late_authorized_selection_carries_account_without_orders(
         "carry_forward_research_account_snapshot",
         lambda **_kwargs: ({"cash": 100000.0}, {"appended_fill_count": 0}),
     )
-    _write_json(
-        account_root / "account_epoch.json",
-        {"research_only": True, "lane_id": "A", "epoch_id": "research_a_test"},
-    )
     original_events = (account_root / "account_events.jsonl").read_bytes()
     account, result = svc._ensure_lane_account_for_day(
         project_root=project,
@@ -3555,6 +3844,28 @@ def test_prepare_and_authorized_rerun_share_the_same_process_lock(
         )
     assert len(observed_paths) == 2
     assert Path(observed_paths[0]) == Path(observed_paths[1])
+
+
+def test_finalize_returns_busy_when_shadow_prepare_lock_is_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path
+    research = project / "ai_trading" / "test" / "research"
+    monkeypatch.setattr(svc, "_load_policy_if_enabled", lambda **_kwargs: _ensure_policy())
+    monkeypatch.setattr(svc, "try_acquire_process_lock", lambda *, path: None)
+
+    result = svc.finalize_ai_trading_decision_shadow_plan(
+        request_id=REQUEST_ID,
+        project_root=project,
+        research_root=research,
+    )
+
+    assert result["status"] == "busy"
+    assert result["reason"] == "shadow_finalize_process_lock_busy"
+    assert result["lock_path"].endswith(
+        "ai_trading/test/research/locks/prepare_ai_trading_decision_shadow.lock"
+    )
 
 
 def test_authorized_rerun_rejects_after_account_advance(

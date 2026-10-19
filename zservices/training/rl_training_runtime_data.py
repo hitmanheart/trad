@@ -664,7 +664,7 @@ def _build_selector_replay_identity(
         }
     try:
         from zservices.trading.candidate_generation_config.index_service import (
-            load_effective_candidate_generation_config,
+            load_effective_candidate_generation_config_readonly,
         )
         from zservices.trading.replay.index_service import (
             calculate_stock_selection_replay_fingerprint,
@@ -696,7 +696,7 @@ def _build_selector_replay_identity(
                 "reason": "candidate_generation_version_missing",
                 "facts_only": True,
             }
-        candidate_config, candidate_version = load_effective_candidate_generation_config(
+        candidate_config, candidate_version = load_effective_candidate_generation_config_readonly(
             {},
             env_tag="global",
         )
@@ -1174,7 +1174,9 @@ def _load_universe_symbols_from_stock_pool(
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()
-        df = spm.get_stock_pool()
+        # RL data preparation is research/training scoped. It must not refresh
+        # the shared live-universe metadata consumed by UI and preflight views.
+        df = spm.get_stock_pool(persist_runtime_meta=False)
         if df is None or getattr(df, "empty", True):
             return []
         if "symbol" in df.columns:

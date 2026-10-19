@@ -30,7 +30,7 @@ def _stub_formal_current_replay_identity_builder(
 
     def _build_identity(**kwargs: object) -> dict[str, object]:
         return {
-            "schema_version": "formal_current_selector_replay_identity_v1",
+            "schema_version": "formal_current_selector_replay_identity_v2",
             "alignment_mode": "formal-current",
             "trading_days": list(kwargs.get("trading_days") or []),
             "trader_types": list(kwargs.get("trader_types") or []),

@@ -824,7 +824,7 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
 def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> None:
     import zservices.data.data_download_web_service as web_mod
 
-    _stub_asset_index_refresh(monkeypatch)
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     _stub_raw_snapshot_coverage_success(monkeypatch)
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
     monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
@@ -854,6 +854,10 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     assert status.completed == [{"update_id": "task-1", "status": "failed"}]
     assert out["non_blocking_failed_types"] == ["margin"]
     assert out["blocking_failed_types"] == []
+    assert asset_index_calls == []
+    asset_index_refresh = _require_mapping(out["trad_data_asset_index_refresh"])
+    assert asset_index_refresh["status"] == "skipped"
+    assert asset_index_refresh["reason"] == "download_failed"
 
 
 def test_download_single_day_marks_default_margin_partial_exchange_as_non_blocking(monkeypatch) -> None:

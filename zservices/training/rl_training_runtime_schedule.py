@@ -661,8 +661,8 @@ def build_relative_cross_seed_prior(
     selection = _dict_at(manifest, "selection")
     binding = _dict_at(metadata, "formal_candidate_snapshot_alignment")
     promotion = _dict_at(result, "promotion_decision")
-    summary = _dict_at(metadata, "compare_summary")
     policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
+    summary = _dict_at(policy_raw_compare, "compare_summary") or _dict_at(metadata, "compare_summary")
     if not manifest_path or not promotion or not policy_raw_compare:
         return {}
     identity: JsonDict = {

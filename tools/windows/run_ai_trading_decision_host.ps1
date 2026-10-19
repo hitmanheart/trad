@@ -295,6 +295,86 @@ function Get-Sha256 {
     return Get-FileSha256Local -Path $Path
 }
 
+function Assert-CurrentOutboxAccountIdentity {
+    param(
+        [Parameter(Mandatory = $true)][object]$Outbox,
+        [Parameter(Mandatory = $true)][string]$ProjectRoot,
+        [Parameter(Mandatory = $true)][string]$ResearchRoot
+    )
+    $compact = $Outbox.compact_request
+    $refs = $compact.upstream_identity_refs
+    $identity = $refs.account_state
+    $clock = $compact.decision_clock
+    if (
+        $compact -isnot [pscustomobject] -or $refs -isnot [pscustomobject] -or
+        $identity -isnot [pscustomobject] -or $clock -isnot [pscustomobject]
+    ) {
+        throw "outbox_account_identity_missing"
+    }
+    foreach ($field in @("epoch_id", "seed_state_digest", "snapshot_content_digest", "account_snapshot_path")) {
+        if ($identity.$field -isnot [string]) {
+            throw "outbox_account_identity_invalid"
+        }
+    }
+    $planDate = [string]$clock.as_of_date
+    $parsedDate = [DateTime]::MinValue
+    if (
+        -not [DateTime]::TryParseExact($planDate, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$parsedDate) -or
+        [string]$Outbox.as_of_date -cne $planDate
+    ) {
+        throw "outbox_account_plan_date_invalid"
+    }
+    if (
+        [string]::IsNullOrWhiteSpace([string]$identity.epoch_id) -or
+        [string]$identity.seed_state_digest -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]$identity.snapshot_content_digest -cnotmatch '^[0-9a-f]{64}$' -or
+        [string]::IsNullOrWhiteSpace([string]$identity.account_snapshot_path)
+    ) {
+        throw "outbox_account_identity_invalid"
+    }
+    $accountRoot = Join-Path $ResearchRoot "accounts\A"
+    $epochPath = Join-Path $accountRoot "account_epoch.json"
+    $snapshotPath = Join-Path $accountRoot "account_snapshot_history\${planDate}_account_snapshot.json"
+    $frozenPath = [string]$identity.account_snapshot_path
+    if ($frozenPath.StartsWith("/app/", [StringComparison]::Ordinal)) {
+        $frozenPath = $frozenPath.Substring(5)
+    }
+    if (-not [IO.Path]::IsPathRooted($frozenPath)) {
+        $frozenPath = Join-Path $ProjectRoot $frozenPath
+    }
+    if (-not [IO.Path]::GetFullPath($frozenPath).Equals(
+        [IO.Path]::GetFullPath($snapshotPath), [StringComparison]::OrdinalIgnoreCase
+    )) {
+        throw "outbox_account_snapshot_path_mismatch"
+    }
+    if (
+        -not (Test-Path -LiteralPath $epochPath -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $snapshotPath -PathType Leaf)
+    ) {
+        throw "outbox_account_state_missing"
+    }
+    $epoch = Get-Content -Raw -LiteralPath $epochPath -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+    $snapshot = Get-Content -Raw -LiteralPath $snapshotPath -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+    if (
+        $epoch -isnot [pscustomobject] -or $epoch.research_only -isnot [bool] -or
+        $epoch.research_only -ne $true -or
+        [string]$epoch.lane_id -cne "A" -or
+        [string]$epoch.epoch_id -cne [string]$identity.epoch_id -or
+        [string]$epoch.seed_state_digest -cne [string]$identity.seed_state_digest
+    ) {
+        throw "outbox_account_epoch_mismatch"
+    }
+    if (
+        $snapshot -isnot [pscustomobject] -or [string]$snapshot.status -cne "ok" -or
+        [string]$snapshot.as_of_date -cne $planDate -or
+        [string]$snapshot.epoch_id -cne [string]$identity.epoch_id -or
+        (Get-Sha256 -Path $snapshotPath) -cne [string]$identity.snapshot_content_digest
+    ) {
+        throw "outbox_account_snapshot_mismatch"
+    }
+}
+
 function Get-TextSha256 {
     param([Parameter(Mandatory = $true)][string]$Text)
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
@@ -1204,6 +1284,8 @@ if ($RequestId -and $script:SelectedRequestId -ne $RequestId) {
 if (-not (Test-PolicySnapshotMatch -Policy $script:Policy -Snapshot $script:Outbox.policy)) {
     throw "outbox_policy_identity_mismatch"
 }
+Assert-CurrentOutboxAccountIdentity -Outbox $script:Outbox `
+    -ProjectRoot $resolvedProjectRoot -ResearchRoot $resolvedResearchRoot
 $hasIncidentRecovery = $null -ne $script:Outbox.incident_recovery
 if ($AuthorizedRerun -and -not $hasIncidentRecovery) {
     throw "authorized_rerun_outbox_required"

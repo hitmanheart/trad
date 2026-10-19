@@ -575,7 +575,6 @@ def test_single_seat_snapshot_cannot_restore_inconsistent_holdings(fault: str) -
     ("production_aligned_replay", None, "policy_raw_seat_local"),
     ("production_aligned_replay", "historical-production", "policy_raw_seat_local"),
     ("production_aligned_replay", "formal-current", "formal_current"),
-    ("production_aligned_replay", "formal-current", "policy_raw_seat_local_after_budget"),
 ])
 def test_explicit_frozen_report_rejects_modes_that_would_ignore_input(evidence, alignment, target):
     from zservices.trading import trading_plan_offline_evaluation_service as svc

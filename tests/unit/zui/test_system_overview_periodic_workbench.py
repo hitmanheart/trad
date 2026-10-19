@@ -459,6 +459,35 @@ def test_paper_trading_summary_section_surfaces_execution_diagnostics_and_audit(
     assert seen_paths == ["runtime_data/audits/trading_plan_exposure_audit_last.json"]
 
 
+def test_paper_trading_summary_section_marks_stale_trading_policy_audit_unavailable() -> None:
+    fake_st = _RecordingStreamlit()
+
+    def _read_json(path):  # noqa: ANN001, ANN202
+        return {
+            "generated_at": "2026-01-30T05:41:23Z",
+            "counts": {
+                "days_scanned": 20,
+                "days_policy_embedded_success": 3,
+                "days_policy_derived": 10,
+                "days_policy_unavailable": 7,
+            },
+        }
+
+    render_paper_trading_summary_section(
+        st=fake_st,
+        paper_last={
+            "status": "partial",
+            "generated_at": "2026-10-16T20:00:32+08:00",
+            "window_end": "2026-10-16",
+            "result": {"execution_diagnostics": {"orders": {}}},
+        },
+        try_read_json_dict=_read_json,
+    )
+
+    assert any("TradingPolicy 覆盖审计已过期" in item for item in fake_st.warnings)
+    assert not any("TradingPolicy 覆盖(审计/facts-only)" in item for item in fake_st.captions)
+
+
 def test_trade_gate_offline_compare_section_empty_report_shows_empty_state() -> None:
     fake_st = _RecordingStreamlit()
 

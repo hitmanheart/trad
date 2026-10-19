@@ -54,11 +54,15 @@ class CandidateGenerationConfigRegistry:
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
+        changed = False
         if "current" not in data:
             data["current"] = {"version_id": DEFAULT_CANDIDATE_GENERATION_VERSION_ID, "config": {}}
+            changed = True
         if "challenger" not in data:
             data["challenger"] = {"version_id": "challenger", "config": {}}
-        self._save(env_tag, data)
+            changed = True
+        if changed:
+            self._save(env_tag, data)
 
     def get_current(self, env_tag: str) -> JsonDict | None:
         data = self._load(env_tag)
@@ -84,10 +88,24 @@ def get_candidate_generation_config_registry(*, bootstrap: bool = False) -> Cand
 
 
 def load_effective_candidate_generation_config(
+    base_config: Mapping[str, object], *, env_tag: str, bootstrap: bool = True
+) -> tuple[JsonDict, str | None]:
+    reg = get_candidate_generation_config_registry(bootstrap=bootstrap)
+    if bootstrap:
+        reg.ensure_bootstrap_defaults(env_tag=str(env_tag))
+    return _merge_effective_candidate_generation_config(base_config, reg=reg, env_tag=env_tag)
+
+
+def load_effective_candidate_generation_config_readonly(
     base_config: Mapping[str, object], *, env_tag: str
 ) -> tuple[JsonDict, str | None]:
-    reg = get_candidate_generation_config_registry(bootstrap=True)
-    reg.ensure_bootstrap_defaults(env_tag=str(env_tag))
+    """Read an existing candidate-generation registry without bootstrapping it."""
+    return load_effective_candidate_generation_config(base_config, env_tag=env_tag, bootstrap=False)
+
+
+def _merge_effective_candidate_generation_config(
+    base_config: Mapping[str, object], *, reg: CandidateGenerationConfigRegistry, env_tag: str
+) -> tuple[JsonDict, str | None]:
     current = reg.get_current(str(env_tag)) or {}
     version_id = current.get("version_id")
     cfg = _json_dict(base_config)
@@ -122,5 +140,6 @@ __all__ = [
     "CandidateGenerationConfigVersion",
     "get_candidate_generation_config_registry",
     "load_effective_candidate_generation_config",
+    "load_effective_candidate_generation_config_readonly",
     "resolve_candidate_generation_config_for_trader",
 ]

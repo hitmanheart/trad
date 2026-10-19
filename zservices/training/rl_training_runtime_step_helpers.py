@@ -24,6 +24,9 @@ BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1 = "risk_reserve_shared
 BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1 = (
     "research_lot_floor_projection_candidate_v1"
 )
+BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1 = (
+    "research_budget_lot_priority_projection_candidate_v1"
+)
 
 
 def normalize_buy_execution_projection_mode(value: object) -> str:
@@ -32,6 +35,7 @@ def normalize_buy_execution_projection_mode(value: object) -> str:
     if raw in {
         BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
         BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
+        BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1,
     }:
         return raw
     return BUY_EXECUTION_PROJECTION_TRAINING_CASH_ONLY_V1
@@ -351,16 +355,9 @@ def execute_buy_requests(
     turnover_value: float,
     lot_size: int,
 ) -> BuyExecutionResult:
-    buy_requests_sorted = sorted(
-        list(buy_requests),
-        key=lambda item: (
-            -_float_or_default(item.get("requested_value")),
-            _int_or_default(item.get("slot_index")),
-            str(item.get("symbol") or ""),
-        ),
-    )
+    buy_requests_list = list(buy_requests)
     total_requested_buy_value = float(
-        sum(_float_or_default(item.get("requested_value")) for item in buy_requests_sorted)
+        sum(_float_or_default(item.get("requested_value")) for item in buy_requests_list)
     )
     pre_buy_risk_pressure_summary, _pre_buy_reward_adjustment = env._build_risk_pressure_summary(
         slot_action_plans=list(slot_action_plans),
@@ -394,6 +391,33 @@ def execute_buy_requests(
         if total_requested_buy_value > 0.0
         else 0.0
     )
+    if projection_mode == BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1:
+        def _budget_lot_priority_key(item: JsonDict) -> tuple[int, float, float, int, str]:
+            requested_value = _float_or_default(item.get("requested_value"))
+            current_price = _float_or_default(item.get("current_price"))
+            lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
+            scaled_value = float(requested_value * base_allocation_scale)
+            below_lot_after_scaling = bool(
+                scaled_value > 0.0 and scaled_value < lot_value
+            )
+            return (
+                0 if below_lot_after_scaling else 1,
+                lot_value if below_lot_after_scaling else -requested_value,
+                -requested_value,
+                _int_or_default(item.get("slot_index")),
+                str(item.get("symbol") or ""),
+            )
+
+        buy_requests_sorted = sorted(buy_requests_list, key=_budget_lot_priority_key)
+    else:
+        buy_requests_sorted = sorted(
+            buy_requests_list,
+            key=lambda item: (
+                -_float_or_default(item.get("requested_value")),
+                _int_or_default(item.get("slot_index")),
+                str(item.get("symbol") or ""),
+            ),
+        )
     allocation_scale = float(base_allocation_scale)
     updated_invalid_count = int(invalid_count)
     updated_turnover_value = float(turnover_value)
@@ -418,7 +442,11 @@ def execute_buy_requests(
         value_to_buy = float(min(available_cash_before_request, requested_value * allocation_scale))
         buy_execution_projection_applied = False
         if (
-            projection_mode == BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1
+            projection_mode
+            in {
+                BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
+                BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1,
+            }
             and requested_value > 0.0
             and value_to_buy > 0.0
             and buy_lot_value > value_to_buy

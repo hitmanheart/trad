@@ -584,25 +584,46 @@ def render_paper_trading_summary_section(
             except (OSError, RuntimeError, TypeError, ValueError):
                 aud = {}
             if aud:
-                counts = _dict_or_empty(aud.get("counts"))
-                try:
-                    n_scan = _int_or_zero(counts.get("days_scanned"))
-                    n_emb = _int_or_zero(counts.get("days_policy_embedded_success"))
-                    n_der = _int_or_zero(counts.get("days_policy_derived"))
-                    n_un = _int_or_zero(counts.get("days_policy_unavailable"))
-                except (TypeError, ValueError, OverflowError):
-                    n_scan, n_emb, n_der, n_un = 0, 0, 0, 0
-                if n_scan > 0:
-                    st.caption(
-                        "TradingPolicy 覆盖(审计/facts-only): "
-                        f"embedded={n_emb}, derived={n_der}, unavailable={n_un} (days={n_scan})"
-                        + f"; SSOT={audit_path.as_posix()}"
+                audit_generated_at = str(aud.get("generated_at") or "").strip()
+                audit_generated_day = (
+                    audit_generated_at[:10]
+                    if len(audit_generated_at) >= 10 and audit_generated_at[4:5] == "-" and audit_generated_at[7:8] == "-"
+                    else ""
+                )
+                current_window_end = str(paper_last.get("window_end") or "").strip()[:10]
+                audit_is_stale = bool(
+                    audit_generated_day
+                    and current_window_end
+                    and audit_generated_day < current_window_end
+                )
+                if audit_is_stale:
+                    st.warning(
+                        "TradingPolicy 覆盖审计已过期，不能用于当前窗口判断："
+                        f"生成日={audit_generated_day}；当前窗口终点={current_window_end}。"
+                        f"请重新生成 {audit_path.as_posix()}。"
                     )
-                    ud = _list_or_empty(aud.get("policy_unavailable_days_sample"))
-                    if ud:
-                        s = "、".join([str(x) for x in ud[:5] if str(x)])
-                        if s:
-                            st.caption(f"policy_unavailable 日期样例(多为旧产物缺 market_env): {s}")
+                else:
+                    counts = _dict_or_empty(aud.get("counts"))
+                    try:
+                        n_scan = _int_or_zero(counts.get("days_scanned"))
+                        n_emb = _int_or_zero(counts.get("days_policy_embedded_success"))
+                        n_der = _int_or_zero(counts.get("days_policy_derived"))
+                        n_un = _int_or_zero(counts.get("days_policy_unavailable"))
+                    except (TypeError, ValueError, OverflowError):
+                        n_scan, n_emb, n_der, n_un = 0, 0, 0, 0
+                    if n_scan > 0:
+                        st.caption(
+                            "TradingPolicy 覆盖(审计/facts-only): "
+                            f"embedded={n_emb}, derived={n_der}, unavailable={n_un} (days={n_scan})"
+                            + f"; SSOT={audit_path.as_posix()}"
+                        )
+                        ud = _list_or_empty(aud.get("policy_unavailable_days_sample"))
+                        if ud:
+                            s = "、".join([str(x) for x in ud[:5] if str(x)])
+                            if s:
+                                st.caption(f"policy_unavailable 日期样例(多为旧产物缺 market_env): {s}")
+                if audit_generated_at:
+                    st.caption(f"TradingPolicy 审计生成时间(UTC)：`{audit_generated_at}`")
 
             ctx = _dict_or_empty(diag.get("plan_context_last_day"))
             if ctx:

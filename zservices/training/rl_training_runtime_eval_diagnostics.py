@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from datetime import date
 from pathlib import Path
 from typing import Protocol
 
@@ -55,6 +56,16 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
+
+
+def _iso_date_or_empty(value: object) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except (TypeError, ValueError):
+        return ""
 
 
 
@@ -157,10 +168,35 @@ def _build_sector_evidence_gate_payload(*, meta: Mapping[str, object]) -> tuple[
         evidence_reasons.append("sector_member_snapshot_fallback_used")
     if member_snapshot_earliest_anchor_used:
         evidence_reasons.append("sector_member_snapshot_earliest_anchor_used")
+    market_env_features = _json_dict(meta.get("market_env_features"))
+    market_env_enabled = bool(
+        market_env_features.get("enabled_effective")
+        or meta.get("enable_market_env_features") is True
+    )
+    market_env_preflight = _json_dict(market_env_features.get("preflight"))
+    market_env_pit_status = "not_applicable"
+    market_env_model_end = ""
+    if market_env_enabled:
+        market_env_model_end = _iso_date_or_empty(
+            market_env_preflight.get("model_training_sample_end_date")
+            or meta.get("market_env_model_training_sample_end_date")
+        )
+        as_of_date = _iso_date_or_empty(meta.get("as_of_date"))
+        if not market_env_model_end or not as_of_date:
+            market_env_pit_status = "unavailable_missing_training_cutoff"
+            evidence_reasons.append("market_env_pit_cutoff_unavailable")
+        elif market_env_model_end > as_of_date:
+            market_env_pit_status = "failed_model_fit_after_as_of"
+            evidence_reasons.append("market_env_model_fit_after_as_of")
+        else:
+            market_env_pit_status = "passed"
     return {
         "facts_only": True,
         "passed": (not evidence_reasons),
         "reasons": list(evidence_reasons),
+        "market_env_pit_status": market_env_pit_status,
+        "market_env_model_training_sample_end_date": market_env_model_end,
+        "market_env_as_of_date": str(meta.get("as_of_date") or "").strip(),
     }, member_snapshot_fallback_used, member_snapshot_earliest_anchor_used
 
 

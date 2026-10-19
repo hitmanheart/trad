@@ -2649,7 +2649,10 @@ def test_production_aligned_replay_historical_only_fails_when_plan_days_missing(
     assert called["eval"] == 0
 
 
-@pytest.mark.parametrize("target", ["formal_current", "policy_raw_seat_local"])
+@pytest.mark.parametrize(
+    "target",
+    ["formal_current", "policy_raw_seat_local", "policy_raw_seat_local_after_budget"],
+)
 def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
     tmp_path: Path,
     monkeypatch,
@@ -2664,9 +2667,13 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     snapshot_root.mkdir(parents=True, exist_ok=True)
     trading_days = ["2026-01-05", "2026-01-06", "2026-01-07"]
     for day in trading_days:
-        payload = {"candidate_universe_tradable": ["000001.SZ"]} if target == "policy_raw_seat_local" else {}
+        payload = (
+            {"candidate_universe_tradable": ["000001.SZ"]}
+            if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}
+            else {}
+        )
         (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text(json.dumps(payload), encoding="utf-8")
-    if target == "policy_raw_seat_local":
+    if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
         def frozen_market(**kwargs: object) -> dict[str, object]:
             market = _execution_alignment_fixture(svc)[1]
             market.update({"plan_date": kwargs["plan_date"], "execution_date": kwargs["execution_date"],
@@ -2676,7 +2683,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         monkeypatch.setattr(svc, "build_named_seat_execution_market_snapshot", frozen_market)
         monkeypatch.setattr(svc, "_replace_generated_plan_orders_with_policy_raw", lambda **_kwargs: {})
     write_valid_account_snapshots(runtime_dir, trading_days)
-    if target == "policy_raw_seat_local":
+    if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
         for path in (runtime_dir / "accounting" / "account_snapshot_history").glob("*.json"):
             payload = json.loads(path.read_text(encoding="utf-8"))
             for field in ("cash", "current_portfolio_value", "peak_portfolio_value", "day_start_portfolio_value", "intraday_peak_portfolio_value"):
@@ -2726,12 +2733,13 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         out_dir = Path(str(kwargs["output_dir"]))
         for trader_type in list(kwargs["trader_types"]):
             write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
-            if target == "policy_raw_seat_local":
+            if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
                 path = out_dir / f"trading_plan_{trader_type}.json"
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 payload["plan_metadata"] = {"evaluation_target_source": target}
                 payload["diagnostics"] = {"trader": {"rl_serving_summary": {"active_symbols": ["000001.SZ"],
                     "policy_raw_target_rows": [{"symbol": "000001.SZ", "rl_target_position_seat_local": 0.0,
+                        "rl_target_position_seat_local_after_budget": 0.0,
                         "rl_current_position_seat_local": 0.0, "seat_to_account_position_scale": 0.25}]}}}
                 path.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -2791,7 +2799,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
     frozen_for_score = eval_calls[0]["frozen_execution_market_snapshots"]
-    if target == "policy_raw_seat_local":
+    if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
         assert sorted(frozen_for_score) == trading_days[1:]
         assert frozen_for_score["2026-01-06"]["plan_date"] == "2026-01-05"
         assert frozen_for_score["2026-01-07"]["execution_date"] == "2026-01-07"
@@ -3056,7 +3064,10 @@ def test_frozen_valuation_behavior_separates_raw_resume_identity(monkeypatch, mo
     )
     monkeypatch.setattr(svc, "FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS", "retired")
     legacy = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
-    assert (current != legacy) is (target == "policy_raw_seat_local" and mode != "historical_artifacts_only")
+    assert (current != legacy) is (
+        target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}
+        and mode != "historical_artifacts_only"
+    )
 
 
 @pytest.mark.parametrize("traders", [None, [], ["default"], ["default", "stable"], ["stable"]])

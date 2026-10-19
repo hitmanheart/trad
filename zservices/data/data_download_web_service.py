@@ -1007,25 +1007,28 @@ class DataDownloadWebService:
                 if day_ok:
                     success_count += 1
 
-            # 范围下载完成后：对双存储类型执行"日期快照 -> symbol"回放/增量更新
+            failed_count = total_days - success_count
+
+            # A failed day must not feed the derived symbol store. Waiting for
+            # a complete range keeps a stale snapshot from looking like a fresh
+            # symbol-level success; the next retry can convert the whole range.
             start_s = start_date.strftime("%Y-%m-%d")
             end_s = end_date.strftime("%Y-%m-%d")
-            for dual_type in (
-                DataType.STOCK,
-                DataType.STOCK_FUNDAMENTAL,
-                DataType.SHARE_CAPITAL,
-                DataType.ENHANCED_MONEY_FLOW,
-                DataType.INSTITUTIONAL_FLOW,
-                DataType.ADJ_FACTOR,
-            ):
-                if dual_type in daily_types:
-                    self.facade.service.core.convert_date_snapshots_to_symbol_store(
-                        dual_type,
-                        start_date=start_s,
-                        end_date=end_s,
-                    )
-
-            failed_count = total_days - success_count
+            if failed_count == 0:
+                for dual_type in (
+                    DataType.STOCK,
+                    DataType.STOCK_FUNDAMENTAL,
+                    DataType.SHARE_CAPITAL,
+                    DataType.ENHANCED_MONEY_FLOW,
+                    DataType.INSTITUTIONAL_FLOW,
+                    DataType.ADJ_FACTOR,
+                ):
+                    if dual_type in daily_types:
+                        self.facade.service.core.convert_date_snapshots_to_symbol_store(
+                            dual_type,
+                            start_date=start_s,
+                            end_date=end_s,
+                        )
 
             # Plan B: emit a single alert for this initial download range if any failures exist.
             try:
@@ -1718,7 +1721,19 @@ class DataDownloadWebService:
         if post_process_symbol:
             metadata_consistency = self._run_unified_metadata_recent_consistency_check()
 
-        asset_index_refresh = self._refresh_trad_data_asset_index_for_trade_date(date=date)
+        if final_status == "completed":
+            asset_index_refresh = self._refresh_trad_data_asset_index_for_trade_date(date=date)
+        else:
+            # A failed day may still have old files on disk. Do not publish
+            # those files as a fresh date index after an incomplete download.
+            asset_index_refresh = {
+                "status": "skipped",
+                "trade_date": str(date).replace("-", "")[:8],
+                "upserted_count": 0,
+                "indexed_files": 0,
+                "reason": "download_failed",
+                "formal_consumer_changed": False,
+            }
 
         return {
             'date': date,

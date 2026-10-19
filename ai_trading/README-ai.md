@@ -132,6 +132,8 @@ prepare 由 research root 下的进程锁串行化，锁忙时显式返回 busy 
 
 晚间 `decision_cutoff` 冻结本地输入；次日盘前窗口只补隔夜或盘前外部证据。validator 以 runner 实际完成时间与 `09:10` deadline 的较早者作为证据最晚时间。截止时优先封存同日 validated；仍无有效计划时，fallback 仅保留“AI 未参与”的 RAW 审计，账户无订单结转，不执行 RAW。系统故障获人工临时授权后，可对同一冻结 request 补跑一次；prepare 与 validation/compiler 故障分别以不可变 incident 绑定原事实，复核 request、response、policy 和 skill/schema bundle 身份，复用既有 runner、validator、计划目录和执行器。
 
+领取请求前核对当前 A 纪元、seed 和精确计划日快照与冻结输入一致；finalizer 在调用 validator 或写入回执前，再复用唯一账户输入 producer 验证状态及该日事件前缀。缺失或身份漂移返回不可用，保留原请求、历史回执和封存选择，禁止用旧账户目标按新账户资金重新编译。历史 validator 与只读页面不因当前换纪元而改写旧证据。
+
 2026-10-12 用户确认当前服务地址为 `https://www.cc366.cc/v1`。当前 policy 与客户端 provider 地址必须按此对齐；旧 request 冻结的 `https://www.tokenbook.cc/v1` 保留原样，不得改写旧 outbox 来通过身份校验。地址变化按既有完整身份摘要形成新 request 和评价段，不改变模型、skill 或交易规则。连接诊断和迟到决策样本只写 `ai_trading/test/`，不能补成今日正式计划、进入正式账户或作为无偏前瞻收益证据。
 
 交易计划页可在 `no_ai_plan` 状态下附带已明确登记的迟到参考样本：当前登记 `late-decision-20261012-1305`，只匹配计划日 2026-10-09、执行日 2026-10-12。只读服务核对原 outbox 摘要、样本日期/请求/输入身份、完成时间和参考检查结果，页面同时说明盘前计划缺失与午后补跑完成，并提供折叠参考报告。缺失或身份不符时不宣称完成；不自动扫描或晋级其他 test 产物。此入口只增加 UI 参考信息，不改正式计划状态、订单、账户、selection 或前瞻评价；登记随该历史参考样本归档时移除。

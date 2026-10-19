@@ -293,6 +293,7 @@ from zservices.training.rl_training_runtime_shadow_helpers import (
     _build_learning_fields_shadow_artifact as _helper_build_learning_fields_shadow_artifact,
 )
 from zservices.training.rl_training_runtime_step_helpers import (
+    BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1,
     BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
     BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
     normalize_buy_execution_projection_mode as _normalize_buy_execution_projection_mode,
@@ -321,6 +322,7 @@ def _resolve_buy_execution_projection_mode(
     effective = _normalize_buy_execution_projection_mode(requested)
     lane = str(training_release_lane or "").strip().lower()
     if effective in {
+        BUY_EXECUTION_PROJECTION_RESEARCH_BUDGET_LOT_PRIORITY_CANDIDATE_V1,
         BUY_EXECUTION_PROJECTION_RESEARCH_LOT_FLOOR_CANDIDATE_V1,
         BUY_EXECUTION_PROJECTION_RISK_RESERVE_SHARED_CANDIDATE_V1,
     } and lane != "research_only":

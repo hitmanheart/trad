@@ -724,5 +724,15 @@ def test_order_builder_records_cash_feasible_sub_lot_buy_as_blocked_diagnostic(
     assert orders == []
     assert _int_or_zero(diag.get("buy_qty_blocked_count")) == 1
     assert _int_or_zero(diag.get("buy_lot_size_blocked_count")) == 1
+    preview = diag.get("buy_lot_size_blocked_preview")
+    assert isinstance(preview, list) and len(preview) == 1
+    blocked = _mapping_or_empty(preview[0])
+    assert blocked.get("symbol") == "000001.SZ"
+    assert blocked.get("price") == pytest.approx(100.0)
+    assert blocked.get("lot_size") == 100
+    assert blocked.get("requested_buy_quantity") == 50
+    assert blocked.get("one_lot_notional") == pytest.approx(10_000.0)
+    assert blocked.get("one_lot_cost_with_fees") == pytest.approx(10_003.2)
+    assert blocked.get("reason") == "target_delta_below_one_lot"
     summary = _mapping_or_empty(diag.get("summary"))
     assert summary.get("reason_code") == "no_orders_lot_size_blocked"

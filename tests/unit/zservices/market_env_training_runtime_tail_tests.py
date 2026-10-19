@@ -236,6 +236,36 @@ def test_load_market_env_daily_fact_for_model_version_reads_only_bound_file(
     assert diag["binding_semantics"] == "immutable_consumer_model_version"
 
 
+def test_load_bound_market_env_daily_facts_frame_scopes_explicit_range(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    facts_dir = tmp_path / "runtime_data" / "market_env_daily_facts"
+    facts_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {"trade_date": "2026-07-23", "market_env_model_version_id": "bound_v1", "value": 1.0},
+            {"trade_date": "2026-07-24", "market_env_model_version_id": "bound_v1", "value": 2.0},
+            {"trade_date": "2026-07-25", "market_env_model_version_id": "bound_v1", "value": 3.0},
+        ]
+    ).to_csv(facts_dir / "market_env_daily_facts__000001.SH__bound_v1.csv", index=False)
+
+    from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
+
+    loaded, diag = load_bound_market_env_daily_facts_frame(
+        index_symbol="000001.SH",
+        model_version_id="bound_v1",
+        required_start_date="2026-07-24",
+        required_end_date="2026-07-24",
+    )
+
+    assert diag["status"] == "ready"
+    assert diag["trade_date_min"] == "2026-07-24"
+    assert diag["trade_date_max"] == "2026-07-24"
+    assert loaded.index.tolist() == [pd.Timestamp("2026-07-24")]
+    assert loaded["value"].tolist() == [2.0]
+
+
 def test_load_market_env_daily_fact_for_model_version_rejects_stale_bound_file(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -1074,6 +1104,7 @@ def test_resolve_active_market_env_model_context_prefers_formal_pointer(tmp_path
             "performance_metrics": {
                 "model_feature_profile": "index_core_v5",
                 "feature_names": list(MARKET_ENV_MODEL_FEATURE_NAMES),
+                "sample_dates": {"start": "2025-01-01", "end": "2026-04-05"},
             },
             "model_size_mb": 1.0,
             "description": "active",
@@ -1122,6 +1153,11 @@ def test_resolve_active_market_env_model_context_prefers_formal_pointer(tmp_path
 
     assert str(ctx.get("model_version_id") or "") == "market_env_active"
     assert str(ctx.get("source") or "") == "formal_pointer"
+    assert str(ctx.get("model_training_sample_start_date") or "") == "2025-01-01"
+    assert str(ctx.get("model_training_sample_end_date") or "") == "2026-04-05"
+    assert str(ctx.get("model_training_sample_dates_source") or "") == (
+        "registry.performance_metrics.sample_dates"
+    )
 
 
 def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_when_pointer_missing(tmp_path: Path, monkeypatch) -> None:

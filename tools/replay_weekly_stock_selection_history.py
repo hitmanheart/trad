@@ -668,11 +668,11 @@ def main() -> int:
         selector_market_env_bindings = dict(registry_market_env_bindings)
         if candidate_generation_config_override is None:
             from zservices.trading.candidate_generation_config.index_service import (
-                load_effective_candidate_generation_config,
+                load_effective_candidate_generation_config_readonly,
             )
 
             candidate_config, candidate_config_version_id = (
-                load_effective_candidate_generation_config({}, env_tag="global")
+                load_effective_candidate_generation_config_readonly({}, env_tag="global")
             )
             if not isinstance(candidate_config, dict) or not str(
                 candidate_config_version_id or ""

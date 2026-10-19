@@ -1906,11 +1906,15 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
         default="",
         choices=[
             "training_cash_only_v1",
+            "risk_reserve_shared_projection_candidate_v1",
             "research_lot_floor_projection_candidate_v1",
+            "research_budget_lot_priority_projection_candidate_v1",
         ],
         help=(
             "仅 research-only smoke/diagnostic：选择买入执行投影。"
-            "候选模式只把现金足够的低于一手请求投影到一手；formal 入口拒绝。"
+            "风险留现候选按同一步风险留现后的现金对全部买入请求同比例缩放；"
+            "lot-floor 候选只把现金足够的低于一手请求投影到一手；"
+            "budget-lot-priority 候选只改变低于一手请求的排序并复用 lot-floor 投影；formal 入口拒绝。"
         ),
     )
     ap.add_argument(

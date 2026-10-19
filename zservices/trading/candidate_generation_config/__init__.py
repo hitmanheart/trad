@@ -12,6 +12,7 @@ from zservices.trading.candidate_generation_config.index_service import (
     CandidateGenerationConfigVersion,
     get_candidate_generation_config_registry,
     load_effective_candidate_generation_config,
+    load_effective_candidate_generation_config_readonly,
     resolve_candidate_generation_config_for_trader,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "CandidateGenerationConfigVersion",
     "get_candidate_generation_config_registry",
     "load_effective_candidate_generation_config",
+    "load_effective_candidate_generation_config_readonly",
     "resolve_candidate_generation_config_for_trader",
 ]

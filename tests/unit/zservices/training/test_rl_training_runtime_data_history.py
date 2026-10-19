@@ -51,7 +51,7 @@ def test_build_selector_replay_identity_binds_current_selector_and_candidate_con
     )
     monkeypatch.setattr(
         "zservices.trading.candidate_generation_config.index_service.load_effective_candidate_generation_config",
-        lambda _config, env_tag="global": ({"config_version_id": "cg-v1", "limit": 10}, "cg-v1"),
+        lambda _config, env_tag="global", **_kwargs: ({"config_version_id": "cg-v1", "limit": 10}, "cg-v1"),
     )
     snapshot_path = tmp_path / "candidate.json"
     snapshot_path.write_text(

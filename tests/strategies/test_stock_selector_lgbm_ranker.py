@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import pickle
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -994,6 +995,90 @@ def test_lgbm_ranker_accepts_v11_1_energy_profile_trader_specific_serving(tmp_pa
     assert diag.get("feature_set_version") == "stock_selection_features_v11_1_energy_profile_trader_specific"
     assert diag.get("feature_set_lifecycle") == "formal"
     assert len(scored) == 1
+
+
+@pytest.mark.parametrize("ann_date", ["20260125", "20260127"])
+@pytest.mark.parametrize("frozen_quarterly", [False, True])
+def test_lgbm_ranker_does_not_consume_future_financial_pit_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ann_date: str,
+    frozen_quarterly: bool,
+) -> None:
+    from share.utils import fina_indicator_pit
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    monkeypatch.chdir(tmp_path)
+
+    class _TemporaryPaths:
+        def get_data_dir(self, subdir: str | None = None) -> Path:
+            return tmp_path / "data" / str(subdir or "")
+
+        def get_cache_dir(self, subdir: str | None = None) -> Path:
+            return tmp_path / "cache" / str(subdir or "")
+
+    class _CaptureRanker:
+        def __init__(self) -> None:
+            self.inputs: list[np.ndarray] = []
+
+        def predict(self, values: np.ndarray) -> np.ndarray:
+            self.inputs.append(values.copy())
+            return np.zeros(len(values), dtype=float)
+
+    monkeypatch.setattr(fina_indicator_pit, "PathManager", _TemporaryPaths)
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_active_market_env_daily_fact",
+        lambda **kwargs: ({}, {"status": "unavailable"}),
+    )
+    cache_path = fina_indicator_pit.get_fina_indicator_pit_path(as_of_date="2026-01-26")
+    cache_path.parent.mkdir(parents=True)
+    pd.DataFrame(
+        [{"symbol": "AAA", "pit_date": "20260126", "ann_date": ann_date, "end_date": "20250930", "roe": 99.0}]
+    ).to_csv(cache_path, index=False)
+    original_cache = cache_path.read_bytes()
+    raw_root = tmp_path / "data" / "raw"
+    quarterly_path = raw_root / "stock" / "fina_indicator" / "quarterly" / "20250930_fina_indicator.csv"
+    if frozen_quarterly:
+        quarterly_path.parent.mkdir(parents=True)
+        pd.DataFrame([{
+            "symbol": "AAA", "ann_date": ann_date, "end_date": "20250930", "roe": 7.0,
+        }]).to_csv(quarterly_path, index=False)
+    dates = pd.bdate_range(end="2026-01-26", periods=160)
+    model = _CaptureRanker()
+
+    def score() -> tuple[list[tuple[str, float]], dict[str, object]]:
+        return score_candidates_with_lgbm_ranker(
+            data_manager=_StubDataManager({"AAA": _adjusted_price_test_frame(dates, base_price=10.0)}),
+            candidates=["AAA"],
+            as_of_date="2026-01-26",
+            payload={
+                "model": model,
+                "feature_cols": ["roe"],
+                "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+                "style_fit_formal_blend_weight": 0.0,
+            },
+            trader_type="stable",
+        )
+
+    scope = fina_indicator_pit.freeze_fina_indicator_pit_provider(data_root=raw_root) if frozen_quarterly else nullcontext()
+    with scope:
+        scored, diagnostics = score()
+        if frozen_quarterly:
+            quarterly_path.write_text(
+                "symbol,ann_date,end_date,roe\nAAA,20260125,20250930,8.0\n", encoding="utf-8",
+            )
+            score()
+            np.testing.assert_equal(model.inputs[0], model.inputs[1])
+
+    assert diagnostics["status"] == "success"
+    assert [symbol for symbol, _score in scored] == ["AAA"]
+    assert len(model.inputs) == (2 if frozen_quarterly else 1)
+    assert model.inputs[0].shape == (1, 1)
+    if ann_date == "20260125":
+        assert model.inputs[0][0, 0] == (7.0 if frozen_quarterly else 99.0)
+    else:
+        assert np.isnan(model.inputs[0][0, 0])
+    assert cache_path.read_bytes() == original_cache
 
 
 def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_cols(tmp_path, monkeypatch) -> None:

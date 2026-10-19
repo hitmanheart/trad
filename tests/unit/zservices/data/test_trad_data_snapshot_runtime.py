@@ -29,7 +29,24 @@ from zservices.data.trad_data_snapshot_runtime import (
 
 @pytest.fixture(autouse=True)
 def _isolate_run_receipts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep unit-test receipts out of the repository runtime evidence directory."""
+    """Keep unit-test state and receipts out of the repository runtime directory."""
+
+    runtime_tmp = tmp_path / "runtime_data" / "tmp"
+    monkeypatch.setattr(
+        snapshot_runtime,
+        "SNAPSHOT_STATUS_LAST_PATH",
+        runtime_tmp / "trad_data_snapshot_status_last.json",
+    )
+    monkeypatch.setattr(
+        snapshot_runtime,
+        "SNAPSHOT_REFRESH_LOCK_PATH",
+        str(runtime_tmp / "locks" / "trad_data_unified_snapshot_refresh.lock"),
+    )
+    monkeypatch.setattr(
+        snapshot_runtime,
+        "SNAPSHOT_READER_LOCK_DIR",
+        runtime_tmp / "locks" / "trad_data_unified_snapshot_readers",
+    )
 
     def _write_test_receipt(
         *,

@@ -153,7 +153,15 @@ def _load_formal_repeat_resume_context(
     request = _read_json(request_path) if request_path.is_file() else {}
     if not isinstance(request, dict) or str(result.get("request_sha256") or "") != _json_sha256(request):
         raise ValueError("formal_repeat_resume_request_digest_mismatch")
-    artifact_id = str(request.get("artifact_id") or result.get("challenger_artifact_id") or "")
+    stages = manifest.get("stages")
+    artifact_stage = stages.get("artifact") if isinstance(stages, dict) else None
+    artifact_id = artifact_stage.get("artifact_id") if isinstance(artifact_stage, dict) else None
+    if (
+        not isinstance(artifact_id, str) or not artifact_id.strip()
+        or request.get("artifact_id") != artifact_id
+        or result.get("challenger_artifact_id") != artifact_id
+    ):
+        raise ValueError("formal_repeat_resume_artifact_identity_mismatch")
     training_date = str(manifest.get("as_of_date") or "")
     evaluation_end = str(request.get("evaluation_end_date") or "")
     evaluation_days = request.get("evaluation_trading_days")
@@ -187,10 +195,8 @@ def _load_formal_repeat_resume_context(
     if (
         str(result.get("status") or "") != "ready"
         or str(result.get("winner") or "") != "challenger"
-        or str(result.get("challenger_artifact_id") or "") != artifact_id
         or str(request.get("run_id") or "") != run_id
         or str(request.get("trader_type") or "") != trader_type
-        or str(request.get("artifact_id") or "") != artifact_id
         or str(rolling.get("status") or "") != "ok"
         or str(rolling.get("semantics_version") or "")
         != "account_epoch_events_continuous_t1_v1"

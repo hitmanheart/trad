@@ -174,6 +174,7 @@ class ExecutableOrdersDiagnostics(TypedDict, total=False):
     decision_value_seat_id: str
     buy_qty_blocked_count: int
     buy_lot_size_blocked_count: int
+    buy_lot_size_blocked_preview: list[dict[str, object]]
     buy_order_count: int
     sell_order_count: int
     buy_value_total: float
@@ -911,6 +912,7 @@ def _build_executable_orders_from_signals(
     diag.setdefault("buy_qty_adjusted_count", 0)
     diag.setdefault("buy_qty_blocked_count", 0)
     diag.setdefault("buy_lot_size_blocked_count", 0)
+    diag.setdefault("buy_lot_size_blocked_preview", [])
     diag.setdefault("risk_permission_buy_blocked_count", 0)
     diag.setdefault("risk_permission_sell_blocked_count", 0)
     diag.setdefault("buy_qty_adjusted_preview", [])
@@ -982,6 +984,27 @@ def _build_executable_orders_from_signals(
                         diag["buy_lot_size_blocked_count"] = (
                             _safe_int_default(diag.get("buy_lot_size_blocked_count")) + 1
                         )
+                        blocked_preview = diag.get("buy_lot_size_blocked_preview")
+                        if isinstance(blocked_preview, list) and len(blocked_preview) < 10:
+                            blocked_preview.append(
+                                {
+                                    "symbol": symbol,
+                                    "price": float(signal_price or 0.0),
+                                    "lot_size": int(lot_size),
+                                    "requested_target_position": float(target_position),
+                                    "requested_target_value": float(decision_value) * float(target_position),
+                                    "requested_target_quantity": int(target_qty),
+                                    "current_quantity": int(current_qty),
+                                    "requested_buy_quantity": int(buy_delta),
+                                    "one_lot_notional": float(one_lot_value),
+                                    "one_lot_cost_with_fees": float(one_lot_cost),
+                                    "cash_before": float(cash_now),
+                                    "cash_available_for_buy": float(max_cash),
+                                    "min_trade_value": float(min_trade_value),
+                                    "seat_id": str(signal_seat_id or ""),
+                                    "reason": "target_delta_below_one_lot",
+                                }
+                            )
             except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
         req_obj = converter._create_order_request_for_signal(  # noqa: SLF001

@@ -107,7 +107,7 @@ def test_frozen_selector_lineage_reaches_replay_identity_consumer(
             lambda bootstrap=False: SimpleNamespace(get_current=lambda env_tag: current),
         )
         monkeypatch.setattr(
-            "zservices.trading.candidate_generation_config.index_service.load_effective_candidate_generation_config",
+            "zservices.trading.candidate_generation_config.index_service.load_effective_candidate_generation_config_readonly",
             lambda config, env_tag: ({"config_version_id": "candidate-v1"}, "candidate-v1"),
         )
         frozen = training_data._build_selector_replay_identity(
@@ -893,6 +893,16 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
         "prepared_training_data_identity": _prepared_training_identity(),
         "training_policy_config_snapshot": _training_policy_snapshot(),
         "training_risk_config_snapshot": _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"],
+        "compare_summary": {
+            "evaluation_target_source": "policy_raw_seat_local",
+            "policy_raw_execution_evidence": {
+                "fairness_window_qualification": _apply_temporal_oos_qualification(
+                    fairness_window_qualification={"can_be_used_for_replace_decision": True},
+                    challenger_training_as_of_date="2026-07-16",
+                    compare_window_start="2026-06-15", compare_window_end="2026-07-16",
+                ),
+            },
+        },
     }
     prior = build_relative_cross_seed_prior(
         result={
@@ -1006,6 +1016,18 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
     )
     assert outcome["reason"] == reason
     assert outcome["promoted"] is (tamper in {"none", "local_path", "risk_diagnostic_path", "policy_diagnostic_path"})
+    if tamper == "none":
+        raw_summary = compare["compare_summary"]
+        assert isinstance(raw_summary, dict)
+        registry_gate = _evaluate_registry_write_gate(
+            promotion_decision=outcome,
+            challenger_summary={
+                **raw_summary, "status": "ready", "promotion_metric_scope": "post_training_oos",
+                "policy_raw_compare": compare,
+            },
+            runtime_metadata={**current_metadata, "training_release_lane": "formal_challenger"},
+        )
+        assert registry_gate["allowed"] is True, registry_gate
     if tamper.startswith("execution_"):
         expected = ("formal_repeat_training_execution_facts_mismatch" if tamper == "execution_changed"
                     else "training_tradability_identity_missing_or_invalid")
@@ -2447,10 +2469,11 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     assert incumbent_override["incumbents"]["trend"]["artifact_id"] == "trend_frozen_for_batch"
 
 
+@pytest.mark.parametrize("use_real_builder", [False, True])
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize("tamper", ["", "generated_plan_root_base", "incumbent_trajectory_output_dir", "selection_identity", "refresh_derived", "runtime_channel", "frozen_incumbent", "prior_missing_receipt", "prior_old_receipt", "evaluation_risk_config_snapshot", "evaluation_policy_config_snapshot"])
 def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_research_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, tamper: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, tamper: str, use_real_builder: bool,
 ) -> None:
     from argparse import Namespace
 
@@ -2519,6 +2542,8 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
         ),
         encoding="utf-8",
     )
+    source_manifest_bytes = (run_dir / "manifest.json").read_bytes()
+    frozen_registry_bytes = frozen_path.read_bytes()
     captured: dict[str, object] = {}
     monkeypatch.setattr(
         eval_flow_helpers,
@@ -2538,6 +2563,7 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
                     "run_id": kwargs["run_id"],
                     "trader_type": kwargs["trader_type"],
                     "artifact_id": kwargs["artifact_id"],
+                    "as_of_date": kwargs["as_of_date"],
                     "artifact_as_of_date": "2026-08-12",
                     "evaluation_window_start": _fair25_days("2026-09-16")[0],
                     "evaluation_window_end": kwargs["as_of_date"],
@@ -2569,7 +2595,20 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
         (sidecar / "incumbent_registry.json").write_text(json.dumps(frozen_registry), encoding="utf-8")
         return {"status": "planned", "request_path": str(request_path)}
 
-    monkeypatch.setattr(eval_flow_helpers, "_build_policy_raw_compare_sidecar_contract", _fake_builder)
+    if use_real_builder:
+        # Keep both request builders and the research account producer real.
+        # Only the market calendar and selector replay boundary are synthetic.
+        monkeypatch.setattr(
+            eval_flow_helpers, "_resolve_formal_reference_current_selector_snapshot_root",
+            lambda **_: {"status": "ok", "snapshot_root": str(tmp_path / "frozen_selector"),
+                         "stock_selector_version_id": "selector_v1"},
+        )
+        monkeypatch.setattr(
+            eval_flow_helpers, "generate_production_aligned_replay_report",
+            lambda **_: pytest.fail("request preparation must not execute replay"),
+        )
+    else:
+        monkeypatch.setattr(eval_flow_helpers, "_build_policy_raw_compare_sidecar_contract", _fake_builder)
     monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_replay_trading_days",
                         lambda **kwargs: _fair_replay_days("2026-09-16"))
     result = build_policy_raw_oos_recheck_request(
@@ -2586,16 +2625,44 @@ def test_policy_raw_oos_recheck_adapter_separates_training_cutoff_and_forces_res
         return
     assert result["status"] == "planned"
     assert result["promotion_metric_scope"] == "post_training_oos"
-    assert captured["as_of_date"] == "2026-09-16"
-    assert captured["force_isolated_research_account"] is True
+    if not use_real_builder:
+        assert captured["as_of_date"] == "2026-09-16"
+        assert captured["force_isolated_research_account"] is True
     request = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
+    assert isinstance(request, dict)
+    assert request["as_of_date"] == "2026-09-16"
+    assert request["artifact_as_of_date"] == "2026-08-12"
     assert request["training_as_of_date"] == "2026-08-12"
     assert request["evaluation_end_date"] == "2026-09-16"
     assert request["promotion_metric_scope"] == "post_training_oos"
     assert "strict_post_training_oos_only" in request["notes"]
     request_path = Path(str(result["request_path"]))
+    if use_real_builder:
+        account_root = Path(str(request["account_snapshot_root"]))
+        account_root.relative_to(request_path.parent / "research_accounts")
+        snapshots = sorted((account_root / "account_snapshot_history").glob("*.json"))
+        assert [path.name for path in snapshots] == [
+            f"{day}_account_snapshot.json" for day in _fair_replay_days("2026-09-16")
+        ]
+        for path in snapshots:
+            snapshot = json.loads(path.read_text(encoding="utf-8"))
+            assert isinstance(snapshot, dict)
+            assert snapshot["cash"] == 200000.0
+            assert snapshot["positions"] == {}
+            seats = snapshot.get("seats")
+            assert isinstance(seats, dict)
+            assert set(seats) == {"stable", "trend", "opportunistic", "explorer"}
+            for seat in seats.values():
+                assert isinstance(seat, dict)
+                assert seat == {"cash": 50000.0, "positions": {}}
+        guard = _validate_policy_raw_candidate_manifest_ready(
+            request_payload=request, trader_type="trend", artifact_id="trend_candidate",
+        )
+        assert guard["status"] == "ready"
+    assert (run_dir / "manifest.json").read_bytes() == source_manifest_bytes
+    assert frozen_path.read_bytes() == frozen_registry_bytes
     if tamper == "frozen_incumbent":
-        (request_path.parent / "incumbent_registry.json").write_text("{}", encoding="utf-8")
+        Path(str(request["incumbent_trader_rl_serving_registry_override_path"])).write_text("{}", encoding="utf-8")
     elif tamper and not tamper.startswith("prior_"):
         request[tamper] = True if tamper == "refresh_derived" else {} if tamper == "selection_identity" else str(tmp_path / "formal")
         request_path.write_text(json.dumps(request), encoding="utf-8")

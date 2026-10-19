@@ -274,7 +274,9 @@ def test_run_sl_selection_uses_global_candidate_config_and_preserves_diagnostics
     captured_universe: list[str] = []
     captured_limits: dict[str, int] = {}
 
-    def _load_config(base_config: Mapping[str, object], *, env_tag: str) -> tuple[dict[str, object], str]:
+    def _load_config(
+        base_config: Mapping[str, object], *, env_tag: str, **_kwargs: object
+    ) -> tuple[dict[str, object], str]:
         assert dict(base_config) == {}
         assert env_tag == "global"
         return loaded_config, "cg_formal_v1"
@@ -1221,14 +1223,15 @@ def test_validate_stock_selection_snapshot_time_alignment_rejects_current_univer
     assert result["invalid_dates"] == ["2026-03-05"]
 
 
-def _write_selector_receipt_fixture(root: Path, *, include_extended_column: bool = True) -> None:
+def _write_selector_receipt_fixture(
+    root: Path, *, include_extended_column: bool = True, day: str = "20260825"
+) -> None:
     from zservices.data.stock_behavior_runtime import (
         STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS,
         STOCK_BEHAVIOR_FEATURE_VERSION,
         STOCK_BEHAVIOR_SCHEMA_VERSION,
     )
 
-    day = "20260825"
     files = {
         ".trad_snapshot_generation.json": json.dumps(
             {
@@ -1507,6 +1510,7 @@ def test_formal_current_identity_fingerprints_execution_history_gate(
         )
 
     baseline = _build(enabled=True, lookback_days=180)
+    assert baseline["schema_version"] == "formal_current_selector_replay_identity_v2"
     disabled = _build(enabled=False, lookback_days=180)
     changed_lookback = _build(enabled=True, lookback_days=181)
     monkeypatch.setattr(
@@ -2025,6 +2029,212 @@ def test_isolated_incomplete_batch_resumes_only_missing_days(
     assert existing_path.read_text(encoding="utf-8") == existing_content
     assert (output_root / "2026-08-26_stock_selection_by_trader.json").is_file()
     assert json.loads(progress_path.read_text(encoding="utf-8"))["status"] == "completed"
+
+
+@pytest.mark.parametrize("schema_version", ["formal_current_selector_replay_identity_v1", None, "unknown-source-contract"])
+@pytest.mark.parametrize("previous_status", ["completed", "failed"])
+def test_formal_replay_rejects_old_source_contract_before_complete_or_partial_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    schema_version: str | None,
+    previous_status: str,
+) -> None:
+    from zservices.data import trad_data_snapshot_runtime as snapshot
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    days = ["2026-08-25", "2026-08-26"]
+    identity: dict[str, object] = {
+        "alignment_mode": "formal-current",
+        "trading_days": days,
+        "trader_types": ["stable"],
+        "execution_short_history_gate": {"enabled": False},
+        "trad_data_input_receipt": {"status": "ready", "content_digest": "previous-source"},
+    }
+    if schema_version is not None:
+        identity["schema_version"] = schema_version
+    fingerprint = m.calculate_stock_selection_replay_fingerprint(identity)
+    output = tmp_path / "replay"
+    output.mkdir()
+    for day in days if previous_status == "completed" else days[:1]:
+        (output / f"{day}_stock_selection_by_trader.json").write_text(
+            json.dumps({
+                "as_of_date": day,
+                "stock_selection_by_trader": {"stable": {}},
+                "replay": {"request_identity": identity, "request_fingerprint": fingerprint},
+                "replay_layer_identity": {"schema_version": "fixture"},
+            }),
+            encoding="utf-8",
+        )
+    snapshot_identity = m._replay_snapshot_set_identity(snapshot_out_dir=output, trading_days=days)
+    progress = output / "progress.json"
+    m._write_stage_progress(
+        progress,
+        stage="replay_stock_selection_history",
+        status=previous_status,
+        result={"success": previous_status == "completed", "failed_days": 0},
+        stage_input_fingerprint=fingerprint,
+        artifact_summary={
+            "snapshot_count": snapshot_identity["file_count"],
+            "snapshot_content_digest": snapshot_identity["content_digest"],
+            "snapshot_out_dir": output.as_posix(),
+        },
+    )
+    original_files = {path: path.read_bytes() for path in output.iterdir()}
+    lease = Mock(side_effect=AssertionError("old identity must not acquire a reader lease"))
+    scorer = Mock(side_effect=AssertionError("old identity must not enter the selector"))
+    runner = Mock(side_effect=AssertionError("old identity must not construct a selector"))
+    monkeypatch.setattr(snapshot, "hold_unified_snapshot_read_lease", lease)
+    monkeypatch.setattr(m, "_run_sl_selection", scorer)
+    monkeypatch.setattr(m, "_build_selection_runner_context", runner)
+
+    with pytest.raises(ValueError, match="formal_current_replay_source_contract_changed_use_new_identity"):
+        m.replay_stock_selection_history_for_days(
+            trading_days=days,
+            trader_types=["stable"],
+            snapshot_out_dir=output,
+            overwrite=False,
+            progress_path=progress,
+            symbol_service_provider=lambda: Mock(),
+            replay_request_identity=identity,
+            replay_unified_root=tmp_path / "unified",
+        )
+
+    assert {path: path.read_bytes() for path in output.iterdir()} == original_files
+    lease.assert_not_called()
+    scorer.assert_not_called()
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["initial", "partial_resume", "empty_quarterly"])
+def test_receipt_bound_replay_reads_frozen_quarterly_pit_instead_of_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    import hashlib
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+
+    from share.utils import fina_indicator_pit as pit
+    from zservices.data import trad_data_snapshot_runtime as snapshot
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    unified = tmp_path / "unified"
+    days = ["2026-08-25", "2026-08-26"]
+    for day in days:
+        _write_selector_receipt_fixture(unified, day=day.replace("-", ""))
+    quarterly = unified / "raw/stock/fina_indicator/quarterly/20260630_fina_indicator.csv"
+    if phase != "empty_quarterly":
+        quarterly.parent.mkdir(parents=True)
+        quarterly.write_text(
+            "symbol,ann_date,end_date,roe\n000001.SZ,20260820,20260630,1.0\n", encoding="utf-8"
+        )
+    cache_root = tmp_path / "live_cache"
+    cache_root.mkdir()
+    legacy_root = unified / "raw/stock/fina_indicator/pit"
+    legacy_root.mkdir(parents=True)
+    cached_before: dict[Path, bytes] = {}
+    for day in days:
+        ymd = day.replace("-", "")
+        for root, roe in ((cache_root, 99), (legacy_root, 77)):
+            path = root / f"{ymd}_fina_pit.csv"
+            path.write_text(
+                f"symbol,pit_date,ann_date,end_date,roe\n000001.SZ,{ymd},20260820,20260630,{roe}\n",
+                encoding="utf-8",
+            )
+            cached_before[path] = path.read_bytes()
+    monkeypatch.setattr(
+        pit, "_path_manager", lambda: SimpleNamespace(
+            get_data_dir=lambda _subdir: unified / "raw",
+            get_cache_dir=lambda _subdir: cache_root,
+        ),
+    )
+    lease_active = False
+
+    @contextmanager
+    def hold_lease(**_kwargs: object) -> Iterator[dict[str, object]]:
+        nonlocal lease_active
+        assert not lease_active
+        lease_active = True
+        try:
+            yield {"status": "active"}
+        finally:
+            lease_active = False
+
+    monkeypatch.setattr(snapshot, "hold_unified_snapshot_read_lease", hold_lease)
+    monkeypatch.setattr(
+        m, "_build_selection_runner_context", lambda **_kwargs: SimpleNamespace(selector_version_id="selector-fixture")
+    )
+    observed: list[tuple[str, float | None]] = []
+
+    def select_with_real_pit(**kwargs: object) -> dict[str, object]:
+        assert lease_active
+        day = str(kwargs["as_of_date"])
+        frame = pit.build_fina_indicator_pit_snapshot(as_of_date=day)
+        observed.append((day, None if frame.empty else float(frame.iloc[0]["roe"])))
+        return _successful_replay_row(**kwargs)
+
+    monkeypatch.setattr(m, "_run_sl_selection", select_with_real_pit)
+    receipt = m.build_stock_selection_replay_input_receipt(unified_root=unified, trading_days=days)
+    assert receipt["status"] == "ready"
+    financial = [row for row in receipt["files"] if row["family"] == "fina_indicator_quarterly"]
+    assert len(financial) == (0 if phase == "empty_quarterly" else 1)
+    if financial:
+        assert financial[0]["sha256"] == hashlib.sha256(quarterly.read_bytes()).hexdigest()
+    identity = {"alignment_mode": "research-compare", "trad_data_input_receipt": receipt}
+    output = tmp_path / "replay"
+    progress = output / "progress.json"
+    previous_snapshot: bytes | None = None
+    if phase == "partial_resume":
+        m._write_stage_progress(
+            progress, stage="replay_stock_selection_history", status="failed", result={"success": False},
+            stage_input_fingerprint=m.calculate_stock_selection_replay_fingerprint(identity),
+        )
+        previous_snapshot = json.dumps({
+            "as_of_date": days[0], "stock_selection_by_trader": {"stable": {}},
+            "replay": {"request_identity": identity, "request_fingerprint": m.calculate_stock_selection_replay_fingerprint(identity)},
+            "replay_layer_identity": {"schema_version": "fixture"},
+        }).encode("utf-8")
+        (output / f"{days[0]}_stock_selection_by_trader.json").write_bytes(previous_snapshot)
+
+    def run(root: Path, request_identity: dict[str, object]) -> dict[str, object]:
+        return m.replay_stock_selection_history_for_days(
+            trading_days=days, trader_types=["stable"], snapshot_out_dir=root, overwrite=False,
+            progress_path=root / "progress.json", symbol_service_provider=lambda: Mock(),
+            replay_request_identity=request_identity, replay_unified_root=unified,
+        )
+
+    first = run(output, identity)
+    assert first["success"] is True
+    expected_days = days[1:] if phase == "partial_resume" else days
+    assert observed == [(day, None if phase == "empty_quarterly" else 1.0) for day in expected_days]
+    if previous_snapshot is not None:
+        assert (output / f"{days[0]}_stock_selection_by_trader.json").read_bytes() == previous_snapshot
+    snapshots_before = {path: path.read_bytes() for path in output.glob("*_stock_selection_by_trader.json")}
+    assert run(output, identity)["resume_status"] == "completed_batch_reused"
+    assert len(observed) == len(expected_days)
+    assert all(path.read_bytes() == data for path, data in cached_before.items())
+    assert all(path.read_bytes() == data for path, data in snapshots_before.items())
+    if phase != "initial":
+        return
+
+    quarterly.write_text(
+        "symbol,ann_date,end_date,roe\n000001.SZ,20260820,20260630,2.0\n", encoding="utf-8"
+    )
+    changed_receipt = m.build_stock_selection_replay_input_receipt(unified_root=unified, trading_days=days)
+    assert changed_receipt["content_digest"] != receipt["content_digest"]
+    for _attempt in range(2):
+        with pytest.raises(ValueError, match="replay_inputs_changed_before_run"):
+            run(output, identity)
+        assert all(path.read_bytes() == data for path, data in snapshots_before.items())
+    assert len(observed) == len(days)
+    changed_identity = {**identity, "trad_data_input_receipt": changed_receipt}
+    with pytest.raises(ValueError, match="isolated_replay_output_fingerprint_mismatch_use_new_root"):
+        run(output, changed_identity)
+    assert all(path.read_bytes() == data for path, data in snapshots_before.items())
+    assert run(tmp_path / "new_replay", changed_identity)["success"] is True
+    assert observed[-2:] == [(day, 2.0) for day in days]
+    assert all(path.read_bytes() == data for path, data in cached_before.items())
 
 
 def test_runtime_identity_tracks_only_score_blend_calibration_window(

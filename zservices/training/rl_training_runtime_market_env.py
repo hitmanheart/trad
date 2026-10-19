@@ -203,6 +203,9 @@ def _build_market_env_preflight_summary(
         "model_version_id": "",
         "feature_profile": "",
         "feature_count": 0,
+        "model_training_sample_start_date": "",
+        "model_training_sample_end_date": "",
+        "model_training_sample_dates_source": "",
         "cache_trade_date_max": "",
         "required_range_start": "",
         "required_range_end": "",
@@ -233,6 +236,9 @@ def _build_market_env_preflight_summary(
     summary["model_version_id"] = str(ctx.get("model_version_id") or "")
     summary["feature_profile"] = str(ctx.get("model_feature_profile") or "")
     summary["feature_count"] = _int_or_default(ctx.get("model_feature_count"), 0)
+    summary["model_training_sample_start_date"] = str(ctx.get("model_training_sample_start_date") or "")
+    summary["model_training_sample_end_date"] = str(ctx.get("model_training_sample_end_date") or "")
+    summary["model_training_sample_dates_source"] = str(ctx.get("model_training_sample_dates_source") or "")
     if str(ctx.get("status") or "") != "ready":
         return summary
 

@@ -666,6 +666,66 @@ def _load_policy_if_enabled(*, project_root: Path, policy_path: str | Path) -> J
     return policy if policy.get("enabled") is True else None
 
 
+def _current_request_account_errors(
+    *,
+    compact_request: Mapping[str, object],
+    project_root: Path,
+    research_root: Path,
+) -> list[str]:
+    """Check live applicability without changing the frozen request or history."""
+    refs = _dict_or_empty(compact_request.get("upstream_identity_refs"))
+    frozen = _dict_or_empty(refs.get("account_state"))
+    if not frozen:
+        return ["a_request_account_identity_missing"]
+    clock = _dict_or_empty(compact_request.get("decision_clock"))
+    try:
+        plan_day = _validate_iso_date(str(clock.get("as_of_date") or ""), field="plan_date")
+    except ValueError:
+        return ["a_request_account_plan_date_invalid"]
+    account_root = research_root / "accounts" / AI_TRACK_ID
+    snapshot_path = _account_snapshot_path(account_root, plan_day)
+    try:
+        _, current, blockers = build_ai_trading_decision_account_input(
+            project_root=project_root,
+            a_track_account_root=account_root,
+            a_track_account_snapshot_path=snapshot_path,
+            as_of_date=plan_day,
+        )
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return ["a_request_account_input_unavailable"]
+    if blockers:
+        return blockers
+    errors: list[str] = []
+    # Compare the frozen exact-date state, not the entire live event log or
+    # administrative epoch metadata.  Later days may append legitimate events.
+    for field in (
+        "epoch_id", "seed_state_digest", "snapshot_content_digest",
+        "seat_state_content_digest", "source_events_sha256",
+    ):
+        value = frozen.get(field)
+        if not isinstance(value, str) or not value or value != current.get(field):
+            errors.append(f"a_request_account_identity_mismatch:{field}")
+    count = frozen.get("source_event_count")
+    if type(count) is not int or count < 0 or count != current.get("source_event_count"):
+        errors.append("a_request_account_identity_mismatch:source_event_count")
+    for field, expected in (
+        ("account_root", account_root),
+        ("account_snapshot_path", snapshot_path),
+    ):
+        value = frozen.get(field)
+        try:
+            matches = (
+                isinstance(value, str) and bool(value.strip())
+                and _resolve_path(project_root=project_root, value=value).resolve()
+                == expected.resolve()
+            )
+        except (OSError, RuntimeError, ValueError):
+            matches = False
+        if not matches:
+            errors.append(f"a_request_account_identity_mismatch:{field}")
+    return errors
+
+
 def _outbox_matches_current_policy(
     *,
     envelope: Mapping[str, object],
@@ -1232,6 +1292,14 @@ def seal_ai_trading_decision_execution_selection(
                     or str(exact_identity.get("policy_version") or "") != str(request_identity.get("policy_version") or "")
                 ):
                     raise ValueError("validated_shadow_plan_request_identity_mismatch")
+                envelope = _read_json_dict(research / "outbox" / f"{request_id}.json")
+                account_errors = _current_request_account_errors(
+                    compact_request=_dict_or_empty(_dict_or_empty(envelope).get("compact_request")),
+                    project_root=project,
+                    research_root=research,
+                )
+                if account_errors:
+                    raise ValueError("a_execution_selection_request_account_invalid:" + ",".join(account_errors))
                 candidate_rows.append((exact_candidate, exact_identity))
     elif use_validated:
         validated_day_root = research / "plans" / AI_TRACK_ID / "validated" / plan_day
@@ -1261,6 +1329,13 @@ def seal_ai_trading_decision_execution_selection(
             ):
                 # Recovery needs its own authorized revision commit; ordinary
                 # deadline scans must not bypass that submission boundary.
+                continue
+            envelope = _read_json_dict(research / "outbox" / f"{candidate_request_id}.json")
+            if _current_request_account_errors(
+                compact_request=_dict_or_empty(_dict_or_empty(envelope).get("compact_request")),
+                project_root=project,
+                research_root=research,
+            ):
                 continue
             candidate_rows.append((candidate, candidate_identity))
         if len(candidate_rows) > 1:
@@ -1360,16 +1435,9 @@ def seal_ai_trading_decision_execution_selection(
     return {**receipt, "write_status": write_status, "selection_path": selection_path.as_posix()}
 
 
-def _load_sealed_selection_plan_root(
-    *,
-    research_root: Path,
-    plan_date: str,
-    execution_date: str,
-) -> Path:
-    path = _selection_path(research_root=research_root, execution_date=execution_date)
-    receipt = _read_json_dict(path)
-    if receipt is None:
-        raise ValueError("a_execution_selection_missing_or_invalid")
+def _validate_selection_account_epoch(
+    *, research_root: Path, receipt: Mapping[str, object],
+) -> None:
     epoch = _read_json_dict(research_root / "accounts" / AI_TRACK_ID / "account_epoch.json")
     expected_epoch_id = str(_dict_or_empty(epoch).get("epoch_id") or "").strip()
     seed_day = str(_dict_or_empty(epoch).get("seed_as_of_date") or "")
@@ -1385,6 +1453,19 @@ def _load_sealed_selection_plan_root(
         compatible_epoch_ids.add(legacy_snapshot_epoch_id)
     if expected_epoch_id and (receipt_epoch not in compatible_epoch_ids or (not receipt_epoch and seed_day and str(receipt.get("plan_date") or "") >= seed_day)):
         raise ValueError("a_execution_selection_account_epoch_mismatch")
+
+
+def _load_sealed_selection_plan_root(
+    *,
+    research_root: Path,
+    plan_date: str,
+    execution_date: str,
+) -> Path:
+    path = _selection_path(research_root=research_root, execution_date=execution_date)
+    receipt = _read_json_dict(path)
+    if receipt is None:
+        raise ValueError("a_execution_selection_missing_or_invalid")
+    _validate_selection_account_epoch(research_root=research_root, receipt=receipt)
     if (
         str(receipt.get("status") or "") != "sealed"
         or receipt.get("research_only") is not True
@@ -2037,14 +2118,17 @@ def ensure_current_ai_trading_decision_outbox(
             or str(selection.get("status") or "") != "sealed"
             or selection.get("research_only") is not True
             or str(selection.get("track_id") or "") != AI_TRACK_ID
+            or str(selection.get("plan_date") or "") != plan_day
             or str(selection.get("execution_date") or "") != execution_day
         ):
             raise ValueError("current_execution_selection_invalid")
+        _validate_selection_account_epoch(research_root=research, receipt=selection)
         current_account_snapshot = _account_snapshot_path(
             research / "accounts" / AI_TRACK_ID,
             execution_day,
         )
         matching_outboxes = []
+        stale_account_errors: list[str] = []
         for candidate in sorted((research / "outbox").glob("atd_*.json")):
             envelope = _read_json_dict(candidate)
             compact = _dict_or_empty(_dict_or_empty(envelope or {}).get("compact_request"))
@@ -2058,6 +2142,14 @@ def ensure_current_ai_trading_decision_outbox(
                     policy_path=policy_path,
                 )
             ):
+                account_errors = _current_request_account_errors(
+                    compact_request=compact,
+                    project_root=project,
+                    research_root=research,
+                )
+                if account_errors:
+                    stale_account_errors.extend(account_errors)
+                    continue
                 matching_outboxes.append(candidate)
         if current_account_snapshot.is_file() or matching_outboxes:
             return {
@@ -2069,6 +2161,15 @@ def ensure_current_ai_trading_decision_outbox(
                 ),
                 "execution_date": execution_day,
                 "as_of_date": plan_day,
+                "research_only": True,
+                "write_performed": False,
+            }
+        if stale_account_errors:
+            return {
+                "status": "input_unavailable",
+                "execution_date": execution_day,
+                "as_of_date": plan_day,
+                "blockers": sorted(set(stale_account_errors)),
                 "research_only": True,
                 "write_performed": False,
             }
@@ -3132,7 +3233,7 @@ def _apply_authorized_rerun(
     policy_version: str,
     incident_recovery: Mapping[str, object],
 ) -> JsonDict:
-    """Serialize one authorized revision against daily A account preparation."""
+    """Serialize one authorized rerun while preserving the public lock guard."""
     lock_path = research_root / "locks" / "prepare_ai_trading_decision_shadow.lock"
     lock = try_acquire_process_lock(path=str(lock_path))
     if lock is None:
@@ -3176,7 +3277,7 @@ def _normal_execution_window_closed(
     return observed_local.date() == deadline.date() and observed_local >= deadline
 
 
-def finalize_ai_trading_decision_shadow_plan(
+def _finalize_ai_trading_decision_shadow_plan_unlocked(
     *,
     request_id: str,
     project_root: str | Path = ".",
@@ -3202,6 +3303,26 @@ def finalize_ai_trading_decision_shadow_plan(
             "research_only": True,
             "write_performed": False,
         }
+    pending_outbox = _read_json_dict(research / "outbox" / f"{request_id}.json")
+    if pending_outbox is not None:
+        account_errors = _current_request_account_errors(
+            compact_request=_dict_or_empty(pending_outbox.get("compact_request")),
+            project_root=project,
+            research_root=research,
+        )
+        if account_errors:
+            # Current applicability is separate from historical validation.
+            # Preserve prior receipts and never seal a new-epoch fallback on
+            # behalf of a request frozen against a different account.
+            return {
+                "status": "input_unavailable",
+                "request_id": request_id,
+                "blockers": account_errors,
+                "research_only": True,
+                "track_id": AI_TRACK_ID,
+                "write_performed": False,
+                "account_write_performed": False,
+            }
     existing_finalize_receipt = _read_json_dict(research / "inbox" / request_id / "shadow_finalize_receipt.json")
     if existing_finalize_receipt is not None:
         if str(existing_finalize_receipt.get("request_id") or "") != request_id:
@@ -3575,7 +3696,7 @@ def finalize_ai_trading_decision_shadow_plan(
                 )
         status = "materialized"
     selection = (
-        _apply_authorized_rerun(
+        _apply_authorized_rerun_unlocked(
             research_root=research,
             plan_date=plan_day,
             execution_date=execution_day,
@@ -3620,6 +3741,57 @@ def finalize_ai_trading_decision_shadow_plan(
             "account_write_performed": False,
         },
     )
+
+
+def finalize_ai_trading_decision_shadow_plan(
+    *,
+    request_id: str,
+    project_root: str | Path = ".",
+    research_root: str | Path = DEFAULT_RESEARCH_ROOT,
+    policy_path: str | Path = DEFAULT_POLICY_PATH,
+    trader_rl_serving_registry_path: str | None = None,
+    base_generation_config: TradingPlanGenerationConfig | None = None,
+    now: datetime | None = None,
+) -> JsonDict:
+    """Serialize finalization with the same lock used by A preparation/recovery."""
+    if not _REQUEST_ID_PATTERN.fullmatch(str(request_id)):
+        raise ValueError("ai_trading_decision_request_id_invalid")
+    project = Path(project_root)
+    research = _resolve_research_root(project_root=project, research_root=research_root)
+    policy = _load_policy_if_enabled(project_root=project, policy_path=policy_path)
+    if policy is None:
+        return _finalize_ai_trading_decision_shadow_plan_unlocked(
+            request_id=request_id,
+            project_root=project,
+            research_root=research,
+            policy_path=policy_path,
+            trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+            base_generation_config=base_generation_config,
+            now=now,
+        )
+    lock_path = research / "locks" / "prepare_ai_trading_decision_shadow.lock"
+    lock = try_acquire_process_lock(path=str(lock_path))
+    if lock is None:
+        return {
+            "status": "busy",
+            "request_id": request_id,
+            "research_only": True,
+            "write_performed": False,
+            "reason": "shadow_finalize_process_lock_busy",
+            "lock_path": lock_path.as_posix(),
+        }
+    try:
+        return _finalize_ai_trading_decision_shadow_plan_unlocked(
+            request_id=request_id,
+            project_root=project,
+            research_root=research,
+            policy_path=policy_path,
+            trader_rl_serving_registry_path=trader_rl_serving_registry_path,
+            base_generation_config=base_generation_config,
+            now=now,
+        )
+    finally:
+        lock.release()
 
 
 def finalize_pending_ai_trading_decision_shadow_plans(

@@ -1217,8 +1217,13 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info("垃圾股过滤完成，剩余%s只股票", len(filtered_stocks))
         return filtered_stocks
 
-    def build_stock_pool(self, *, as_of_date: str | None = None) -> pd.DataFrame:
-        """Build the current pool, or an isolated point-in-time pool for replay."""
+    def build_stock_pool(
+        self,
+        *,
+        as_of_date: str | None = None,
+        persist_runtime_meta: bool = True,
+    ) -> pd.DataFrame:
+        """Build the current pool, optionally without shared runtime metadata."""
         self.logger.info("开始构建核心股票池（Universe）")
         all_stocks = self.get_all_stocks(as_of_date=as_of_date)
         if all_stocks.empty:
@@ -1238,10 +1243,11 @@ class StockPoolManager(UnifiedBaseManager):
         self.stock_pool = stock_pool
         self.last_update_date = datetime.now().strftime("%Y-%m-%d")
 
-        self._persist_last_built_stock_pool_meta(
-            stock_pool=self.stock_pool,
-            filter_report=filter_report,
-        )
+        if persist_runtime_meta:
+            self._persist_last_built_stock_pool_meta(
+                stock_pool=self.stock_pool,
+                filter_report=filter_report,
+            )
 
         if self.cache:
             self.cache.set("stock_pool", self.stock_pool)
@@ -1249,7 +1255,7 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info("核心股票池构建完成，包含%s只股票", len(self.stock_pool))
         return self.stock_pool
 
-    def update_stock_pool(self) -> pd.DataFrame:
+    def update_stock_pool(self, *, persist_runtime_meta: bool = True) -> pd.DataFrame:
         last_update_date = getattr(self, "last_update_date", None)
         current_pool = self.stock_pool if isinstance(self.stock_pool, pd.DataFrame) else pd.DataFrame()
 
@@ -1264,15 +1270,15 @@ class StockPoolManager(UnifiedBaseManager):
                 self.logger.info("核心股票池无需更新，距离上次更新仅%s天", days_since_update)
                 if not current_pool.empty:
                     return current_pool
-                return self.build_stock_pool()
+                return self.build_stock_pool(persist_runtime_meta=persist_runtime_meta)
 
         self.logger.info("开始更新核心股票池（Universe）")
-        return self.build_stock_pool()
+        return self.build_stock_pool(persist_runtime_meta=persist_runtime_meta)
 
-    def get_stock_pool(self) -> pd.DataFrame:
+    def get_stock_pool(self, *, persist_runtime_meta: bool = True) -> pd.DataFrame:
         pool = self.stock_pool if isinstance(self.stock_pool, pd.DataFrame) else pd.DataFrame()
         if not pool.empty:
-            return self.update_stock_pool()
+            return self.update_stock_pool(persist_runtime_meta=persist_runtime_meta)
 
         if self.cache:
             try:
@@ -1300,11 +1306,11 @@ class StockPoolManager(UnifiedBaseManager):
 
                     self.stock_pool = pool
                     self.logger.info("从缓存加载核心股票池，包含%s只股票", len(pool))
-                    return self.update_stock_pool()
+                    return self.update_stock_pool(persist_runtime_meta=persist_runtime_meta)
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
                 self.logger.error("从缓存加载股票池失败: %s", e)
 
-        return self.build_stock_pool()
+        return self.build_stock_pool(persist_runtime_meta=persist_runtime_meta)
 
     def load_all_stocks_data(
         self,

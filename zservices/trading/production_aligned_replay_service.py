@@ -2063,7 +2063,9 @@ def build_request_fingerprint(
     incumbents_digest = None
     if str(request_payload.get("replay_mode") or "") in {"rebuild_missing_artifacts", "rebuild_all_with_current_incumbents"}:
         compact_request["rl_serving_date_semantics"] = REPLAY_RL_SERVING_DATE_SEMANTICS
-        if str(request_payload.get("evaluation_target_source") or "") == "policy_raw_seat_local":
+        if _is_policy_raw_evaluation_target_source(
+            str(request_payload.get("evaluation_target_source") or "")
+        ):
             compact_request["frozen_account_valuation_input_semantics"] = FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS
     if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
         selector = _dict_value_or_empty(current_incumbents_snapshot, "stock_selector")
@@ -3836,7 +3838,9 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
                     resume_execution_days=resume_execution_days,
                     replay_generation_base_config=replay_generation_base_config,
                     frozen_execution_market_snapshots=(frozen_execution_market_snapshots
-                        if alignment_mode == "formal-current" and evaluation_target_source == "policy_raw_seat_local" else None),
+                        if alignment_mode == "formal-current"
+                        and _is_policy_raw_evaluation_target_source(evaluation_target_source)
+                        else None),
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -4042,8 +4046,11 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
                         alignment_mode=str(alignment_mode),
                         evaluation_target_source=str(evaluation_target_source),
                         trajectory_output_dir=trajectory_output_dir or None,
-                        frozen_execution_market_snapshots=(frozen_execution_market_snapshots if replay_mode == "rebuild_all_with_current_incumbents"
-                            and alignment_mode == "formal-current" and evaluation_target_source == "policy_raw_seat_local" else None),
+                        frozen_execution_market_snapshots=(frozen_execution_market_snapshots
+                            if replay_mode == "rebuild_all_with_current_incumbents"
+                            and alignment_mode == "formal-current"
+                            and _is_policy_raw_evaluation_target_source(evaluation_target_source)
+                            else None),
                     )
                     report = stamp_offline_eval_artifact_identity(
                         report,

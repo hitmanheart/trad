@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from zservices.training.rl_training_runtime_schedule import (
+    _resolve_formal_temporal_oos_status,
     build_continue_overrides_from_candidate_reports,
     build_relative_cross_seed_prior,
     build_repeat_candidate_report_from_training_result,
@@ -385,6 +386,68 @@ def test_relative_cross_seed_prior_preserves_repeat_total(tmp_path: Path) -> Non
 
     identity = _require_object(prior["identity"])
     assert identity["repeat_total"] == 2
+
+
+@pytest.mark.parametrize("summary_kind", ["oos", "internal_overlap", "missing", "empty", "null", "invalid"])
+def test_relative_cross_seed_prior_binds_summary_to_current_policy_raw_report(summary_kind: str) -> None:
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+
+    cutoff = "2026-08-14"
+    old_temporal: dict[str, object] = {
+        "status": "research_current_overlap", "challenger_training_as_of_date": cutoff,
+        "compare_window_start": "2026-07-13", "compare_window_end": cutoff,
+        "can_be_used_for_replace_decision": False,
+    }
+    old_summary: dict[str, object] = {
+        "evaluation_target_source": "policy_raw_seat_local",
+        "promotion_metric_scope": "overlap_diagnostic",
+        "temporal_oos_qualification": old_temporal,
+    }
+    compare = _policy_raw_compare(
+        training_as_of_date=cutoff, compare_window_start="2026-08-17", compare_window_end="2026-09-18",
+    )
+    current_summary = _require_object(compare["compare_summary"])
+    if summary_kind == "internal_overlap":
+        current_summary["temporal_oos_qualification"] = deepcopy(old_temporal)
+    compare["compare_summary"] = current_summary
+    if summary_kind == "missing":
+        compare.pop("compare_summary")
+    elif summary_kind == "empty":
+        compare["compare_summary"] = {}
+    elif summary_kind == "null":
+        compare["compare_summary"] = None
+    elif summary_kind == "invalid":
+        compare["compare_summary"] = [current_summary]
+    result: dict[str, object] = {
+        "manifest_path": "runtime_data/training_runs/seed1/manifest.json", "trader_type": "trend",
+        "run_id": "seed1", "artifact_id": "candidate",
+        "promotion_decision": {"incumbent_artifact_id": "incumbent", "policy_raw_compare": compare},
+    }
+    manifest: dict[str, object] = {"metadata": {
+        "as_of_date": cutoff, "repeat_group_id": "group", "candidate_snapshot_path": "frozen.json",
+        "candidate_snapshot_as_of_date": cutoff, "compare_summary": old_summary,
+    }}
+    source_result = deepcopy(result)
+    source_manifest = deepcopy(manifest)
+
+    prior = build_relative_cross_seed_prior(result=result, manifest=manifest)
+
+    actual_summary = prior["challenger_compare_summary"]
+    assert isinstance(actual_summary, dict)
+    expected_summary = current_summary if summary_kind in {"oos", "internal_overlap"} else old_summary
+    assert actual_summary == expected_summary
+    assert actual_summary is not expected_summary
+    prior_compare = _require_object(prior["policy_raw_compare"])
+    assert _resolve_formal_temporal_oos_status(
+        actual_summary, training_as_of_date=cutoff, policy_raw_compare=prior_compare,
+    ) == ("ok" if summary_kind == "oos" else "research_current_overlap")
+    assert result == source_result
+    assert manifest == source_manifest
+    # Keep the existing shallow-copy boundary: adding prior-only annotations
+    # cannot annotate either source report or mutate the historical manifest.
+    actual_summary["prior_only_annotation"] = True
+    assert result == source_result
+    assert manifest == source_manifest
 
 
 def test_repeat_summary_counts_only_registry_committed_promotion() -> None:

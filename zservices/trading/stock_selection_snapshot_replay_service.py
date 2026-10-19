@@ -403,6 +403,16 @@ def build_stock_selection_replay_input_receipt(
             )
         )
 
+    quarterly_root = unified_root / "raw" / "stock" / "fina_indicator" / "quarterly"
+    for path in sorted(quarterly_root.glob("*_fina_indicator.csv")):
+        if path.is_file():
+            requirements.append(
+                SnapshotInputFileRequirement(
+                    family="fina_indicator_quarterly",
+                    relative_path=path.resolve().relative_to(unified_root.resolve()).as_posix(),
+                )
+            )
+
     receipt = build_snapshot_input_receipt(
         unified_root=unified_root,
         requirements=requirements,
@@ -482,10 +492,10 @@ def _resolve_replay_configs_for_identity(
     )
     if expected_candidate_digest and candidate_config is None:
         from zservices.trading.candidate_generation_config.index_service import (
-            load_effective_candidate_generation_config,
+            load_effective_candidate_generation_config_readonly,
         )
 
-        candidate_config, candidate_version = load_effective_candidate_generation_config(
+        candidate_config, candidate_version = load_effective_candidate_generation_config_readonly(
             {},
             env_tag="global",
         )
@@ -520,7 +530,7 @@ def build_formal_current_replay_request_identity(
         )
     from config import get_config_value
     from zservices.trading.candidate_generation_config.index_service import (
-        load_effective_candidate_generation_config,
+        load_effective_candidate_generation_config_readonly,
     )
     from zservices.trading.stock_selection_service import (
         build_execution_short_history_gate_policy,
@@ -596,7 +606,7 @@ def build_formal_current_replay_request_identity(
             str(trader): _file_content_identity(Path(str(model_paths.get(trader) or "")))
             for trader in trader_types
         }
-        candidate_config, candidate_version_id = load_effective_candidate_generation_config({}, env_tag="global")
+        candidate_config, candidate_version_id = load_effective_candidate_generation_config_readonly({}, env_tag="global")
         candidate_config = dict(candidate_config) if isinstance(candidate_config, dict) else {}
         if candidate_version_id:
             candidate_config["config_version_id"] = str(candidate_version_id)
@@ -637,7 +647,7 @@ def build_formal_current_replay_request_identity(
         calendar_lookback_days=configured_history_days,
     )
     return {
-        "schema_version": "formal_current_selector_replay_identity_v1",
+        "schema_version": "formal_current_selector_replay_identity_v2",
         "alignment_mode": "formal-current",
         "trading_days": sorted({str(day) for day in trading_days}),
         "trader_types": list(trader_types),
@@ -1525,7 +1535,7 @@ def _run_sl_selection(
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
         from strategies.stock_selector import create_stock_selector
         from zservices.trading.candidate_generation_config.index_service import (
-            load_effective_candidate_generation_config,
+            load_effective_candidate_generation_config_readonly,
         )
         from zservices.trading.candidate_generation_service import generate_candidates_by_trader
         from zservices.trading.stock_selection_service import (
@@ -1619,7 +1629,7 @@ def _run_sl_selection(
         if isinstance(candidate_config_override, Mapping) and candidate_config_override:
             candidate_config = dict(candidate_config_override)
         else:
-            candidate_config, candidate_config_version_id = load_effective_candidate_generation_config(
+            candidate_config, candidate_config_version_id = load_effective_candidate_generation_config_readonly(
                 {},
                 env_tag="global",
             )
@@ -1874,6 +1884,8 @@ def replay_stock_selection_history_for_days(
         else {}
     )
     alignment_mode = str(request_identity.get("alignment_mode") or "")
+    if alignment_mode == "formal-current" and request_identity.get("schema_version") != "formal_current_selector_replay_identity_v2":
+        raise ValueError("formal_current_replay_source_contract_changed_use_new_identity")
     raw_execution_history_gate_policy = request_identity.get(
         "execution_short_history_gate"
     )
@@ -2055,6 +2067,7 @@ def replay_stock_selection_history_for_days(
     if input_receipt and not _snapshot_reader_lease_held:
         if replay_unified_root is None:
             raise ValueError("replay_input_receipt_requires_unified_root")
+        from share.utils.fina_indicator_pit import freeze_fina_indicator_pit_provider
         from zservices.data.trad_data_snapshot_runtime import (
             hold_unified_snapshot_read_lease,
         )
@@ -2144,35 +2157,36 @@ def replay_stock_selection_history_for_days(
                 _write_failed_progress("replay_inputs_changed_before_run")
                 raise ValueError("replay_inputs_changed_before_run")
             try:
-                result = replay_stock_selection_history_for_days(
-                    trading_days=trading_days,
-                    trader_types=trader_types,
-                    snapshot_out_dir=snapshot_out_dir,
-                    overwrite=overwrite,
-                    progress_path=progress_path,
-                    symbol_service_provider=symbol_service_provider,
-                    stage_input_fingerprint=stage_input_fingerprint,
-                    selector_config_override=frozen_selector_config,
-                    selector_version_id_override=frozen_selector_version,
-                    candidate_generation_config_override=frozen_candidate_config,
-                    max_candidates_by_trader=max_candidates_by_trader,
-                    style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
-                    style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
-                    replay_request_identity=request_identity,
-                    apply_formal_score_return_blend=(
-                        effective_apply_formal_score_return_blend
-                    ),
-                    score_return_blend_calibration_snapshot_root=(
-                        score_return_blend_calibration_snapshot_root
-                    ),
-                    score_return_blend_stock_daily_symbol_root=(
-                        score_return_blend_stock_daily_symbol_root
-                    ),
-                    replay_unified_root=replay_unified_root,
-                    replay_runtime_root=replay_runtime_root,
-                    _snapshot_reader_lease_held=True,
-                    _defer_final_progress=True,
-                )
+                with freeze_fina_indicator_pit_provider(data_root=replay_unified_root / "raw"):
+                    result = replay_stock_selection_history_for_days(
+                        trading_days=trading_days,
+                        trader_types=trader_types,
+                        snapshot_out_dir=snapshot_out_dir,
+                        overwrite=overwrite,
+                        progress_path=progress_path,
+                        symbol_service_provider=symbol_service_provider,
+                        stage_input_fingerprint=stage_input_fingerprint,
+                        selector_config_override=frozen_selector_config,
+                        selector_version_id_override=frozen_selector_version,
+                        candidate_generation_config_override=frozen_candidate_config,
+                        max_candidates_by_trader=max_candidates_by_trader,
+                        style_fit_shadow_metadata_override=style_fit_shadow_metadata_override,
+                        style_fit_formal_blend_weight_override=style_fit_formal_blend_weight_override,
+                        replay_request_identity=request_identity,
+                        apply_formal_score_return_blend=(
+                            effective_apply_formal_score_return_blend
+                        ),
+                        score_return_blend_calibration_snapshot_root=(
+                            score_return_blend_calibration_snapshot_root
+                        ),
+                        score_return_blend_stock_daily_symbol_root=(
+                            score_return_blend_stock_daily_symbol_root
+                        ),
+                        replay_unified_root=replay_unified_root,
+                        replay_runtime_root=replay_runtime_root,
+                        _snapshot_reader_lease_held=True,
+                        _defer_final_progress=True,
+                    )
             except RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS as exc:
                 _write_failed_progress(
                     f"replay_failed:{type(exc).__name__}:{exc}"

@@ -4,7 +4,8 @@
 文件职责：
 - 为 `fina_indicator`（季报财务指标）提供 Point-in-Time (PIT) 对齐快照生成与读取；
 - 业务语义：截止某个 as_of_date（交易日）只能使用 ann_date <= as_of_date 已公告的数据，避免未来信息泄露；
-- 产物落盘到 SSOT 派生目录：trad_data/unified/raw/stock/fina_indicator/pit/{YYYYMMDD}_fina_pit.csv
+- 当前产物落盘到 cache/fina_indicator_pit，历史 raw/stock/fina_indicator/pit 只作兼容读取；
+- 新结果和缓存均须满足请求日契约；不合格缓存拒绝返回，不自动覆盖历史文件。
 
 注意：
 - 该模块不负责下载原始季报文件；下载由 UnifiedDataDownloadCore + TushareDownloadHandler 完成。
@@ -13,6 +14,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
@@ -240,6 +244,49 @@ class FinaIndicatorPitProvider:
         return out[[c for c in keep_cols if c in out.columns]].copy()
 
 
+_FROZEN_FINA_PIT_PROVIDER: ContextVar[tuple[Path, FinaIndicatorPitProvider] | None] = ContextVar(
+    "frozen_fina_indicator_pit_provider", default=None,
+)
+
+
+@contextmanager
+def freeze_fina_indicator_pit_provider(*, data_root: Path) -> Iterator[None]:
+    """Use one in-memory quarterly source inside an existing snapshot read lease."""
+    root = data_root.resolve()
+    existing = _FROZEN_FINA_PIT_PROVIDER.get()
+    if existing is not None:
+        if existing[0] != root:
+            raise ValueError("fina_indicator_frozen_source_root_mismatch")
+        yield
+        return
+    provider = FinaIndicatorPitProvider(data_root=root)
+    token = _FROZEN_FINA_PIT_PROVIDER.set((root, provider))
+    try:
+        yield
+    finally:
+        _FROZEN_FINA_PIT_PROVIDER.reset(token)
+
+
+def _validate_pit_snapshot(data: pd.DataFrame, *, as_of_yyyymmdd: str) -> None:
+    required = {"symbol", "pit_date", "ann_date", "end_date"}
+    if not required.issubset(data.columns):
+        raise ValueError("fina_indicator_pit_missing_identity_columns")
+    symbols = data["symbol"].astype("string")
+    if symbols.isna().any() or symbols.str.strip().eq("").any() or symbols.duplicated().any():
+        raise ValueError("fina_indicator_pit_invalid_symbol_identity")
+    for column in ("pit_date", "ann_date", "end_date"):
+        dates = data[column].astype("string")
+        valid = dates.str.fullmatch(r"[0-9]{8}", na=False)
+        parsed = pd.to_datetime(dates, format="%Y%m%d", errors="coerce")
+        if not valid.all() or parsed.isna().any():
+            raise ValueError(f"fina_indicator_pit_invalid_date:{column}")
+        if column == "pit_date":
+            if not dates.eq(as_of_yyyymmdd).all():
+                raise ValueError("fina_indicator_pit_request_date_mismatch")
+        elif dates.gt(as_of_yyyymmdd).any():
+            raise ValueError(f"fina_indicator_pit_future_date:{column}")
+
+
 def build_fina_indicator_pit_snapshot(
     *,
     as_of_date: str,
@@ -254,6 +301,14 @@ def build_fina_indicator_pit_snapshot(
     - 每个 symbol 取 end_date 最大；若 end_date 相同取 ann_date 最大（应对同一期修订/补充披露）。
     """
     as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
+    frozen = _FROZEN_FINA_PIT_PROVIDER.get()
+    if frozen is not None:
+        if data_root is not None and data_root.resolve() != frozen[0]:
+            raise ValueError("fina_indicator_frozen_source_root_mismatch")
+        out = frozen[1].build_snapshot_frame(as_of_date=as_of_yyyymmdd)
+        if not out.empty:
+            _validate_pit_snapshot(out, as_of_yyyymmdd=as_of_yyyymmdd)
+        return out
     root = data_root or _path_manager().get_data_dir("raw")
 
     pit_path = get_fina_indicator_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
@@ -264,13 +319,16 @@ def build_fina_indicator_pit_snapshot(
     if not force:
         for existing in cache_candidates:
             if existing.exists() and existing.stat().st_size > 0:
-                return pd.read_csv(existing)
+                cached = pd.read_csv(existing)
+                _validate_pit_snapshot(cached, as_of_yyyymmdd=as_of_yyyymmdd)
+                return cached
 
     provider = FinaIndicatorPitProvider(data_root=root)
     out = provider.build_snapshot_frame(as_of_date=as_of_yyyymmdd)
     if out.empty:
         return pd.DataFrame()
 
+    _validate_pit_snapshot(out, as_of_yyyymmdd=as_of_yyyymmdd)
     _log_pandera_validation_result(out, enabled=pandera_enabled)
 
     try:
@@ -290,6 +348,7 @@ __all__ = [
     "build_fina_indicator_pit_snapshot",
     "load_fina_indicator_quarterly_frame",
     "FinaIndicatorPitProvider",
+    "freeze_fina_indicator_pit_provider",
     "get_fina_indicator_pit_path",
     "FinaIndicatorPitSpec",
 ]

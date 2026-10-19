@@ -6,11 +6,145 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 
 def _root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+_ACCOUNT_IDENTITY_PROBE = r'''
+param([string]$SourcePath, [string]$ProjectRoot, [string]$ResearchRoot, [string]$OutboxPath)
+$ErrorActionPreference = "Stop"
+$tokens = $null
+$parseErrors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($SourcePath, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors.Count -ne 0) { throw "source_parse_failed" }
+$names = @("Get-Sha256Hex", "Get-FileSha256Local", "Get-Sha256", "Assert-CurrentOutboxAccountIdentity")
+$functions = $ast.FindAll({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $names
+}, $false)
+if ($functions.Count -ne $names.Count) { throw "probe_function_set_invalid" }
+foreach ($function in $functions) { . ([scriptblock]::Create($function.Extent.Text)) }
+$outbox = Get-Content -Raw -LiteralPath $OutboxPath -Encoding UTF8 | ConvertFrom-Json
+$results = @(1..2 | ForEach-Object {
+    try {
+        Assert-CurrentOutboxAccountIdentity -Outbox $outbox -ProjectRoot $ProjectRoot -ResearchRoot $ResearchRoot
+        "accepted"
+    } catch { [string]$_.Exception.Message }
+})
+if ($results.Count -ne 2 -or $results[0] -cne $results[1]) { throw "repeat_outcome_changed" }
+Write-Output $results[0]
+'''
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("normal_repeat", "accepted"),
+        ("old_epoch", "outbox_account_epoch_mismatch"),
+        ("old_seed", "outbox_account_epoch_mismatch"),
+        ("epoch_flag_string", "outbox_account_epoch_mismatch"),
+        ("snapshot_changed", "outbox_account_snapshot_mismatch"),
+        ("snapshot_missing", "outbox_account_state_missing"),
+        ("epoch_missing", "outbox_account_state_missing"),
+        ("identity_missing", "outbox_account_identity_missing"),
+        ("identity_empty", "outbox_account_identity_invalid"),
+        ("identity_array", "outbox_account_identity_missing"),
+        ("wrong_path", "outbox_account_snapshot_path_mismatch"),
+        ("wrong_date", "outbox_account_snapshot_mismatch"),
+        ("empty_snapshot", "outbox_account_snapshot_mismatch"),
+        ("malformed_epoch", ""),
+    ],
+)
+def test_host_account_identity_guard_behavior(
+    tmp_path: Path, case: str, expected: str
+) -> None:
+    powershell = shutil.which("pwsh") or shutil.which("powershell")
+    if powershell is None:
+        pytest.skip("PowerShell behavior probe requires the Windows auxiliary environment")
+    research_root = tmp_path / "ai_trading" / "test" / "account-identity"
+    account_root = research_root / "accounts" / "A"
+    snapshot_path = account_root / "account_snapshot_history" / "2026-10-16_account_snapshot.json"
+    snapshot_path.parent.mkdir(parents=True)
+    epoch_path = account_root / "account_epoch.json"
+    snapshot: dict[str, object] = {
+        "status": "ok", "as_of_date": "2026-10-16", "epoch_id": "new-epoch"
+    }
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    epoch: dict[str, object] = {
+        "research_only": True, "lane_id": "A", "epoch_id": "new-epoch",
+        "seed_state_digest": "a" * 64,
+    }
+    identity: dict[str, object] = {
+        "epoch_id": "new-epoch", "seed_state_digest": "a" * 64,
+        "snapshot_content_digest": hashlib.sha256(snapshot_path.read_bytes()).hexdigest(),
+        "account_snapshot_path": snapshot_path.relative_to(tmp_path).as_posix(),
+    }
+    account_identity: object = identity
+    if case == "old_epoch":
+        identity["epoch_id"] = "old-epoch"
+    elif case == "old_seed":
+        identity["seed_state_digest"] = "b" * 64
+    elif case == "epoch_flag_string":
+        epoch["research_only"] = "true"
+    elif case == "snapshot_changed":
+        snapshot_path.write_text(json.dumps({**snapshot, "cash": 1}), encoding="utf-8")
+    elif case == "snapshot_missing":
+        snapshot_path.unlink()
+    elif case == "identity_missing":
+        account_identity = None
+    elif case == "identity_empty":
+        account_identity = {}
+    elif case == "identity_array":
+        account_identity = [identity]
+    elif case == "wrong_path":
+        identity["account_snapshot_path"] = "ai_trading/runtime/accounts/A/account_snapshot_last.json"
+    elif case == "wrong_date":
+        snapshot_path.write_text(json.dumps({**snapshot, "as_of_date": "2026-10-15"}), encoding="utf-8")
+        identity["snapshot_content_digest"] = hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
+    elif case == "empty_snapshot":
+        snapshot_path.write_text("{}", encoding="utf-8")
+        identity["snapshot_content_digest"] = hashlib.sha256(snapshot_path.read_bytes()).hexdigest()
+    if case != "epoch_missing":
+        epoch_path.write_text("{" if case == "malformed_epoch" else json.dumps(epoch), encoding="utf-8")
+    outbox_path = tmp_path / "outbox.json"
+    outbox_path.write_text(json.dumps({
+        "as_of_date": "2026-10-16",
+        "compact_request": {
+            "decision_clock": {"as_of_date": "2026-10-16"},
+            "upstream_identity_refs": {"account_state": account_identity},
+        },
+    }), encoding="utf-8")
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(_ACCOUNT_IDENTITY_PROBE, encoding="utf-8")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-File", str(probe),
+         str(_root() / "tools/windows/run_ai_trading_decision_host.ps1"),
+         str(tmp_path), str(research_root), str(outbox_path)],
+        text=True, capture_output=True, check=True, timeout=30,
+    )
+    actual = result.stdout.strip()
+    if case == "malformed_epoch":
+        assert actual and actual != "accepted"
+    else:
+        assert actual == expected, result.stderr
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+def test_host_checks_account_identity_before_receipts_and_model() -> None:
+    text = (_root() / "tools/windows/run_ai_trading_decision_host.ps1").read_text(encoding="utf-8")
+    check = text.index("Assert-CurrentOutboxAccountIdentity -Outbox $script:Outbox")
+    assert text.index('throw "outbox_policy_identity_mismatch"') < check
+    assert check < text.index("$hasIncidentRecovery =") < text.index("$mutexName =")
+    assert check < text.index("$inboxDirectory =") < text.rindex("$process.Start()")
 
 
 def test_host_runner_restores_explicit_codex_user_context() -> None:
