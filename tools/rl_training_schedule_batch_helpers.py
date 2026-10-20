@@ -18,6 +18,7 @@ from tools.rl_training_schedule_audit_helpers import (
     _host_path_from_container_path,
     _validate_selected_schedule_entries_for_mode,
 )
+from zservices.training.rl_training_runtime_registry import freeze_training_incumbent_registry
 from zservices.training.rl_training_runtime_schedule import (
     build_relative_cross_seed_prior,
     build_skipped_training_repeat_result_entry,
@@ -450,7 +451,9 @@ def _proxy_main_callable(name: str) -> Callable[..., Any]:
 
 
 def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int) -> list[str]:
-    result = _proxy_main_callable('_resolve_formal_reference_trading_days')(
+    from zservices.training.rl_training_runtime_eval_flow_helpers import _resolve_formal_reference_trading_days as resolve_days
+
+    result = resolve_days(
         as_of_date=as_of_date, horizon_days=horizon_days,
     )
     if not isinstance(result, list) or any(not isinstance(day, str) for day in result):
@@ -708,18 +711,9 @@ def _prepare_trader_plan_contexts(
         }
     elif repeat_freeze_required and not bool(getattr(args, "dry_run", False)):
         source_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
-        raw_registry = _read_json(source_path) if source_path.exists() else {}
-        frozen_registry_payload = dict(raw_registry) if isinstance(raw_registry, dict) else {}
-        incumbents = frozen_registry_payload.get("incumbents")
-        if not isinstance(incumbents, dict) or not incumbents:
-            raise RuntimeError("formal_batch_incumbent_registry_missing_or_empty")
         snapshot_path = Path(_RL_TRAINING_BATCH_DIR) / f"{bid}_incumbent_registry_snapshot.json"
-        snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-        frozen_registry_payload["frozen_for_batch_id"] = str(bid)
-        frozen_registry_payload["frozen_source_path"] = str(source_path.as_posix())
-        snapshot_path.write_text(
-            json.dumps(frozen_registry_payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
+        frozen_registry_payload = freeze_training_incumbent_registry(
+            source_path=source_path, snapshot_path=snapshot_path, batch_id=str(bid),
         )
         frozen_registry_path = str(snapshot_path.as_posix())
         results["frozen_incumbent_registry"] = {

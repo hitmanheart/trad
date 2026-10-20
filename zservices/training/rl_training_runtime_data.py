@@ -542,6 +542,60 @@ def _load_candidate_pool(
     return list(dict.fromkeys(out))
 
 
+def build_formal_training_candidate_binding(
+    *, as_of_date: str, candidate_snapshot_path: Path | None = None,
+    expected_selector_version_id: str | None = None, source_snapshot_root: str = "",
+    source: str = "",
+) -> JsonDict:
+    """Build the shared CLI/leaf input contract without reading mutable latest."""
+    path = candidate_snapshot_path if candidate_snapshot_path is not None else (
+        Path("runtime_data/candidate_history")
+        / f"{str(as_of_date).strip()}_candidate_symbols_by_trader.json"
+    )
+    # None resolves a new binding; an explicit empty identity stays unavailable
+    # on retry instead of being silently replaced from a later file.
+    selector_version = str(expected_selector_version_id or "").strip()
+    if expected_selector_version_id is None and path.is_file():
+        payload = _read_json_dict(path) or {}
+        request = _safe_dict(payload.get("request"))
+        selector_version = _safe_str(payload.get("stock_selector_version_id") or request.get("stock_selector_version_id"))
+    binding: JsonDict = {
+        "status": "required",
+        "source": source or ("explicit_readonly_current_selector_snapshot" if candidate_snapshot_path is not None
+                             else "candidate_history_canonical_by_as_of_date"),
+        "candidate_snapshot_path": path.as_posix(),
+        "expected_as_of_date": as_of_date,
+        "expected_stock_selector_version_id": selector_version,
+    }
+    if source_snapshot_root:
+        binding["source_snapshot_root"] = source_snapshot_root
+    result: JsonDict = {
+        "candidate_snapshot_path": path.as_posix(),
+        "candidate_snapshot_as_of_date": as_of_date,
+        "formal_candidate_snapshot_binding": binding,
+    }
+    if selector_version:
+        result["expected_candidate_stock_selector_version_id"] = selector_version
+    return result
+
+
+def build_research_training_candidate_binding(*, as_of_date: str) -> JsonDict:
+    """Bind the canonical dated input before switching to an isolated runtime."""
+    path = Path("runtime_data/candidate_history") / f"{as_of_date}_candidate_symbols_by_trader.json"
+    exists = path.is_file()
+    binding: JsonDict = {
+        "status": "ready" if exists else "missing",
+        "source": "candidate_history_canonical_by_as_of_date",
+        "candidate_snapshot_path": path.as_posix(),
+        "expected_as_of_date": as_of_date,
+    }
+    result: JsonDict = {"research_candidate_snapshot_binding": binding}
+    if exists:
+        result["candidate_snapshot_path"] = path.as_posix()
+        result["candidate_snapshot_as_of_date"] = as_of_date
+    return result
+
+
 def _load_candidate_snapshot_facts(
     *,
     runtime_dir: Path,

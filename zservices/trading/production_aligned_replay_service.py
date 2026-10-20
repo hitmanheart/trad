@@ -3533,16 +3533,29 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
         reason="shared_execution_condition_identity_not_required_for_replay_mode",
     )
     if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
-        replay_generation_base_config = _load_replay_generation_base_config()
-        (
-            shared_execution_condition_identity,
-            frozen_execution_market_snapshots,
-        ) = _freeze_shared_execution_conditions(
-            snapshot_root=snapshot_root,
-            trading_days=trading_days,
-            base_config=replay_generation_base_config,
-            bind_serving_risk=_is_policy_raw_evaluation_target_source(evaluation_target_source),
-        )
+        if bool(request.dry_run):
+            # A dry-run only inspects coverage and request identity.  Freezing
+            # every transition market snapshot here would load each symbol
+            # through the data manager (and may fall back to a provider), even
+            # though no plan or evaluation can consume those snapshots.
+            # Keep the identity explicit and incomplete so this diagnostic
+            # cannot be mistaken for execution-condition evidence.
+            shared_execution_condition_identity = _unavailable_shared_execution_condition_identity(
+                trading_days=trading_days,
+                reason="dry_run_market_freeze_skipped",
+            )
+            frozen_execution_market_snapshots = {}
+        else:
+            replay_generation_base_config = _load_replay_generation_base_config()
+            (
+                shared_execution_condition_identity,
+                frozen_execution_market_snapshots,
+            ) = _freeze_shared_execution_conditions(
+                snapshot_root=snapshot_root,
+                trading_days=trading_days,
+                base_config=replay_generation_base_config,
+                bind_serving_risk=_is_policy_raw_evaluation_target_source(evaluation_target_source),
+            )
     request_payload["shared_execution_condition_identity"] = dict(
         shared_execution_condition_identity
     )

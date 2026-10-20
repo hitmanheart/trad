@@ -442,7 +442,6 @@ def _build_curriculum_window_design_preflight(
         )
         effective_recent_steps = max(0, int(effective_recent_window) - int(window_size))
         effective_current_steps = max(0, int(effective_current_window) - int(window_size))
-        effective_total_steps = max(0, int(effective_total_window) - int(window_size))
         blocking_reasons: list[str] = []
         warning_reasons: list[str] = []
         if int(configured_recent_window) <= int(window_size):
@@ -488,7 +487,8 @@ def _build_curriculum_window_design_preflight(
             "window_size": int(window_size),
             "min_rows_required": int(min_rows_required),
             "effective_window_days": int(effective_total_window),
-            "effective_total_steps": int(effective_total_steps),
+            # window_days selects calendar days; no loaded market rows are available here.
+            "effective_total_steps": None,
             "effective_recent_adaptation_window_days": int(effective_recent_window),
             "effective_current_market_window_days": int(effective_current_window),
             "effective_recent_steps": int(effective_recent_steps),

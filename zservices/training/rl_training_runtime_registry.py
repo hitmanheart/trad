@@ -81,6 +81,30 @@ def _write_registry_json_atomic(path: Path, payload: Mapping[str, object]) -> No
     tmp.replace(path)
 
 
+def freeze_training_incumbent_registry(
+    *, source_path: Path, snapshot_path: Path, batch_id: str, require_existing: bool = False,
+) -> JsonDict:
+    """Reuse a batch baseline; callers hold the existing training owner lock."""
+    if snapshot_path.resolve() == source_path.resolve():
+        raise ValueError("formal_batch_snapshot_must_not_overwrite_registry")
+    existing = snapshot_path.exists()
+    if require_existing and not existing:
+        raise RuntimeError("formal_batch_frozen_registry_unavailable")
+    payload = read_json_dict(snapshot_path if existing else source_path)
+    frozen = dict(payload) if isinstance(payload, dict) else {}
+    incumbents = frozen.get("incumbents")
+    if not isinstance(incumbents, dict) or not incumbents:
+        raise RuntimeError("formal_batch_incumbent_registry_missing_or_empty")
+    if existing:
+        if not batch_id or frozen.get("frozen_for_batch_id") != batch_id:
+            raise ValueError("formal_batch_frozen_registry_identity_mismatch")
+        return frozen
+    frozen["frozen_for_batch_id"] = batch_id
+    frozen["frozen_source_path"] = source_path.as_posix()
+    _write_registry_json_atomic(snapshot_path, frozen)
+    return frozen
+
+
 def _write_incumbent_registry(path: Path, payload: Mapping[str, object]) -> None:
     _write_registry_json_atomic(path, payload)
 

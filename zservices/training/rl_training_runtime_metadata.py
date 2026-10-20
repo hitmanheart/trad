@@ -457,6 +457,59 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
     )
 
 
+def build_training_release_metadata(
+    *,
+    trader_type: str,
+    metadata: Mapping[str, object],
+    mode: str,
+    batch_id: str | None,
+) -> JsonDict:
+    """Bind effective observation permissions; only batch callers select a batch root."""
+    from zservices.training.rl_training_runtime_schedule import normalize_training_schedule_mode
+
+    formal_schema = get_formal_rl_observation_schema_version(trader_type)
+    schema = str(
+        metadata.get("observation_schema_version")
+        or metadata.get("observation_profile")
+        or formal_schema
+    ).strip() or formal_schema
+    lifecycle = get_rl_observation_schema_lifecycle_for_trader(schema, trader_type=trader_type)
+    normalized_mode = normalize_training_schedule_mode(mode)
+    research_only = bool(
+        metadata.get("research_only")
+        or metadata.get("diagnostic_only")
+        or str(metadata.get("training_release_lane") or "").strip().lower() == "research_only"
+        or normalized_mode == "smoke"
+        or not lifecycle.get("is_formal", False)
+    )
+    binding: JsonDict = {
+        "observation_schema_version": schema,
+        "observation_profile": schema,
+        "training_release_lane": "research_only" if research_only else "formal_challenger",
+    }
+    if normalized_mode == "formal" and schema == formal_schema:
+        binding["formal_observation_contract_required"] = True
+    if not lifecycle.get("is_formal", False):
+        binding["observation_schema_release_guard"] = "non_formal_schema_research_only"
+    if research_only:
+        binding.update({
+            "research_only": True,
+            "registry_write_enabled": False,
+            "disable_incumbent_continue": True,
+        })
+        if batch_id is not None:
+            binding["research_runtime_scope"] = "batch_isolated"
+            explicit_root = str(metadata.get("runtime_dir") or "").strip()
+            default_root = get_path_manager().get_runtime_dir()
+            if not explicit_root or Path(explicit_root).resolve() == Path(default_root).resolve():
+                binding["runtime_dir"] = (
+                    Path("runtime_data/research/rl_training_batches") / batch_id / trader_type
+                ).as_posix()
+            else:
+                binding["runtime_dir"] = explicit_root
+    return binding
+
+
 def _initialize_training_runtime_contract_metadata(
     meta: MutableMapping[str, object],
     *,
@@ -492,6 +545,12 @@ def _initialize_training_runtime_contract_metadata(
     meta["action_space_family"] = str(
         action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
     )
+    meta.update(build_training_release_metadata(
+        trader_type=effective_trader_type,
+        metadata=meta,
+        mode=str(meta.get("schedule_mode") or meta.get("mode") or ""),
+        batch_id=None,
+    ))
     return observation_profile_diag
 
 

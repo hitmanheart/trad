@@ -137,9 +137,41 @@ def test_research_execution_trace_preserves_trade_context_with_fixed_bound() -> 
     assert len(trace) == 1
     assert trace[0]["reason"] == "lot_size_blocked"
     assert trace[0]["current_price"] == pytest.approx(10.0)
+    assert trace[0]["current_position_ratio"] == pytest.approx(0.0)
     assert trace[0]["trade_date"] == "2025-01-21"
     assert trace[0]["episode_index"] == 3
     assert trace[0]["step_index"] == 7
+
+    info_without_position = dict(info)
+    info_without_position.pop("slot_current_position_ratios")
+    missing_position_trace: list[dict[str, object]] = []
+    _record_eval_step_info_diagnostics(
+        info=info_without_position,
+        action_ids=[1],
+        fallback_symbol="000001.SZ",
+        symbols_touched=set(),
+        action_counts=action_counts,
+        bucket_action_state=bucket_state,
+        continuous_action_state=continuous_state,
+        trade_diag=trade_diag,
+        fee_diag={},
+        reward_step_state=_build_eval_reward_step_state(),
+        reward_value=0.0,
+        action_space_family="continuous_target_position",
+        bucket_action_space_family_id="bucketed_target_position",
+        continuous_action_space_family_id="continuous_target_position",
+        seat_target_position_buckets=[0.0, 0.2, 0.8],
+        continuous_action_edge_epsilon=1e-6,
+        fee_model_rate_only=None,
+        fee_model_with_min=None,
+        order_cls=None,
+        trade_cls=None,
+        dt_module=None,
+        execution_trace=missing_position_trace,
+        execution_trace_episode=0,
+        execution_trace_step=0,
+    )
+    assert "current_position_ratio" not in missing_position_trace[0]
 
     bounded_trace: list[dict[str, object]] = [
         {"row": idx} for idx in range(RESEARCH_EXECUTION_TRACE_MAX_ROWS - 1)

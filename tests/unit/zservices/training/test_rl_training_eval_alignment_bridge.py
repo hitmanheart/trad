@@ -296,6 +296,11 @@ def _prepared_training_identity(*, suspended: bool = False) -> dict[str, object]
     }
 
 
+def _paired_sector_calibration_identity() -> dict[str, object]:
+    return {lane: {"trend": {"binding_version": "legacy_runtime_snapshot", "heat_strength_high": high,
+                            "heat_strength_low": -0.2}} for lane, high in (("challenger", 0.3), ("incumbent", 0.2))}
+
+
 def _paired_bound_market_env_identity(*, probability: float = 0.5) -> dict[str, object]:
     from zservices.training.rl_training_runtime_training_setup_helpers import _build_symbol_frame_map_content_digest
 
@@ -844,6 +849,9 @@ def test_policy_raw_compare_fails_closed_on_asymmetric_semantics(
         ("market_missing", "policy_raw_bound_market_env_identity_invalid"),
         ("market_prior_missing", "policy_raw_cross_seed_bound_market_env_identity_mismatch"),
         ("market_invalid", "policy_raw_bound_market_env_identity_invalid"),
+        ("sector_changed", "policy_raw_cross_seed_sector_calibration_identity_mismatch"),
+        ("sector_missing", "policy_raw_sector_calibration_identity_invalid"),
+        ("sector_prior_missing", "policy_raw_cross_seed_sector_calibration_identity_mismatch"),
         ("risk_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
         ("risk_both_missing", "formal_repeat_training_risk_snapshot_invalid:prior"),
         ("risk_both_bad_hash", "formal_repeat_training_risk_snapshot_invalid:prior"),
@@ -876,6 +884,7 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
         "promotion_metric_scope": "post_training_oos",
         "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
         "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
         "rolling_research_account_evidence": _continuous_account_evidence(),
     }
     metadata: dict[str, object] = {
@@ -985,6 +994,18 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
         identity = prior["identity"]
         assert isinstance(identity, dict)
         identity.pop("selection_identity")
+    elif tamper.startswith("sector_"):
+        if tamper == "sector_prior_missing":
+            prior["policy_raw_compare"].pop("sector_calibration")
+        elif tamper == "sector_missing":
+            compare.pop("sector_calibration")
+        else:
+            binding = _paired_sector_calibration_identity()
+            lane = _require_mapping(binding["incumbent"])
+            node = _require_mapping(lane["trend"])
+            node["heat_strength_high"] = 0.8
+            binding["incumbent"] = {"trend": node}
+            compare["sector_calibration"] = binding
     elif tamper.startswith("market_"):
         compare = dict(compare)
         if tamper == "market_prior_missing":
@@ -1064,6 +1085,7 @@ def test_policy_raw_promotion_requires_matching_independent_second_seed(current_
         "promotion_metric_scope": "post_training_oos",
         "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
         "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
         "rolling_research_account_evidence": _continuous_account_evidence(),
     }
     prior_identity = {
@@ -2396,6 +2418,8 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
             assert probe is None
             persisted_risk_inputs.append(payload.get("evaluation_risk_config_snapshot"))
             assert payload.get("evaluation_risk_config_snapshot") == risk_snapshot
+            assert payload.get("sector_calibration") == _paired_sector_calibration_identity()
+            assert payload.get("bound_market_env") == _paired_bound_market_env_identity()
         return original_write(path, payload)
 
     monkeypatch.setattr(eval_flow_helpers, "_write_json", check_every_request_write)
@@ -2423,6 +2447,7 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         relative_cross_seed_prior={"policy_raw_compare": {
             "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
             "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
             "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-08-03"),
             "compare_window_start": _fair25_days("2026-08-03")[0], "compare_window_end": "2026-08-03",
         }},
@@ -3217,7 +3242,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     *[("scheduler", "distinct", case) for case in (
         "missing", "bad_hash", "both_bad_hash", "daily", "limit", "suspend", "calendar", "fee",
         "actual_incomplete", "actual_short", "risk_missing", "risk_changed", "policy_missing", "policy_changed",
-        "market_missing", "market_changed",
+        "market_missing", "market_changed", "sector_missing", "sector_changed",
     )],
     *[("research_iofast", "distinct", case) for case in ("receipt_missing", "receipt_different", "receipt_bad_hash", "receipt_both_missing")],
 ])
@@ -3452,6 +3477,10 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
             returned_identity.pop("bound_market_env")
         elif not is_incumbent and execution_evidence == "market_changed":
             returned_identity["bound_market_env"] = {"trend": {"enabled": False}}
+        elif not is_incumbent and execution_evidence == "sector_missing":
+            returned_identity.pop("sector_calibration")
+        elif not is_incumbent and execution_evidence == "sector_changed":
+            returned_identity["sector_calibration"] = {"trend": {"status": "unused"}}
         actual_execution = _paired_execution_evidence(execution_evidence, incumbent=is_incumbent)
         shared = _require_mapping(actual_execution.get("shared_execution_condition_identity", {}))
         if shared:
@@ -3543,9 +3572,10 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         return
     if execution_evidence != "normal":
         assert result["status"] == "error"
-        if execution_evidence in {"market_missing", "market_changed"}:
+        if execution_evidence in {"market_missing", "market_changed", "sector_missing", "sector_changed"}:
             assert result["reason"] == "formal_reference_replay_failed"
-            assert result["error"] == "policy_raw_actual_bound_market_env_identity_mismatch"
+            field = "sector_calibration" if execution_evidence.startswith("sector_") else "bound_market_env"
+            assert result["error"] == f"policy_raw_actual_{field}_identity_mismatch"
         elif execution_evidence in {"missing", "risk_missing", "risk_changed", "policy_missing", "policy_changed"}:
             assert result["reason"] == "formal_reference_replay_failed"
             kind = "policy" if execution_evidence.startswith("policy_") else "risk"
@@ -3610,13 +3640,27 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         )
     assert compared["status"] == "ready", compared.get("reason")
     assert compared["bound_market_env"] == expected_market_env
+    sector_identities = [_require_mapping(_require_mapping(call["selection_identity"])["sector_calibration"]) for call in replay_calls]
+    expected_sector = {"incumbent": sector_identities[0], "challenger": sector_identities[1]}
+    assert compared["sector_calibration"] == expected_sector
+    assert persisted_request["sector_calibration"] == expected_sector
     persisted_compare = json.loads((sidecar_dir / "policy_raw_compare_result.json").read_text())
     assert persisted_compare["bound_market_env"] == expected_market_env
+    assert persisted_compare["sector_calibration"] == expected_sector
     assert resolve_policy_raw_bound_market_env_digest(persisted_compare)
     assert not snapshot_runtime._active_snapshot_reader_locks()
     assert len(refresh_calls) == (0 if execution_lane == "research_iofast" else 2)
     if execution_lane == "research_iofast":
         original_request = request_path.read_bytes()
+        replay_calls.clear()
+        changed_sector = _execute_formal_reference_eval_sidecar(
+            runtime_dir=runtime_dir, request_path=request_path,
+            trader_type="trend", artifact_id="challenger_artifact",
+        )
+        assert changed_sector["error"] == "policy_raw_sector_calibration_identity_mismatch"
+        assert not replay_calls and request_path.read_bytes() == original_request
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        calibration_path.write_text(json.dumps({"calibration": {"heat_strength_high": 0.2, "heat_strength_low": -0.2}}))
         # Probability files changed above, while the generation receipt did not.
         replay_calls.clear()
         changed_market = _execute_formal_reference_eval_sidecar(
@@ -5212,6 +5256,7 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner(risk_case) -
             "compare_summary": _policy_raw_temporal_summary("2026-06-20", "2026-06-22", "2026-07-24"),
             "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
             "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
             "rolling_research_account_evidence": _continuous_account_evidence(),
         },
         "effective_25d_evidence_status": "ok",
@@ -5260,6 +5305,7 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner(risk_case) -
         }}, "policy_raw_compare": {
             "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
             "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
             "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
             "compare_summary": _policy_raw_temporal_summary("2026-06-20", "2026-06-22", "2026-07-24"),
             "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
@@ -5396,6 +5442,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
         fairness_window_qualification=fairness, replay_report={"results": {}},
         formal_reference_eval={"status": "executed", "evaluation_target_source": "policy_raw_seat_local",
                                "bound_market_env": _paired_bound_market_env_identity()["challenger"],
+                               "sector_calibration": _paired_sector_calibration_identity()["challenger"],
                                "fairness_window_qualification": deepcopy(fairness)},
     )
     if case in {"selector_rejected", "outer_permission_missing", "outer_permission_string"}:
@@ -5409,6 +5456,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
     incumbent_summary["profitability_after_fee"] = 0.01
     if case != "derived_only":
         incumbent_summary["formal_reference_eval"]["bound_market_env"] = _paired_bound_market_env_identity()["incumbent"]
+        incumbent_summary["formal_reference_eval"]["sector_calibration"] = _paired_sector_calibration_identity()["incumbent"]
     if case == "incumbent_selector_rejected":
         incumbent_summary["formal_reference_eval"]["fairness_window_qualification"] = _apply_selector_temporal_qualification(
             qualification=deepcopy(fairness), selector_identity={"historical_override_only": True},
@@ -5451,6 +5499,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
                 "compare_summary": {"policy_raw_execution_evidence": {"fairness_window_qualification": deepcopy(fairness)}},
                 "shared_execution_condition_identity": paired, "evaluation_snapshot_input_receipt": _snapshot_input_receipt(end),
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "compare_window_start": start, "compare_window_end": end,
             },
         },
@@ -5550,6 +5599,7 @@ def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winne
                 "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
                 "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "effective_25d_evidence_status": "ok",
@@ -5597,6 +5647,7 @@ def test_registry_write_gate_rejects_known_fallback_policy_raw_source() -> None:
                 "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
                 "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "formal_reference_eval": {
@@ -5685,6 +5736,7 @@ def test_registry_write_gate_rejects_policy_raw_single_seed_winner() -> None:
                 "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
                 "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
         },
@@ -5769,6 +5821,7 @@ def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_con
                 "compare_summary": _policy_raw_temporal_summary("2026-06-19", "2026-06-22", "2026-07-24"),
                 "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "rolling_research_account_evidence": _continuous_account_evidence(),
             },
             "formal_reference_eval": {
@@ -5800,6 +5853,7 @@ def test_registry_write_gate_does_not_let_formal_or_legacy_baseline_veto_raw_con
             }}, "policy_raw_compare": {
                 "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
                 "bound_market_env": _paired_bound_market_env_identity(),
+        "sector_calibration": _paired_sector_calibration_identity(),
                 "compare_window_start": "2026-06-22", "compare_window_end": "2026-07-24",
                 "compare_summary": _policy_raw_temporal_summary("2026-06-19", "2026-06-22", "2026-07-24"),
                 "evaluation_snapshot_input_receipt": _snapshot_input_receipt("2026-07-24"),

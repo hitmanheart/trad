@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
+    get_formal_rl_observation_schema_version,
 )
 
 
@@ -37,6 +39,143 @@ def _frame(*, market_offset: float = 0.0) -> pd.DataFrame:
     for idx, name in enumerate(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES):
         out[name] = float(idx + 1) + float(market_offset)
     return out
+
+
+@pytest.mark.parametrize("case", [
+    "missing_schema", "current_default", "formal", "regression", "research_lane",
+    "research_flag", "diagnostic", "smoke", "nonformal", "profile_alias", "mismatch",
+])
+def test_direct_runtime_classifies_resolved_schema_before_features_without_learning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    import config.path_manager as paths
+    from zservices.training import rl_training_runtime as runtime
+    from zservices.training.rl_training_runtime_promotion import _evaluate_registry_write_gate
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    manager = paths.PathManager()
+    manager._project_root = tmp_path
+    manager._in_docker = False
+    manager._is_testing = True
+    monkeypatch.setattr(paths, "_path_manager", manager)
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(json.dumps({
+        "request": {"as_of_date": "2026-10-19"},
+        "candidate_symbols_by_trader": {"stable": ["000001.SZ"]},
+    }), encoding="utf-8")
+    explicit_root = tmp_path / "explicit_research_or_formal_root"
+    current_schema = get_formal_rl_observation_schema_version("stable")
+    metadata: dict[str, object] = {
+        "runtime_dir": explicit_root.as_posix(), "candidate_snapshot_path": candidate.as_posix(),
+        "as_of_date": "2026-10-19",
+    }
+    if case != "missing_schema":
+        metadata["observation_schema_version"] = current_schema
+    if case in {"formal", "regression", "smoke"}:
+        metadata["schedule_mode"] = case
+    if case == "research_lane":
+        metadata["training_release_lane"] = "research_only"
+    elif case == "research_flag":
+        metadata["research_only"] = True
+    elif case == "diagnostic":
+        metadata["diagnostic_only"] = True
+    elif case == "nonformal":
+        metadata["observation_schema_version"] = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    elif case == "profile_alias":
+        metadata.pop("observation_schema_version")
+        metadata["observation_profile"] = current_schema
+    elif case == "mismatch":
+        metadata["observation_profile"] = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    observed: list[dict[str, object]] = []
+
+    class ReachedFirstFeature(Exception):
+        pass
+
+    def stop_before_features(*, meta: dict[str, object], **kwargs: object) -> None:
+        observed.append(dict(meta))
+        raise ReachedFirstFeature
+
+    monkeypatch.setattr(runtime, "_metadata_initialize_fundamental_runtime", stop_before_features)
+    with pytest.raises(ReachedFirstFeature):
+        runtime.run_scheduled_trader_rl_training_job(
+            trader_type="stable", trigger_source="direct_runtime_no_learning_probe",
+            extra_metadata=metadata,
+        )
+    assert len(observed) == 1
+    effective = observed[0]
+    research = case in {"missing_schema", "research_lane", "research_flag", "diagnostic", "smoke", "nonformal"}
+    assert effective["training_release_lane"] == ("research_only" if research else "formal_challenger")
+    assert effective["runtime_dir"] == explicit_root.as_posix()
+    assert effective["observation_profile"] == effective["observation_schema_version"]
+    assert not (explicit_root / "training_runs").exists()
+    if case == "missing_schema":
+        # The kernel's existing historical default must not become a new schema.
+        assert effective["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    elif case == "nonformal":
+        assert effective["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    else:
+        assert effective["observation_schema_version"] == current_schema
+    if case not in {"missing_schema", "nonformal", "smoke"}:
+        assert effective["formal_observation_contract_required"] is True
+    if case == "profile_alias":
+        assert effective["observation_profile_alias_status"] == "schema_filled_from_profile"
+    elif case == "mismatch":
+        assert effective["observation_profile_alias_status"] == "profile_alias_mismatch"
+    if research:
+        assert effective["research_only"] is True
+        assert effective["registry_write_enabled"] is False
+        assert effective["disable_incumbent_continue"] is True
+        assert effective.get("research_runtime_scope") != "batch_isolated"
+    else:
+        # This is a pure gate check, not evidence that the runtime writes registry.
+        gate = _evaluate_registry_write_gate(
+            promotion_decision={"promoted": True}, challenger_summary={"status": "ready"},
+            runtime_metadata=effective,
+        )
+        assert gate["allowed"] is False
+        assert gate["reason"] == "formal_challenger_requires_paired_policy_raw_winner"
+
+
+@pytest.mark.parametrize("override,error", [
+    ({"training_release_lane": "formal_challenger"}, "research_algorithm_seed_requires_research_only"),
+    ({"registry_write_enabled": True}, "research_algorithm_seed_registry_write_forbidden"),
+    ({"disable_incumbent_continue": False}, "research_algorithm_seed_requires_continue_disabled"),
+])
+def test_direct_runtime_cannot_infer_algorithm_seed_research_permission_from_old_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: dict[str, object], error: str,
+) -> None:
+    import config.path_manager as paths
+    from zservices.training import rl_training_runtime as runtime
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    manager = paths.PathManager()
+    manager._project_root = tmp_path
+    manager._in_docker = False
+    manager._is_testing = True
+    monkeypatch.setattr(paths, "_path_manager", manager)
+    metadata: dict[str, object] = {
+        "runtime_dir": (tmp_path / "runtime").as_posix(), "as_of_date": "2026-10-19",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "training_release_lane": "research_only", "registry_write_enabled": False,
+        "disable_incumbent_continue": True, "seed": 42, "research_algorithm_seed": 43,
+        "selection_reuse_required": True, "selection_artifact_path": "never_read.json",
+        **override,
+    }
+    feature_calls: list[bool] = []
+
+    def stop_before_features(**kwargs: object) -> None:
+        feature_calls.append(True)
+        raise AssertionError("permission check must stop before features or learning")
+
+    monkeypatch.setattr(runtime, "_metadata_initialize_fundamental_runtime", stop_before_features)
+    with pytest.raises(ValueError, match=error):
+        runtime.run_scheduled_trader_rl_training_job(
+            trader_type="stable", extra_metadata=metadata,
+        )
+    assert feature_calls == []
+    assert not (tmp_path / "runtime/training_runs").exists()
 
 
 def _candidate_contract(*, enable_execution_lot_context: bool = False) -> dict[str, object]:

@@ -133,13 +133,17 @@ def resolve_policy_raw_sidecar_snapshot_receipt(
     return _dict_or_empty(receipt)
 
 
-def resolve_policy_raw_sidecar_bound_market_env_identity(
+def resolve_policy_raw_sidecar_lane_identity(
     *, request_path: Path, prior: Mapping[str, object] | None,
+    field: Literal["bound_market_env", "sector_calibration"] = "bound_market_env",
 ) -> JsonDict:
     """Keep the evaluation group's original lane bindings when rebuilding a request."""
-    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+    from zservices.training.rl_training_runtime_schedule import (
+        resolve_policy_raw_bound_market_env_digest,
+        resolve_policy_raw_sector_calibration_digest,
+    )
 
-    field = "bound_market_env"
+    validate = resolve_policy_raw_sector_calibration_digest if field == "sector_calibration" else resolve_policy_raw_bound_market_env_digest
     existing = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
     if not isinstance(existing, dict):
         raise ValueError("policy_raw_existing_request_invalid")
@@ -150,38 +154,42 @@ def resolve_policy_raw_sidecar_bound_market_env_identity(
                      "trajectory_output_dir", "incumbent_trajectory_output_dir")
                      if isinstance(value := existing.get(key), str) and value)
         if any(path.is_dir() and any(path.iterdir()) for path in paths):
-            raise ValueError("policy_raw_legacy_outputs_without_bound_market_env_identity")
+            raise ValueError(f"policy_raw_legacy_outputs_without_{field}_identity")
     binding = _dict_or_empty(existing.get(field))
-    if field in existing and not resolve_policy_raw_bound_market_env_digest(existing):
-        raise ValueError("policy_raw_existing_bound_market_env_identity_invalid")
+    if field in existing and not validate(existing):
+        raise ValueError(f"policy_raw_existing_{field}_identity_invalid")
     if prior is not None:
         compare = _dict_or_empty(prior.get("policy_raw_compare"))
-        if not resolve_policy_raw_bound_market_env_digest(compare):
-            raise ValueError("policy_raw_prior_bound_market_env_identity_invalid")
+        if not validate(compare):
+            raise ValueError(f"policy_raw_prior_{field}_identity_invalid")
         inherited = _dict_or_empty(compare.get(field))
         if field in existing and binding != inherited:
-            raise ValueError("policy_raw_existing_bound_market_env_identity_mismatch")
+            raise ValueError(f"policy_raw_existing_{field}_identity_mismatch")
         binding = inherited
     return deepcopy(binding)
 
 
-def bind_policy_raw_bound_market_env_identity(
+def bind_policy_raw_lane_identity(
     *, request_path: Path, request_payload: JsonDict, identities: Mapping[str, object],
+    field: Literal["bound_market_env", "sector_calibration"] = "bound_market_env",
 ) -> JsonDict:
-    """Bind the exact preloaded frames before either replay lane can execute."""
+    """Bind actual observation inputs before either replay lane can execute."""
     from zinfra.utils.atomic_file_writer import AtomicFileWriter
     from zinfra.utils.process_lock import acquire_process_lock
-    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+    from zservices.training.rl_training_runtime_schedule import (
+        resolve_policy_raw_bound_market_env_digest,
+        resolve_policy_raw_sector_calibration_digest,
+    )
 
-    field = "bound_market_env"
+    validate = resolve_policy_raw_sector_calibration_digest if field == "sector_calibration" else resolve_policy_raw_bound_market_env_digest
     binding = deepcopy(dict(identities))
-    if not resolve_policy_raw_bound_market_env_digest({field: binding}):
-        raise ValueError("policy_raw_bound_market_env_identity_invalid")
+    if not validate({field: binding}):
+        raise ValueError(f"policy_raw_{field}_identity_invalid")
     lock = acquire_process_lock(path=str(request_path.with_suffix(".risk.lock")))
     try:
-        expected = resolve_policy_raw_sidecar_bound_market_env_identity(request_path=request_path, prior=None)
+        expected = resolve_policy_raw_sidecar_lane_identity(request_path=request_path, prior=None, field=field)
         if expected and expected != binding:
-            raise ValueError("policy_raw_bound_market_env_identity_mismatch")
+            raise ValueError(f"policy_raw_{field}_identity_mismatch")
         current = json.loads(request_path.read_text(encoding="utf-8"))
         if not isinstance(current, dict):
             raise ValueError("policy_raw_existing_request_invalid")

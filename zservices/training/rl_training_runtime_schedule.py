@@ -21,6 +21,7 @@ from pathlib import Path
 from config.unified_schema import RiskManagementConfig
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
+    RL_SECTOR_CALIBRATION_BINDING_VERSION,
     RL_SERVING_DATE_SEMANTICS,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
@@ -173,6 +174,42 @@ def resolve_policy_raw_bound_market_env_digest(compare: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
+    """Validate the consumed lane-local thresholds, including explicit unused."""
+    paired = _dict_at(compare, "sector_calibration")
+    if set(paired) != {"challenger", "incumbent"}:
+        return ""
+    lanes = [_dict_at(paired, key) for key in ("challenger", "incumbent")]
+    traders = set(lanes[0])
+    if not traders or traders != set(lanes[1]) or not traders <= {"stable", "trend", "opportunistic", "explorer"}:
+        return ""
+    for lane in lanes:
+        for value in lane.values():
+            if not isinstance(value, Mapping):
+                return ""
+            if dict(value) == {"status": "unused"}:
+                continue
+            version = value.get("binding_version")
+            if (set(value) != {"binding_version", "heat_strength_high", "heat_strength_low"}
+                    or not isinstance(version, str)
+                    or version not in {RL_SECTOR_CALIBRATION_BINDING_VERSION, "legacy_runtime_snapshot"}):
+                return ""
+            for key in ("heat_strength_high", "heat_strength_low"):
+                number = value.get(key)
+                if isinstance(number, bool) or not isinstance(number, int | float):
+                    return ""
+                try:
+                    if not math.isfinite(number):
+                        return ""
+                except OverflowError:
+                    return ""
+    try:
+        encoded = json.dumps(paired, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return ""
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def resolve_policy_raw_execution_condition_digest(identity: object) -> str:
     """Validate the existing replay execution identity before using its digest."""
     if not isinstance(identity, Mapping) or identity.get("status") != "ok":
@@ -293,6 +330,7 @@ def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
         ),
         "evaluation_snapshot_input_content_digest": resolve_policy_raw_snapshot_input_digest(compare),
         "bound_market_env_content_digest": resolve_policy_raw_bound_market_env_digest(compare),
+        "sector_calibration_content_digest": resolve_policy_raw_sector_calibration_digest(compare),
         "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
@@ -546,6 +584,7 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         and bool(identity.get("shared_execution_condition_content_digest"))
         and bool(identity.get("evaluation_snapshot_input_content_digest"))
         and bool(identity.get("bound_market_env_content_digest"))
+        and bool(identity.get("sector_calibration_content_digest"))
         and bool(str(identity.get("incumbent_artifact_id") or "").strip())
         and bool(str(identity.get("window_start") or "").strip())
         and bool(str(identity.get("window_end") or "").strip())

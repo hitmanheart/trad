@@ -207,6 +207,11 @@ def _policy_raw_compare(
         "winner": "challenger",
         "shared_execution_condition_identity": _shared_execution_identity(),
         "bound_market_env": {"challenger": {"trend": {"status": "disabled"}}, "incumbent": {"trend": {"status": "disabled"}}},
+        "sector_calibration": {
+            lane: {"trend": {"binding_version": "legacy_runtime_snapshot",
+                             "heat_strength_high": 0.2, "heat_strength_low": -0.2}}
+            for lane in ("challenger", "incumbent")
+        },
         "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start=training_as_of_date, end=compare_window_end),
         "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
         "promotion_metric_scope": "post_training_oos",
@@ -611,6 +616,92 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
             else "formal_challenger_temporal_oos_evidence_missing"
         )
         assert result["reason"] == expected
+
+
+@pytest.mark.parametrize("consumer", ["consensus", "registry"])
+@pytest.mark.parametrize("change", [
+    "normal", "lanes_different", "unused", "current_missing", "prior_missing", "both_missing",
+    "nonfinite", "bad_schema", "incumbent_changed",
+])
+def test_sector_calibration_identity_reaches_consensus_and_registry_gate(consumer, change):
+    from zservices.training.rl_training_runtime_promotion import _evaluate_relative_cross_seed_consensus
+
+    context = _relative_consensus_context()
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    current_compare = _require_mapping(challenger["policy_raw_compare"])
+    prior_context = _require_mapping(context["prior"])
+    prior_compare = _require_mapping(prior_context["policy_raw_compare"])
+    for compare in (current_compare, prior_compare):
+        calibration = _require_mapping(compare["sector_calibration"])
+        if change == "lanes_different":
+            lane = _require_mapping(calibration["challenger"])
+            values = _require_mapping(lane["trend"])
+            values["heat_strength_high"] = 0.3
+            lane["trend"] = values
+            calibration["challenger"] = lane
+        elif change == "unused":
+            calibration = {lane: {"trend": {"status": "unused"}} for lane in ("challenger", "incumbent")}
+        compare["sector_calibration"] = calibration
+    if change in {"current_missing", "both_missing"}:
+        current_compare.pop("sector_calibration")
+    if change in {"prior_missing", "both_missing"}:
+        prior_compare.pop("sector_calibration")
+    if change in {"nonfinite", "bad_schema", "incumbent_changed"}:
+        calibration = _require_mapping(current_compare["sector_calibration"])
+        incumbent = _require_mapping(calibration["incumbent"])
+        values = _require_mapping(incumbent["trend"])
+        if change == "bad_schema":
+            values["binding_version"] = "unknown_binding_version"
+        else:
+            values["heat_strength_high"] = float("nan") if change == "nonfinite" else 0.4
+        incumbent["trend"] = values
+        calibration["incumbent"] = incumbent
+        current_compare["sector_calibration"] = calibration
+    challenger["policy_raw_compare"] = current_compare
+    prior_context["policy_raw_compare"] = prior_compare
+    context["prior"] = prior_context
+    expected_allowed = change in {"normal", "lanes_different", "unused"}
+    if consumer == "consensus":
+        result = _evaluate_relative_cross_seed_consensus(
+            context=context, challenger_summary=challenger,
+            incumbent_candidate={"artifact_id": "incumbent-artifact"},
+        )
+        assert result["passed"] is expected_allowed
+        if not expected_allowed:
+            expected_reason = (
+                "policy_raw_cross_seed_sector_calibration_content_digest_mismatch"
+                if change == "incumbent_changed"
+                else "prior_policy_raw_sector_calibration_identity_invalid"
+                if change in {"prior_missing", "both_missing"}
+                else "current_policy_raw_sector_calibration_identity_invalid"
+            )
+            assert expected_reason in result["reasons"]
+            if change == "both_missing":
+                assert "current_policy_raw_sector_calibration_identity_invalid" in result["reasons"]
+    else:
+        challenger["promotion_metric_scope"] = "post_training_oos"
+        challenger["formal_reference_eval"] = {"temporal_oos_qualification": {
+            "status": "ok", "can_be_used_for_replace_decision": True,
+            "challenger_training_as_of_date": "2026-06-10",
+            "compare_window_start": "2026-06-11", "compare_window_end": "2026-07-16",
+        }}
+        current_context = _require_mapping(context["current"])
+        selection = _require_mapping(current_context["selection_identity"])
+        result = _evaluate_registry_write_gate(
+            promotion_decision={"promoted": True, "cross_seed_confirmation_required": True,
+                                "cross_seed_promotion_final": True, "cross_seed_prior_run_id": "prior-run"},
+            challenger_summary=challenger,
+            runtime_metadata={**selection, "as_of_date": "2026-06-10", "training_release_lane": "formal_challenger",
+                              "relative_cross_seed_prior": prior_context},
+        )
+        assert result["allowed"] is expected_allowed
+        if not expected_allowed:
+            expected_reason = (
+                "formal_challenger_sector_calibration_identity_mismatch"
+                if change == "incumbent_changed"
+                else "formal_challenger_sector_calibration_identity_invalid"
+            )
+            assert result["reason"] == expected_reason
 
 
 @pytest.mark.parametrize("consumer", ["consensus", "registry"])

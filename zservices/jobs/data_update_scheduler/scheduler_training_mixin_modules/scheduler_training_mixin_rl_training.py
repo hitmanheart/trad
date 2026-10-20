@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from collections.abc import Mapping
@@ -122,6 +123,15 @@ def _execute_rl_training_task_unlocked(
             _summarize_training_repeat_results,
             run_scheduled_trader_rl_training_job,
         )
+        from zservices.training.rl_training_runtime_data import (
+            build_formal_training_candidate_binding,
+            build_research_training_candidate_binding,
+        )
+        from zservices.training.rl_training_runtime_metadata import (
+            _resolve_default_training_as_of_date,
+            build_training_release_metadata,
+        )
+        from zservices.training.rl_training_runtime_registry import freeze_training_incumbent_registry
         from zservices.training.rl_training_runtime_schedule import (
             build_relative_cross_seed_prior,
             build_repeat_candidate_report_from_training_result,
@@ -130,6 +140,7 @@ def _execute_rl_training_task_unlocked(
             build_repeat_selection_reuse_overrides_from_candidate_reports,
             build_skipped_training_repeat_result_entry,
             normalize_repeat_selection_mode,
+            normalize_training_schedule_mode,
             primary_policy_raw_repeat_preliminary_passed,
         )
 
@@ -157,7 +168,49 @@ def _execute_rl_training_task_unlocked(
         extra_meta.setdefault("trace_id", trace_id)
         extra_meta.setdefault("workflow_id", task.metadata.get("workflow_id"))
         extra_meta.setdefault("data_update_task_id", task.task_id)
-        schedule_mode = str(extra_meta.get("schedule_mode") or extra_meta.get("mode") or "formal")
+        schedule_mode = normalize_training_schedule_mode(extra_meta.get("schedule_mode") or extra_meta.get("mode"))
+        task_digest = hashlib.sha256(str(task.task_id).encode("utf-8")).hexdigest()[:24]
+        release_metadata = build_training_release_metadata(
+            trader_type=trader_type,
+            metadata=extra_meta,
+            mode=schedule_mode,
+            batch_id=f"scheduler_{task_digest}",
+        )
+        training_date = _resolve_default_training_as_of_date(extra_meta)
+        if schedule_mode == "formal":
+            existing_binding = _as_dict(extra_meta.get("formal_candidate_snapshot_binding"))
+            bound_path = str(existing_binding.get("candidate_snapshot_path") or "").strip()
+            candidate_path = str(extra_meta.get("candidate_snapshot_path") or bound_path).strip()
+            bound_version = str(existing_binding.get("expected_stock_selector_version_id") or "").strip()
+            expected_version = str(extra_meta.get("expected_candidate_stock_selector_version_id") or bound_version).strip()
+            is_bound = str(existing_binding.get("status") or "").strip().lower() == "required"
+            if is_bound:
+                if str(existing_binding.get("expected_as_of_date") or "") != training_date:
+                    raise ValueError("formal_candidate_binding_date_conflict")
+                if not bound_path or Path(candidate_path) != Path(bound_path):
+                    raise ValueError("formal_candidate_binding_path_conflict")
+                if expected_version != bound_version:
+                    raise ValueError("formal_candidate_binding_selector_conflict")
+            candidate_binding = build_formal_training_candidate_binding(
+                as_of_date=training_date,
+                candidate_snapshot_path=Path(candidate_path) if candidate_path else None,
+                expected_selector_version_id=expected_version if is_bound else expected_version or None,
+                source_snapshot_root=str(existing_binding.get("source_snapshot_root") or ""),
+                source=str(existing_binding.get("source") or ""),
+            )
+            extra_meta.update(candidate_binding)
+            extra_meta["as_of_date"] = training_date
+            task.metadata.update(candidate_binding)
+            task.metadata["as_of_date"] = training_date
+        elif not str(extra_meta.get("candidate_snapshot_path") or "").strip():
+            candidate_binding = build_research_training_candidate_binding(as_of_date=training_date)
+            extra_meta.update(candidate_binding)
+            extra_meta["as_of_date"] = training_date
+            task.metadata.update(candidate_binding)
+        extra_meta["as_of_date"] = training_date
+        task.metadata["as_of_date"] = training_date
+        extra_meta.update(release_metadata)
+        task.metadata.update(release_metadata)
         repeat_plan = _build_training_repeat_plan(
             trader_type=trader_type,
             mode=str(schedule_mode),
@@ -165,6 +218,29 @@ def _execute_rl_training_task_unlocked(
             metadata=extra_meta,
             repeat_group_id=f"{task.task_id}:{trader_type}:{schedule_mode}",
         )
+        if str(schedule_mode).strip().lower() == "formal" and len(repeat_plan) > 1:
+            frozen_path_text = str(extra_meta.get("frozen_incumbent_registry_path") or "").strip()
+            if frozen_path_text:
+                snapshot_path = Path(frozen_path_text)
+                batch_id = str(extra_meta.get("frozen_incumbent_registry_batch_id") or "").strip()
+            else:
+                batch_id = f"scheduler_{task_digest}"
+                snapshot_path = Path("runtime_data/tmp/rl_training_batch") / f"{batch_id}_incumbent_registry_snapshot.json"
+            freeze_training_incumbent_registry(
+                source_path=Path("runtime_data/trader_rl_incumbent_registry.json"),
+                snapshot_path=snapshot_path,
+                batch_id=batch_id,
+                require_existing=bool(frozen_path_text),
+            )
+            extra_meta["frozen_incumbent_registry_path"] = snapshot_path.as_posix()
+            extra_meta["frozen_incumbent_registry_batch_id"] = batch_id
+            for key in ("frozen_incumbent_registry_path", "frozen_incumbent_registry_batch_id"):
+                if key in extra_meta:
+                    task.metadata[key] = extra_meta[key]
+                    for repeat_item in repeat_plan:
+                        repeat_meta = _as_dict(repeat_item.get("extra_metadata"))
+                        repeat_meta[key] = extra_meta[key]
+                        repeat_item["extra_metadata"] = repeat_meta
         repeat_results: JsonRows = []
         repeat_selection_reports: dict[str, JsonDict] = {}
         primary_result: JsonDict | None = None

@@ -54,6 +54,20 @@ def _list_or_empty(value: object) -> list[object]:
     return []
 
 
+def _trace_current_position_ratio(*, info: Mapping[str, object], symbol: str) -> float | None:
+    """Resolve an existing step-info position ratio without inventing a value."""
+    symbols = _list_or_empty(info.get("symbols"))
+    ratios = _list_or_empty(info.get("slot_current_position_ratios"))
+    for index, candidate in enumerate(symbols):
+        if str(candidate or "").strip() != str(symbol or "").strip():
+            continue
+        if index >= len(ratios):
+            return None
+        value = _float_or_none(ratios[index])
+        return float(value) if value is not None and np.isfinite(value) else None
+    return None
+
+
 class _SupportsCalculateFee(Protocol):
     def calculate_fee(self, trade: object) -> float: ...
 
@@ -726,6 +740,12 @@ def _record_eval_step_info_diagnostics(
         if execution_trace is not None:
             if len(execution_trace) < RESEARCH_EXECUTION_TRACE_MAX_ROWS:
                 trace_row = dict(trade)
+                current_position_ratio = _trace_current_position_ratio(
+                    info=info,
+                    symbol=str(trace_row.get("symbol") or ""),
+                )
+                if current_position_ratio is not None:
+                    trace_row["current_position_ratio"] = current_position_ratio
                 trace_row["episode_index"] = int(execution_trace_episode)
                 trace_row["step_index"] = int(execution_trace_step)
                 execution_trace.append(trace_row)

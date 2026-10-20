@@ -98,13 +98,13 @@ from zservices.training.rl_training_runtime_schedule import (
 from zservices.training.rl_training_runtime_training_setup_helpers import (
     _build_symbol_frame_map_content_digest,
     _validate_formal_repeat_prepared_data_identity,
-    bind_policy_raw_bound_market_env_identity,
+    bind_policy_raw_lane_identity,
     bind_policy_raw_risk_config_snapshot,
     bind_policy_raw_snapshot_input_receipt,
     build_replay_sector_calibration_identity,
     freeze_replay_bound_market_env_inputs,
     hold_training_snapshot_read_lease,
-    resolve_policy_raw_sidecar_bound_market_env_identity,
+    resolve_policy_raw_sidecar_lane_identity,
     resolve_policy_raw_sidecar_risk_snapshot,
     resolve_policy_raw_sidecar_snapshot_receipt,
 )
@@ -1159,6 +1159,59 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     }
 
 
+def validate_explicit_formal_reference_selector_snapshot(
+    *,
+    binding: Mapping[str, object],
+    traders: Sequence[str],
+    as_of_date: str,
+    runtime_dir: Path,
+) -> JsonDict | None:
+    """Reuse the read-only formal selector preflight before any learning."""
+    fields = {
+        "formal_candidate_snapshot_path": str(binding.get("candidate_snapshot_path") or "").strip(),
+        "formal_candidate_selector_version_id": str(binding.get("expected_stock_selector_version_id") or "").strip(),
+        "formal_reference_selector_snapshot_root": str(binding.get("source_snapshot_root") or "").strip(),
+    }
+    missing_fields = sorted(key for key, value in fields.items() if not value)
+    if missing_fields:
+        return {
+            "status": "blocked",
+            "reason": "formal_current_selector_snapshot_binding_incomplete",
+            "missing_fields": missing_fields,
+        }
+    trading_days = _resolve_formal_reference_trading_days(as_of_date=as_of_date, horizon_days=25)
+    if len(trading_days) != 25 or trading_days[-1] != as_of_date:
+        return {
+            "status": "blocked", "reason": "formal_reference_trading_days_unavailable",
+            "as_of_date": as_of_date, "resolved_trading_day_count": len(trading_days),
+        }
+    replay_days = _resolve_formal_reference_replay_trading_days(evaluation_trading_days=trading_days)
+    if len(replay_days) != 26 or replay_days[1:] != trading_days:
+        return {
+            "status": "blocked", "reason": "formal_reference_preroll_trading_day_not_ready",
+            "as_of_date": as_of_date, "resolved_replay_trading_day_count": len(replay_days),
+        }
+    validation_by_trader: dict[str, JsonDict] = {}
+    for trader in traders:
+        validation = _resolve_formal_reference_current_selector_snapshot_root(
+            runtime_dir=runtime_dir,
+            formal_candidate_snapshot_binding=binding,
+            trading_days=replay_days,
+            isolated_snapshot_root=None,
+            trader_type=trader,
+        )
+        if str(validation.get("status") or "") != "ok":
+            validation_by_trader[trader] = validation
+    if validation_by_trader:
+        first = next(iter(validation_by_trader.values()))
+        return {
+            "status": "blocked",
+            "reason": str(first.get("reason") or "formal_reference_selector_snapshot_preflight_failed"),
+            "validation_by_trader": validation_by_trader,
+        }
+    return None
+
+
 def _resolve_formal_reference_account_snapshot_root(
     *,
     runtime_dir: Path,
@@ -1499,6 +1552,7 @@ def _build_formal_reference_eval_sidecar_contract(
     evaluation_snapshot_input_receipt: Mapping[str, object] | None = None,
     evaluation_risk_config_snapshot: Mapping[str, object] | None = None,
     evaluation_policy_config_snapshot: Mapping[str, object] | None = None,
+    evaluation_lane_identities: Mapping[str, object] | None = None,
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -1738,6 +1792,8 @@ def _build_formal_reference_eval_sidecar_contract(
         **({"evaluation_snapshot_input_receipt": dict(evaluation_snapshot_input_receipt)} if evaluation_snapshot_input_receipt else {}),
         **({"evaluation_risk_config_snapshot": dict(evaluation_risk_config_snapshot)} if evaluation_risk_config_snapshot else {}),
         **({"evaluation_policy_config_snapshot": dict(evaluation_policy_config_snapshot)} if evaluation_policy_config_snapshot else {}),
+        **{key: value for key, value in (evaluation_lane_identities or {}).items()
+           if key in {"bound_market_env", "sector_calibration"} and value},
         "schema_version": 1,
         "status": "planned",
         "request_kind": "research_only_formal_reference_sidecar",
@@ -1917,9 +1973,13 @@ def _build_policy_raw_compare_sidecar_contract(
     request_lock = acquire_process_lock(path=str(request_lock_path))
     try:
         try:
-            bound_market_env = resolve_policy_raw_sidecar_bound_market_env_identity(
+            bound_market_env = resolve_policy_raw_sidecar_lane_identity(
                 request_path=(sidecar_dir_override or run_dir / "policy_raw_compare") / "policy_raw_compare_request.json",
                 prior=relative_cross_seed_prior,
+            )
+            sector_calibration = resolve_policy_raw_sidecar_lane_identity(
+                request_path=(sidecar_dir_override or run_dir / "policy_raw_compare") / "policy_raw_compare_request.json",
+                prior=relative_cross_seed_prior, field="sector_calibration",
             )
             snapshot_receipt = resolve_policy_raw_sidecar_snapshot_receipt(
                 request_path=(sidecar_dir_override or run_dir / "policy_raw_compare") / "policy_raw_compare_request.json",
@@ -1953,6 +2013,7 @@ def _build_policy_raw_compare_sidecar_contract(
             evaluation_snapshot_input_receipt=snapshot_receipt,
             evaluation_risk_config_snapshot=risk_snapshot,
             evaluation_policy_config_snapshot=policy_snapshot,
+            evaluation_lane_identities={"bound_market_env": bound_market_env, "sector_calibration": sector_calibration},
         )
         request_path = _resolve_existing_path(str(result.get("request_path") or ""))
         if not isinstance(request_path, Path):
@@ -1960,6 +2021,8 @@ def _build_policy_raw_compare_sidecar_contract(
         request_payload = _read_json_dict(request_path)
         if bound_market_env:
             request_payload["bound_market_env"] = bound_market_env
+        if sector_calibration:
+            request_payload["sector_calibration"] = sector_calibration
         request_payload.update(
             {
                 # Paired RAW may describe overlap diagnostics or post-training OOS.
@@ -2723,6 +2786,8 @@ def _execute_formal_reference_eval_sidecar_impl(
             actual_selection = _dict_value(_dict_value(report, "request"), "selection_identity")
             if actual_selection.get("bound_market_env") != selection_identity.get("bound_market_env"):
                 raise ValueError("policy_raw_actual_bound_market_env_identity_mismatch")
+            if actual_selection.get("sector_calibration") != selection_identity.get("sector_calibration"):
+                raise ValueError("policy_raw_actual_sector_calibration_identity_mismatch")
         return report
 
     incumbent_registry_override_path = str(request_payload.get("incumbent_trader_rl_serving_registry_override_path") or "").strip()
@@ -2746,7 +2811,12 @@ def _execute_formal_reference_eval_sidecar_impl(
             plan_dates=replay_trading_days,
         ) as bound_identities:
             if raw and incumbent_registry_override_path:
-                bind_policy_raw_bound_market_env_identity(
+                bind_policy_raw_lane_identity(
+                    request_path=request_path, request_payload=request_payload, field="sector_calibration",
+                    identities={"challenger": sector_identities[challenger_registry],
+                                "incumbent": sector_identities[incumbent_registry_override_path]},
+                )
+                bind_policy_raw_lane_identity(
                     request_path=request_path, request_payload=request_payload,
                     identities={"challenger": bound_identities[challenger_registry],
                                 "incumbent": bound_identities[incumbent_registry_override_path]},
@@ -2867,6 +2937,7 @@ def _execute_formal_reference_eval_sidecar_impl(
         "shared_execution_condition_identity": _dict_value(replay_results, "shared_execution_condition_identity"),
         "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
         "bound_market_env": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "bound_market_env"),
+        "sector_calibration": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "sector_calibration"),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "formal_current"),
         "replay_mode": str(candidate_result_payload.get("replay_mode") or ""),
@@ -3000,6 +3071,7 @@ def _execute_formal_reference_eval_sidecar_impl(
         "shared_execution_condition_identity": _dict_value(incumbent_replay_results, "shared_execution_condition_identity"),
         "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
         "bound_market_env": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "bound_market_env"),
+        "sector_calibration": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "sector_calibration"),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
         "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "formal_current"),
         "replay_mode": str(incumbent_candidate_payload.get("replay_mode") or ""),
@@ -3267,6 +3339,10 @@ def _execute_policy_raw_compare_sidecar(
             "challenger": _dict_value(challenger_execution_evidence, "bound_market_env"),
             "incumbent": _dict_value(incumbent_execution_evidence, "bound_market_env"),
         },
+        "sector_calibration": {
+            "challenger": _dict_value(challenger_execution_evidence, "sector_calibration"),
+            "incumbent": _dict_value(incumbent_execution_evidence, "sector_calibration"),
+        },
         "evidence_source": evidence_source,
         "evaluation_target_source": "policy_raw_seat_local",
         "account_seed_contract_version": str(paired_digest_validation.get("account_seed_contract_version") or ""),
@@ -3353,6 +3429,9 @@ def _evaluate_policy_raw_promotion_decision(
     execution_digest = compare_identity.get("shared_execution_condition_content_digest")
     snapshot_digest = compare_identity.get("evaluation_snapshot_input_content_digest")
     market_env_digest = compare_identity.get("bound_market_env_content_digest")
+    sector_digest = compare_identity.get("sector_calibration_content_digest")
+    if not sector_digest:
+        reasons.append("policy_raw_sector_calibration_identity_invalid")
     if not market_env_digest:
         reasons.append("policy_raw_bound_market_env_identity_invalid")
     if not snapshot_digest:
@@ -3420,6 +3499,8 @@ def _evaluate_policy_raw_promotion_decision(
         ) != "ok":
             reasons.append("prior_policy_raw_temporal_oos_binding_invalid")
         prior_market_env_digest = prior_compare_identity.get("bound_market_env_content_digest")
+        if not sector_digest or prior_compare_identity.get("sector_calibration_content_digest") != sector_digest:
+            reasons.append("policy_raw_cross_seed_sector_calibration_identity_mismatch")
         if not market_env_digest or prior_market_env_digest != market_env_digest:
             reasons.append("policy_raw_cross_seed_bound_market_env_identity_mismatch")
         prior_execution_digest = prior_compare_identity.get("shared_execution_condition_content_digest")

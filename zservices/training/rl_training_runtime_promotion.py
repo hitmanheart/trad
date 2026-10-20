@@ -582,6 +582,8 @@ def _evaluate_relative_cross_seed_consensus(
     for label, identity in (("prior", prior_policy_raw), ("current", current_policy_raw)):
         if not identity.get("bound_market_env_content_digest"):
             _append_unique_reason(reasons, f"{label}_policy_raw_bound_market_env_identity_invalid")
+        if not identity.get("sector_calibration_content_digest"):
+            _append_unique_reason(reasons, f"{label}_policy_raw_sector_calibration_identity_invalid")
         if not identity.get("evaluation_snapshot_input_content_digest"):
             _append_unique_reason(reasons, f"{label}_policy_raw_snapshot_input_receipt_invalid")
         if not identity.get("shared_execution_condition_content_digest"):
@@ -633,6 +635,7 @@ def _evaluate_relative_cross_seed_consensus(
         "shared_execution_condition_content_digest",
         "evaluation_snapshot_input_content_digest",
         "bound_market_env_content_digest",
+        "sector_calibration_content_digest",
         "rolling_account_semantics_version",
         "rolling_account_effective_execution_day_count",
         "rolling_account_continuity_contract_digest",
@@ -2495,6 +2498,12 @@ def _evaluate_registry_write_gate(
             return {"allowed": False, "status": "blocked", "reason": "formal_challenger_bound_market_env_identity_invalid"}
         if current_market_env_digest != prior_market_env_digest:
             return {"allowed": False, "status": "blocked", "reason": "formal_challenger_bound_market_env_identity_mismatch"}
+        current_sector_digest = current_compare_identity.get("sector_calibration_content_digest")
+        prior_sector_digest = prior_compare_identity.get("sector_calibration_content_digest")
+        if not current_sector_digest or not prior_sector_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_sector_calibration_identity_invalid"}
+        if current_sector_digest != prior_sector_digest:
+            return {"allowed": False, "status": "blocked", "reason": "formal_challenger_sector_calibration_identity_mismatch"}
         current_execution_digest = current_compare_identity.get("shared_execution_condition_content_digest")
         prior_execution_digest = prior_compare_identity.get("shared_execution_condition_content_digest")
         if not current_execution_digest or not prior_execution_digest:

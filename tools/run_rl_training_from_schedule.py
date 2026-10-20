@@ -37,7 +37,6 @@ from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     get_formal_rl_observation_schema_version,
-    get_rl_observation_schema_lifecycle_for_trader,
 )
 from tools import rl_training_schedule_batch_helpers as _rl_training_schedule_batch_helpers
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
@@ -105,14 +104,15 @@ from zservices.training.rl_training_runtime_data import (
     _load_universe_symbols_from_stock_pool,
     _resolve_symbol_daily_dir,
     _restrict_symbols_to_formal_universe,
+    build_formal_training_candidate_binding,
+    build_research_training_candidate_binding,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _execute_policy_raw_compare_sidecar,
-    _resolve_formal_reference_current_selector_snapshot_root,
-    _resolve_formal_reference_replay_trading_days,
-    _resolve_formal_reference_trading_days,
     build_policy_raw_oos_recheck_request,
+    validate_explicit_formal_reference_selector_snapshot,
 )
+from zservices.training.rl_training_runtime_metadata import build_training_release_metadata
 from zservices.training.rl_training_runtime_observation import (
     _resolve_observation_profile,
 )
@@ -1014,25 +1014,15 @@ def _build_trader_plan_context(
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     meta: dict[str, Any] = dict(cfg)
     schedule_authority = dict(schedule_meta or {})
-    diagnostic_schedule = bool(schedule_authority.get("diagnostic_only"))
-    research_schedule = bool(schedule_authority.get("research_only"))
+    diagnostic_schedule = bool(schedule_authority.get("diagnostic_only") or meta.get("diagnostic_only"))
+    research_schedule = bool(
+        schedule_authority.get("research_only") or meta.get("research_only")
+        or str(meta.get("training_release_lane") or "").strip().lower() == "research_only"
+    )
     smoke_schedule = str(mode).strip().lower() == "smoke"
     if diagnostic_schedule or research_schedule or smoke_schedule:
         meta["diagnostic_only"] = bool(diagnostic_schedule)
         meta["research_only"] = True
-        meta["training_release_lane"] = "research_only"
-        meta["registry_write_enabled"] = False
-        meta["disable_incumbent_continue"] = True
-        meta["research_runtime_scope"] = "batch_isolated"
-        meta["runtime_dir"] = str(
-            (
-                Path("runtime_data")
-                / "research"
-                / "rl_training_batches"
-                / str(batch_id)
-                / str(trader_type)
-            ).as_posix()
-        )
     meta.setdefault("trace_id", f"manual_rl_batch_{batch_id}")
     meta["device"] = str(args.device)
     meta["as_of_date"] = str(as_of_date)
@@ -1055,51 +1045,13 @@ def _build_trader_plan_context(
     if explicit_candidate_snapshot_root and not explicit_candidate_selector_version_id:
         raise ValueError("formal_reference_selector_snapshot_root_requires_selector_version")
     if str(mode) == "formal" or explicit_candidate_snapshot_path:
-        candidate_snapshot_path = (
-            Path(explicit_candidate_snapshot_path)
-            if explicit_candidate_snapshot_path
-            else _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
-        )
-        # Canonical formal candidate history already carries selector lineage
-        # in request.stock_selector_version_id. Reuse that fact for the
-        # formal binding instead of leaving expected selector empty unless
-        # the caller repeats it on the CLI.
-        resolved_candidate_selector_version_id = explicit_candidate_selector_version_id
-        if not resolved_candidate_selector_version_id and candidate_snapshot_path.is_file():
-            try:
-                candidate_snapshot = _read_json(candidate_snapshot_path)
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                candidate_snapshot = {}
-            snapshot_request = _as_dict(candidate_snapshot.get("request"))
-            resolved_candidate_selector_version_id = str(
-                candidate_snapshot.get("stock_selector_version_id")
-                or snapshot_request.get("stock_selector_version_id")
-                or ""
-            ).strip()
-        meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
-        # Repeat identity must carry the candidate snapshot date into every
-        # formal seed. Runtime selection also records it, but the promotion
-        # gate evaluates the repeat metadata before using selection output.
-        meta["candidate_snapshot_as_of_date"] = str(as_of_date)
-        meta["formal_candidate_snapshot_binding"] = {
-            "status": "required",
-            "source": (
-                "explicit_readonly_current_selector_snapshot"
-                if explicit_candidate_snapshot_path
-                else "candidate_history_canonical_by_as_of_date"
-            ),
-            "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
-            "expected_as_of_date": str(as_of_date),
-            "expected_stock_selector_version_id": resolved_candidate_selector_version_id,
-        }
-        if explicit_candidate_snapshot_root:
-            meta["formal_candidate_snapshot_binding"]["source_snapshot_root"] = (
-                explicit_candidate_snapshot_root
-            )
-        if resolved_candidate_selector_version_id:
-            meta["expected_candidate_stock_selector_version_id"] = (
-                resolved_candidate_selector_version_id
-            )
+        meta.update(build_formal_training_candidate_binding(
+            as_of_date=str(as_of_date),
+            candidate_snapshot_path=Path(explicit_candidate_snapshot_path) if explicit_candidate_snapshot_path else None,
+            expected_selector_version_id=explicit_candidate_selector_version_id or None,
+            source_snapshot_root=explicit_candidate_snapshot_root,
+        ))
+        candidate_snapshot_path = Path(str(meta["candidate_snapshot_path"]))
         if explicit_candidate_snapshot_path and candidate_snapshot_path.is_file():
             try:
                 candidate_snapshot = _read_json(candidate_snapshot_path)
@@ -1119,25 +1071,7 @@ def _build_trader_plan_context(
         # same-date snapshot here without promoting it to the formal selector
         # identity contract; explicit current-selector bindings keep using the
         # stricter branch above.
-        candidate_snapshot_path = _formal_candidate_history_snapshot_path(
-            as_of_date=str(as_of_date)
-        )
-        if candidate_snapshot_path.is_file():
-            meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
-            meta["candidate_snapshot_as_of_date"] = str(as_of_date)
-            meta["research_candidate_snapshot_binding"] = {
-                "status": "ready",
-                "source": "candidate_history_canonical_by_as_of_date",
-                "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
-                "expected_as_of_date": str(as_of_date),
-            }
-        else:
-            meta["research_candidate_snapshot_binding"] = {
-                "status": "missing",
-                "source": "candidate_history_canonical_by_as_of_date",
-                "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
-                "expected_as_of_date": str(as_of_date),
-            }
+        meta.update(build_research_training_candidate_binding(as_of_date=str(as_of_date)))
     if bool(getattr(args, "new_standard_precheck", False)):
         meta["new_standard_precheck"] = True
         meta["new_standard_precheck_summary_line"] = (
@@ -1159,23 +1093,6 @@ def _build_trader_plan_context(
         if observation_profile_arg and not observation_schema_arg
         else observation_schema_version
     )
-    observation_lifecycle = get_rl_observation_schema_lifecycle_for_trader(
-        observation_schema_version,
-        trader_type=str(trader_type),
-    )
-    if not bool(observation_lifecycle.get("is_formal", False)):
-        # Candidate and historical schemas may train for evidence, but never inherit
-        # the formal release lane before the promotion guard has a chance to run.
-        meta["training_release_lane"] = "research_only"
-        meta["registry_write_enabled"] = False
-        meta["disable_incumbent_continue"] = True
-        meta["observation_schema_release_guard"] = "non_formal_schema_research_only"
-    elif str(mode) == "formal" and not (diagnostic_schedule or research_schedule):
-        meta["training_release_lane"] = "formal_challenger"
-    if str(mode) == "formal" and observation_schema_version == formal_observation_schema_version:
-        # The formal schema includes MarketEnv facts. A missing DI dependency must not
-        # silently produce a model with a different observation signature.
-        meta["formal_observation_contract_required"] = True
     research_algorithm_seed = getattr(args, "research_algorithm_seed", None)
     if research_algorithm_seed is not None:
         meta["research_algorithm_seed"] = int(research_algorithm_seed)
@@ -1328,6 +1245,9 @@ def _build_trader_plan_context(
         meta["window_size"] = 20
         meta["min_rows_required"] = 30
 
+    meta.update(build_training_release_metadata(
+        trader_type=str(trader_type), metadata=meta, mode=str(mode), batch_id=str(batch_id),
+    ))
     repeat_plan = _build_training_repeat_plan(
         trader_type=str(trader_type),
         mode=str(mode),
@@ -2115,60 +2035,17 @@ def _build_formal_reference_selector_snapshot_preflight_block(
             "missing_fields": missing_fields,
         }
 
-    trading_days = _resolve_formal_reference_trading_days(
-        as_of_date=str(as_of_date),
-        horizon_days=25,
+    return validate_explicit_formal_reference_selector_snapshot(
+        binding={
+            "status": "required",
+            "candidate_snapshot_path": binding_fields["formal_candidate_snapshot_path"],
+            "expected_stock_selector_version_id": binding_fields["formal_candidate_selector_version_id"],
+            "source_snapshot_root": binding_fields["formal_reference_selector_snapshot_root"],
+        },
+        traders=traders,
+        as_of_date=as_of_date,
+        runtime_dir=Path("runtime_data"),
     )
-    if len(trading_days) != 25 or trading_days[-1] != str(as_of_date):
-        return {
-            "status": "blocked",
-            "reason": "formal_reference_trading_days_unavailable",
-            "as_of_date": str(as_of_date),
-            "resolved_trading_day_count": len(trading_days),
-        }
-    replay_trading_days = _resolve_formal_reference_replay_trading_days(
-        evaluation_trading_days=trading_days,
-    )
-    if len(replay_trading_days) != 26 or replay_trading_days[1:] != trading_days:
-        return {
-            "status": "blocked",
-            "reason": "formal_reference_preroll_trading_day_not_ready",
-            "as_of_date": str(as_of_date),
-            "resolved_replay_trading_day_count": len(replay_trading_days),
-        }
-
-    binding: JsonDict = {
-        "status": "required",
-        "candidate_snapshot_path": binding_fields["formal_candidate_snapshot_path"],
-        "expected_stock_selector_version_id": binding_fields[
-            "formal_candidate_selector_version_id"
-        ],
-        "source_snapshot_root": binding_fields[
-            "formal_reference_selector_snapshot_root"
-        ],
-    }
-    validation_by_trader: JsonDict = {}
-    for trader in traders:
-        validation = _resolve_formal_reference_current_selector_snapshot_root(
-            runtime_dir=Path("runtime_data"),
-            formal_candidate_snapshot_binding=binding,
-            trading_days=replay_trading_days,
-            isolated_snapshot_root=None,
-            trader_type=str(trader),
-        )
-        if str(validation.get("status") or "") != "ok":
-            validation_by_trader[str(trader)] = dict(validation)
-    if validation_by_trader:
-        first_failure = next(iter(validation_by_trader.values()))
-        return {
-            "status": "blocked",
-            "reason": str(
-                first_failure.get("reason")
-                or "formal_reference_selector_snapshot_preflight_failed"
-            ),
-            "validation_by_trader": validation_by_trader,
-        }
-    return None
 
 
 def _build_training_preflight_or_blocked(

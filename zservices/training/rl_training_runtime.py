@@ -130,6 +130,7 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     finalize_policy_raw_compare_after_artifact_ready as _finalize_policy_raw_compare_after_artifact_ready,  # noqa: F401 - passed through runtime_context
     run_post_training_eval_flow_from_runtime_context as _helper_run_post_training_eval_flow_from_runtime_context,
+    validate_explicit_formal_reference_selector_snapshot,
 )
 from zservices.training.rl_training_runtime_feature_runtime_helpers import (
     _build_post_eval_gate_and_compare_payloads,  # noqa: F401 - legacy test/import surface
@@ -280,6 +281,7 @@ from zservices.training.rl_training_runtime_run_context_helpers import (
 )
 from zservices.training.rl_training_runtime_schedule import (
     build_training_repeat_plan as _build_training_repeat_plan,  # noqa: F401 - legacy test/import surface
+    normalize_training_schedule_mode,
     summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.rl_training_runtime_selection_helpers import (
@@ -1294,11 +1296,12 @@ def run_scheduled_trader_rl_training_job(
         selection_reuse_required=bool(algorithm_seed_decoupled),
     )
     if algorithm_seed_decoupled:
-        if str(meta.get("training_release_lane") or "").strip().lower() != "research_only":
+        requested_release_metadata = extra_metadata or {}
+        if str(requested_release_metadata.get("training_release_lane") or "").strip().lower() != "research_only":
             raise ValueError("research_algorithm_seed_requires_research_only")
-        if bool(meta.get("registry_write_enabled", True)):
+        if bool(requested_release_metadata.get("registry_write_enabled", True)):
             raise ValueError("research_algorithm_seed_registry_write_forbidden")
-        if not bool(meta.get("disable_incumbent_continue", False)):
+        if not bool(requested_release_metadata.get("disable_incumbent_continue", False)):
             raise ValueError("research_algorithm_seed_requires_continue_disabled")
         repeat_total = _safe_int(meta.get("repeat_total"), 1)
         if int(repeat_total) != 1 or bool(meta.get("formal_repeat_confirmation_required")):
@@ -1332,6 +1335,19 @@ def run_scheduled_trader_rl_training_job(
     meta["formal_candidate_snapshot_alignment"] = dict(candidate_snapshot_alignment)
     if str(candidate_snapshot_alignment.get("status") or "") == "blocked":
         return preflight_failure(f"candidate_snapshot_alignment_blocked:{str(candidate_snapshot_alignment.get('reason') or 'unknown')}")
+
+    binding_raw = meta.get("formal_candidate_snapshot_binding")
+    binding = dict(binding_raw) if isinstance(binding_raw, Mapping) else {}
+    explicit_selector_binding = (
+        str(binding.get("source") or "") == "explicit_readonly_current_selector_snapshot"
+        or bool(str(binding.get("source_snapshot_root") or "").strip())
+    )
+    if normalize_training_schedule_mode(meta.get("schedule_mode") or meta.get("mode")) == "formal" and explicit_selector_binding:
+        selector_preflight = validate_explicit_formal_reference_selector_snapshot(
+            binding=binding, traders=[tt], as_of_date=as_of_date, runtime_dir=runtime_dir,
+        )
+        if selector_preflight is not None:
+            return preflight_failure(str(selector_preflight.get("reason") or "formal_reference_selector_snapshot_preflight_failed"))
 
     max_broad = int(basic_params["max_broad"])
     max_fine = int(basic_params["max_fine"])

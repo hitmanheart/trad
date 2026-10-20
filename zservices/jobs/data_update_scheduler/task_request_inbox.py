@@ -1020,13 +1020,30 @@ def process_task_request_inbox(
                     _move_file_best_effort(req_path, _processed_marker_path(p, rid))
                     continue
 
-                created_task_ids.append(
+                created_task_id = str(
                     scheduler.create_task(
                         DataUpdateTaskType.STOCK_PRICE,
                         priority=TaskPriority.HIGH,
                         metadata=md,
                     )
                 )
+                created_task_ids.append(created_task_id)
+                resolved.update(
+                    {
+                        "download_mode": mode,
+                        "requested_data_types": (
+                            sorted(requested_types) if requested_types is not None else None
+                        ),
+                        "task_type": DataUpdateTaskType.STOCK_PRICE.value,
+                        "task_id": created_task_id,
+                    }
+                )
+                if target_date:
+                    resolved["date"] = target_date
+                if years is not None:
+                    resolved["years"] = years
+                if mode == "quarterly_repair":
+                    resolved["period"] = str(md.get("period") or "")
 
             elif rtype == "daily_workflow":
                 as_of_date = str(payload.get("as_of_date") or payload.get("date") or "").strip()

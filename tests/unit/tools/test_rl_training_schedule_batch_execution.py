@@ -32,6 +32,22 @@ def _training_policy_snapshot():
     return {"schema_version": 1, "config": config, "config_sha256": hashlib.sha256(encoded).hexdigest()}
 
 
+def test_formal_repeat_resume_calendar_uses_canonical_resolver(monkeypatch):
+    from tools import rl_training_schedule_batch_helpers as helpers
+    from zservices.training import rl_training_runtime_eval_flow_helpers as evaluation
+
+    days = ["2026-06-11", "2026-06-12"]
+    calls = []
+
+    def resolve_days(*, as_of_date, horizon_days):
+        calls.append((as_of_date, horizon_days))
+        return days
+
+    monkeypatch.setattr(evaluation, "_resolve_formal_reference_trading_days", resolve_days)
+    assert helpers._resolve_formal_reference_trading_days(as_of_date="2026-06-12", horizon_days=2) == days
+    assert calls == [("2026-06-12", 2)]
+
+
 def _snapshot_input_receipt(*, start="2026-06-10", end="2026-07-16", generation="fixture-generation"):
     marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
               "generation_id": generation, "required_end_ymd": end.replace("-", "")}
@@ -82,6 +98,15 @@ def _shared_execution_identity():
 
 def _bound_market_env_identity(trader: str = "trend"):
     return {"challenger": {trader: {"status": "disabled"}}, "incumbent": {trader: {"status": "disabled"}}}
+
+
+def _sector_calibration_identity(trader: str = "trend"):
+    return {
+        lane: {trader: {"binding_version": "legacy_runtime_snapshot",
+                       "heat_strength_high": 0.3 if lane == "challenger" else 0.2,
+                       "heat_strength_low": -0.2}}
+        for lane in ("challenger", "incumbent")
+    }
 
 
 def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
@@ -158,6 +183,7 @@ def test_seed1_preliminary_requires_valid_evaluation_snapshot(change, tmp_path: 
         "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
         "shared_execution_condition_identity": _shared_execution_identity(),
         "bound_market_env": _bound_market_env_identity(),
+        "sector_calibration": _sector_calibration_identity(),
         "evaluation_snapshot_input_receipt": _snapshot_input_receipt(),
         "incumbent_artifact_id": "incumbent", "compare_window_start": "2026-06-11",
         "compare_window_end": "2026-07-16", "account_seed_content_digest": "account-seed",
@@ -598,6 +624,7 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
                     "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
                     "shared_execution_condition_identity": _shared_execution_identity(),
                     "bound_market_env": _bound_market_env_identity("explorer"),
+                    "sector_calibration": _sector_calibration_identity("explorer"),
                     "evaluation_snapshot_input_receipt": _snapshot_input_receipt(),
                     "promotion_metric_scope": "post_training_oos",
                     "account_seed_contract_version": (
@@ -635,7 +662,7 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
 def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch, tamper: str) -> None:
     from datetime import date, timedelta
 
-    from tools import rl_training_schedule_batch_helpers as helpers, run_rl_training_from_schedule as cli
+    from tools import rl_training_schedule_batch_helpers as helpers
 
     monkeypatch.chdir(tmp_path)
     run_id = "rl_trend_seed1"
@@ -666,7 +693,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     )
     days = [str(date(2026, 8, 17) + timedelta(days=i)) for i in range(33)
             if (date(2026, 8, 17) + timedelta(days=i)).weekday() < 5]
-    monkeypatch.setattr(cli, "_resolve_formal_reference_trading_days", lambda **kwargs: days)
+    monkeypatch.setattr(helpers, "_resolve_formal_reference_trading_days", lambda **kwargs: days)
     request = {
         "run_id": run_id,
         "trader_type": "trend",
@@ -688,6 +715,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
         "shared_execution_condition_identity": _shared_execution_identity(),
         "bound_market_env": _bound_market_env_identity(),
+        "sector_calibration": _sector_calibration_identity(),
         "promotion_metric_scope": "post_training_oos",
         "request_path": str(request_path.as_posix()),
         "request_sha256": helpers._json_sha256(request),
@@ -2016,6 +2044,7 @@ def test_primary_formal_repeat_requires_policy_raw_challenger_winner_and_account
                 "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
                 "shared_execution_condition_identity": _shared_execution_identity(),
                 "bound_market_env": _bound_market_env_identity(),
+                "sector_calibration": _sector_calibration_identity(),
                 "promotion_metric_scope": "post_training_oos",
                 "incumbent_artifact_id": "incumbent-artifact",
                 "compare_window_start": "2026-07-13",
@@ -2321,6 +2350,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
                     "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
                     "shared_execution_condition_identity": _shared_execution_identity(),
                     "bound_market_env": _bound_market_env_identity(trader_type),
+                    "sector_calibration": _sector_calibration_identity(trader_type),
                     "account_seed_content_digest": "account-seed-v1",
                     "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (
@@ -2498,6 +2528,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
                     "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
                     "shared_execution_condition_identity": _shared_execution_identity(),
                     "bound_market_env": _bound_market_env_identity(trader_type),
+                    "sector_calibration": _sector_calibration_identity(trader_type),
                     "account_seed_content_digest": "account-seed-v1",
                     "selector_snapshot_content_digest": "selector-snapshot-v1",
                     "account_seed_contract_version": (

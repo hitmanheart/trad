@@ -3417,6 +3417,53 @@ def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbo
         )
 
 
+def test_dry_run_skips_market_snapshot_freeze(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Coverage-only dry-runs must not load provider-backed market bars."""
+    from zservices.trading import production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    snapshot_root.mkdir()
+    for day in ("2026-01-05", "2026-01-06"):
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text(
+            json.dumps({"candidate_universe_tradable": ["000001.SZ"]}),
+            encoding="utf-8",
+        )
+    account_root = tmp_path / "accounting"
+    _write_valid_account_snapshots(tmp_path, ["2026-01-05", "2026-01-06"])
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: SimpleNamespace(
+        get_trading_days=lambda **kwargs: SimpleNamespace(
+            trading_days=["2026-01-05", "2026-01-06"], error_message=None,
+        ),
+    ))
+    monkeypatch.setattr(svc, "_build_current_incumbents_snapshot", lambda **kwargs: {
+        "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+        "rl_incumbents": {"status": "ok", "by_trader": {}},
+    })
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    monkeypatch.setattr(svc, "_load_replay_generation_base_config", lambda: svc.TradingPlanGenerationConfig())
+    monkeypatch.setattr(
+        svc,
+        "_freeze_shared_execution_conditions",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("dry-run must not freeze market data")),
+    )
+    monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path / "runtime")
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05", end_date="2026-01-06", trader_types=["stable"], horizons=[25],
+        replay_mode="rebuild_all_with_current_incumbents", alignment_mode="formal-current",
+        snapshot_root=str(snapshot_root), account_snapshot_root=str(account_root),
+        generated_plan_root_base=str(tmp_path / "generated"), runtime_channel="research_dry_run",
+        evaluation_seat_allocation_mode="production", evaluation_target_source="formal_current",
+        dry_run=True, write_reports=False,
+    )
+    assert report["status"] == "dry_run"
+    shared = report["request"]["shared_execution_condition_identity"]
+    assert shared["status"] == "incomplete"
+    assert shared["reasons"] == ["dry_run_market_freeze_skipped"]
+
+
 @pytest.mark.parametrize(
     ("drift_field", "drift_value"),
     [

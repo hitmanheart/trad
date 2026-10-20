@@ -4,6 +4,7 @@
 文件职责：验证 RL 冠军 registry 发布时的元数据语义一致性。
 """
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +12,37 @@ import pytest
 
 from zservices.training.rl_training_runtime_registry import (
     _publish_completed_incumbent_and_serving_snapshots,
+    freeze_training_incumbent_registry,
 )
+
+
+@pytest.mark.parametrize("existing", ["none", "valid", "wrong_batch", "malformed", "empty"])
+def test_training_baseline_snapshot_preserves_original_or_rejects(
+    tmp_path: Path, existing: str,
+) -> None:
+    source = tmp_path / "registry.json"
+    snapshot = tmp_path / "batch.json"
+    source.write_text(json.dumps({"incumbents": {"stable": {"artifact_id": "current"}}}), encoding="utf-8")
+    if existing != "none":
+        payload = {"incumbents": {"stable": {"artifact_id": "original"}},
+                   "frozen_for_batch_id": "other" if existing == "wrong_batch" else "batch"}
+        if existing == "empty":
+            payload["incumbents"] = {}
+        snapshot.write_text("{" if existing == "malformed" else json.dumps(payload), encoding="utf-8")
+    before = snapshot.read_bytes() if snapshot.exists() else None
+    source_before = source.read_bytes()
+    if existing in {"wrong_batch", "malformed", "empty"}:
+        with pytest.raises((ValueError, RuntimeError)):
+            freeze_training_incumbent_registry(source_path=source, snapshot_path=snapshot, batch_id="batch")
+        assert snapshot.read_bytes() == before
+    else:
+        frozen = freeze_training_incumbent_registry(source_path=source, snapshot_path=snapshot, batch_id="batch")
+        assert frozen["incumbents"] == {"stable": {"artifact_id": "original" if existing == "valid" else "current"}}
+        if before is not None:
+            assert snapshot.read_bytes() == before
+    assert source.read_bytes() == source_before
+    with pytest.raises(ValueError, match="must_not_overwrite"):
+        freeze_training_incumbent_registry(source_path=source, snapshot_path=source, batch_id="batch")
 
 
 class _Lock:

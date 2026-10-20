@@ -19,6 +19,7 @@ from tests.fixtures.moe_boundary_samples import (
     DAILY_WORKFLOW_SAMPLE,
     FEATURE_FLAGS_SAMPLE,
 )
+from zservices.training.rl_training_runtime import _select_algo
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _DELETED_PATHS = (
@@ -410,13 +411,19 @@ def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -
 
 
 def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:
-    fn_src = _read_function_source("zservices/training/rl_training_runtime.py", "_select_algo")
+    meta: dict[str, object] = {"algo_family_override": "a2c"}
 
-    assert 'if tt == "opportunistic":' in fn_src
-    assert ("algo_cls = PPO" in fn_src) or ("algo_cls: type[BaseAlgorithm] = PPO" in fn_src)
-    assert '"ent_coef": 0.02' in fn_src
-    assert 'algo_family_override != "ppo"' in fn_src
-    assert 'reason="opportunistic_locked_to_ppo"' in fn_src
+    algo_cls, algo_cfg = _select_algo("opportunistic", meta=meta)
+
+    assert algo_cls.__name__ == "PPO"
+    assert float(algo_cfg["ent_coef"]) == 0.02
+    contract = meta.get("algo_override_contract")
+    assert isinstance(contract, dict)
+    rejected = contract.get("rejected_overrides")
+    assert isinstance(rejected, dict)
+    family_rejection = rejected.get("algo_family_override")
+    assert isinstance(family_rejection, dict)
+    assert family_rejection.get("reason") == "opportunistic_locked_to_ppo"
 
 
 def test_tuning_schedule_remains_manual_research_entry() -> None:

@@ -90,37 +90,97 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
     assert dates.count("2026-02-03") == 1
 
 
-def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(
+@pytest.mark.parametrize("failure_stage", ["read", "merge", "serialize", "replace", "metadata_read"])
+@pytest.mark.parametrize("data_type", [DataType.STOCK, DataType.CYQ_PERF, DataType.STOCK_TECHNICAL])
+def test_existing_symbol_download_failure_preserves_history_and_metadata_then_retries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failure_stage: str,
+    data_type: DataType,
 ) -> None:
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zservices.data.core.download_types import DownloadStatus
+    from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path
-    cast(Any, core).metadata_manager = _DummyMetadataManager()
-    core.logger = logging.getLogger("test_unified_download_core_symbol_based_fallback")
-
-    out_path = tmp_path / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([{"trade_date": "2026-02-03", "close": 3}]).to_csv(
-        out_path, index=False, encoding="utf-8"
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_unified_download_core_symbol_failure")
+    core.fail_fast = False
+    core.tushare_handler = Mock()
+    core.tushare_handler.download.return_value = pd.DataFrame(
+        [{"trade_date": "2026-02-04", "close": 4}]
     )
 
-    def _boom(*, existing_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:  # noqa: ARG001
-        raise ValueError("merge boom")
-
-    monkeypatch.setattr(core, "_merge_symbol_based_data", _boom)
-
-    new_df = pd.DataFrame([{"trade_date": "2026-02-04", "close": 4}])
-    core._write_symbol_based_file(
-        full_path=out_path,
-        rel_path="stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
-        df=new_df,
+    saved_path = core._save_data(
+        data_type, "000001.SZ",
+        pd.DataFrame([{"trade_date": "2026-02-03", "close": 3}]), trade_date=None,
     )
+    out_path = tmp_path / saved_path
+    core._update_metadata_with_data(
+        data_type, "000001.SZ", pd.read_csv(out_path),
+        out_path.relative_to(tmp_path).as_posix(), "20260203", "20260203",
+    )
+    before_csv = out_path.read_bytes()
+    before_metadata = {
+        path: path.read_bytes() for path in (tmp_path / "metadata").rglob("*") if path.is_file()
+    }
 
+    def fail(*args: object, **kwargs: object) -> None:
+        raise ValueError("injected symbol update failure")
+
+    original_to_csv = pd.DataFrame.to_csv
+    original_read_csv = pd.read_csv
+    read_count = 0
+
+    def fail_metadata_read(*args: Any, **kwargs: Any) -> pd.DataFrame:
+        nonlocal read_count
+        read_count += 1
+        if read_count == 2:
+            fail()
+        return original_read_csv(*args, **kwargs)
+
+    def fail_after_partial_write(frame: pd.DataFrame, output: Any, **kwargs: Any) -> None:
+        output.write("trade_date,close\npartial")
+        fail()
+
+    with monkeypatch.context() as fault:
+        if failure_stage == "read":
+            fault.setattr(pd, "read_csv", fail)
+        elif failure_stage == "merge":
+            fault.setattr(core, "_merge_symbol_based_data", fail)
+        elif failure_stage == "serialize":
+            fault.setattr(pd.DataFrame, "to_csv", fail_after_partial_write)
+        elif failure_stage == "metadata_read":
+            fault.setattr(pd, "read_csv", fail_metadata_read)
+        else:
+            fault.setattr(AtomicFileWriter, "_atomic_commit", fail)
+        result = core.download_data(data_type, ["000001.SZ"])
+    assert result.status == DownloadStatus.FAILED
+    assert result.completed_symbols == 0
+    assert result.failed_symbols == ["000001.SZ"]
+    if failure_stage == "metadata_read":
+        assert pd.read_csv(out_path)["trade_date"].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
+    else:
+        assert out_path.read_bytes() == before_csv
+    assert {
+        path: path.read_bytes() for path in (tmp_path / "metadata").rglob("*") if path.is_file()
+    } == before_metadata
+    assert not list(out_path.parent.glob("*.tmp"))
+    assert pd.DataFrame.to_csv is original_to_csv
+
+    for _ in range(2):
+        retry = core.download_data(data_type, ["000001.SZ"])
+        assert retry.status == DownloadStatus.COMPLETED
+        assert retry.completed_symbols == 1
     out = pd.read_csv(out_path)
-    assert out["trade_date"].astype(str).tolist() == ["2026-02-04"]
+    assert out["trade_date"].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
+    metadata = core.metadata_manager.get_metadata(data_type, "000001.SZ")
+    assert metadata is not None
+    assert metadata["record_count"] == 2
+    assert metadata["start_date"] == "20260203"
+    assert metadata["end_date"] == "20260204"
 
 
 def test_technical_empty_symbol_response_does_not_abort_remaining_batch(

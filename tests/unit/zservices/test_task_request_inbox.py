@@ -124,6 +124,13 @@ def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type
     )
     assert receipt and receipt.get("status") == "accepted"
     assert receipt.get("created_task_ids") == [task.task_id]
+    resolved = _require_object(receipt.get("resolved"))
+    assert resolved == {
+        "download_mode": "daily",
+        "requested_data_types": None,
+        "task_type": DataUpdateTaskType.STOCK_PRICE.value,
+        "task_id": task.task_id,
+    }
 
 
 def test_task_request_inbox_quarterly_repair_is_single_period_fina_only(tmp_path: Path) -> None:

@@ -61,13 +61,6 @@ DOWNLOAD_RESULT_REPORT_EXCEPTIONS = (
     AttributeError,
 )
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_RESULT_REPORT_EXCEPTIONS + (ImportError,)
-SYMBOL_BASED_FILE_MERGE_EXCEPTIONS = (
-    OSError,
-    TypeError,
-    ValueError,
-    AttributeError,
-    ImportError,
-)
 DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS
 INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
 MARGIN_EXPECTED_EXCHANGES = ("SH", "SZ", "BJ")
@@ -2484,19 +2477,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
     def _write_dataframe_csv(*, df, full_path) -> None:
         df.to_csv(full_path, index=False, encoding="utf-8")
 
-    def _write_symbol_based_file(self, *, full_path, rel_path: str, df) -> None:
-        # 止血修复：symbol 文件写入必须增量合并，禁止覆盖导致历史裁剪
-        try:
-            import pandas as pd
-
-            existing = pd.read_csv(full_path)
-            merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
-            self._write_dataframe_csv(df=merged, full_path=full_path)
-        except SYMBOL_BASED_FILE_MERGE_EXCEPTIONS as e:
-            self.logger.warning(
-                f"symbol 文件合并失败，回退为覆盖写入: {rel_path}, error={e}"
-            )
-            self._write_dataframe_csv(df=df, full_path=full_path)
+    def _write_symbol_based_file(
+        self, *, full_path: Path, rel_path: str, df: pd.DataFrame,
+    ) -> None:
+        """Preserve existing history if reading, merging or publishing fails."""
+        existing = pd.read_csv(full_path)
+        merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
+        AtomicFileWriter.write_csv(merged, full_path, backup=False, index=False)
 
     @staticmethod
     def _merge_symbol_based_data(*, existing_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:
@@ -2575,7 +2562,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         return out[leading + [c for c in out.columns if c not in leading]]
 
     def _load_saved_data_for_metadata(self, *, data_type: DataType, file_path: str, fallback_df):
-        if data_type == DataType.INDEX_DAILY:
+        if (data_type == DataType.INDEX_DAILY
+                or self.metadata_manager._get_storage_mode(data_type) == "symbol_based"):
             return pd.read_csv(self.data_root / file_path)
         if data_type != DataType.INDEX_MINUTE_30M:
             return fallback_df

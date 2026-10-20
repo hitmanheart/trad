@@ -63,6 +63,46 @@ def _build_args(**overrides: object) -> Namespace:
     return Namespace(**payload)
 
 
+@pytest.mark.parametrize("authority", ["research_flag", "research_lane", "diagnostic", "schedule_research", "smoke", "formal"])
+def test_cli_release_identity_respects_explicit_research_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, authority: str,
+) -> None:
+    from share.contracts.model_version_contracts import get_formal_rl_observation_schema_version
+
+    monkeypatch.chdir(tmp_path)
+    formal_schema = get_formal_rl_observation_schema_version("stable")
+    cfg: dict[str, object] = {"formal_repeat_runs": 2, "observation_schema_version": formal_schema}
+    schedule_meta: dict[str, object] = {}
+    if authority == "research_flag":
+        cfg["research_only"] = True
+    elif authority == "research_lane":
+        cfg["training_release_lane"] = "research_only"
+    elif authority == "diagnostic":
+        cfg["diagnostic_only"] = True
+    elif authority == "schedule_research":
+        schedule_meta["research_only"] = True
+    mode = "smoke" if authority == "smoke" else "formal"
+    meta, _planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable", cfg=cfg, args=_build_args(observation_profile=""), mode=mode,
+        batch_id="release_authority", as_of_date="2026-10-19", reuse_selection_map={},
+        compare_baseline_map={}, schedule_meta=schedule_meta,
+    )
+    assert meta["observation_schema_version"] == formal_schema
+    assert meta["observation_profile"] == formal_schema
+    assert meta["training_release_lane"] == ("formal_challenger" if authority == "formal" else "research_only")
+    if mode == "formal":
+        assert meta["formal_observation_contract_required"] is True
+    if authority != "formal":
+        assert meta["registry_write_enabled"] is False
+        assert meta["disable_incumbent_continue"] is True
+        assert meta["research_only"] is True
+        assert meta["runtime_dir"] == "runtime_data/research/rl_training_batches/release_authority/stable"
+        assert all(item["extra_metadata"]["registry_write_enabled"] is False for item in repeat_plan)
+    else:
+        assert repeat_plan[0]["extra_metadata"]["registry_write_enabled"] is False
+        assert repeat_plan[1]["extra_metadata"]["registry_write_enabled"] is True
+
+
 def test_parser_does_not_override_schedule_observation_schema_with_compat_profile() -> None:
     args = _build_parser().parse_args([])
 
@@ -571,17 +611,18 @@ def test_formal_reference_selector_snapshot_preflight_reuses_runtime_validation(
     monkeypatch,
 ) -> None:
     from tools import run_rl_training_from_schedule as mod
+    from zservices.training import rl_training_runtime_eval_flow_helpers as helpers
 
     trading_days = [f"2026-07-{day:02d}" for day in range(1, 25)] + ["2026-08-04"]
     replay_trading_days = ["2026-06-30", *trading_days]
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_trading_days",
         lambda **kwargs: list(trading_days),
     )
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_replay_trading_days",
         lambda **kwargs: list(replay_trading_days),
     )
@@ -591,7 +632,7 @@ def test_formal_reference_selector_snapshot_preflight_reuses_runtime_validation(
         return {"status": "ok", "snapshot_root": "runtime_data/research/current_root"}
 
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_current_selector_snapshot_root",
         _validate,
     )
@@ -616,21 +657,22 @@ def test_formal_reference_selector_snapshot_preflight_propagates_runtime_failure
     monkeypatch,
 ) -> None:
     from tools import run_rl_training_from_schedule as mod
+    from zservices.training import rl_training_runtime_eval_flow_helpers as helpers
 
     trading_days = [f"2026-07-{day:02d}" for day in range(1, 25)] + ["2026-08-04"]
     replay_trading_days = ["2026-06-30", *trading_days]
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_trading_days",
         lambda **kwargs: list(trading_days),
     )
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_replay_trading_days",
         lambda **kwargs: list(replay_trading_days),
     )
     monkeypatch.setattr(
-        mod,
+        helpers,
         "_resolve_formal_reference_current_selector_snapshot_root",
         lambda **kwargs: {
             "status": "blocked",

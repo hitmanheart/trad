@@ -320,6 +320,9 @@ def test_curriculum_preflight_and_runtime_agree_on_recent_window(
     preflight = _build_curriculum_window_design_preflight(sched={"stable": cfg}, traders=["stable"])
     by_trader = _require_object(preflight.get("by_trader"))
     stable = _require_object(by_trader.get("stable"))
+    # Configuration-only audit cannot turn calendar days into observed trading steps.
+    assert "effective_total_steps" in stable
+    assert stable["effective_total_steps"] is None
     for _ in range(2):
         plan = _build_curriculum_window_plan(meta=cfg, window_days=window_days, min_rows_required=30)
         assert plan["recent_adaptation_window_days"] == expected_recent
