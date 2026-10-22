@@ -22,6 +22,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
 from share.utils.runtime_parse_utils import safe_float
 from share.utils.tradability_checks import check_tradability_from_snapshot as _default_check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import (
@@ -824,6 +825,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         requested_shares: float,
         executed_shares: float,
         executed_value: float,
+        symbol: str,
     ) -> None:
         self._episode_buy_diagnostics = _helper_record_buy_execution_first_pass(
             current_stats=self._episode_buy_diagnostics,
@@ -831,7 +833,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             requested_shares=requested_shares,
             executed_shares=executed_shares,
             executed_value=executed_value,
-            buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
+            buy_lot_size=get_buy_quantity_rule(symbol).minimum,
         )
 
     def _record_buy_execution_reallocation(
@@ -863,10 +865,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             new_bucket_action_summary_fn=self._new_bucket_action_summary,
         )
 
-    def _round_down_buy_shares_to_lot_size(self, raw_shares: float) -> float:
-        shares = float(max(0.0, float(raw_shares or 0.0)))
-        lot = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
-        return float(int(shares // lot) * lot)
+    def _round_down_buy_shares_to_lot_size(self, raw_shares: float, *, symbol: str) -> float:
+        return float(get_buy_quantity_rule(symbol).floor(raw_shares))
 
     def _build_tradability_market_facts(
         self,
@@ -1796,6 +1796,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         total_pv_for_trade = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=True)
         for slot_idx, sym in enumerate(self._active_symbols[: int(self._seat_symbol_count)]):
             env, current_price, current_date = _current_trade_price(sym)
+            buy_minimum = get_buy_quantity_rule(sym).minimum
             shares = float(self._positions.get(sym, 0.0) or 0.0)
             total_pv = float(total_pv_for_trade)
             valuation_price = self._get_valuation_price(
@@ -1890,7 +1891,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                                 "buy_lot_value": None,
                                 "requested_buy_value": None,
                                 "requested_buy_shares": None,
-                                "buy_lot_size": int(_A_SHARE_BUY_LOT_SIZE),
+                                "buy_lot_size": int(buy_minimum),
                             }
                             if pass_side == "buy"
                             else {}
@@ -1967,10 +1968,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
                         pre_buy_balance=float(self._balance),
                         available_cash_before_request=None,
-                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
+                        buy_lot_value=float(current_price * buy_minimum),
                         requested_buy_value=float(target_value_to_buy),
                         requested_buy_shares=0.0,
-                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
+                        buy_lot_size=int(buy_minimum),
                     )
                     continue
                 tradability = self._check_symbol_tradability(
@@ -1988,10 +1989,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                         trade_date=current_date.strftime("%Y-%m-%d") if current_date is not None else None,
                         pre_buy_balance=float(self._balance),
                         available_cash_before_request=None,
-                        buy_lot_value=float(current_price * _A_SHARE_BUY_LOT_SIZE),
+                        buy_lot_value=float(current_price * buy_minimum),
                         requested_buy_value=float(target_value_to_buy),
                         requested_buy_shares=float(target_value_to_buy / current_price),
-                        buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
+                        buy_lot_size=int(buy_minimum),
                         tradability_reasons=list(reasons),
                         tradability_details=_dict_or_empty(tradability.get("details")),
                     )

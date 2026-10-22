@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import SupportsFloat, SupportsIndex, cast
 
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 
 from .i_fee_model import IFeeModel
@@ -315,8 +316,13 @@ class PaperTradingVenue:
 
     def _check_quantity_rules(self, order: PaperTradingOrder) -> str | None:
         if order.side == "buy":
-            if int(order.quantity) % 100 != 0:
-                return "Buy quantity must be a multiple of 100"
+            rule = get_buy_quantity_rule(order.asset_id)
+            if not rule.is_valid(order.quantity):
+                return (
+                    "Buy quantity must be at least 200 whole shares"
+                    if rule.minimum == 200
+                    else "Buy quantity must be a multiple of 100"
+                )
         return None
 
     def _check_t1_rule(self, order: PaperTradingOrder) -> str | None:
@@ -430,8 +436,10 @@ class PaperTradingVenue:
                     return order.order_id
 
                 max_qty = int(cash / denom)
-                # Round down to A-share lot size for buys.
-                max_qty = int(max_qty // 100 * 100)
+                # This is a partial fill of an already valid submitted order.
+                # STAR fills may contain fewer than the 200-share submission minimum.
+                increment = get_buy_quantity_rule(order.asset_id).increment
+                max_qty = int(max_qty // increment * increment)
                 if max_qty <= 0:
                     order.status = OrderStatus.REJECTED
                     order.tags["rejection_reason"] = "Insufficient cash"
@@ -452,6 +460,36 @@ class PaperTradingVenue:
                     execution_time=self.now,
                 )
                 fee = float(self.fee_model.calculate_fee(tmp_trade))
+                if increment == 1:
+                    # Minimum commissions also consume cash. Find a feasible
+                    # whole-share partial fill without inventing a new order.
+                    low, high = 0, int(executed_qty)
+                    while low < high:
+                        probe_qty = (low + high + 1) // 2
+                        probe_trade = PaperTradingTrade(
+                            order=order, executed_quantity=float(probe_qty),
+                            executed_price=exec_price, execution_time=self.now,
+                        )
+                        probe_fee = float(self.fee_model.calculate_fee(probe_trade))
+                        if probe_qty * exec_price + probe_fee <= cash + 1e-6:
+                            low = probe_qty
+                        else:
+                            high = probe_qty - 1
+                    if low == 0:
+                        order.status = OrderStatus.REJECTED
+                        order.tags["rejection_reason"] = "Insufficient cash"
+                        self.orders[order.order_id] = order
+                        return order.order_id
+                    executed_qty = float(low)
+                    tmp_trade = PaperTradingTrade(
+                        order=order, executed_quantity=executed_qty,
+                        executed_price=exec_price, execution_time=self.now,
+                    )
+                    fee = float(self.fee_model.calculate_fee(tmp_trade))
+                    order.tags["cash_constrained_partial_fill"] = True
+                    order.tags["cash_constrained_requested_qty"] = requested_qty
+                    order.tags["cash_constrained_executed_qty"] = executed_qty
+                    order.tags["cash_constrained_max_qty"] = low
 
         trade = PaperTradingTrade(
             order=order,

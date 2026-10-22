@@ -365,6 +365,75 @@ def test_fixed_hold_one_lot_sizing_still_respects_total_gross_limit() -> None:
     assert len(active) == 2
 
 
+@pytest.mark.parametrize(("symbol", "expected_weight"), [("688001.SH", 0.32), ("000001.SZ", 0.16)])
+def test_fixed_hold_uses_market_minimum_buy_quantity(symbol: str, expected_weight: float) -> None:
+    _active, signals, accepted = _advance_fixed_hold_signals(
+        active=[], entries=[symbol], limits=_Limits(max_orders=1, max_position=0.4, target_gross_exposure=0.8),
+        current_index=0, holding_days=10, entry_prices={symbol: 80.0}, initial_capital=50000.0,
+    )
+    assert accepted == [symbol]
+    assert signals == [{"symbol": symbol, "target_position": pytest.approx(expected_weight)}]
+
+
+def test_fixed_hold_star_cap_rejection_preserves_order_slot_for_next_candidate() -> None:
+    _active, signals, accepted = _advance_fixed_hold_signals(
+        active=[], entries=["688001.SH", "000001.SZ", "000002.SZ"],
+        limits=_Limits(max_orders=1, max_position=0.4, target_gross_exposure=0.8),
+        current_index=0, holding_days=10,
+        entry_prices={"688001.SH": 150.0, "000001.SZ": 80.0, "000002.SZ": 10.0}, initial_capital=50000.0,
+    )
+    assert accepted == ["000001.SZ"]
+    assert signals == [{"symbol": "000001.SZ", "target_position": pytest.approx(0.16)}]
+
+
+def test_fixed_hold_star_minimum_respects_remaining_gross_exposure() -> None:
+    active, signals, accepted = _advance_fixed_hold_signals(
+        active=[(5, "000002.SZ", 0.1)], entries=["688001.SH", "000001.SZ"],
+        limits=_Limits(max_orders=2, max_position=0.4, target_gross_exposure=0.4),
+        current_index=0, holding_days=10,
+        entry_prices={"688001.SH": 80.0, "000001.SZ": 80.0}, initial_capital=50000.0,
+    )
+    assert accepted == ["000001.SZ"]
+    assert sum(weight for _expiry, _symbol, weight in active) == pytest.approx(0.26)
+    assert {row["symbol"] for row in signals} == {"000001.SZ", "000002.SZ"}
+
+
+def test_fixed_hold_star_target_executes_in_real_offline_engine() -> None:
+    import pandas as pd
+
+    from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+    from share.contracts.evaluation_contracts import EvaluationConfig
+    from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+
+    symbol = "688001.SH"
+    _active, signals, _accepted = _advance_fixed_hold_signals(
+        active=[], entries=[symbol], limits=_Limits(max_orders=1, max_position=0.4, target_gross_exposure=0.8),
+        current_index=0, holding_days=10, entry_prices={symbol: 80.0}, initial_capital=50000.0,
+    )
+
+    class FixedTargetStrategy:
+        def generate_signals(self, *_args: object, **_kwargs: object) -> list[dict[str, object]]:
+            return signals
+
+    market = pd.DataFrame({
+        "date": pd.to_datetime(["2026-01-05", "2026-01-06"]),
+        "open": [80.0, 80.0], "high": [81.0, 81.0], "low": [79.0, 79.0],
+        "close": [80.0, 80.0], "volume": [10000, 10000],
+    })
+    result = RealDailyBacktestEngine().run_backtest(
+        EvaluationConfig(
+            evaluator_type=EvaluatorType.BACKTEST, evaluation_mode=EvaluationMode.BACKTEST,
+            symbol=symbol, initial_capital=50000.0, commission=0.00012, slippage=0.0,
+        ),
+        strategy_instance=FixedTargetStrategy(), market_data=market,
+    )
+    trades = result.get("trade_history")
+    assert isinstance(trades, list)
+    assert len(trades) == 1
+    assert trades[0]["executed_quantity"] == pytest.approx(200)
+    assert "2026-01-06T09:30:00" in str(trades[0]["timestamp"])
+
+
 def test_opportunity_boundary_normalizes_limits_to_independent_seat_account() -> None:
     limits = _resolve_limits(
         {
@@ -553,7 +622,7 @@ def test_opportunity_boundary_separates_selector_pool_from_frozen_rl_slots(tmp_p
     )
 
     assert report["status"] == "ready"
-    assert report["schema_version"] == "candidate_opportunity_boundary_v3_0"
+    assert report["schema_version"] == "candidate_opportunity_boundary_v3_1"
     run_root = tmp_path / "research" / "trend_20260102_20260102_h1"
     selector_oracle = json.loads((run_root / "selector_oracle_plans" / "2026-01-02" / "trading_plan_trend.json").read_text(encoding="utf-8"))
     rl_reachable_oracle = json.loads((run_root / "rl_reachable_oracle_plans" / "2026-01-02" / "trading_plan_trend.json").read_text(encoding="utf-8"))
@@ -875,7 +944,7 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     expected_path = current_fair25d_opportunity_boundary_bundle_path(report_path)
     assert bundle["artifact_path"] == expected_path.as_posix()
     persisted = json.loads(expected_path.read_text(encoding="utf-8"))
-    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v7"
+    assert persisted["schema_version"] == "current_fair25d_opportunity_boundary_bundle_v8"
     assert persisted["source"]["request_fingerprint"] == "abc123"
     assert persisted["source"]["source_fair25d_initial_capital"] == pytest.approx(200000.0)
     assert persisted["source"]["opportunity_standard_seat_initial_capital"] == pytest.approx(50000.0)

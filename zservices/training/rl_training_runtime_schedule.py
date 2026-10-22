@@ -24,6 +24,7 @@ from share.contracts.model_version_contracts import (
     RL_SECTOR_CALIBRATION_BINDING_VERSION,
     RL_SERVING_DATE_SEMANTICS,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
 from zservices.training.rl_training_runtime_tradability_helpers import validate_training_tradability_identity
 
@@ -213,6 +214,8 @@ def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
 def resolve_policy_raw_execution_condition_digest(identity: object) -> str:
     """Validate the existing replay execution identity before using its digest."""
     if not isinstance(identity, Mapping) or identity.get("status") != "ok":
+        return ""
+    if identity.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION:
         return ""
     transitions = _list_at(identity, "transition_market_identities")
     if identity.get("expected_transition_count") != 25 or len(transitions) != 25:

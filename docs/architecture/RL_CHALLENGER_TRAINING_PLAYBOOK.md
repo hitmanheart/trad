@@ -74,7 +74,7 @@
   - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
   - paired policy RAW sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于模型能力归因，不改变 registry write gate 或正式交易行为。
   - paired policy RAW sidecar 的 replay 必须覆盖“评价窗前 1 个真实交易日 + 最近连续 25 个评价交易日”；预滚动日只用于把首批目标仓位订单带入评价首日账户，offline eval 不得把它计入 25d 收益。双 lane 的 selector snapshot 与 20 万账户 seed 内容摘要必须非空且一致，不一致即拒绝 compare。
-  - paired policy RAW 晋级及 seed2 启动都必须携带 `policy_raw_equal_seat_200k_four_50k_v1`：总本金20万元、四席各自独立5万元且空仓起步。缺契约或历史四席各4.5万元的 compare 只能审计，不能触发额外训练或 registry 写入。
+  - paired policy RAW 晋级及 seed2 启动都必须携带 `policy_raw_equal_seat_200k_four_50k_nav_v2`：总本金20万元、四席各自独立5万元且空仓起步。缺契约或历史四席各4.5万元的 compare 只能审计，不能触发额外训练或 registry 写入。
   - 轨迹产物必须随 training run 落在 `policy_raw_compare/trajectories/<lane>/`，并带 `run_id / trader_type / horizon / plan_root / window`；不得复用全局 `paper_trading_last`，也不得写入正式 `runtime_data/accounting/*`。
   - 研究 sidecar 中断后，原 attempt 的 request、结果和计划根目录必须保留；恢复仅可复用同一冻结输入下已经完整的计划与滚动账户快照。不得因轨迹文件尚未生成而关闭请求已声明的 `use_resume`，更不得重复追加已结算的历史成交。若滚动账户快照已损坏或无法由同一账本恢复，应显式失败并以新的、可追溯 attempt 重建，不能把残缺窗口包装成公平证据。
   - `equal_seat` 滚动研究账户的卖出必须按 `seat_id + symbol` 的该席实际持仓上限执行；不得用全账户同票总持仓替代。其他席的股票和卖出回款不得转移给发出订单的席位；席位内可卖数量不足时只允许部分成交或跳过。

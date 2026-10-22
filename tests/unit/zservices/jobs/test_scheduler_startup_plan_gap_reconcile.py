@@ -387,7 +387,7 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_
     class _Host(m.DataUpdateSchedulerCoreMixin):
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
-            task.error_message = "selector_bound_market_env_daily_facts_refresh_failed"
+            task.error_message = "bound_market_env_daily_facts_refresh_failed"
             return False
 
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -410,7 +410,7 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_
         {
             "as_of_date": "2026-07-31",
             "stage": "market_env_daily_facts_readiness",
-            "error": "selector_bound_market_env_daily_facts_refresh_failed",
+            "error": "bound_market_env_daily_facts_refresh_failed",
         }
     ]
 

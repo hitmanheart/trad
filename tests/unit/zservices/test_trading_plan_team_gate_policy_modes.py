@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.trading import (
     stock_selector_config_registry,
     trading_plan_generation_service as service,
@@ -19,6 +20,21 @@ from zservices.trading import (
 from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_arbitration_weights as weights_service,
 )
+
+
+@pytest.mark.parametrize("target", ["formal_current", "policy_raw_seat_local"])
+@pytest.mark.parametrize("version", [None, "", "legacy", BUY_QUANTITY_CONTRACT_VERSION])
+def test_current_fair25d_candidate_requires_current_quantity_contract(target, version) -> None:
+    mode = ("policy_raw_order_based_v1" if target == "policy_raw_seat_local" else "formal_current_order_based_v1")
+    candidate = {
+        "execution_semantics": weights_service.FORMAL_CURRENT_EXECUTION_SEMANTICS,
+        "replay_mode": mode,
+    }
+    if version is not None:
+        candidate["buy_quantity_contract_version"] = version
+    assert weights_service._has_expected_order_execution_semantics(
+        candidate, evaluation_target_source=target,
+    ) is (version == BUY_QUANTITY_CONTRACT_VERSION)
 
 
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:

@@ -1224,6 +1224,7 @@ def generate_paper_trading_last_report(
             "facts_only": True,
             "replay_mode": "official_order_based_v1",
             "execution_semantics": str(replay.get("execution_semantics") or ""),
+            "buy_quantity_contract_version": str(replay.get("buy_quantity_contract_version") or ""),
             "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
             "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
         }
@@ -2353,6 +2354,7 @@ def generate_trading_plan_offline_evaluation_report(
                         "trajectory_artifact": trajectory_artifact,
                         "replay_mode": str(replay_mode),
                         "execution_semantics": str(replay.get("execution_semantics") or ""),
+                        "buy_quantity_contract_version": str(replay.get("buy_quantity_contract_version") or ""),
                         "capital_scope": str(replay.get("capital_scope") or "team_account"),
                         "evaluation_seat_id": replay.get("evaluation_seat_id"),
                         "evaluation_initial_capital": replay.get("evaluation_initial_capital"),

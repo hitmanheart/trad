@@ -6,7 +6,7 @@
 
 import logging
 
-from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
+from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal, get_buy_quantity_rule
 
 
 class SignalConverter:
@@ -179,8 +179,9 @@ class SignalConverter:
         target_quantity = int(target_value / latest_price)
         position_difference = target_quantity - current_quantity
 
-        # 小于一手不交易
-        if abs(position_difference) < self.A_SHARE_LOT_SIZE:
+        buy_rule = get_buy_quantity_rule(signal.symbol)
+        minimum_quantity = buy_rule.minimum if position_difference > 0 else self.A_SHARE_LOT_SIZE
+        if abs(position_difference) < minimum_quantity:
             return None
 
         side = OrderSide.BUY if position_difference > 0 else OrderSide.SELL
@@ -192,7 +193,11 @@ class SignalConverter:
             max_quantity_from_cash = int(max_value_to_buy / latest_price)
             quantity_to_trade = min(quantity_to_trade, max_quantity_from_cash)
 
-        adjusted_quantity = self._round_to_lot_size(quantity_to_trade, self.A_SHARE_LOT_SIZE)
+        adjusted_quantity = (
+            buy_rule.floor(quantity_to_trade)
+            if side == OrderSide.BUY
+            else self._round_to_lot_size(quantity_to_trade, self.A_SHARE_LOT_SIZE)
+        )
 
         if adjusted_quantity == 0:
             return None

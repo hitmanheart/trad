@@ -24,6 +24,7 @@ from share.contracts.evaluation_contracts import (
     EvaluationResult,
 )
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from share.utils.tradability_snapshot_loaders import load_suspend_snapshot
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from trad_data.data_validation_utils import sanitize_index_daily_ohlcv_frame
@@ -958,7 +959,7 @@ def _build_execution_snapshot(*, commission: float, slippage: float) -> JsonDict
             "rules": {
                 "long_only": True,
                 "t_plus_1_sell": True,
-                "lot_size_buy_multiple_of_100": True,
+                "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "price_limit_check_by_prev_close": True,
                 "cash_constraint_no_silent_leverage": True,
             },
@@ -1583,6 +1584,7 @@ def _build_official_order_based_paper_replay(
         "blocked_order_count": int(len(blocked_orders)),
         "blocked_orders": list(blocked_orders[:20]),
         "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "capital_scope": "named_seat" if selected_seat_id else "team_account",
         "evaluation_seat_id": selected_seat_id or None,
         "evaluation_initial_capital": float(evaluation_initial_capital),

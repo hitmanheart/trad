@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.preflight import ai_trading_decision_forward_evaluation_service as svc
 from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
     build_ai_trading_decision_forward_evaluation,
@@ -461,6 +462,7 @@ def _seed_days(
                 "source_plan_date": days[index], "source_execution_date": days[index + 1],
                 "source_plan_path": formal_plan.as_posix(), "source_plan_sha256": _file_digest(formal_plan),
                 "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "execution_input_identity": {"buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION},
                 "order_count": 0, "fill_count": 0, "rejected_count": 0,
             },
         })
@@ -535,6 +537,7 @@ def _bind_f_market_receipt(
 @pytest.mark.parametrize("market_case", [
     "same", "subset", "superset", "disjoint", "missing_f", "missing_a",
     "wrong_f_digest", "wrong_a_digest", "ohlc", "limits", "suspend", "a_unbound",
+    "legacy_both", "legacy_f", "legacy_a", "unknown_a_quantity",
 ])
 def test_forward_market_comparison_requires_real_receipts_and_common_projection(
     tmp_path: Path, market_case: str,
@@ -576,12 +579,32 @@ def test_forward_market_comparison_requires_real_receipts_and_common_projection(
         receipt = next(row["payload"] for row in events if row["type"] == "execution_receipt")
         receipt["execution_input_identity"]["digest"] = "0" * 64
         path.write_text("".join(json.dumps(event) + "\n" for event in events))
+    if market_case in {"legacy_both", "legacy_f", "legacy_a", "unknown_a_quantity"}:
+        roots = []
+        if market_case in {"legacy_both", "legacy_f"}:
+            roots.append(formal)
+        if market_case in {"legacy_both", "legacy_a", "unknown_a_quantity"}:
+            roots.append(research / "accounts/A")
+        for root in roots:
+            path = root / "account_events.jsonl"
+            events = [json.loads(line) for line in path.read_text().splitlines()]
+            receipt = next(row["payload"] for row in events if row["type"] == "execution_receipt")
+            identity = receipt["execution_input_identity"]
+            identity.pop("digest")
+            identity.pop("buy_quantity_contract_version")
+            if market_case == "unknown_a_quantity":
+                identity["buy_quantity_contract_version"] = "unknown"
+            identity["digest"] = _content_digest(identity)
+            for event in events:
+                if event["type"] == "fill":
+                    event["payload"]["execution_input_digest"] = identity["digest"]
+            path.write_text("".join(json.dumps(event) + "\n" for event in events))
     before = {path: _file_digest(path) for root in (research, formal) for path in root.rglob("*") if path.is_file()}
     result = _resolve(project, research, formal)
-    if market_case in {"same", "subset", "superset"}:
+    if market_case in {"same", "subset", "superset", "legacy_both"}:
         assert result["status"] == "collecting"
         assert result["outcome_day_count"] == 1
-    elif market_case == "wrong_a_digest":
+    elif market_case in {"wrong_a_digest", "unknown_a_quantity"}:
         assert result["status"] == "collecting"
         assert result["outcome_day_count"] == 0
         assert result["selection_evidence"] == []

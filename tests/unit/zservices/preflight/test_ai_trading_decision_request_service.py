@@ -1108,6 +1108,97 @@ def test_stock_discovery_projects_only_rank_21_28_and_excludes_selector_and_hold
     assert len(str(identity["content_digest"])) == 64
 
 
+@pytest.mark.parametrize("candidate_count", [1, 20, 21, 22, 27, 28])
+def test_stock_discovery_complete_short_pool_preserves_other_seats(
+    tmp_path: Path,
+    candidate_count: int,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    path = tmp_path / "runtime_data/candidate_history/2026-08-26_candidate_symbols_by_trader.json"
+    candidate = json.loads(path.read_text(encoding="utf-8"))
+    candidate["candidate_symbols_by_trader"]["explorer"] = (
+        candidate["candidate_symbols_by_trader"]["explorer"][:candidate_count]
+    )
+    candidate["candidate_scores_by_trader"]["explorer"] = (
+        candidate["candidate_scores_by_trader"]["explorer"][:candidate_count]
+    )
+    _write_json(path, candidate)
+    _set_fixture_mtime_before_decision_cutoff(path)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    identity = _dict(_dict(result["upstream_identity_refs"])["stock_discovery_candidates"])
+    assert identity["status"] == "ready"
+    model_input = _dict(result["model_input"])
+    traders = _dict(model_input["traders"])
+    explorer_rows = _list(_dict(traders["explorer"])["discovery_candidates"])
+    assert [_dict(row)["rank"] for row in explorer_rows] == list(
+        range(22, min(candidate_count, 28) + 1)
+    )
+    for trader, expected_count in (("stable", 6), ("trend", 7), ("opportunistic", 7)):
+        assert len(_list(_dict(traders[trader])["discovery_candidates"])) == expected_count
+    assert validate_ai_model_input_allowlist(model_input) == []
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "row_missing",
+        "middle_deleted",
+        "duplicate_rank",
+        "boolean_rank",
+        "duplicate_symbol",
+        "mismatched_symbol",
+        "empty",
+        "invalid_score",
+    ],
+)
+def test_stock_discovery_malformed_short_pool_remains_unavailable(
+    tmp_path: Path,
+    fault: str,
+) -> None:
+    fixture = _build_fixture(tmp_path, include_discovery_candidates=True)
+    path = tmp_path / "runtime_data/candidate_history/2026-08-26_candidate_symbols_by_trader.json"
+    candidate = json.loads(path.read_text(encoding="utf-8"))
+    symbols = candidate["candidate_symbols_by_trader"]["explorer"][:22]
+    rows = candidate["candidate_scores_by_trader"]["explorer"][:22]
+    if fault == "row_missing":
+        rows.pop()
+    elif fault == "middle_deleted":
+        symbols.pop(5)
+        rows.pop(5)
+    elif fault == "duplicate_rank":
+        rows[-1]["rank"] = 21
+    elif fault == "boolean_rank":
+        rows[0]["rank"] = True
+    elif fault == "duplicate_symbol":
+        symbols[-1] = symbols[-2]
+        rows[-1]["symbol"] = symbols[-1]
+    elif fault == "mismatched_symbol":
+        rows[-1]["symbol"] = rows[-2]["symbol"]
+    elif fault == "empty":
+        symbols.clear()
+        rows.clear()
+    elif fault == "invalid_score":
+        rows[0]["score"] = "NaN"
+    candidate["candidate_symbols_by_trader"]["explorer"] = symbols
+    candidate["candidate_scores_by_trader"]["explorer"] = rows
+    _write_json(path, candidate)
+    _set_fixture_mtime_before_decision_cutoff(path)
+
+    result = _build_request(tmp_path, fixture)
+
+    assert result["status"] == "ready"
+    identity = _dict(_dict(result["upstream_identity_refs"])["stock_discovery_candidates"])
+    assert identity["status"] == "missing_or_invalid"
+    traders = _dict(_dict(result["model_input"])["traders"])
+    assert all(
+        not _list(_dict(trader)["discovery_candidates"])
+        for trader in traders.values()
+    )
+
+
 @pytest.mark.parametrize("missing_factor", [None, "NaN", "Infinity"])
 def test_stock_discovery_missing_factor_excludes_only_the_affected_candidate(
     tmp_path: Path,

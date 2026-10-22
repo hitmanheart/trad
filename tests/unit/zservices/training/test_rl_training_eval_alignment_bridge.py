@@ -22,6 +22,7 @@ from share.contracts.model_version_contracts import (
     RL_SECTOR_CALIBRATION_BINDING_VERSION,
     RL_SERVING_DATE_SEMANTICS,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -228,7 +229,7 @@ def _paired_execution_evidence(case: str = "normal", *, incumbent: bool = False)
     risk_config = asdict(RiskManagementConfig())
     body: dict[str, object] = {
         "identity_version": "production_aligned_shared_execution_conditions_v1",
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
         "calendar_digest": _execution_condition_digest(days), "expected_transition_count": 25,
         "evaluation_policy_config_snapshot": _training_policy_snapshot(),
@@ -260,6 +261,33 @@ def _paired_execution_evidence(case: str = "normal", *, incumbent: bool = False)
     alignment = {"status": "incomplete" if mutate and case == "actual_incomplete" else "ok",
                  "checked_execution_day_count": 24 if mutate and case == "actual_short" else 25}
     return {"shared_execution_condition_identity": identity, "actual_execution_alignment": alignment}
+
+
+@pytest.mark.parametrize("version", [None, "", "legacy", "future"])
+def test_quantity_contract_rejects_old_pair_and_seed_identity_even_with_valid_digest(version) -> None:
+    from copy import deepcopy
+
+    from zservices.training.rl_training_runtime_schedule import (
+        extract_policy_raw_consensus_identity,
+        validate_policy_raw_paired_execution_conditions,
+    )
+
+    current = _paired_execution_evidence()
+    old = deepcopy(current)
+    identity = old["shared_execution_condition_identity"]
+    if version is None:
+        identity.pop("buy_quantity_contract_version")
+    else:
+        identity["buy_quantity_contract_version"] = version
+    identity["content_digest"] = _execution_condition_digest({
+        key: value for key, value in identity.items()
+        if key not in {"status", "reasons", "content_digest", "facts_only"}
+    })
+    assert resolve_policy_raw_execution_condition_digest(identity) == ""
+    assert validate_policy_raw_paired_execution_conditions(challenger=old, incumbent=old)["status"] == "error"
+    assert validate_policy_raw_paired_execution_conditions(challenger=current, incumbent=old)["status"] == "error"
+    old_consensus = extract_policy_raw_consensus_identity({"policy_raw_compare": old})
+    assert old_consensus["shared_execution_condition_content_digest"] == ""
 
 
 def _formal_reference_window_fields(window_end: str) -> dict[str, object]:
@@ -374,7 +402,8 @@ def test_rolling_account_evidence_requires_25_original_execution_days(
     execution_days = [
         {
             "execution_date": trading_day,
-            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
+            "execution_input_identity": {"buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION},
         }
         for trading_day in evaluation_days
     ]
@@ -398,6 +427,16 @@ def test_rolling_account_evidence_requires_25_original_execution_days(
     )
     assert valid["status"] == "ok"
     assert valid["observed_execution_day_count"] == 25
+
+    for version in (None, "legacy", {"invalid": "shape"}):
+        execution_days[0]["execution_input_identity"] = {"buy_quantity_contract_version": version}
+        invalid_quantity = eval_flow_helpers._build_rolling_research_account_evidence(
+            replay_report=report, replay_trading_days=replay_days,
+            evaluation_trading_days=evaluation_days,
+        )
+        assert invalid_quantity["status"] == "error"
+        assert invalid_quantity["effective_execution_day_count"] == 0
+    execution_days[0]["execution_input_identity"] = {"buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION}
 
     report["results"]["backfill"]["rolling_research_account"][
         "execution_day_count"
@@ -3088,7 +3127,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                     "effective_25d_evidence": {"status": "ok"},
                     "candidate": {
                         "replay_mode": "formal_current_order_based_v1",
-                        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                         "metrics": {
                             "total_return": 0.12,
                             "max_drawdown": -0.05,
@@ -3375,7 +3414,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
                         "effective_25d_evidence": {"status": "ok"},
                         "candidate": {
                             "replay_mode": eval_flow_helpers.POLICY_RAW_ORDER_REPLAY_MODE,
-                            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                             "metrics": {
                                 "total_return": total_return,
                                 "max_drawdown": -0.05,
@@ -4278,6 +4317,60 @@ def test_replay_bound_market_env_identity_controls_resume_root(
     assert registry_path.read_bytes() == original_registry
 
 
+def test_replay_bound_market_env_identity_rejects_end_date_gap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        build_replay_bound_market_env_identity,
+    )
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    monkeypatch.setattr(
+        replay,
+        "_load_replay_generation_base_config",
+        lambda: TradingPlanGenerationConfig(candidate_ohlcv_lookback_days=7),
+    )
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "enable_market_env_features": True,
+                    "market_env_model_version_id": "fixture_version",
+                    "market_env_features": {"index_symbol": "000001.SH", "lookback_days": 20},
+                    "observation_contract": {"feature_count": 485, "enable_market_env_features": True},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(
+        json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}),
+        encoding="utf-8",
+    )
+    pd.DataFrame(
+        {
+            "trade_date": ["2026-01-01", "2026-01-05", "2026-01-10"],
+            "market_env_model_version_id": ["fixture_version"] * 3,
+            "market_env_probability_distribution_json": ["{}"] * 3,
+        }
+    ).to_csv(tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv", index=False)
+
+    with pytest.raises(
+        ValueError,
+        match="replay_bound_market_env_unavailable:trend:bound_range_not_covered_end",
+    ):
+        build_replay_bound_market_env_identity(
+            registry_path=str(registry_path),
+            trader_types=["trend"],
+            plan_dates=["2026-01-09", "2026-01-11"],
+        )
+
+
 @pytest.mark.parametrize("change", ["same", "high", "low", "unused", "missing", "bad_json", "zero", "raw7", "disabled", "contract_enabled", "contract_disabled"])
 def test_replay_sector_calibration_identity_controls_resume_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str,
@@ -4842,7 +4935,7 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
                 "effective_25d_evidence": {"status": "ok"},
                 "candidate": {
                     "replay_mode": "formal_current_order_based_v1",
-                    "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                    "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                     "metrics": {
                         "total_return": 0.12,
                         "max_drawdown": -0.05,
@@ -4883,6 +4976,21 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
         summary["turnover_cost_ratio_source"]
         == "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value"
     )
+
+    candidate = offline_eval_payload["results"]["explorer__25"]["candidate"]
+    for version in (None, "legacy"):
+        if version is None:
+            candidate.pop("buy_quantity_contract_version")
+        else:
+            candidate["buy_quantity_contract_version"] = version
+        stale = _build_formal_reference_compare_summary(
+            offline_eval_payload=offline_eval_payload, trader_type="explorer", artifact_id="demo_artifact",
+            fairness_window_qualification={"status": "ok", "can_be_used_for_replace_decision": True},
+            replay_report={}, formal_reference_eval={"status": "executed"},
+        )
+        assert stale["status"] == "degraded"
+        assert stale["execution_semantics_ok"] is False
+        assert stale["quality_gate_passed"] is False
 
 
 def test_temporal_oos_qualification_keeps_overlap_diagnostic_only() -> None:
@@ -5263,7 +5371,7 @@ def test_registry_write_gate_allows_formal_post_training_oos_winner(risk_case) -
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
-                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "temporal_oos_qualification": {
                     "status": "ok",
                     "challenger_training_as_of_date": "2026-06-20",
@@ -5432,7 +5540,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
         "effective_25d_evidence": {"status": "ok"},
         "candidate": {
             "replay_mode": eval_flow_helpers.POLICY_RAW_ORDER_REPLAY_MODE,
-            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
             "metrics": {"total_return": 0.04, "final_value": 52000.0, "trade_count": 10},
             "execution_diagnostics": {"cost": {"fees_total": 100.0}},
         },
@@ -5606,7 +5714,7 @@ def test_registry_write_gate_rejects_formal_training_overlap_even_when_raw_winne
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
-                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "temporal_oos_qualification": {"status": "research_current_overlap"},
                 "incumbent_compare_candidate": {
                     "artifact_id": "incumbent_artifact",
@@ -5759,7 +5867,7 @@ def test_registry_write_gate_ignores_formal_profitability_evidence_for_non_forma
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
-                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "incumbent_compare_candidate": {
                     "artifact_id": "incumbent_artifact",
                     "summary": {"effective_25d_evidence_status": "insufficient"},

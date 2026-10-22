@@ -16,6 +16,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.trading.team_account_exposure_service import (
     build_and_persist_team_account_exposure_snapshot,
 )
@@ -1476,7 +1477,7 @@ def test_default_order_builder_live_team_budget_ignores_retired_arbitration_weig
                 "as_of_date": "2026-04-17",
                 "window_end": "2026-04-17",
                 "mode": "offline_eval_applied",
-                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1", "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1643,7 +1644,7 @@ def test_team_seat_budget_ignores_retired_arbitration_weights_by_default(tmp_pat
                 "as_of_date": "2026-07-03",
                 "window_end": "2026-07-03",
                 "mode": "offline_eval_applied",
-                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1", "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -1771,7 +1772,7 @@ def test_research_equal_seat_budget_follows_own_snapshot_seats_not_team_nav(tmp_
     )
 
     seats = _as_dict(out.get("seats"))
-    assert _as_float(_as_dict(seats.get("stable")).get("deployable_cash_limit_value")) == 17900.0
+    assert _as_float(_as_dict(seats.get("stable")).get("deployable_cash_limit_value")) == 17000.0
     assert _as_float(_as_dict(seats.get("trend")).get("deployable_cash_limit_value")) == 45000.0
 
 
@@ -1968,7 +1969,7 @@ def test_team_seat_budget_does_not_apply_retired_arbitration_weights(tmp_path: P
                 "as_of_date": "2026-07-03",
                 "window_end": "2026-07-03",
                 "mode": "offline_eval_applied",
-                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1", "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "weights": {
                     "stable": 0.10,
                     "trend": 0.10,
@@ -2122,3 +2123,267 @@ def test_team_seat_budget_ignores_blocked_retired_arbitration_artifact(tmp_path:
     seats = _as_dict(out.get("seats"))
     assert round(_as_float(_as_dict(seats.get("stable")).get("nav_target_ratio")), 3) == 0.225
     assert round(_as_float(_as_dict(seats.get("explorer")).get("nav_target_ratio")), 3) == 0.225
+
+
+def _research_nav_contract_inputs(
+    tmp_path: Path, *, price: float = 50.0, shares: float = 1000.0,
+) -> tuple[dict[str, object], dict[str, object], dict[str, pd.DataFrame]]:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    positions = {
+        "000001.SZ": {
+            "shares_total": shares,
+            "sellable_shares": shares,
+            "locked_shares_today": 0.0,
+            "avg_cost": 44.0,
+            "market_value": shares * price,
+            "market_value_status": "ok",
+        }
+    } if shares else {}
+    account: dict[str, object] = {
+        "source": "research",
+        "total_value": 200000.0,
+        "available_cash": 200000.0,
+        "account_snapshot": {"path": str(tmp_path / "research_accounting" / "account_snapshot_last.json")},
+        "seats": {"stable": {
+            "cash": 6000.0,
+            "reserved_cash": 1000.0,
+            "deployable_cash": 5000.0,
+            "positions": positions,
+        }},
+    }
+    budget = build_team_seat_budget_snapshot(
+        as_of_date="2026-10-20",
+        trader_types=["stable"],
+        signals_list=[{"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"}],
+        account_config=account,
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0, exposure_cap=0.9, max_position_size=0.3,
+            max_orders_per_trader=3, evaluation_seat_allocation_mode="equal_seat",
+        ),
+        account_exposure={},
+    )
+    frames = {"000001.SZ": pd.DataFrame({"close": [price]}, index=pd.to_datetime(["2026-10-20"]))}
+    return account, {"team_seat_budget": budget}, frames
+
+
+def _research_nav_contract_snapshot(
+    account: dict[str, object], diagnostics: dict[str, object],
+) -> dict[str, object]:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_generate_plan_inputs import (
+        build_plan_input_seat_state_snapshot,
+    )
+
+    snapshot = build_plan_input_seat_state_snapshot(
+        as_of_date="2026-10-20", trader_type="stable", account_config=account,
+        diagnostics=diagnostics, load_json=lambda _path: None,
+    )
+    assert snapshot is not None
+    return snapshot
+
+
+def _research_nav_contract_live(
+    account: dict[str, object], snapshot: dict[str, object], frames: dict[str, pd.DataFrame],
+) -> dict[str, object]:
+    from zservices.training.rl_serving_runtime_observation import build_live_seat_runtime_state
+
+    seat = _as_dict(_as_dict(account.get("seats")).get("stable"))
+    positions = _as_dict(seat.get("positions"))
+    return build_live_seat_runtime_state(
+        trader_type="stable", as_of_date="2026-10-20", symbol_to_df=frames,
+        ranked_symbols=["000001.SZ"],
+        owned_symbol_positions={symbol: _as_dict(row) for symbol, row in positions.items()},
+        portfolio_context={"seat_state_snapshot": snapshot}, seat_symbol_count=1,
+    )
+
+
+@pytest.mark.parametrize(("price", "shares"), [(50.0, 1000.0), (40.0, 1000.0), (50.0, 0.0)])
+def test_research_nav_budget_feature_serving_and_raw_share_current_equity(
+    tmp_path: Path, price: float, shares: float,
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
+        _resolve_explicit_seat_planning_context,
+    )
+
+    account, diagnostics, frames = _research_nav_contract_inputs(tmp_path, price=price, shares=shares)
+    before = json.dumps([account, diagnostics], sort_keys=True)
+    nav = 6000.0 + shares * price
+    snapshot = _research_nav_contract_snapshot(account, diagnostics)
+    seat = _as_dict(_as_dict(snapshot.get("seats")).get("stable"))
+    feature = _as_dict(seat.get("feature_snapshot"))
+    budget = _as_dict(diagnostics.get("team_seat_budget"))
+    budget_seat = _as_dict(_as_dict(budget.get("seats")).get("stable"))
+    assert budget_seat.get("reserved_cash_cap_value") == pytest.approx(nav)
+    assert budget_seat.get("deployable_cash_limit_value") == pytest.approx(min(5000.0, max(0.0, nav * 0.9 - shares * price)))
+    assert feature.get("total_capital_estimate") == pytest.approx(nav)
+    assert seat.get("committed_capital") == pytest.approx(shares * 44.0)
+    assert seat.get("cash") == 6000.0
+    assert seat.get("deployable_cash") == 5000.0
+    assert seat.get("reserved_cash") == 1000.0
+    live = _research_nav_contract_live(account, snapshot, frames)
+    assert live.get("status") == "ready"
+    assert live.get("total_capital_estimate") == pytest.approx(nav)
+    assert live.get("balance_cash") == 6000.0
+    position = _as_dict(_as_dict(live.get("position_rows")).get("000001.SZ"))
+    assert _as_float(position.get("current_position_ratio")) == pytest.approx(shares * price / nav)
+    context = _resolve_explicit_seat_planning_context(
+        signals={"000001.SZ": {"seat_id": "stable"}}, seat_state_snapshot=snapshot,
+    )
+    assert context is not None
+    target = 0.37
+    scale = _as_float(seat.get("seat_to_account_position_scale"))
+    assert target * scale * context["decision_value"] == pytest.approx(target * nav)
+    assert _research_nav_contract_snapshot(account, diagnostics) == snapshot
+    assert _research_nav_contract_live(account, snapshot, frames) == live
+    assert json.dumps([account, diagnostics], sort_keys=True) == before
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("reserved_cash_cap_value", None), ("reserved_cash_cap_value", float("nan")),
+    ("reserved_cash_cap_value", float("inf")), ("reserved_cash_cap_value", 0.0),
+    ("reserved_cash_cap_value", 56001.0), ("current_position_market_value", None),
+    ("current_position_market_value", float("nan")), ("current_position_market_value", float("inf")),
+    ("current_position_market_value", -1.0), ("current_position_market_value", 50001.0),
+    ("position_market_value_status", "missing_price"),
+])
+def test_research_nav_plan_input_refuses_unavailable_or_inconsistent_budget(
+    tmp_path: Path, field: str, value: object,
+) -> None:
+    account, diagnostics, _frames = _research_nav_contract_inputs(tmp_path)
+    budget = _as_dict(diagnostics.get("team_seat_budget"))
+    seat = _as_dict(_as_dict(budget.get("seats")).get("stable"))
+    seat[field] = value
+    budget["seats"] = {"stable": seat}
+    diagnostics["team_seat_budget"] = budget
+    with pytest.raises(ValueError, match="research_seat_nav_unavailable:stable"):
+        _research_nav_contract_snapshot(account, diagnostics)
+    good_account, good_diagnostics, _ = _research_nav_contract_inputs(tmp_path)
+    good = _research_nav_contract_snapshot(good_account, good_diagnostics)
+    assert _as_dict(_as_dict(_as_dict(good.get("seats")).get("stable")).get("feature_snapshot")).get("total_capital_estimate") == 56000.0
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("total_capital_estimate", None), ("total_capital_estimate", float("nan")),
+    ("total_capital_estimate", float("inf")), ("total_capital_estimate", 0.0),
+    ("total_capital_estimate", 56001.0), ("cash", None), ("cash", float("nan")),
+    ("cash", float("inf")), ("cash", -1.0), ("reserved_cash", -1.0),
+    ("reserved_cash", float("nan")), ("reserved_cash", float("inf")),
+    ("reserved_cash", 6001.0),
+])
+def test_research_nav_serving_rejects_stale_feature_and_recovers_on_valid_retry(
+    tmp_path: Path, field: str, value: object,
+) -> None:
+    account, diagnostics, frames = _research_nav_contract_inputs(tmp_path)
+    snapshot = _research_nav_contract_snapshot(account, diagnostics)
+    seat = _as_dict(_as_dict(snapshot.get("seats")).get("stable"))
+    if field == "total_capital_estimate":
+        feature = _as_dict(seat.get("feature_snapshot"))
+        feature[field] = value
+        seat["feature_snapshot"] = feature
+    else:
+        seat[field] = value
+    snapshot["seats"] = {"stable": seat}
+    assert _research_nav_contract_live(account, snapshot, frames) == {
+        "status": "error", "reason": "research_seat_nav_unavailable",
+    }
+    valid = _research_nav_contract_snapshot(account, diagnostics)
+    assert _research_nav_contract_live(account, valid, frames).get("status") == "ready"
+
+
+def test_formal_plan_input_and_serving_keep_existing_capital_branch(tmp_path: Path) -> None:
+    account, diagnostics, frames = _research_nav_contract_inputs(tmp_path)
+    budget = _as_dict(diagnostics.get("team_seat_budget"))
+    budget["mode"] = "production_equal_seat_budget_v1"
+    budget["arbitration_weights"] = {}
+    budget_seat = _as_dict(_as_dict(budget.get("seats")).get("stable"))
+    budget_seat["reserved_cash_cap_value"] = 45000.0
+    budget["seats"] = {"stable": budget_seat}
+    diagnostics["team_seat_budget"] = budget
+    snapshot = _research_nav_contract_snapshot(account, diagnostics)
+    seat = _as_dict(_as_dict(snapshot.get("seats")).get("stable"))
+    assert "seat_to_account_position_scale" not in seat
+    feature = _as_dict(seat.get("feature_snapshot"))
+    assert feature.get("total_capital_estimate") == pytest.approx(45400.0)
+    live = _research_nav_contract_live(account, snapshot, frames)
+    assert live.get("status") == "ready"
+    assert live.get("total_capital_estimate") == pytest.approx(50400.0)
+    assert live.get("balance_cash") == pytest.approx(_as_float(seat.get("deployable_cash")) + 1000.0)
+
+
+def test_research_nav_serving_keeps_total_cash_when_deployable_is_risk_limited(tmp_path: Path) -> None:
+    account, diagnostics, frames = _research_nav_contract_inputs(tmp_path)
+    account_seat = _as_dict(_as_dict(account.get("seats")).get("stable"))
+    account_seat["deployable_cash"] = 400.0
+    account["seats"] = {"stable": account_seat}
+    snapshot = _research_nav_contract_snapshot(account, diagnostics)
+    live = _research_nav_contract_live(account, snapshot, frames)
+    assert live.get("status") == "ready"
+    assert live.get("deployable_cash") == 400.0
+    assert live.get("balance_cash") == 6000.0
+    assert live.get("total_capital_estimate") == 56000.0
+
+
+@pytest.mark.parametrize("field", ["cash", "reserved_cash", "deployable_cash", "market_value"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0])
+def test_research_nav_budget_never_publishes_usable_capital_from_invalid_facts(
+    tmp_path: Path, field: str, value: float,
+) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    account, _diagnostics, _frames = _research_nav_contract_inputs(tmp_path)
+    seat = _as_dict(_as_dict(account.get("seats")).get("stable"))
+    if field == "market_value":
+        position = _as_dict(_as_dict(seat.get("positions")).get("000001.SZ"))
+        position[field] = value
+        seat["positions"] = {"000001.SZ": position}
+    else:
+        seat[field] = value
+    account["seats"] = {"stable": seat}
+    budget = build_team_seat_budget_snapshot(
+        as_of_date="2026-10-20", trader_types=["stable"],
+        signals_list=[{"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"}],
+        account_config=account, account_exposure={},
+        cfg=SimpleNamespace(target_gross_exposure=1.0, exposure_cap=0.9, evaluation_seat_allocation_mode="equal_seat"),
+    )
+    budget_seat = _as_dict(_as_dict(budget.get("seats")).get("stable"))
+    assert budget_seat.get("reserved_cash_cap_value") is None
+    assert budget_seat.get("max_new_risk_this_cycle") == 0.0
+    with pytest.raises(ValueError, match="research_seat_nav_unavailable:stable"):
+        _research_nav_contract_snapshot(account, {"team_seat_budget": budget})
+
+
+def test_research_nav_plan_input_requires_named_account_seat(tmp_path: Path) -> None:
+    account, diagnostics, _frames = _research_nav_contract_inputs(tmp_path)
+    account["seats"] = {}
+    with pytest.raises(ValueError, match="research_seat_nav_unavailable:stable"):
+        _research_nav_contract_snapshot(account, diagnostics)
+
+
+@pytest.mark.parametrize("overflow_source", ["position_sum", "cash_plus_market_value"])
+def test_research_nav_budget_rejects_overflow_of_finite_components(
+    tmp_path: Path, overflow_source: str,
+) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    account, _diagnostics, _frames = _research_nav_contract_inputs(tmp_path)
+    seat = _as_dict(_as_dict(account.get("seats")).get("stable"))
+    first = _as_dict(_as_dict(seat.get("positions")).get("000001.SZ"))
+    first["market_value"] = 1e308
+    positions = {"000001.SZ": first}
+    if overflow_source == "position_sum":
+        positions["000002.SZ"] = dict(first)
+    else:
+        seat["cash"] = 1e308
+    seat["positions"] = positions
+    account["seats"] = {"stable": seat}
+    budget = build_team_seat_budget_snapshot(
+        as_of_date="2026-10-20", trader_types=["stable"],
+        signals_list=[{"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"}],
+        account_config=account, account_exposure={},
+        cfg=SimpleNamespace(target_gross_exposure=1.0, exposure_cap=0.9, evaluation_seat_allocation_mode="equal_seat"),
+    )
+    budget_seat = _as_dict(_as_dict(budget.get("seats")).get("stable"))
+    assert budget_seat.get("reserved_cash_cap_value") is None
+    assert budget_seat.get("max_new_risk_this_cycle") == 0.0
+    with pytest.raises(ValueError, match="research_seat_nav_unavailable:stable"):
+        _research_nav_contract_snapshot(account, {"team_seat_budget": budget})

@@ -27,6 +27,7 @@ from share.contracts.market_env_contracts import (
     D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
     D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION, get_buy_quantity_rule
 from zservices.training.rl_training_runtime_market_env import (
     _align_symbol_map_to_market_calendar,
     _build_training_market_calendar_frame,
@@ -416,16 +417,6 @@ def _apply_research_candidate_budget_filter(
             "facts_only": True,
         }
 
-    lot_size = 100
-    try:
-        from zcore.signal_to_order import SignalConverter
-
-        lot_size = int(getattr(SignalConverter, "A_SHARE_LOT_SIZE", 100) or 100)
-    except (ImportError, AttributeError, TypeError, ValueError):
-        lot_size = 100
-    if lot_size <= 0:
-        lot_size = 100
-
     held = {str(symbol) for symbol in held_symbols if str(symbol)}
     kept: list[str] = []
     excluded: list[JsonDict] = []
@@ -438,7 +429,7 @@ def _apply_research_candidate_budget_filter(
         if not math.isfinite(price) or price <= 0.0:
             excluded.append({"symbol": symbol, "reason": "candidate_price_missing"})
             continue
-        one_lot_notional = float(price * float(lot_size))
+        one_lot_notional = float(price * get_buy_quantity_rule(symbol).minimum)
         if one_lot_notional > buying_power + 1e-9:
             excluded.append(
                 {
@@ -454,7 +445,7 @@ def _apply_research_candidate_budget_filter(
     return kept, {
         "status": "ready",
         "price_source": "symbol_to_df:last_close",
-        "lot_size": int(lot_size),
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "budget_source": "min(approved_buying_power,deployable_cash)",
         "budget": float(buying_power),
         "input_ranked_count": int(len(ranked_symbols)),
@@ -526,6 +517,25 @@ def build_live_seat_runtime_state(
             held_market_value,
         )
     )
+    if "seat_to_account_position_scale" in seat_state:
+        feature_snapshot = _as_dict(seat_state.get("feature_snapshot"))
+        research_nav = _safe_float(feature_snapshot.get("total_capital_estimate"), math.nan)
+        research_cash = _safe_float(seat_state.get("cash"), math.nan)
+        research_reserved = _safe_float(seat_state.get("reserved_cash"), math.nan)
+        if (
+            not all(math.isfinite(value) for value in (
+                research_nav, research_cash, research_reserved, held_market_value,
+            ))
+            or research_nav <= 0.0
+            or min(research_cash, research_reserved, held_market_value) < 0.0
+            or research_reserved > research_cash
+            or not math.isclose(
+                research_nav, research_cash + held_market_value,
+                rel_tol=1e-9, abs_tol=1e-6,
+            )
+        ):
+            return {"status": "error", "reason": "research_seat_nav_unavailable"}
+        total_capital_estimate = research_nav
 
     normalized_positions: dict[str, JsonDict] = {}
     for sym, row in position_rows_raw.items():
@@ -606,6 +616,8 @@ def build_live_seat_runtime_state(
         return result
 
     balance_cash = float(max(0.0, deployable_cash + reserved_cash))
+    if "seat_to_account_position_scale" in seat_state:
+        balance_cash = float(_safe_float(seat_state.get("cash"), 0.0))
     purchase_lot_results = {
         str(sym): normalized_purchase_lot_results.get(str(sym))
         or _build_purchase_lots(

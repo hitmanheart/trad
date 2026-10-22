@@ -704,6 +704,54 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     assert "seat_budget_signal_fallback_preview" not in diag
 
 
+@pytest.mark.parametrize(
+    ("cash", "allow_buy", "expected_quantity", "expected_blocked"),
+    [
+        (0.0, True, 0, 1),
+        (500.0, True, 0, 1),
+        (1000.0, True, 0, 1),
+        (1010.2, True, 0, 1),
+        (1011.0, True, 100, 0),
+        (2000.0, True, 100, 0),
+        (500.0, False, 0, 0),
+    ],
+)
+def test_order_builder_records_account_cash_blocked_buy_without_double_counting(
+    cash: float,
+    allow_buy: bool,
+    expected_quantity: int,
+    expected_blocked: int,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    results = [m.build_executable_orders_from_signals(
+        as_of_date="2026-01-05",
+        cfg=m.TradingPlanGenerationConfig(
+            max_position_size=1.0, enable_local_market_data_preflight=False,
+        ),
+        portfolio={"cash": cash, "total_value": cash + 10000.0},
+        shares_by_symbol={"000002.SZ": 1000.0},
+        signals={"000001.SZ": {"target_position": 0.2}},
+        risk_hard_limits={"trade_permissions": {
+            "allow_new_buy": allow_buy, "allow_reduce_sell": True, "allow_hold": True,
+        }},
+        enable_rebalance=False,
+        frozen_price_by_symbol={"000001.SZ": 10.0, "000002.SZ": 10.0},
+    ) for _ in range(2)]
+    (orders, diag), (repeated_orders, repeated_diag) = results
+
+    assert [row["quantity"] for row in orders] == ([expected_quantity] if expected_quantity else [])
+    assert _int_or_zero(diag.get("buy_qty_blocked_count")) == expected_blocked
+    assert _int_or_zero(diag.get("buy_lot_size_blocked_count")) == 0
+    assert _int_or_zero(diag.get("seat_budget_buy_qty_blocked_count")) == 0
+    assert _float_or_zero(diag.get("cash_after")) >= 0.0
+    assert repeated_orders == orders
+    assert repeated_diag == diag
+    if expected_blocked and cash > 0:
+        summary = m.build_executable_orders_summary(diag)
+        assert summary["reason_code"] == "no_orders_buy_qty_blocked"
+
+
 def test_order_builder_records_cash_feasible_sub_lot_buy_as_blocked_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -736,3 +784,64 @@ def test_order_builder_records_cash_feasible_sub_lot_buy_as_blocked_diagnostic(
     assert blocked.get("reason") == "target_delta_below_one_lot"
     summary = _mapping_or_empty(diag.get("summary"))
     assert summary.get("reason_code") == "no_orders_lot_size_blocked"
+
+
+@pytest.mark.parametrize(("target_quantity", "budget", "expected"), [
+    (199, 100_000.0, 0), (200, 100_000.0, 200),
+    (201, 100_000.0, 201), (299, 2011.0, 201), (299, 1999.0, 0),
+])
+def test_star_builder_formal_validator_named_seat_execution_chain(
+    target_quantity: int, budget: float, expected: int,
+) -> None:
+    from zservices.trading import named_seat_order_execution as execution, trading_plan_generation_service as m
+    from zservices.trading.formal_daily_execution_service import _validate_formal_orders
+
+    symbol = "688001.SH"
+    orders, diagnostics = m.build_executable_orders_from_signals(
+        as_of_date="2026-01-05",
+        cfg=m.TradingPlanGenerationConfig(max_position_size=1.0, enable_local_market_data_preflight=False),
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0}, shares_by_symbol={},
+        signals={symbol: {"target_position": target_quantity / 10_000.0, "owner_trader": "stable", "seat_id": "stable"}},
+        seat_state_snapshot={"seats": {"stable": {
+            "owner_trader": "stable", "status": "active", "cash": 100_000.0,
+            "approved_buying_power": budget, "deployable_cash": budget, "reserved_cash": 0.0,
+        }}},
+        frozen_price_by_symbol={symbol: 10.0},
+    )
+    assert [row["quantity"] for row in orders] == ([expected] if expected else [])
+    assert all(row.get("lot_size") == 1 for row in orders)
+    assert _float_or_zero(diagnostics.get("cash_after")) >= 0.0
+    validated = _validate_formal_orders(plan={
+        "plan_metadata": {"as_of_date": "2026-01-05"}, "trading_plan": {"orders": orders},
+    }, plan_date="2026-01-05")
+    result = execution.execute_named_seat_orders_at_open(
+        prior_snapshot={"as_of_date": "2026-01-05", "seat_cash_by_id": {"stable": budget}, "positions": {}},
+        orders=validated, plan_date="2026-01-05", execution_date="2026-01-06", commission=0.0, slippage=0.0,
+        execution_market_snapshot={
+            "schema_version": execution.NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
+            "plan_date": "2026-01-05", "execution_date": "2026-01-06",
+            "daily_by_symbol": {symbol: {"symbol": symbol, "open": 10.0, "high": 10.2, "low": 9.8, "close": 10.1, "volume": 100000.0, "previous_close": 10.0}},
+            "limits": {symbol: {"up_limit": 12.0, "down_limit": 8.0}}, "suspended_symbols": [],
+            "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
+        },
+    )
+    fills = result.get("fills")
+    assert isinstance(fills, list)
+    assert [_float_or_zero(_mapping_or_empty(row).get("quantity")) for row in fills] == ([float(expected)] if expected else [])
+
+
+def test_star_minimum_buy_diagnostic_and_offline_facts_use_submission_contract() -> None:
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zservices.trading.trading_plan_offline_evaluation_service import _build_execution_snapshot
+    from zservices.trading.trading_policy_service import _estimate_min_executable_buy_delta
+
+    assert _estimate_min_executable_buy_delta(
+        symbol="688001.SH", total_value=10_000.0, price_by_symbol={"688001.SH": 10.0},
+    ) == pytest.approx(0.2)
+    assert _estimate_min_executable_buy_delta(
+        symbol="000001.SZ", total_value=10_000.0, price_by_symbol={"000001.SZ": 10.0},
+    ) == pytest.approx(0.1)
+    facts = _build_execution_snapshot(commission=0.0, slippage=0.0)
+    rules = _mapping_or_empty(_mapping_or_empty(facts.get("venue")).get("rules"))
+    assert rules.get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION
+    assert "lot_size_buy_multiple_of_100" not in rules

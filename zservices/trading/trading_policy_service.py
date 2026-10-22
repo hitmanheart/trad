@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
 SSOT_POLICY_CONFIG_PATH = Path("config/system/trading_policy_config.json")
@@ -185,19 +186,14 @@ def _estimate_min_executable_buy_delta(
     latest_price = float(price_by_symbol.get(str(symbol), 0.0))
     if latest_price <= 0.0:
         return None
-    lot_size = 100
     min_trade_value = 200.0
     try:
         from zcore.signal_to_order import SignalConverter
-        lot_size = int(getattr(SignalConverter, "A_SHARE_LOT_SIZE", 100) or 100)
         probe_converter = SignalConverter(min_trade_value=200.0)
         min_trade_value = float(getattr(probe_converter, "min_trade_value", 200.0) or 200.0)
     except (ImportError, AttributeError, TypeError, ValueError):
-        lot_size = 100
         min_trade_value = 200.0
-    if lot_size <= 0:
-        lot_size = 100
-    min_notional = float(max(float(latest_price) * float(lot_size), float(min_trade_value)))
+    min_notional = float(max(float(latest_price) * get_buy_quantity_rule(symbol).minimum, float(min_trade_value)))
     if min_notional <= 0.0:
         return None
     return float(min_notional / float(total_value))

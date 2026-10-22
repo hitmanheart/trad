@@ -105,7 +105,64 @@ def _load_selector_bound_market_env_version_ids(
     )
 
 
-def _refresh_selector_bound_market_env_daily_facts(
+def _resolve_runtime_path(raw_path: object) -> Path:
+    path = Path(str(raw_path or "").strip())
+    if path.exists():
+        return path
+    text = path.as_posix()
+    if text.startswith("/app/"):
+        app_relative = Path(text.removeprefix("/app/"))
+        if app_relative.exists():
+            return app_relative
+    return path
+
+
+def _load_rl_bound_market_env_version_ids(
+    registry_path: Path = Path("runtime_data") / "trader_rl_incumbent_registry.json",
+) -> list[str]:
+    """Read MarketEnv versions bound by formal RL incumbent manifests."""
+
+    try:
+        raw_payload = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return []
+    payload = _as_dict(raw_payload)
+    raw_incumbents = payload.get("incumbents")
+    if not isinstance(raw_incumbents, dict):
+        return []
+    versions: set[str] = set()
+    for raw_entry in raw_incumbents.values():
+        entry = _as_dict(raw_entry)
+        direct_version = str(entry.get("market_env_model_version_id") or "").strip()
+        if direct_version:
+            versions.add(direct_version)
+            continue
+        manifest_path = _resolve_runtime_path(entry.get("manifest_path"))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+        metadata = _as_dict(_as_dict(manifest).get("metadata"))
+        version = str(metadata.get("market_env_model_version_id") or "").strip()
+        if not version:
+            market_env_features = _as_dict(metadata.get("market_env_features"))
+            coverage = _as_dict(market_env_features.get("coverage"))
+            version = str(coverage.get("model_version_id") or "").strip()
+        if version:
+            versions.add(version)
+    return sorted(versions)
+
+
+def _load_bound_market_env_version_ids() -> tuple[list[str], list[str], list[str]]:
+    """Return selector, RL, and unioned consumer-bound MarketEnv versions."""
+
+    selector_versions = _load_selector_bound_market_env_version_ids()
+    rl_versions = _load_rl_bound_market_env_version_ids()
+    all_versions = sorted(set(selector_versions).union(rl_versions))
+    return selector_versions, rl_versions, all_versions
+
+
+def _refresh_bound_market_env_daily_facts(
     *,
     active_model_version_id: str,
     index_symbols: list[str],
@@ -116,7 +173,7 @@ def _refresh_selector_bound_market_env_daily_facts(
         ensure_market_env_daily_facts_ready_for_model_version,
     )
 
-    bound_versions = _load_selector_bound_market_env_version_ids()
+    selector_bound_versions, rl_bound_versions, bound_versions = _load_bound_market_env_version_ids()
     versions_to_refresh = [
         version_id
         for version_id in bound_versions
@@ -138,6 +195,8 @@ def _refresh_selector_bound_market_env_daily_facts(
         "status": "ready" if not failed_versions else "attention",
         "success": not failed_versions,
         "bound_model_version_ids": bound_versions,
+        "selector_bound_model_version_ids": selector_bound_versions,
+        "rl_bound_model_version_ids": rl_bound_versions,
         "refreshed_model_version_ids": versions_to_refresh,
         "failed_model_version_ids": failed_versions,
         "results_by_model_version_id": results,
@@ -253,13 +312,13 @@ def _execute_market_env_training_task(
             )
             task.metadata["market_env_daily_facts_refresh"] = result
             active_ready = bool(result.get("success"))
-            bound_refresh = _refresh_selector_bound_market_env_daily_facts(
+            bound_refresh = _refresh_bound_market_env_daily_facts(
                 active_model_version_id=str(result.get("model_version_id") or ""),
                 index_symbols=list(refresh_index_universe),
                 as_of_date=refresh_as_of_date,
                 lookback_days=int(refresh_lookback_days),
             )
-            task.metadata["selector_bound_market_env_daily_facts_refresh"] = bound_refresh
+            task.metadata["bound_market_env_daily_facts_refresh"] = bound_refresh
             bound_ready = bool(bound_refresh.get("success"))
             selector_facts_ready = bool(active_ready and bound_ready)
             failure_reason = (
@@ -270,7 +329,7 @@ def _execute_market_env_training_task(
                     if not active_ready
                     else str(
                         bound_refresh.get("status")
-                        or "selector_bound_market_env_daily_facts_refresh_failed"
+                        or "bound_market_env_daily_facts_refresh_failed"
                     )
                 )
             )

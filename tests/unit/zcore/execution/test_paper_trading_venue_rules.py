@@ -116,6 +116,30 @@ def test_insufficient_cash_partial_fill_rounds_down_to_lot_size() -> None:
     assert order.executed_quantity == pytest.approx(100.0)
 
 
+@pytest.mark.parametrize(("quantity", "accepted"), [(100, False), (199, False), (200, True), (201, True), (299, True), (200.5, False)])
+def test_star_submission_minimum_and_increment(quantity: float, accepted: bool) -> None:
+    venue = PaperTradingVenue(name="star", config={"initial_capital": 100_000.0})
+    order = _mk_order(symbol="688001.SH", qty=quantity, price=10.0, side="buy")
+    venue.send_order(order)
+    assert (order.status == OrderStatus.FILLED) is accepted
+
+
+@pytest.mark.parametrize("realistic_fee", [False, True])
+def test_star_valid_submission_partial_fill_can_be_below_minimum(realistic_fee: bool) -> None:
+    venue = PaperTradingVenue(name="star-partial", config={
+        "initial_capital": 1500.0,
+        "fee": {"model": "RealisticFeeModel" if realistic_fee else "ConstantFeeModel", "params": {}},
+    })
+    order = _mk_order(symbol="688001.SH", qty=201, price=10.0, side="buy")
+    venue.send_order(order)
+    assert order.status == OrderStatus.PARTIALLY_FILLED
+    assert order.executed_quantity == (149.0 if realistic_fee else 150.0)
+    assert order.tags.get("cash_constrained_partial_fill") is True
+    assert order.tags.get("cash_constrained_executed_qty") == order.executed_quantity
+    assert venue.portfolio.get_cash() >= -1e-6
+    assert venue.portfolio.get_total_position("688001.SH") == order.executed_quantity
+
+
 def test_selects_fee_and_slippage_models_by_config() -> None:
     venue = PaperTradingVenue(
         name="t",

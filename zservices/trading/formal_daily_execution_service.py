@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION, get_buy_quantity_rule
 from zservices.accounting.account_ledger import AccountLedger
 from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
@@ -56,7 +57,12 @@ def _float_or_zero(value: object) -> float:
         return 0.0
 
 
-def _validate_formal_orders(*, plan: Mapping[str, object], plan_date: str) -> JsonRows:
+def _validate_formal_orders(
+    *, plan: Mapping[str, object], plan_date: str,
+    buy_quantity_contract_version: str = BUY_QUANTITY_CONTRACT_VERSION,
+) -> JsonRows:
+    if buy_quantity_contract_version not in {"", BUY_QUANTITY_CONTRACT_VERSION}:
+        raise ValueError("formal_daily_execution_buy_quantity_contract_unknown")
     metadata = _dict_or_empty(plan.get("plan_metadata"))
     if str(metadata.get("as_of_date") or "") != plan_date:
         raise ValueError(f"formal_daily_execution_plan_date_mismatch:{plan_date}")
@@ -85,8 +91,13 @@ def _validate_formal_orders(*, plan: Mapping[str, object], plan_date: str) -> Js
             raise ValueError(f"formal_daily_execution_order_identity_invalid:{plan_date}:{index}")
         if not math.isfinite(quantity) or quantity <= 0.0:
             raise ValueError(f"formal_daily_execution_order_quantity_invalid:{plan_date}:{index}")
-        if side == "buy" and abs(quantity / 100.0 - round(quantity / 100.0)) > 1e-9:
-            raise ValueError(f"formal_daily_execution_buy_lot_invalid:{plan_date}:{index}")
+        if side == "buy":
+            valid_buy = (
+                get_buy_quantity_rule(symbol).is_valid(quantity)
+                if buy_quantity_contract_version else quantity % 100 == 0
+            )
+            if not valid_buy:
+                raise ValueError(f"formal_daily_execution_buy_lot_invalid:{plan_date}:{index}")
         if owner not in formal_seats or seat_id not in formal_seats or owner != seat_id:
             raise ValueError(f"formal_daily_execution_order_seat_invalid:{plan_date}:{index}")
         if row.get("price") is not None:
@@ -320,12 +331,22 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     if not isinstance(plan_raw, dict):
         raise ValueError(f"formal_daily_execution_json_not_object:{plan_path.as_posix()}")
     plan: JsonDict = plan_raw
-    orders = _validate_formal_orders(plan=plan, plan_date=plan_date)
-
     ledger = AccountLedger()
     epoch_id = str(epoch.get("epoch_id") or "")
     if not epoch_id:
         raise RuntimeError("formal_daily_execution_epoch_id_missing")
+    receipt = _load_completed_execution_receipt(
+        ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
+        execution_date=str(execution_date), plan_sha256=plan_sha256,
+    )
+    prior_execution_identity = _dict_or_empty(receipt.get("execution_input_identity")) if receipt is not None else {}
+    quantity_version = (
+        str(prior_execution_identity.get("buy_quantity_contract_version", ""))
+        if receipt is not None else BUY_QUANTITY_CONTRACT_VERSION
+    )
+    orders = _validate_formal_orders(
+        plan=plan, plan_date=plan_date, buy_quantity_contract_version=quantity_version,
+    )
     snapshot_paths = AccountSnapshotPaths.default()
     if snapshot_paths.snapshot_last_path.exists():
         latest_snapshot = _read_json(snapshot_paths.snapshot_last_path)
@@ -352,10 +373,6 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
 
     _assert_ledger_ready_for_incremental_execution(ledger=ledger)
     _assert_plan_identity_is_unchanged(
-        ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
-        execution_date=str(execution_date), plan_sha256=plan_sha256,
-    )
-    receipt = _load_completed_execution_receipt(
         ledger=ledger, epoch_id=epoch_id, plan_date=plan_date,
         execution_date=str(execution_date), plan_sha256=plan_sha256,
     )
@@ -416,6 +433,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         parsed_orders=[{**row, "source_index": index} for index, row in enumerate(orders)],
         plan_date=plan_date, execution_date=str(execution_date),
         commission=commission, slippage=slippage,
+        buy_quantity_contract_version=quantity_version,
     )
     if receipt is not None:
         if (receipt.get("execution_input_identity") != input_identity

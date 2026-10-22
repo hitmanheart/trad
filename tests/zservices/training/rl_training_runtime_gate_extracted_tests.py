@@ -18,6 +18,7 @@ from share.contracts.model_version_contracts import (
     RL_SECTOR_CALIBRATION_BINDING_VERSION,
     RL_SERVING_DATE_SEMANTICS,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tests.zservices.rl_training_runtime_test_support import *
 from tests.zservices.training import test_rl_training_runtime as main_tests
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
@@ -71,7 +72,7 @@ def _shared_execution_identity():
         "identity_version": "production_aligned_shared_execution_conditions_v1",
         "evaluation_risk_config_snapshot": {"schema_version": 1, "config": risk_config, "config_sha256": digest(risk_config)},
         "evaluation_policy_config_snapshot": _training_policy_snapshot(),
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
         "calendar_digest": digest(days), "expected_transition_count": 25,
         "transition_market_identities": [{
@@ -443,7 +444,7 @@ def _relative_consensus_summary(*, total_return: float, rolling20: float, max_dr
         "policy_raw_compare": _policy_raw_compare(),
         "formal_reference_eval": {
             "status": "executed",
-            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+            "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
             "account_snapshot_root": "",
         },
         "diagnostics_state": {"window_start": "2026-06-11", "window_end": "2026-07-16"},
@@ -460,7 +461,7 @@ def _relative_consensus_context(
     prior = _relative_consensus_summary(total_return=-0.04, rolling20=-0.03, max_drawdown=-0.10)
     prior["formal_reference_eval"] = {
         "status": "executed",
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "account_snapshot_root": account_snapshot_root,
         "account_seed_content_digest": account_seed_content_digest,
         "selector_snapshot_content_digest": "selector-v1",
@@ -801,7 +802,7 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "account_snapshot_root": "/tmp/current-run-copy",
         "account_seed_content_digest": "paired-account-v1",
         "selector_snapshot_content_digest": "selector-v1",
@@ -862,7 +863,7 @@ def test_model_gate_ignores_formal_overlap_and_failures_when_policy_raw_consensu
     challenger.update({"status": "degraded", "quality_gate_passed": False, "evidence_gate_passed": False})
     challenger["formal_reference_eval"] = {
         "status": "executed",
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "account_seed_content_digest": "paired-account-v1",
         "selector_snapshot_content_digest": "selector-v1",
         "fairness_window_qualification": overlap_fairness,
@@ -882,7 +883,7 @@ def test_model_gate_ignores_formal_overlap_and_failures_when_policy_raw_consensu
     )
     prior_summary["formal_reference_eval"] = {
         "status": "executed",
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "account_seed_content_digest": "paired-account-v1",
         "selector_snapshot_content_digest": "selector-v1",
         "fairness_window_qualification": overlap_fairness,

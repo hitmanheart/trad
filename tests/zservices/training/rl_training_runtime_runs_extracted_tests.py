@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 )
@@ -263,6 +264,7 @@ def test_model_compatibility_signature_preserves_contract_shape() -> None:
         "algo": "PPO",
         "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
         "reward_contract_version": "causal_daily_mtm_net_fee_cash_accounted_v4",
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "training_calendar_semantics": "market_calendar_active_basket_warmup_v2",
         "training_symbol_holdout_scope": "stage1_only_v1",
     }

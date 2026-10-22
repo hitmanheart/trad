@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
-from share.contracts.trading_signal_contracts import MarketSnapshot
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION, MarketSnapshot, get_buy_quantity_rule
 from share.utils.utc_time import utc_now
 
 if TYPE_CHECKING:
@@ -38,6 +38,8 @@ class _SignalConverterLike(Protocol):
     def _get_latest_price(self, symbol: str, latest_market_data: MarketSnapshot) -> float | None: ...
 
     def _get_current_position(self, portfolio: object, symbol: str) -> int: ...
+
+    def _get_available_cash(self, portfolio: object) -> float: ...
 
     def _create_order_request_for_signal(
         self,
@@ -158,7 +160,7 @@ class ExecutableOrderRow(TypedDict, total=False):
 class ExecutableOrdersDiagnostics(TypedDict, total=False):
     status: str
     reason: str
-    lot_size: int
+    buy_quantity_contract_version: str
     signal_count: int
     order_count: int
     data_manager: dict[str, object]
@@ -449,7 +451,7 @@ def _build_executable_orders_from_signals(
     enable_rebalance: bool = False,
     frozen_price_by_symbol: Mapping[str, object] | None = None,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
-    """Build executable A-share orders (100-share lots) from replayable signals.
+    """Build executable A-share orders using symbol-specific buy submissions.
 
     Contract:
     - local SSOT only (UnifiedDataManager)
@@ -475,7 +477,7 @@ def _build_executable_orders_from_signals(
     diag: JsonDict = {
         "status": "skipped",
         "reason": "",
-        "lot_size": 100,
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "signal_count": int(len(signals or {})),
         "order_count": 0,
     }
@@ -902,13 +904,6 @@ def _build_executable_orders_from_signals(
     # Facts-only: order sizing should be cash-feasible under the configured cost model.
     # SignalConverter uses a 1% cash buffer for buys; here we additionally ensure that
     # fees (and the combined commission+slippage proxy) cannot push cash negative.
-    lot_size = 100
-    try:
-        lot_size = int(getattr(converter, "A_SHARE_LOT_SIZE", 100) or 100)
-    except (TypeError, ValueError, OverflowError):
-        lot_size = 100
-    if lot_size <= 0:
-        lot_size = 100
     diag.setdefault("buy_qty_adjusted_count", 0)
     diag.setdefault("buy_qty_blocked_count", 0)
     diag.setdefault("buy_lot_size_blocked_count", 0)
@@ -963,7 +958,8 @@ def _build_executable_orders_from_signals(
                 )
                 current_qty = int(converter._get_current_position(pt, symbol))  # noqa: SLF001
                 buy_delta = int(target_qty - current_qty)
-                if 0 < buy_delta < int(lot_size):
+                minimum_buy_quantity = get_buy_quantity_rule(symbol).minimum
+                if 0 < buy_delta < minimum_buy_quantity:
                     cash_now = float(getattr(pt, "get_cash", lambda: 0.0)() or 0.0)
                     max_cash = float(cash_now) * 0.99
                     signal_meta = _dict_or_empty(signals_for_orders.get(symbol))
@@ -974,7 +970,7 @@ def _build_executable_orders_from_signals(
                     )
                     if signal_seat_id and signal_seat_id in seat_budget_remaining:
                         max_cash = min(max_cash, float(seat_budget_remaining.get(signal_seat_id) or 0.0))
-                    one_lot_value = float(signal_price or 0.0) * float(lot_size)
+                    one_lot_value = float(signal_price or 0.0) * float(minimum_buy_quantity)
                     one_lot_cost = one_lot_value * (1.0 + float(cost_rate))
                     min_trade_value = float(getattr(converter, "min_trade_value", 200.0) or 0.0)
                     if max_cash + 1e-9 >= one_lot_cost and one_lot_value >= min_trade_value:
@@ -990,7 +986,7 @@ def _build_executable_orders_from_signals(
                                 {
                                     "symbol": symbol,
                                     "price": float(signal_price or 0.0),
-                                    "lot_size": int(lot_size),
+                                    "lot_size": minimum_buy_quantity,
                                     "requested_target_position": float(target_position),
                                     "requested_target_value": float(decision_value) * float(target_position),
                                     "requested_target_quantity": int(target_qty),
@@ -1014,6 +1010,21 @@ def _build_executable_orders_from_signals(
             float(decision_value),
         )
         if req_obj is None:
+            # The converter can exhaust account cash before the later fee/seat
+            # checks run. Count this actual early return without changing it.
+            if bool(risk_trade_permissions.get("allow_new_buy")):
+                try:
+                    symbol = str(getattr(signal_obj, "symbol", "") or "")
+                    signal_price = converter._get_latest_price(symbol, latest_market_data)  # noqa: SLF001
+                    if signal_price is not None and signal_price > 0.0:
+                        target_qty = int(float(decision_value) * float(signal_obj.target_position) / signal_price)
+                        current_qty = converter._get_current_position(pt, symbol)  # noqa: SLF001
+                        buy_rule = get_buy_quantity_rule(symbol)
+                        cash_qty = int(converter._get_available_cash(pt) * 0.99 / signal_price)  # noqa: SLF001
+                        if target_qty - current_qty >= buy_rule.minimum and buy_rule.floor(cash_qty) == 0:
+                            diag["buy_qty_blocked_count"] = _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    pass
             continue
         req = cast(_OrderRequestLike, req_obj)
 
@@ -1067,7 +1078,7 @@ def _build_executable_orders_from_signals(
                 denom = price_value * (1.0 + float(cost_rate))
                 if denom > 0.0 and max_cash > 0.0:
                     max_qty = int(max_cash / denom)
-                    max_qty = int(max_qty // lot_size * lot_size)
+                    max_qty = get_buy_quantity_rule(sym).floor(float(max_qty))
                 else:
                     max_qty = 0
 
@@ -1202,7 +1213,7 @@ def _build_executable_orders_from_signals(
                 "quantity": int(qty),
                 "price": float(price) if price > 0 else None,
                 "value": float(value),
-                "lot_size": 100,
+                "lot_size": get_buy_quantity_rule(sym).increment if action == "buy" else 100,
                 "transaction_cost_estimate": float(value) * float(cfg.transaction_cost_rate()),
                 "source": "signal_converter",
             }

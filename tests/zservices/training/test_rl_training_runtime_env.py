@@ -21,6 +21,7 @@ import zservices.training.rl_training_runtime as rl_runtime
 import zservices.training.rl_training_runtime_env as runtime_env_mod
 import zservices.training.rl_training_runtime_helpers as runtime_helpers
 import zservices.training.rl_training_runtime_seat_env as seat_env_mod
+from share.contracts.cost_assumptions_contract import estimate_a_share_trade_fee_reward
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
@@ -36,8 +37,10 @@ from zservices.training.rl_training_runtime import (
 from zservices.training.rl_training_runtime_env import EnvFactoryConfig, TrainingGymEnv
 from zservices.training.rl_training_runtime_eval import _estimate_executed_trade_fees_reward
 from zservices.training.rl_training_runtime_step_helpers import (
+    _fit_affordable_buy,
     _float_or_default,
     _int_or_default,
+    execute_buy_requests,
     execute_sell_requests,
 )
 from zservices.training.rl_training_runtime_tradability_helpers import (
@@ -4222,15 +4225,17 @@ def test_seat_portfolio_env_continuous_buy_blocks_sub_lot_request() -> None:
     assert abs(float(buy_summary.get("executed_value_total") or 0.0)) < 1e-6
 
 
-def test_seat_portfolio_env_research_lot_floor_projection_executes_one_lot() -> None:
+@pytest.mark.parametrize(("symbol", "minimum"), [("000001.SZ", 100), ("688601.SH", 200)])
+def test_seat_portfolio_env_research_lot_floor_projection_executes_one_lot(symbol: str, minimum: int) -> None:
     env = build_single_symbol_env(
-        build_env_market_frame(close=np.full(60, 10.0)),
+        build_env_market_frame(close=np.full(60, 10.0), symbol=symbol),
+        symbol=symbol,
         initial_balance=10_000.0,
         trader_id="opportunistic_rl_trainer",
         risk_params_override={"max_position_size": 0.2},
         buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
     )
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
 
     _obs, _reward, _terminated, _truncated, info = env.step(
         np.asarray([1.0], dtype=np.float32)
@@ -4245,13 +4250,13 @@ def test_seat_portfolio_env_research_lot_floor_projection_executes_one_lot() -> 
     assert bool(trade.get("executed")) is True
     assert _as_float(trade.get("requested_buy_value") or 0.0) == pytest.approx(500.0)
     assert _as_float(trade.get("requested_buy_shares") or 0.0) == pytest.approx(50.0)
-    assert _as_float(trade.get("projected_buy_value") or 0.0) == pytest.approx(1000.0)
+    assert _as_float(trade.get("projected_buy_value") or 0.0) == pytest.approx(minimum * 10.0)
     assert bool(trade.get("buy_execution_projection_applied")) is True
-    assert _as_float(trade.get("shares") or 0.0) == pytest.approx(100.0)
-    assert _as_float(env._positions.get("000001.SZ") or 0.0) == pytest.approx(100.0)
+    assert _as_float(trade.get("shares") or 0.0) == pytest.approx(minimum)
+    assert _as_float(env._positions.get(symbol) or 0.0) == pytest.approx(minimum)
     buy_summary = _as_dict(info.get("buy_execution_summary") or {})
     assert _as_float(buy_summary.get("requested_value_total") or 0.0) == pytest.approx(500.0)
-    assert _as_float(buy_summary.get("executed_value_total") or 0.0) == pytest.approx(1000.0)
+    assert _as_float(buy_summary.get("executed_value_total") or 0.0) == pytest.approx(minimum * 10.0)
     assert _as_float(buy_summary.get("fill_ratio_total") or 0.0) == pytest.approx(1.0)
 
 
@@ -4354,6 +4359,135 @@ def test_research_budget_lot_priority_projection_prefers_affordable_lots() -> No
     assert priority_executed == ["000001.SZ", "000002.SZ"]
 
 
+@pytest.mark.parametrize(
+    ("symbol", "price", "cash", "cap", "action", "expected_shares", "expected_reason"),
+    [
+        ("000001.SZ", 167.0, 50_000.0, 0.4, 0.0, 0, None),
+        ("000001.SZ", 167.0, 50_000.0, 0.4, 0.83499, 0, "lot_size_blocked"),
+        ("000001.SZ", 167.0, 50_000.0, 0.4, 0.835, 0, "lot_size_blocked"),
+        ("000001.SZ", 167.0, 50_000.0, 0.4,
+         float(np.nextafter(np.float32(0.835), np.float32(1.0))), 100, None),
+        ("000001.SZ", 167.0, 50_000.0, 0.4, 1.0, 100, None),
+        ("688601.SH", 80.0, 50_000.0, 0.4, 0.79999, 0, "lot_size_blocked"),
+        ("688601.SH", 80.0, 50_000.0, 0.4, 0.8, 200, None),
+        ("688601.SH", 120.0, 50_000.0, 0.4, 1.0, 0, "lot_size_blocked"),
+        ("688601.SH", 10.0, 2_004.0, 1.0, 1.0, 0, "insufficient_cash_with_fee"),
+    ],
+)
+def test_continuous_action_cap_reaches_legal_minimum_without_increasing_intent(
+    symbol: str, price: float, cash: float, cap: float, action: float,
+    expected_shares: int, expected_reason: str | None,
+) -> None:
+    env = build_single_symbol_env(
+        build_env_market_frame(close=[price] * 60, symbol=symbol), symbol=symbol,
+        initial_balance=cash, action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": cap},
+        buy_execution_projection_mode="training_cash_only_v1",
+    )
+    env.reset(seed=42, options={"fixed_active_symbols": [symbol]})
+    raw_action = np.asarray([action], dtype=np.float32)
+    _obs, _reward, _done, _truncated, info = env.step(raw_action)
+    trades = [_as_dict(row) for row in _as_list(info.get("trades"))]
+    assert env._positions[symbol] == expected_shares
+    assert env._balance >= 0.0
+    if action == 0.0:
+        assert trades == []
+        assert env._balance == cash
+        return
+    assert len(trades) == 1
+    trade = trades[0]
+    assert trade.get("reason") == expected_reason
+    assert trade.get("executed") is (expected_shares > 0)
+    requested = _as_float(trade["requested_buy_value"])
+    assert requested == pytest.approx(cash * cap * float(raw_action[0]), abs=1e-9)
+    assert expected_shares * price <= requested
+    fee = estimate_a_share_trade_fee_reward(
+        symbol=symbol, side="buy", trade_value=expected_shares * price,
+    )
+    assert env._balance == pytest.approx(cash - expected_shares * price - fee)
+
+
+@pytest.mark.parametrize("emit_step_info", [True, False])
+@pytest.mark.parametrize("final_close", [9.75, 10.25])
+@pytest.mark.parametrize("last_action", ["buy", "carry", "sell"])
+def test_terminal_mark_to_market_preserves_net_nav_reward_and_episode_consumer(
+    emit_step_info: bool, final_close: float, last_action: str,
+) -> None:
+    from zservices.training.rl_training_runtime_eval import _record_eval_episode_completion
+
+    actions = [1.0] if last_action == "buy" else [1.0, 0.0 if last_action == "sell" else 1.0]
+    closes = [10.0] * 60
+    closes[19 + len(actions)] = final_close
+    frame = build_env_market_frame(close=closes, open_=[10.0] * 60)
+
+    def make_env(*, terminal: bool) -> _SeatPortfolioEnv:
+        env = build_single_symbol_env(
+            frame.copy(deep=True), initial_balance=10_000.0,
+            action_space_family="continuous_target_position",
+            risk_params_override={"max_position_size": 0.4},
+            buy_execution_projection_mode="training_cash_only_v1",
+            reward_mode="log_return_net_fee", turnover_penalty_coef=0.0,
+            invalid_action_penalty=0.0, risk_pressure_reward_scale=0.0,
+            holding_count_penalty_coef=0.0, emit_step_info=emit_step_info,
+        )
+        env.reset(seed=42, options={"fixed_active_symbols": ["000001.SZ"]})
+        env._episode_max_steps = len(actions) + int(not terminal)
+        return env
+
+    terminal_env = make_env(terminal=True)
+    control_env = make_env(terminal=False)
+    rewards: list[float] = []
+    terminal_info: dict[str, object] = {}
+    control_info: dict[str, object] = {}
+    try:
+        for index, action in enumerate(actions):
+            vector = np.asarray([action], dtype=np.float32)
+            _obs, reward, done, truncated, terminal_info = terminal_env.step(vector)
+            _control_obs, control_reward, control_done, control_truncated, control_info = control_env.step(vector)
+            assert done is (index == len(actions) - 1)
+            assert not truncated and not control_done and not control_truncated
+            assert reward == control_reward
+            rewards.append(reward)
+        metrics = _as_dict(terminal_info.get("episode_metrics"))
+        control_metrics = control_env.get_performance_metrics()
+        for key in ("profitability", "portfolio_value_history", "buy_trade_count", "sell_trade_count"):
+            assert metrics[key] == control_metrics[key]
+        buy_fee = estimate_a_share_trade_fee_reward(symbol="000001.SZ", side="buy", trade_value=4_000.0)
+        sell_fee = (
+            estimate_a_share_trade_fee_reward(symbol="000001.SZ", side="sell", trade_value=4_000.0)
+            if last_action == "sell" else 0.0
+        )
+        # An open portfolio ends at its marked value, without an invented sale.
+        expected_nav = 10_000.0 - buy_fee - sell_fee
+        if last_action != "sell":
+            expected_nav += 400.0 * (final_close - 10.0)
+        assert terminal_env._balance == pytest.approx(expected_nav, abs=1e-9, rel=0.0)
+        assert control_env._balance + control_env._positions["000001.SZ"] * final_close == pytest.approx(
+            expected_nav, abs=1e-9, rel=0.0,
+        )
+        assert terminal_env._positions["000001.SZ"] == 0.0
+        assert metrics["buy_trade_count"] == 1
+        assert metrics["sell_trade_count"] == int(last_action == "sell")
+        assert _as_float(metrics["profitability"]) == pytest.approx(expected_nav / 10_000.0 - 1.0)
+        assert sum(rewards) == pytest.approx(float(np.log(expected_nav / 10_000.0)), abs=1e-12)
+        assert metrics["position_holding_days_sample_count"] == 1
+        if emit_step_info:
+            assert terminal_info["trades"] == control_info["trades"]
+            assert terminal_info["estimated_fee_value"] == control_info["estimated_fee_value"]
+        else:
+            assert set(terminal_info) == {"episode_metrics"}
+            assert control_info == {}
+        collected: list[dict[str, object]] = []
+        _record_eval_episode_completion(
+            metrics_list=collected, info=terminal_info, symbol="",
+            episode_non_hold=True, episode_executed_trade=True,
+        )
+        assert collected == [metrics]
+    finally:
+        terminal_env.close()
+        control_env.close()
+
+
 def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> None:
     out = _build_action_space_identity(
         env_family="seat_portfolio_v1",
@@ -4380,14 +4514,22 @@ def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> Non
     assert "中间仓位占比=30.0%" in summary_line
 
 
-def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size() -> None:
+@pytest.mark.parametrize(
+    ("symbol", "requested_shares", "expected_shares", "minimum"),
+    [("000001.SZ", 120.0, 100.0, 100), ("688601.SH", 199.0, 0.0, 200),
+     ("688601.SH", 200.0, 200.0, 200), ("688601.SH", 201.0, 201.0, 200),
+     ("688601.SH", 299.0, 299.0, 200)],
+)
+def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size(
+    symbol: str, requested_shares: float, expected_shares: float, minimum: int,
+) -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
     close = np.full(len(dates), 10.0)
     df = pd.DataFrame(
         {
-            "symbol": ["000001.SZ"] * len(dates),
+            "symbol": [symbol] * len(dates),
             "date": dates,
             "open": close,
             "high": close,
@@ -4414,9 +4556,9 @@ def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size() -> None:
     )
 
     env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
+        symbol_to_df={symbol: df},
         window_size=20,
-        initial_balance=1_500.0,
+        initial_balance=requested_shares * 10.0 / 0.8,
         trader_id="stable_rl_trainer",
         seed=42,
         seat_symbol_count=1,
@@ -4426,25 +4568,183 @@ def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size() -> None:
         enable_sector_features=False,
         enable_cyq_features=False,
     )
-    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
     buy_trades = [
         t for t in _as_list(info.get("trades") or [])
-        if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
+        if isinstance(t, dict) and str(t.get("action") or "") == "buy"
     ]
     assert len(buy_trades) == 1
-    assert float(buy_trades[0].get("requested_buy_shares") or 0.0) == 120.0
-    assert float(buy_trades[0].get("shares") or 0.0) == 100.0
-    assert int(buy_trades[0].get("buy_lot_size") or 0) == 100
-    assert abs(float(env._positions.get("000001.SZ") or 0.0) - 100.0) < 1e-6
-    assert abs(float(env._balance) - 495.0) < 1e-6
+    assert float(buy_trades[0].get("requested_buy_shares") or 0.0) == pytest.approx(requested_shares)
+    assert float(buy_trades[0].get("shares") or 0.0) == expected_shares
+    assert int(buy_trades[0].get("buy_lot_size") or 0) == minimum
+    assert float(env._positions.get(symbol) or 0.0) == expected_shares
+    expected_fee = estimate_a_share_trade_fee_reward(symbol=symbol, side="buy", trade_value=expected_shares * 10.0)
+    assert float(env._balance) == pytest.approx(requested_shares * 10.0 / 0.8 - expected_shares * 10.0 - expected_fee)
 
     buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
     assert isinstance(buy_summary, dict)
-    assert int(buy_summary.get("buy_lot_size_adjusted_count") or 0) == 1
-    assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 0
-    assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 1000.0) < 1e-6
+    assert int(buy_summary.get("buy_lot_size_adjusted_count") or 0) == int(0 < expected_shares < requested_shares)
+    assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == int(expected_shares == 0)
+    assert float(buy_summary.get("executed_value_total") or 0.0) == expected_shares * 10.0
+
+
+@pytest.mark.parametrize(
+    ("symbol", "raw_shares", "cash", "expected"),
+    [("688601.SH", 200.0, 2_004.0, 0.0),
+     ("688601.SH", 201.0, 2_005.1, 200.0),
+     ("000001.SZ", 200.0, 2_004.0, 100.0)],
+)
+def test_buy_fee_fit_preserves_symbol_minimum(
+    symbol: str, raw_shares: float, cash: float, expected: float,
+) -> None:
+    env = build_single_symbol_env(build_env_market_frame(close=[10.0] * 60, symbol=symbol), symbol=symbol)
+    shares, notional, fee = _fit_affordable_buy(
+        env=env, symbol=symbol, current_price=10.0, raw_shares=raw_shares,
+        available_cash=cash,
+    )
+    assert shares == expected
+    assert notional + fee <= cash
+
+
+@pytest.mark.parametrize("held_shares", [0.0, 200.0])
+def test_star_reallocation_does_not_borrow_minimum_from_holdings(held_shares: float) -> None:
+    symbol = "688601.SH"
+    env = build_single_symbol_env(build_env_market_frame(close=[1.0] * 60, symbol=symbol), symbol=symbol)
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
+    env._positions[symbol] = held_shares
+    env._balance = 500.0
+    index = env._record_buy_execution_request(requested_value=100.0)
+    trades: list[dict[str, object]] = []
+    result = execute_buy_requests(
+        env=env, buy_requests=[{"symbol": symbol, "current_price": 1.0,
+                                "requested_value": 100.0, "buy_diag_index": index}],
+        slot_action_plans=[], trades=trades, invalid_count=0, turnover_value=0.0, lot_size=100,
+    )
+    assert env._positions[symbol] == held_shares
+    assert env._balance == 500.0
+    assert result["invalid_count"] == 0
+    assert len(trades) == 1 and trades[0]["reason"] == "lot_size_blocked"
+    assert env._build_buy_execution_summary()["buy_lot_size_blocked_count"] == 1
+
+
+def test_star_reallocation_starts_at_minimum_then_completes_same_request_by_one_share() -> None:
+    symbols = ["688601.SH", "000001.SZ"]
+    env = _SeatPortfolioEnv(
+        symbol_to_df={symbol: build_env_market_frame(close=[1.0] * 60, symbol=symbol) for symbol in symbols},
+        window_size=20, initial_balance=311.1, trader_id="stable_rl_trainer", seed=42,
+        seat_symbol_count=2, disable_dynamic_risk_scaling=True,
+        enable_fundamental=False, enable_sector_features=False, enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": symbols})
+    requests: list[dict[str, object]] = []
+    for symbol, value in zip(symbols, [201.0, 199.0], strict=True):
+        index = env._record_buy_execution_request(requested_value=value)
+        requests.append({"symbol": symbol, "current_price": 1.0, "requested_value": value, "buy_diag_index": index})
+    trades: list[dict[str, object]] = []
+    execute_buy_requests(
+        env=env, buy_requests=requests, slot_action_plans=[], trades=trades,
+        invalid_count=0, turnover_value=0.0, lot_size=100,
+    )
+    star_fills = [row for row in trades if row["symbol"] == symbols[0] and row["executed"]]
+    assert [row["shares"] for row in star_fills] == [200.0, 1.0]
+    assert env._positions == {symbols[0]: 201.0, symbols[1]: 100.0}
+    expected_fee = sum(estimate_a_share_trade_fee_reward(symbol=symbol, side="buy", trade_value=value)
+                       for symbol, value in zip(symbols, [201.0, 100.0], strict=True))
+    assert env._balance == pytest.approx(311.1 - 301.0 - expected_fee)
+    assert sum(_as_float(row.get("transaction_fee") or 0.0) for row in trades) == pytest.approx(expected_fee)
+
+
+def test_star_reallocation_keeps_other_request_minimum_independent() -> None:
+    symbol = "688601.SH"
+    env = build_single_symbol_env(build_env_market_frame(close=[1.0] * 60, symbol=symbol), symbol=symbol)
+    env.reset(seed=1, options={"fixed_active_symbols": [symbol]})
+    env._balance = 1_000.0
+    requests: list[dict[str, object]] = []
+    for value in [200.0, 100.0]:
+        index = env._record_buy_execution_request(requested_value=value)
+        requests.append({"symbol": symbol, "current_price": 1.0, "requested_value": value, "buy_diag_index": index})
+    trades: list[dict[str, object]] = []
+    execute_buy_requests(
+        env=env, buy_requests=requests, slot_action_plans=[], trades=trades,
+        invalid_count=0, turnover_value=0.0, lot_size=100,
+    )
+    fills = [row for row in trades if row["executed"]]
+    assert len(fills) == 1 and fills[0]["shares"] == 200.0
+    assert env._positions[symbol] == 200.0
+    assert env._build_buy_execution_summary()["buy_zero_fill_count"] == 1
+
+
+@pytest.mark.parametrize("fees", [True, False])
+@pytest.mark.parametrize("cash", [311.1, 500.0])
+def test_star_single_candidate_batch_matches_per_share_reference(
+    monkeypatch: pytest.MonkeyPatch, fees: bool, cash: float,
+) -> None:
+    import zservices.training.rl_training_runtime_step_helpers as helpers
+
+    symbols = ["688601.SH", "000001.SZ"]
+    values = [280.0, 199.0]
+    prices = dict.fromkeys(symbols, 1.0)
+
+    def run() -> tuple[dict[str, float], float, float, int]:
+        env = _SeatPortfolioEnv(
+            symbol_to_df={symbol: build_env_market_frame(close=[prices[symbol]] * 60, symbol=symbol) for symbol in symbols},
+            window_size=20, initial_balance=cash, trader_id="stable_rl_trainer", seed=42,
+            seat_symbol_count=len(symbols), disable_dynamic_risk_scaling=True,
+            enable_fundamental=False, enable_sector_features=False, enable_cyq_features=False,
+        )
+        env.reset(seed=1, options={"fixed_active_symbols": symbols})
+        if not fees:
+            env._reward_mode = "log_return"
+        requests: list[dict[str, object]] = []
+        for symbol, value in zip(symbols, values, strict=True):
+            index = env._record_buy_execution_request(requested_value=value)
+            requests.append({"symbol": symbol, "current_price": prices[symbol],
+                             "requested_value": value, "buy_diag_index": index})
+        trades: list[dict[str, object]] = []
+        execute_buy_requests(env=env, buy_requests=requests, slot_action_plans=[], trades=trades,
+                             invalid_count=0, turnover_value=0.0, lot_size=100)
+        assert env._positions.get(symbols[0], 0.0) <= 280.0
+        assert env._balance >= 0.0
+        return dict(env._positions), env._balance, sum(_as_float(row.get("transaction_fee") or 0.0) for row in trades), len(trades)
+
+    actual = run()
+    monkeypatch.setattr(helpers, "_fit_buy_reallocation_increment", lambda **_kwargs: 1)
+    reference = run()
+    assert actual[0] == reference[0]
+    assert actual[1] == pytest.approx(reference[1])
+    assert actual[2] == pytest.approx(reference[2])
+    assert actual[3] <= reference[3]
+
+
+@pytest.mark.parametrize("star_count", [1, 2])
+def test_star_reallocation_uses_existing_bounded_scheduling_batches(star_count: int) -> None:
+    symbols = [f"68860{i}.SH" for i in range(1, star_count + 1)] + [f"00000{i}.SZ" for i in range(1, 9 - star_count)]
+    prices = {symbol: 1.0 if symbol.startswith("688") else 1_000.0 for symbol in symbols}
+    env = _SeatPortfolioEnv(
+        symbol_to_df={symbol: build_env_market_frame(close=[prices[symbol]] * 60, symbol=symbol) for symbol in symbols},
+        window_size=20, initial_balance=50_000.0, trader_id="stable_rl_trainer", seed=42,
+        seat_symbol_count=8, disable_dynamic_risk_scaling=True,
+        enable_fundamental=False, enable_sector_features=False, enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": symbols})
+    requests: list[dict[str, object]] = []
+    for symbol in symbols:
+        index = env._record_buy_execution_request(requested_value=40_000.0)
+        requests.append({"symbol": symbol, "current_price": prices[symbol], "requested_value": 40_000.0,
+                         "buy_diag_index": index})
+    trades: list[dict[str, object]] = []
+    execute_buy_requests(env=env, buy_requests=requests, slot_action_plans=[], trades=trades,
+                         invalid_count=0, turnover_value=0.0, lot_size=100)
+    fills = [row for row in trades if row["executed"]]
+    reallocated = [row for row in fills if row.get("buy_reallocation_fill")]
+    assert len(trades) < 810
+    assert all(1.0 <= _as_float(row["shares"]) <= 100.0 for row in reallocated)
+    assert all(env._positions.get(symbol, 0.0) * prices[symbol] <= 40_000.0 for symbol in symbols)
+    spent = sum(_as_float(row["value"]) + _as_float(row.get("transaction_fee") or 0.0) for row in fills)
+    assert env._balance >= 0.0
+    assert env._balance + spent == pytest.approx(50_000.0)
 
 
 def test_seat_portfolio_env_blocks_buy_when_less_than_one_a_share_lot() -> None:

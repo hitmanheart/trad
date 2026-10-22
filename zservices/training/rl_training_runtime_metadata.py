@@ -30,6 +30,7 @@ from share.contracts.model_version_contracts import (
     get_formal_rl_observation_schema_version,
     get_rl_observation_schema_lifecycle_for_trader,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_float
 from zservices.training.rl_training_runtime_data import _resolve_symbol_daily_dir
@@ -1149,6 +1150,7 @@ def _build_model_compatibility_signature(
         "algo": str(algo_name or ""),
         "training_step_timing_semantics": str(RL_TRAINING_STEP_TIMING_SEMANTICS),
         "reward_contract_version": str(RL_REWARD_CONTRACT_VERSION),
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "training_calendar_semantics": (
             "market_calendar_ffill_no_backfill_v1"
             if str(active_symbol_permutation_policy) == "selector_daily_held_first_v1"

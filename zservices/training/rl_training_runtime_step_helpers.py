@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
@@ -14,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.cost_assumptions_contract import estimate_a_share_trade_fee_reward
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -91,8 +93,9 @@ class _StepExecutionEnvLike(Protocol):
         requested_shares: float,
         executed_shares: float,
         executed_value: float,
+        symbol: str,
     ) -> None: ...
-    def _round_down_buy_shares_to_lot_size(self, raw_shares: float) -> float: ...
+    def _round_down_buy_shares_to_lot_size(self, raw_shares: float, *, symbol: str) -> float: ...
     def _record_buy_execution_reallocation(
         self,
         *,
@@ -181,17 +184,36 @@ def _fit_affordable_buy(
     current_price: float,
     raw_shares: float,
     available_cash: float,
-    lot_size: int,
 ) -> tuple[float, float, float]:
-    shares = float(env._round_down_buy_shares_to_lot_size(float(raw_shares)))
-    lot = float(max(1, int(lot_size)))
+    rule = get_buy_quantity_rule(symbol)
+    shares = float(env._round_down_buy_shares_to_lot_size(float(raw_shares), symbol=symbol))
     while shares > 0.0:
         trade_value = float(shares * float(current_price))
         fee = _trade_fee(env=env, symbol=str(symbol), side="buy", trade_value=float(trade_value))
         if trade_value + fee <= float(available_cash) + 1e-9:
             return float(shares), float(trade_value), float(fee)
-        shares = float(max(0.0, shares - lot))
+        shares = float(rule.floor(shares - rule.increment))
     return 0.0, 0.0, 0.0
+
+
+def _fit_buy_reallocation_increment(
+    *, env: _StepExecutionEnvLike, symbol: str, current_price: float,
+    executed_value: float, remaining_value: float, available_cash: float, existing_fee: float,
+) -> int:
+    """Fit a bounded scheduling increment within cumulative fees and cash."""
+    low = 1
+    high = max(0, math.floor(min(remaining_value, available_cash) / current_price))
+    affordable = 0
+    while low <= high:
+        shares = (low + high) // 2
+        value = float(shares * current_price)
+        fee = _trade_fee(env=env, symbol=symbol, side="buy", trade_value=executed_value + value)
+        if value + max(0.0, fee - existing_fee) <= available_cash + 1e-9:
+            affordable = shares
+            low = shares + 1
+        else:
+            high = shares - 1
+    return affordable
 
 
 def build_sell_priority_sort_key(
@@ -395,7 +417,7 @@ def execute_buy_requests(
         def _budget_lot_priority_key(item: JsonDict) -> tuple[int, float, float, int, str]:
             requested_value = _float_or_default(item.get("requested_value"))
             current_price = _float_or_default(item.get("current_price"))
-            lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
+            lot_value = float(max(0.0, current_price) * get_buy_quantity_rule(str(item.get("symbol") or "")).minimum)
             scaled_value = float(requested_value * base_allocation_scale)
             below_lot_after_scaling = bool(
                 scaled_value > 0.0 and scaled_value < lot_value
@@ -430,6 +452,7 @@ def execute_buy_requests(
 
     for req in buy_requests_sorted:
         sym = str(req.get("symbol") or "")
+        buy_minimum = get_buy_quantity_rule(sym).minimum
         current_price = _float_or_default(req.get("current_price"))
         current_date = _timestamp_or_none(req.get("current_date"))
         requested_value = _float_or_default(req.get("requested_value"))
@@ -438,7 +461,7 @@ def execute_buy_requests(
         )
         buy_diag_index = _int_or_default(req.get("buy_diag_index"))
         available_cash_before_request = float(_remaining_buy_cash())
-        buy_lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
+        buy_lot_value = float(max(0.0, current_price) * buy_minimum)
         value_to_buy = float(min(available_cash_before_request, requested_value * allocation_scale))
         buy_execution_projection_applied = False
         if (
@@ -467,7 +490,6 @@ def execute_buy_requests(
             current_price=float(current_price),
             raw_shares=float(requested_shares),
             available_cash=float(_remaining_buy_cash()),
-            lot_size=int(lot_size),
         )
         if current_price <= 0.0 or value_to_buy <= 0.0:
             env._record_buy_execution_first_pass(
@@ -475,6 +497,7 @@ def execute_buy_requests(
                 requested_shares=float(requested_shares),
                 executed_shares=0.0,
                 executed_value=0.0,
+                symbol=sym,
             )
             updated_invalid_count += 1
             env._record_trade(
@@ -503,7 +526,7 @@ def execute_buy_requests(
         if shares_to_buy <= 0.0 or executed_buy_value <= 0.0:
             block_reason = (
                 "insufficient_cash_with_fee"
-                if requested_shares >= float(lot_size) and _cash_fee_accounting_enabled(env)
+                if requested_shares >= float(buy_minimum) and _cash_fee_accounting_enabled(env)
                 else "lot_size_blocked"
             )
             env._record_buy_execution_first_pass(
@@ -511,6 +534,7 @@ def execute_buy_requests(
                 requested_shares=float(requested_shares),
                 executed_shares=0.0,
                 executed_value=0.0,
+                symbol=sym,
             )
             if block_reason != "lot_size_blocked":
                 updated_invalid_count += 1
@@ -532,7 +556,7 @@ def execute_buy_requests(
                 requested_buy_shares=float(raw_requested_shares),
                 projected_buy_value=float(value_to_buy),
                 buy_execution_projection_applied=bool(buy_execution_projection_applied),
-                buy_lot_size=int(lot_size),
+                buy_lot_size=int(buy_minimum),
                 base_allocation_scale=float(base_allocation_scale),
                 allocation_scale=float(allocation_scale),
                 risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
@@ -557,6 +581,7 @@ def execute_buy_requests(
             requested_shares=float(requested_shares),
             executed_shares=float(shares_to_buy),
             executed_value=float(executed_buy_value),
+            symbol=sym,
         )
         env._record_trade(
             trades=trades,
@@ -583,7 +608,7 @@ def execute_buy_requests(
             requested_buy_shares=float(raw_requested_shares),
             projected_buy_value=float(value_to_buy),
             buy_execution_projection_applied=bool(buy_execution_projection_applied),
-            buy_lot_size=int(lot_size),
+            buy_lot_size=int(buy_minimum),
             base_allocation_scale=float(base_allocation_scale),
             allocation_scale=float(allocation_scale),
             risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
@@ -598,12 +623,27 @@ def execute_buy_requests(
             buy_diag_index = _int_or_default(req.get("buy_diag_index"))
             if current_price <= 0.0:
                 continue
-            lot_value = float(current_price * float(lot_size))
             stats = _as_dict(env._episode_buy_diagnostics)
             rows = _as_list(stats.get("requests"))
             row = _as_dict(rows[buy_diag_index]) if 0 <= buy_diag_index < len(rows) else {}
             executed_value = _float_or_default(row.get("executed_value"))
+            rule = get_buy_quantity_rule(str(req.get("symbol") or ""))
+            # Reallocation completes this request, not a new submitted order.
+            # Existing holdings and other requests cannot satisfy its minimum.
+            additional_shares = rule.increment if executed_value > 0.0 else rule.minimum
             existing_fee = float(cumulative_buy_fee_by_request.get(int(buy_diag_index), 0.0))
+            remaining_value = float(max(0.0, requested_value - executed_value))
+            if rule.increment == 1 and executed_value > 0.0:
+                # Keep the established 100-share cash scheduling batch. The
+                # exchange increment permits a smaller final integer fill;
+                # it does not require a new per-share allocation policy.
+                additional_shares = _fit_buy_reallocation_increment(
+                    env=env, symbol=str(req.get("symbol") or ""), current_price=current_price,
+                    executed_value=executed_value,
+                    remaining_value=min(remaining_value, current_price * max(1, int(lot_size))),
+                    available_cash=_remaining_buy_cash(), existing_fee=existing_fee,
+                )
+            lot_value = float(current_price * additional_shares)
             new_total_fee = _trade_fee(
                 env=env,
                 symbol=str(req.get("symbol") or ""),
@@ -613,7 +653,6 @@ def execute_buy_requests(
             incremental_fee = float(max(0.0, new_total_fee - existing_fee))
             if lot_value <= 0.0 or lot_value + incremental_fee > _remaining_buy_cash() + 1e-9:
                 continue
-            remaining_value = float(max(0.0, requested_value - executed_value))
             if remaining_value + 1e-9 < lot_value:
                 continue
             candidates.append(
@@ -624,6 +663,7 @@ def execute_buy_requests(
                     "buy_diag_index": int(buy_diag_index),
                     "incremental_fee": float(incremental_fee),
                     "new_total_fee": float(new_total_fee),
+                    "additional_shares": int(additional_shares),
                 }
             )
         if not candidates:
@@ -642,7 +682,8 @@ def execute_buy_requests(
         current_price = _float_or_default(req.get("current_price"))
         current_date = _timestamp_or_none(req.get("current_date"))
         available_cash_before_request = float(_remaining_buy_cash())
-        buy_lot_value = float(max(0.0, current_price) * float(max(1, int(lot_size))))
+        buy_minimum = get_buy_quantity_rule(sym).minimum
+        buy_lot_value = float(max(0.0, current_price) * buy_minimum)
         lot_value = _float_or_default(chosen.get("lot_value"))
         incremental_fee = _float_or_default(chosen.get("incremental_fee"))
         if (
@@ -653,7 +694,7 @@ def execute_buy_requests(
         ):
             break
         shares = float(env._positions.get(sym, 0.0) or 0.0)
-        shares_to_buy = float(lot_size)
+        shares_to_buy = float(_int_or_default(chosen.get("additional_shares")))
         env._balance -= float(lot_value + incremental_fee)
         env._balance = float(max(0.0, env._balance))
         old_position_value = float(shares * float(env._avg_costs.get(sym, 0.0) or 0.0))
@@ -699,7 +740,7 @@ def execute_buy_requests(
             requested_buy_shares=float(_float_or_default(req.get("requested_value")) / float(current_price)),
             projected_buy_value=float(lot_value),
             buy_execution_projection_applied=False,
-            buy_lot_size=int(lot_size),
+            buy_lot_size=int(buy_minimum),
             base_allocation_scale=float(base_allocation_scale),
             allocation_scale=float(allocation_scale),
             risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),

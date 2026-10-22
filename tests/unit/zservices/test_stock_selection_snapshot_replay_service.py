@@ -122,13 +122,16 @@ def test_stock_selection_snapshot_replay_context_uses_injected_stock_pool_factor
     symbol_service = Mock()
     symbol_service.is_initialized = True
     symbol_service.get_stock_symbols.return_value = SimpleNamespace(symbols=["000001.SZ", "600000.SH"])
-    data_manager_factory = Mock()
-    data_manager_factory.get_instance.return_value = object()
+    local_data_manager = Mock()
 
     with (
         patch(
-            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory",
-            return_value=data_manager_factory,
+            "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+            return_value=local_data_manager,
+        ) as local_getter,
+        patch(
+            "zinfra.persistence.unified_data_manager_factory.UnifiedDataManagerFactory.get_instance",
+            side_effect=AssertionError("replay must not use the default manager"),
         ),
         patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter,
     ):
@@ -138,8 +141,7 @@ def test_stock_selection_snapshot_replay_context_uses_injected_stock_pool_factor
             stock_pool_factory=stock_pool_factory,
         )
 
-    assert ctx.universe == ["000001.SZ", "600000.SH"]
-    assert ctx.stock_pool is None
+    assert ctx.data_manager is local_data_manager
     assert ctx.stock_pool_manager is stock_pool_manager
     assert ctx.stock_pool_by_as_of == {}
     assert ctx.stock_pool_source_by_as_of == {}
@@ -147,6 +149,8 @@ def test_stock_selection_snapshot_replay_context_uses_injected_stock_pool_factor
     stock_pool_manager.initialize.assert_called_once_with()
     stock_pool_manager.build_stock_pool.assert_not_called()
     stock_pool_manager.get_stock_pool.assert_not_called()
+    symbol_service.get_stock_symbols.assert_not_called()
+    local_getter.assert_called_once_with()
     global_getter.assert_not_called()
 
 

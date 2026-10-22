@@ -17,6 +17,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_SERVING_DATE_SEMANTICS,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tools.rl_training_schedule_audit_helpers import _latest_snapshot_trade_date_ymd_from_receipts
 from tools.run_rl_training_from_schedule import (
     _build_active_task_payload_from_parallel_event,
@@ -82,7 +83,7 @@ def _shared_execution_identity():
         "identity_version": "production_aligned_shared_execution_conditions_v1",
         "evaluation_risk_config_snapshot": {"schema_version": 1, "config": risk_config, "config_sha256": digest(risk_config)},
         "evaluation_policy_config_snapshot": _training_policy_snapshot(),
-        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "commission": 0.0003, "slippage": 0.001, "cost_model_id": "fixture_cost_v1",
         "calendar_digest": digest(days), "expected_transition_count": 25,
         "transition_market_identities": [{
@@ -3362,8 +3363,41 @@ def test_main_dry_run_does_not_write_batch_homogeneity_or_receipt_artifacts(
     assert not (tmp_path / "runtime_data" / "research" / "rl_training_batches").exists()
     assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_batch").exists()
     assert not (tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity").exists()
+    assert not (tmp_path / "runtime_data" / "tmp" / "locks").exists()
     receipts = tmp_path / "runtime_data" / "run_receipts"
     assert not receipts.exists()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_outer_training_lock_preserves_owner_and_allows_read_only_preflight(
+    monkeypatch, tmp_path, dry_run: bool,
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    owner_locks, owner_paths, busy = mod._acquire_trader_locks(traders=["stable"])
+    assert busy is None
+    assert len(owner_locks) == 1
+    try:
+        locks, paths, busy = mod._acquire_outer_trader_locks(
+            args=Namespace(inner_child_run=False, dry_run=dry_run), traders=["stable"],
+        )
+        assert locks == []
+        assert paths == ({} if dry_run else owner_paths)
+        assert busy == (None if dry_run else "stable")
+        assert mod.try_acquire_process_lock(path=owner_paths["stable"]) is None
+    finally:
+        for lock in owner_locks:
+            lock.release()
+    locks, _, busy = mod._acquire_outer_trader_locks(
+        args=Namespace(inner_child_run=False, dry_run=False), traders=["stable"],
+    )
+    try:
+        assert busy is None
+        assert len(locks) == 1
+    finally:
+        for lock in locks:
+            lock.release()
 
 
 def test_regression_dry_run_does_not_create_regression_artifacts(monkeypatch, tmp_path, capsys) -> None:

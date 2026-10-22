@@ -115,6 +115,7 @@
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_research_iofast_runner.py --job-id <job_id>"`
   - `--next` 只领取一个当前可领取 job；`--rerun-job-id <job_id>` 只创建带新 nonce 的显式重跑 job，不直接执行。
   - 任务状态只看 `runtime_data/research_runner/jobs/<job_id>.json`：`ready`（可领取）、`leased`（runner 持有）、`retry_wait`（等待退避）、`succeeded`、`failed`、`superseded`（被更新或过期的定时任务替代）。这是 runner 的持久状态，不是正式 request inbox，也不是新的正式消费者。
+  - 领取后若 scheduler 装配失败，原 job 立即记为 `failed` 并解除租约，记录失败阶段与异常类型，不自动重试；未开始执行的任务不得留作运行中的 `leased`。此规则不接管已经开始执行的任务中断或超时。
   - 同一任务语义按稳定幂等键去重；定时 fair25d 在同一调度本地日期继续复用既有 job。跨调度日的未领取 `ready/retry_wait` job 会在新任务提交或领取检查时，按 canonical 交易日历和 `max_stale_trading_days` 复核；超过期限的 job 保留审计记录并标记 `superseded`，避免旧任务无限阻塞。正在执行的 `leased` job 不被并发打断；显式 request/rerun 保留各自身份。该定时入口只入队，不自动运行长回放。可重试失败依次等待 5、15、60 分钟，最多 3 次。租约超过 6 小时会在下次领取时恢复为可重试。不要手工删 job 来“重试”；需要重新发起时先执行 `--rerun-job-id`，再用返回的新 `job_id` 执行 `--job-id`。
 
 - `RL` / 长跑训练

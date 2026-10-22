@@ -15,6 +15,7 @@ from typing import Protocol, cast
 
 import pandas as pd
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
@@ -334,7 +335,12 @@ def _build_execution_input_identity(
     execution_date: str,
     commission: float,
     slippage: float,
+    buy_quantity_contract_version: str = BUY_QUANTITY_CONTRACT_VERSION,
 ) -> JsonDict:
+    # An explicit empty version reconstructs the historical identity shape for
+    # receipt validation only; execution always uses the current default.
+    if buy_quantity_contract_version not in {"", BUY_QUANTITY_CONTRACT_VERSION}:
+        raise ValueError("named_seat_buy_quantity_contract_version_invalid")
     daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
     limits = _dict_or_empty(market_snapshot.get("limits"))
     suspended_symbols = _list_of_strings(market_snapshot.get("suspended_symbols"))
@@ -366,6 +372,8 @@ def _build_execution_input_identity(
         "market_snapshot_digest": _canonical_sha256(market_snapshot),
         "plan_set_digest": _canonical_sha256(execution_orders),
     }
+    if buy_quantity_contract_version:
+        identity["buy_quantity_contract_version"] = buy_quantity_contract_version
     identity["digest"] = _canonical_sha256(identity)
     return identity
 

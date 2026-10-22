@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tests.unit.zservices.production_aligned_replay_test_helpers import (
     write_plan_file,
     write_valid_account_snapshots as _write_valid_account_snapshots,
@@ -588,7 +589,7 @@ def test_resume_reconstructs_complete_rolling_execution_timeline(
     resume_execution_days = [
         {
             "execution_date": execution_date,
-            "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+            "execution_semantics": "named_seat_t1_open_paper_venue_v1", "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
             "appended_fill_count": 0,
             "facts_only": True,
         }
@@ -864,6 +865,31 @@ def test_build_policy_raw_signals_uses_requested_seat_target(
     assert signals["000001.SZ"]["target_position_role"] == expected_role
     assert signals["000001.SZ"]["owner_trader"] == "trend"
     assert shares == {"000001.SZ": 300.0}
+
+
+def test_build_policy_raw_signals_preserves_upstream_serving_error() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"policy_raw_target_rows_upstream_error:stable:"
+            r"market_env_bound_facts_not_ready:bound_range_not_covered_end"
+        ),
+    ):
+        svc._build_policy_raw_signals(
+            plan_payload={
+                "diagnostics": {
+                    "trader": {
+                        "rl_serving_summary": {
+                            "status": "error",
+                            "error": "market_env_bound_facts_not_ready:bound_range_not_covered_end",
+                        }
+                    }
+                }
+            },
+            trader_type="stable",
+        )
 
 
 @pytest.mark.parametrize("identity_available", [True, False])
@@ -2710,7 +2736,15 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
 
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
     registry_path = tmp_path / "incumbent_registry.json"
-    registry_path.write_text('{"incumbents": {}}', encoding="utf-8")
+    manifest_path = tmp_path / "serving_manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": {
+        "enable_sector_features": True, "enable_sector_raw_facts": False,
+        "enable_sector_weak_moneyflow_features": False,
+        "sector_features": {"calibration": {"ready": True, "model_version_id": "legacy_label"}},
+    }}), encoding="utf-8")
+    registry_path.write_text(json.dumps({"incumbents": {"stable": {
+        "manifest_path": str(manifest_path),
+    }}}), encoding="utf-8")
     monkeypatch.setattr(svc, "RL_INCIDENCE_REGISTRY_PATH", registry_path)
     monkeypatch.setattr(
         svc,
@@ -2815,6 +2849,571 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert offline_eval_seed["status"] == "seeded"
     assert str(offline_eval_seed["path"]).startswith(effective_plan_root)
     assert str(offline_eval_seed["path"]).endswith("research_inputs/fair25d_evidence_seed.json")
+
+
+@pytest.mark.parametrize("target", ["policy_raw_seat_local", "policy_raw_seat_local_after_budget"])
+def test_research_rebuild_freezes_actual_sector_parameters_and_binds_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str,
+) -> None:
+    from tests.unit.zservices.sector.test_sector_feature_provider import _write_sector_calibration
+    from zservices.sector.sector_feature_provider import load_sector_env_calibration_snapshot
+    from zservices.trading import production_aligned_replay_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as consumer,
+    )
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_sector_calibration_identity
+
+    monkeypatch.chdir(tmp_path)
+    latest = tmp_path / "runtime_data" / "sector_env_model_last.json"
+    _write_sector_calibration(latest, high=0.2)
+    seen: list[object] = []
+    reports: list[dict[str, object]] = []
+    original_entry = svc.generate_production_aligned_replay_report
+
+    def capture_entry(**kwargs: Any) -> object:
+        report = original_entry(**kwargs)
+        reports.append(_require_json_dict(report))
+        return report
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+
+    class _SectorPatch:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(monkeypatch, name)
+
+        def setattr(self, *args: Any, **kwargs: Any) -> None:
+            if len(args) == 3 and args[0] is svc and args[1] == "generate_trading_plan_for_date":
+                consumer = args[2]
+
+                def generate(**inputs: Any) -> object:
+                    seen.append(load_sector_env_calibration_snapshot()["calibration"])
+                    result = consumer(**inputs)
+                    if len(seen) == 1:
+                        _write_sector_calibration(latest, high=0.8)
+                    return result
+
+                monkeypatch.setattr(svc, "generate_trading_plan_for_date", generate)
+                return
+            monkeypatch.setattr(*args, **kwargs)
+
+    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+        tmp_path, _SectorPatch(), target,
+    )
+    assert len(seen) == 3
+    assert all(_require_json_dict(values)["heat_strength_high"] == 0.2 for values in seen)
+    assert _require_json_dict(load_sector_env_calibration_snapshot()["calibration"])["heat_strength_high"] == 0.8
+    report = reports[-1]
+    request = _require_json_dict(report["request"])
+    selection = _require_json_dict(request["selection_identity"])
+    expected = {"stable": {
+        "binding_version": "legacy_runtime_snapshot", "heat_strength_high": 0.2, "heat_strength_low": -0.2,
+    }}
+    assert selection["sector_calibration"] == expected
+    incumbents = _require_json_dict(_require_json_dict(report["results"])["current_incumbents_snapshot"])
+    assert svc.build_request_fingerprint(request_payload=request, current_incumbents_snapshot=incumbents) == report["request_fingerprint"]
+    assert svc.build_request_fingerprint(request_payload=dict(request), current_incumbents_snapshot=incumbents) == report["request_fingerprint"]
+    assert consumer._research_fair25d_request_fingerprint(
+        request=request, current_incumbents_snapshot=incumbents,
+    ) == report["request_fingerprint"]
+    with monkeypatch.context() as previous_semantics:
+        previous_semantics.setattr(svc, "REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS", "retired_mutable_sector_input")
+        old_fingerprint = svc.build_request_fingerprint(
+            request_payload=request, current_incumbents_snapshot=incumbents,
+        )
+    assert old_fingerprint != report["request_fingerprint"]
+    replay_path = tmp_path / "consumer_replay_report.json"
+    replay_path.write_text(json.dumps(report), encoding="utf-8")
+    classification = consumer._classify_research_fair25d_fingerprint_mismatch(
+        runtime_payload={"report_last_path": str(replay_path)}, request=request,
+        recorded_fingerprint=old_fingerprint, expected_fingerprint=str(report["request_fingerprint"]),
+    )
+    assert classification["status"] == "rejected"
+    assert classification["reason"] == "research_fair25d_request_fingerprint_contract_mismatch"
+    assert classification["current_incumbents_match_frozen"] is True
+    current_identity = build_replay_sector_calibration_identity(
+        registry_path=str(tmp_path / "incumbent_registry.json"), trader_types=["stable"],
+    )
+    assert current_identity["stable"] != expected["stable"]
+    changed_request = {**request, "selection_identity": {**selection, "sector_calibration": current_identity}}
+    assert svc.build_request_fingerprint(request_payload=changed_request, current_incumbents_snapshot=incumbents) != report["request_fingerprint"]
+
+
+@pytest.mark.parametrize("failure", ["conflict", "producer_unavailable", "generation_exception"])
+def test_research_sector_freeze_rejects_conflict_and_releases_after_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    from tests.unit.zservices.sector.test_sector_feature_provider import _write_sector_calibration
+    from zservices.sector.sector_feature_provider import load_sector_env_calibration_snapshot
+    from zservices.trading import production_aligned_replay_service as svc
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
+
+    monkeypatch.chdir(tmp_path)
+    latest = tmp_path / "runtime_data" / "sector_env_model_last.json"
+    _write_sector_calibration(latest, high=0.2)
+    reports: list[dict[str, object]] = []
+    generate_calls: list[str] = []
+    original_entry = svc.generate_production_aligned_replay_report
+    expected_reason = {
+        "conflict": "policy_raw_sector_calibration_identity_mismatch",
+        "producer_unavailable": "policy_raw_sector_calibration_identity_unavailable",
+        "generation_exception": "rebuild_all_plan_generation_errors",
+    }[failure]
+
+    def capture_entry(**kwargs: Any) -> object:
+        if failure == "conflict":
+            kwargs["selection_identity"] = {"sector_calibration": {"stable": {"heat_strength_high": 99.0}}}
+        report = original_entry(**kwargs)
+        reports.append(_require_json_dict(report))
+        return report
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+    if failure == "producer_unavailable":
+        def unavailable(**_kwargs: object) -> object:
+            _write_sector_calibration(latest, high=0.8)
+            raise ValueError("synthetic_sector_source_unavailable")
+
+        monkeypatch.setattr(setup, "build_replay_sector_calibration_identity", unavailable)
+
+    class _FailingPatch:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(monkeypatch, name)
+
+        def setattr(self, *args: Any, **kwargs: Any) -> None:
+            if len(args) == 3 and args[0] is svc and args[1] == "generate_trading_plan_for_date":
+                consumer = args[2]
+
+                def generate(**inputs: Any) -> object:
+                    generate_calls.append(str(inputs["as_of_date"]))
+                    _write_sector_calibration(latest, high=0.8)
+                    assert _require_json_dict(load_sector_env_calibration_snapshot()["calibration"])["heat_strength_high"] == 0.2
+                    if failure == "generation_exception":
+                        raise ValueError("synthetic_plan_generation_failure")
+                    return consumer(**inputs)
+
+                monkeypatch.setattr(svc, "generate_trading_plan_for_date", generate)
+                return
+            monkeypatch.setattr(*args, **kwargs)
+
+    with pytest.raises(AssertionError):
+        test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+            tmp_path, _FailingPatch(), "policy_raw_seat_local",
+        )
+    assert reports[-1]["status"] == "error"
+    assert reports[-1]["reason"] == expected_reason
+    assert bool(generate_calls) is (failure == "generation_exception")
+    _write_sector_calibration(latest, high=0.8)
+    assert _require_json_dict(load_sector_env_calibration_snapshot()["calibration"])["heat_strength_high"] == 0.8
+
+
+def test_formal_rebuild_bypasses_research_sector_identity_and_freeze(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.sector import sector_feature_provider as sector
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
+
+    def unexpected(**_kwargs: object) -> object:
+        raise AssertionError("formal_rebuild_must_not_capture_research_sector_inputs")
+
+    monkeypatch.setattr(setup, "build_replay_sector_calibration_identity", unexpected)
+    monkeypatch.setattr(sector, "load_sector_env_calibration_snapshot", unexpected)
+    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+        tmp_path, monkeypatch, "formal_current",
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "allocation", "alignment", "mode", "changes"),
+    [
+        ("policy_raw_seat_local", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", True),
+        ("policy_raw_seat_local_after_budget", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", True),
+        ("formal_current", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "production", "formal-current", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "equal_seat", "research-compare", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "equal_seat", "formal-current", "historical_artifacts_only", False),
+    ],
+)
+def test_sector_input_freeze_semantics_separates_only_research_raw_resume(
+    monkeypatch: pytest.MonkeyPatch, target: str, allocation: str, alignment: str, mode: str, changes: bool,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    payload = {"evaluation_target_source": target, "evaluation_seat_allocation_mode": allocation,
+               "alignment_mode": alignment, "replay_mode": mode}
+    current = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    monkeypatch.setattr(svc, "REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS", "retired_mutable_sector_input")
+    previous = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    assert (current != previous) is changes
+
+
+def _write_replay_bound_market_env_fixture(tmp_path: Path, *, value: float) -> Path:
+    import pandas as pd
+
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+
+    path = tmp_path / "market_env_facts" / "market_env_daily_facts__000001.SH__synthetic_replay.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dates = pd.date_range("2025-01-01", "2026-01-07", name="trade_date")
+    frame = pd.DataFrame({
+        "market_env_model_version_id": "synthetic_replay",
+        **{name: value for name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES},
+        "volume_ratio": value + 0.1,
+    }, index=dates)
+    frame.to_csv(path)
+    return path
+
+
+def _run_replay_bound_market_env_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, target: str, failure: str = "",
+) -> tuple[dict[str, object], list[tuple[float, float]], dict[str, object]]:
+    import pandas as pd
+
+    from strategies.ai_traders.trader_stable_observation import build_trading_env_market_env_state
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.trading import production_aligned_replay_service as svc
+    from zservices.training import rl_serving_runtime as serving
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "market_env_facts")
+    _write_replay_bound_market_env_fixture(tmp_path, value=0.2)
+    reports: list[dict[str, object]] = []
+    seen: list[tuple[float, float]] = []
+    expected: dict[str, object] = {}
+    original_entry = svc.generate_production_aligned_replay_report
+    switches = {"enable_market_env_features": True, "enable_market_env_raw_facts": True,
+                "enable_market_env_raw_breadth": False, "enable_market_env_probe_features": True}
+
+    def capture_entry(**kwargs: object) -> object:
+        manifest_path = tmp_path / "serving_manifest.json"
+        manifest = _require_json_dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+        meta = _require_json_dict(manifest["metadata"])
+        meta.update({**switches, "market_env_model_version_id": "synthetic_replay",
+                     "market_env_features": {"enabled_effective": True, "index_symbol": "000001.SH", "lookback_days": 45},
+                     "market_env_probe_features": {"feature_names": ["volume_ratio"]},
+                     "observation_contract": switches})
+        manifest["metadata"] = meta
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        expected.update(build_replay_bound_market_env_identity(
+            registry_path=str(tmp_path / "incumbent_registry.json"), trader_types=["stable"],
+            plan_dates=["2026-01-05", "2026-01-06", "2026-01-07"],
+        ))
+        if failure == "conflict":
+            kwargs["selection_identity"] = {"bound_market_env": {"stable": {"model_version_id": "wrong"}}}
+        elif failure == "missing_csv":
+            monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "missing_facts")
+        elif failure in {"empty_csv", "wrong_version"}:
+            csv_path = tmp_path / "market_env_facts" / "market_env_daily_facts__000001.SH__synthetic_replay.csv"
+            text = "trade_date,market_env_model_version_id\n" if failure == "empty_csv" else csv_path.read_text(encoding="utf-8").replace("synthetic_replay", "different_version")
+            csv_path.write_text(text, encoding="utf-8")
+        report = original_entry(**kwargs)
+        reports.append(_require_json_dict(report))
+        return report
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+
+    class _DataManager:
+        def load_index_data(self, _symbol: str, **_kwargs: object) -> pd.DataFrame:
+            dates = pd.date_range("2025-01-01", "2026-01-07", name="trade_date")
+            return pd.DataFrame({"close": range(100, 100 + len(dates)), "volume": 1000.0}, index=dates)
+
+    class _BoundFactsPatch:
+        def setattr(self, *args: object, **kwargs: object) -> None:
+            if len(args) == 3 and args[0] is svc and args[1] == "generate_trading_plan_for_date":
+                consumer = args[2]
+                assert callable(consumer)
+
+                def generate(**inputs: object) -> object:
+                    manifest = _require_json_dict(json.loads((tmp_path / "serving_manifest.json").read_text(encoding="utf-8")))
+                    frame = pd.DataFrame({"close": [10.0]}, index=pd.to_datetime([str(inputs["as_of_date"])]))
+                    attached, diag = serving._attach_manifest_bound_market_env_features_for_serving(
+                        bundle={"meta": _require_json_dict(manifest["metadata"])}, data_manager=_DataManager(),
+                        symbol_to_df={"000001.SZ": frame}, observation_switches=switches,
+                    )
+                    assert diag["status"] == "ready"
+                    observation = build_trading_env_market_env_state(
+                        data=attached["000001.SZ"], current_step=0, window_size=1, enable_market_env_raw_facts=True,
+                    )
+                    seen.append((float(observation[0]), float(attached["000001.SZ"]["volume_ratio"].iloc[-1])))
+                    if len(seen) == 1:
+                        _write_replay_bound_market_env_fixture(tmp_path, value=0.8)
+                    if failure == "generation_exception":
+                        raise ValueError("synthetic_bound_facts_generation_failure")
+                    return consumer(**inputs)
+
+                monkeypatch.setattr(svc, "generate_trading_plan_for_date", generate)
+                return
+            monkeypatch.setattr(*args, **kwargs)
+
+    if failure:
+        with pytest.raises(AssertionError):
+            test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+                tmp_path, _BoundFactsPatch(), target,
+            )
+    else:
+        test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+            tmp_path, _BoundFactsPatch(), target,
+        )
+    return reports[-1], seen, expected
+
+
+@pytest.mark.parametrize("target", ["policy_raw_seat_local", "policy_raw_seat_local_after_budget"])
+def test_research_rebuild_freezes_bound_market_env_csv_and_binds_actual_consumer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str,
+) -> None:
+    from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
+    from zservices.trading import production_aligned_replay_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_arbitration_weights as consumer
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
+
+    report, seen, expected = _run_replay_bound_market_env_fixture(tmp_path, monkeypatch, target=target)
+    assert len(seen) == 3
+    assert all(probability == pytest.approx(0.2) and probe == pytest.approx(0.3) for probability, probe in seen)
+    frame, _ = load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id="synthetic_replay")
+    assert float(frame["market_env_prob_high_volatility"].iloc[-1]) == pytest.approx(0.8)
+    request = _require_json_dict(report["request"])
+    selection = _require_json_dict(request["selection_identity"])
+    assert selection["bound_market_env"] == expected
+    incumbents = _require_json_dict(_require_json_dict(report["results"])["current_incumbents_snapshot"])
+    assert svc.build_request_fingerprint(request_payload=request, current_incumbents_snapshot=incumbents) == report["request_fingerprint"]
+    assert svc.build_request_fingerprint(request_payload=dict(request), current_incumbents_snapshot=incumbents) == report["request_fingerprint"]
+    assert consumer._research_fair25d_request_fingerprint(request=request, current_incumbents_snapshot=incumbents) == report["request_fingerprint"]
+    with monkeypatch.context() as old_semantics:
+        old_semantics.setattr(svc, "REPLAY_BOUND_MARKET_ENV_INPUT_FREEZE_SEMANTICS", "retired_mutable_bound_csv")
+        old_fingerprint = svc.build_request_fingerprint(request_payload=request, current_incumbents_snapshot=incumbents)
+    assert old_fingerprint != report["request_fingerprint"]
+    replay_path = tmp_path / "bound_market_env_consumer_report.json"
+    replay_path.write_text(json.dumps(report), encoding="utf-8")
+    classification = consumer._classify_research_fair25d_fingerprint_mismatch(
+        runtime_payload={"report_last_path": str(replay_path)}, request=request,
+        recorded_fingerprint=old_fingerprint, expected_fingerprint=str(report["request_fingerprint"]),
+    )
+    assert classification["status"] == "rejected"
+    assert classification["reason"] == "research_fair25d_request_fingerprint_contract_mismatch"
+    changed_identity = build_replay_bound_market_env_identity(
+        registry_path=str(tmp_path / "incumbent_registry.json"), trader_types=["stable"],
+        plan_dates=["2026-01-05", "2026-01-06", "2026-01-07"],
+    )
+    assert changed_identity != expected
+    assert svc.build_request_fingerprint(
+        request_payload={**request, "selection_identity": {**selection, "bound_market_env": changed_identity}},
+        current_incumbents_snapshot=incumbents,
+    ) != report["request_fingerprint"]
+
+
+@pytest.mark.parametrize("failure", ["conflict", "missing_csv", "empty_csv", "wrong_version", "generation_exception"])
+def test_research_bound_market_env_csv_failure_has_no_plan_or_leaked_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    report, seen, _ = _run_replay_bound_market_env_fixture(
+        tmp_path, monkeypatch, target="policy_raw_seat_local", failure=failure,
+    )
+    assert report["status"] == "error"
+    assert report["reason"] == {
+        "conflict": "policy_raw_bound_market_env_identity_mismatch",
+        "missing_csv": "policy_raw_bound_market_env_identity_unavailable",
+        "empty_csv": "policy_raw_bound_market_env_identity_unavailable",
+        "wrong_version": "policy_raw_bound_market_env_identity_unavailable",
+        "generation_exception": "rebuild_all_plan_generation_errors",
+    }[failure]
+    assert bool(seen) is (failure == "generation_exception")
+    if failure != "generation_exception":
+        assert not list((tmp_path / "generated").rglob("trading_plan_stable.json"))
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "market_env_facts")
+    _write_replay_bound_market_env_fixture(tmp_path, value=0.8)
+    frame, _ = facts.load_bound_market_env_daily_facts_frame(index_symbol="000001.SH", model_version_id="synthetic_replay")
+    assert float(frame["market_env_prob_high_volatility"].iloc[-1]) == pytest.approx(0.8)
+
+
+def test_formal_rebuild_bypasses_research_bound_market_env_csv_freeze(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
+
+    def unexpected(**_kwargs: object) -> object:
+        raise AssertionError("formal_rebuild_must_not_freeze_research_bound_csv")
+
+    monkeypatch.setattr(setup, "freeze_replay_bound_market_env_inputs", unexpected)
+    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+        tmp_path, monkeypatch, "formal_current",
+    )
+
+
+def test_research_bound_market_env_disabled_does_not_read_csv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.trading import production_aligned_replay_service as svc
+
+    reports: list[dict[str, object]] = []
+    original_entry = svc.generate_production_aligned_replay_report
+
+    def unexpected(**_kwargs: object) -> object:
+        raise AssertionError("disabled_market_env_must_not_read_csv")
+
+    def capture_entry(**kwargs: object) -> object:
+        report = original_entry(**kwargs)
+        reports.append(_require_json_dict(report))
+        return report
+
+    monkeypatch.setattr(facts, "load_bound_market_env_daily_facts_frame", unexpected)
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+        tmp_path, monkeypatch, "policy_raw_seat_local",
+    )
+    request = _require_json_dict(reports[-1]["request"])
+    selection = _require_json_dict(request["selection_identity"])
+    assert selection["bound_market_env"] == {"stable": {"status": "disabled"}}
+
+
+@pytest.mark.parametrize("target", ["policy_raw_seat_local", "policy_raw_seat_local_after_budget"])
+def test_research_rebuild_consumes_frozen_selector_after_source_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    reads: list[tuple[Path, object]] = []
+    reports: list[dict[str, object]] = []
+    original_entry = svc.generate_production_aligned_replay_report
+
+    def capture_entry(**kwargs: Any) -> object:
+        report = original_entry(**kwargs)
+        reports.append(_require_json_dict(report))
+        return report
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+
+    class _ConsumerPatch:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(monkeypatch, name)
+
+        def setattr(self, *args: Any, **kwargs: Any) -> None:
+            if len(args) == 3 and args[0] is svc and args[1] == "generate_trading_plan_for_date":
+                consumer = args[2]
+
+                def observe_consumer(**inputs: Any) -> object:
+                    plan_inputs = _require_json_dict(inputs["plan_inputs"])
+                    stable_inputs = _require_json_dict(plan_inputs["stable"])
+                    pool = _require_json_dict(stable_inputs["candidate_pool"])
+                    paths = _require_json_dict(pool["stock_selection_snapshot_paths"])
+                    path = Path(str(paths["runtime_history"]))
+                    payload = _require_json_dict(json.loads(path.read_text(encoding="utf-8")))
+                    reads.append((path, payload["candidate_universe_tradable"]))
+                    result = consumer(**inputs)
+                    if len(reads) == 1:
+                        source = tmp_path / "snapshots" / "2026-01-06_stock_selection_by_trader.json"
+                        changed = _require_json_dict(json.loads(source.read_text(encoding="utf-8")))
+                        changed["candidate_universe_tradable"] = ["000002.SZ"]
+                        source.write_text(json.dumps(changed), encoding="utf-8")
+                    return result
+
+                monkeypatch.setattr(svc, "generate_trading_plan_for_date", observe_consumer)
+                return
+            monkeypatch.setattr(*args, **kwargs)
+
+    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+        tmp_path, _ConsumerPatch(), target,
+    )
+
+    assert len(reads) == 3
+    assert [universe for _, universe in reads] == [["000001.SZ"]] * 3
+    assert reports[-1]["status"] == "ok"
+    request = _require_json_dict(reports[-1]["request"])
+    assert request["snapshot_root"] == str(tmp_path / "snapshots").replace("\\", "/")
+    results = _require_json_dict(reports[-1]["results"])
+    effective_root = Path(str(results["effective_plan_root"]))
+    assert all(path.parent == effective_root / "research_inputs" / "selector_snapshots" for path, _ in reads)
+    changed_source = tmp_path / "snapshots" / "2026-01-06_stock_selection_by_trader.json"
+    assert json.loads(changed_source.read_text(encoding="utf-8"))["candidate_universe_tradable"] == ["000002.SZ"]
+
+
+@pytest.mark.parametrize("existing_copy", ["unchanged", "changed"])
+def test_frozen_replay_selector_reuses_exact_copy_without_overwriting(
+    tmp_path: Path, existing_copy: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    days = ["2026-01-05", "2026-01-06"]
+    for day in days:
+        (source_root / f"{day}_stock_selection_by_trader.json").write_text(
+            '{"candidate_universe_tradable":["000001.SZ"]}', encoding="utf-8",
+        )
+    original_sources = {path.name: path.read_bytes() for path in source_root.iterdir()}
+    identity = svc._content_digest_for_file_set(
+        root=source_root, pattern="*_stock_selection_by_trader.json", source_kind="selector_snapshot_root",
+        relative_paths=[f"{day}_stock_selection_by_trader.json" for day in days],
+    )
+    arguments = {
+        "snapshot_root": source_root, "generated_plan_root": tmp_path / "generated",
+        "trading_days": days, "expected_content_digest": str(identity["content_digest"]),
+    }
+    frozen_root = svc._freeze_replay_selector_snapshots(**arguments)
+    saved = {path.name: path.read_bytes() for path in frozen_root.iterdir()}
+    if existing_copy == "changed":
+        changed_path = frozen_root / f"{days[1]}_stock_selection_by_trader.json"
+        changed_path.write_text('{"candidate_universe_tradable":["000002.SZ"]}', encoding="utf-8")
+        saved[changed_path.name] = changed_path.read_bytes()
+        with pytest.raises(ValueError, match="selector|snapshot|digest"):
+            svc._freeze_replay_selector_snapshots(**arguments)
+    else:
+        assert svc._freeze_replay_selector_snapshots(**arguments) == frozen_root
+    assert {path.name: path.read_bytes() for path in frozen_root.iterdir()} == saved
+    assert {path.name: path.read_bytes() for path in source_root.iterdir()} == original_sources
+
+
+@pytest.mark.parametrize("invalid_source", ["missing", "changed"])
+def test_frozen_replay_selector_rejects_source_not_matching_start_identity(
+    tmp_path: Path, invalid_source: str,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    source_root = tmp_path / "source"
+    source_root.mkdir()
+    name = "2026-01-05_stock_selection_by_trader.json"
+    path = source_root / name
+    path.write_text('{"candidate_universe_tradable":["000001.SZ"]}', encoding="utf-8")
+    identity = svc._content_digest_for_file_set(
+        root=source_root, pattern="*_stock_selection_by_trader.json", source_kind="selector_snapshot_root",
+        relative_paths=[name],
+    )
+    if invalid_source == "missing":
+        path.unlink()
+    else:
+        path.write_text('{"candidate_universe_tradable":["000002.SZ"]}', encoding="utf-8")
+    with pytest.raises((OSError, ValueError), match="selector|snapshot|digest|No such file"):
+        svc._freeze_replay_selector_snapshots(
+            snapshot_root=source_root, generated_plan_root=tmp_path / "generated",
+            trading_days=["2026-01-05"], expected_content_digest=str(identity["content_digest"]),
+        )
+
+
+@pytest.mark.parametrize(
+    ("target", "allocation", "alignment", "mode", "changes"),
+    [
+        ("policy_raw_seat_local", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", True),
+        ("policy_raw_seat_local_after_budget", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", True),
+        ("formal_current", "equal_seat", "formal-current", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "production", "formal-current", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "equal_seat", "research-compare", "rebuild_all_with_current_incumbents", False),
+        ("policy_raw_seat_local", "equal_seat", "formal-current", "historical_artifacts_only", False),
+    ],
+)
+def test_frozen_selector_semantics_separates_only_research_raw_resume(
+    monkeypatch: pytest.MonkeyPatch, target: str, allocation: str, alignment: str, mode: str, changes: bool,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    payload = {
+        "evaluation_target_source": target, "evaluation_seat_allocation_mode": allocation,
+        "alignment_mode": alignment, "replay_mode": mode,
+    }
+    current = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    monkeypatch.setattr(svc, "REPLAY_SELECTOR_INPUT_FREEZE_SEMANTICS", "retired_mutable_source")
+    previous = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    assert (current != previous) is changes
 
 
 def test_production_aligned_replay_rebuild_all_without_resume_rejects_existing_fingerprinted_root(
@@ -2946,7 +3545,7 @@ def _shared_execution_identity(
 ) -> dict[str, object]:
     body: dict[str, object] = {
         "identity_version": svc.SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
-        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "commission": 0.001,
         "slippage": 0.0002,
         "cost_model_id": "test-cost-v1",
@@ -3085,6 +3684,33 @@ def test_snapshot_team_seed_behavior_separates_resume_identity(monkeypatch, trad
     assert current != previous
 
 
+@pytest.mark.parametrize("allocation", ["production", "equal_seat"])
+@pytest.mark.parametrize("target", ["formal_current", "policy_raw_seat_local"])
+def test_research_nav_semantics_isolates_resume_without_changing_formal(
+    tmp_path, monkeypatch, allocation, target,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    payload = {
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "evaluation_seat_allocation_mode": allocation,
+        "evaluation_target_source": target,
+    }
+    current = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    assert current == svc.build_request_fingerprint(
+        request_payload={**payload, "account_valuation_semantics": "retired_cost_capital"},
+        current_incumbents_snapshot=None,
+    )
+    monkeypatch.setattr(svc, "POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION", "policy_raw_equal_seat_200k_four_50k_v1")
+    old = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
+    assert (current != old) is (allocation == "equal_seat")
+    old_plan = tmp_path / old / "old_plan.json"
+    old_plan.parent.mkdir()
+    old_plan.write_text('{"capital":"cost"}', encoding="utf-8")
+    assert (tmp_path / current / old_plan.name).exists() is (allocation == "production")
+    assert old_plan.read_text(encoding="utf-8") == '{"capital":"cost"}'
+
+
 def test_shared_execution_condition_identity_changes_request_fingerprint() -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -3111,6 +3737,17 @@ def test_shared_execution_condition_identity_changes_request_fingerprint() -> No
     )
 
     assert fingerprint_a != fingerprint_b
+
+    legacy_shared = _shared_execution_identity(svc)
+    legacy_shared.pop("buy_quantity_contract_version")
+    legacy_shared["content_digest"] = svc._canonical_payload_digest({
+        key: value for key, value in legacy_shared.items()
+        if key not in {"status", "reasons", "content_digest", "facts_only"}
+    })
+    payload["shared_execution_condition_identity"] = legacy_shared
+    assert fingerprint_a != svc.build_request_fingerprint(
+        request_payload=payload, current_incumbents_snapshot=None,
+    )
 
 
 @pytest.mark.parametrize("required_lanes", [("F", "R", "A"), ("F", "R")])
@@ -3266,7 +3903,7 @@ def _execution_alignment_fixture(
     shared_identity = _shared_execution_identity(svc)
     identity_body: dict[str, object] = {
         "identity_scope": "named_seat_execution_input_sha256_v1",
-        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS,
+        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "market_snapshot_schema_version": market_snapshot["schema_version"],
         "plan_date": "2026-01-05",
         "execution_date": "2026-01-06",
@@ -3432,6 +4069,11 @@ def test_dry_run_skips_market_snapshot_freeze(
         )
     account_root = tmp_path / "accounting"
     _write_valid_account_snapshots(tmp_path, ["2026-01-05", "2026-01-06"])
+    registry_path = tmp_path / "serving_registry.json"
+    registry_path.write_text(
+        json.dumps({"incumbents": {"stable": {"artifact_id": "dry_run_fixture"}}}),
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(svc, "get_calendar_service", lambda: SimpleNamespace(
         get_trading_days=lambda **kwargs: SimpleNamespace(
@@ -3455,6 +4097,7 @@ def test_dry_run_skips_market_snapshot_freeze(
         replay_mode="rebuild_all_with_current_incumbents", alignment_mode="formal-current",
         snapshot_root=str(snapshot_root), account_snapshot_root=str(account_root),
         generated_plan_root_base=str(tmp_path / "generated"), runtime_channel="research_dry_run",
+        trader_rl_serving_registry_override_path=str(registry_path),
         evaluation_seat_allocation_mode="production", evaluation_target_source="formal_current",
         dry_run=True, write_reports=False,
     )
@@ -3474,6 +4117,8 @@ def test_dry_run_skips_market_snapshot_freeze(
         ("commission", 0.002),
         ("slippage", 0.0008),
         ("execution_semantics", "changed"),
+        ("buy_quantity_contract_version", "legacy"),
+        ("buy_quantity_contract_version", None),
     ],
 )
 def test_lane_comparability_evidence_rejects_shared_condition_drift(

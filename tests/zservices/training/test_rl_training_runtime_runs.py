@@ -497,6 +497,7 @@ def test_stage2_selection_snapshot_alignment_rejects_ordered_candidate_drift(
 
 def test_rl_training_runtime_rejects_stage2_selection_snapshot_drift_before_training(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True)
@@ -528,6 +529,16 @@ def test_rl_training_runtime_rejects_stage2_selection_snapshot_drift_before_trai
             }
         },
     }
+    for day in pd.date_range("2025-07-03", periods=36, freq="D"):
+        date_key = day.strftime("%Y-%m-%d")
+        (runtime_dir / f"{date_key}_stock_selection_by_trader.json").write_text(
+            json.dumps({**binding_payload, "as_of_date": date_key}), encoding="utf-8",
+        )
+
+    def forbidden_algorithm(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("selection drift must be rejected before choosing a learning algorithm")
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._select_algo", forbidden_algorithm)
     selection_artifact.write_text(
         json.dumps(
             {
@@ -771,13 +782,121 @@ def test_rl_training_runtime_marks_manifest_failed_before_reraising_keyboard_int
 
 
 @pytest.fixture(autouse=True)
-def _fast_training_runtime(monkeypatch, tmp_path: Path) -> None:
+def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.training import rl_training_runtime_market_env as market_env
+
     _install_fast_training_stub(monkeypatch)
     monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "rl_training_prepared_cache"))
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
         lambda: [],
     )
+    # Transport tests supply synthetic facts, never the workstation's active model.
+    version = "synthetic_training_transport_v1"
+    facts_root = tmp_path / "synthetic_market_env_facts"
+    facts_root.mkdir()
+    dates = pd.date_range("2023-01-01", "2027-12-31", freq="D", name="trade_date")
+    frame = pd.DataFrame(
+        {"market_env_model_version_id": version, **market_env._build_market_env_default_feature_row()},
+        index=dates,
+    )
+    facts_path = facts_root / f"market_env_daily_facts__000001.SH__{version}.csv"
+    frame.to_csv(facts_path)
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", facts_root)
+
+    def model_context(model_version_id: str) -> dict[str, object]:
+        if model_version_id != version:
+            return {"status": "model_version_missing", "model_version_id": model_version_id}
+        return {
+            "status": "ready", "model_version_id": version,
+            "model_feature_profile": "synthetic_transport", "model_feature_count": 1,
+            "model_training_sample_start_date": "2022-01-01",
+            "model_training_sample_end_date": "2022-12-31",
+            "model_training_sample_dates_source": "synthetic_transport_fixture",
+        }
+
+    monkeypatch.setattr(market_env, "resolve_market_env_model_context", model_context)
+    monkeypatch.setattr(market_env, "resolve_active_market_env_model_context", lambda: model_context(version))
+    monkeypatch.setattr("zservices.training.rl_training_runtime._resolve_active_market_env_version_id", lambda: version)
+    load_calls: list[str] = []
+
+    class SyntheticIndexDataManager:
+        def load_index_data(self, symbol: str, *, start_date: str, end_date: str,
+            with_indicators: bool = False) -> pd.DataFrame:
+            assert symbol == "000001.SH"
+            load_calls.append(symbol)
+            selected = dates[(dates >= pd.Timestamp(start_date)) & (dates <= pd.Timestamp(end_date))]
+            return pd.DataFrame({"trade_date": selected, "close": 100.0, "volume": 1000.0})
+
+    monkeypatch.setattr("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", SyntheticIndexDataManager)
+    return {"version": version, "facts_path": facts_path, "load_calls": load_calls}
+
+
+@pytest.mark.parametrize("invalid_facts", ["missing", "wrong_version"])
+def test_training_transport_fixture_keeps_bound_facts_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    _fast_training_runtime: dict[str, object], invalid_facts: str,
+) -> None:
+    facts_path = _fast_training_runtime["facts_path"]
+    assert isinstance(facts_path, Path)
+    if invalid_facts == "missing":
+        facts_path.rename(facts_path.with_suffix(".unavailable"))
+    else:
+        frame = pd.read_csv(facts_path)
+        frame["market_env_model_version_id"] = "different_synthetic_version"
+        frame.to_csv(facts_path, index=False)
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    def forbidden_learning(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("invalid bound facts must fail before an algorithm is selected")
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._select_algo", forbidden_learning)
+    with pytest.raises(RuntimeError, match="formal_market_env_bound_facts_not_ready"):
+        _run_training_runtime_job(
+            trader_type="stable", runtime_dir=runtime_dir, data_root=data_root, universe_symbols=symbols,
+        )
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
+def test_training_transport_fixture_never_reads_formal_market_env_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _fast_training_runtime: dict[str, object],
+) -> None:
+    from zservices.market_env.model_management import ModelRegistry
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("transport fixture must not read a formal model or active facts")
+
+    monkeypatch.setattr(ModelRegistry, "get_version", forbidden)
+    monkeypatch.setattr(ModelRegistry, "get_current_version", forbidden)
+    monkeypatch.setattr("zservices.training.rl_training_runtime_market_env.load_market_env_daily_facts_frame", forbidden)
+    original_read_csv = pd.read_csv
+
+    def read_csv(path, *args, **kwargs):
+        candidate = Path(path)
+        if "market_env_daily_facts" in candidate.name:
+            assert candidate.is_relative_to(tmp_path)
+        return original_read_csv(path, *args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_csv", read_csv)
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    result = _run_training_runtime_job(
+        trader_type="stable", runtime_dir=runtime_dir, data_root=data_root, universe_symbols=symbols,
+    )
+    assert result.get("success") is True, result
+    _, manifest = _load_manifest_from_result(result)
+    metadata = _manifest_metadata(manifest)
+    assert metadata["market_env_model_version_id"] == _fast_training_runtime["version"]
+    market_env_features = metadata["market_env_features"]
+    assert isinstance(market_env_features, dict)
+    preflight = market_env_features["preflight"]
+    assert isinstance(preflight, dict)
+    assert preflight["effective_ready"] is True
+    assert preflight["effective_source"] == "bound_market_env_daily_facts"
+    assert _fast_training_runtime["load_calls"]
 
 
 globals().update({name: getattr(extracted_tests, name) for name in dir(extracted_tests) if name.startswith("test_")})
@@ -1888,7 +2007,15 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     formal_candidate_payload = json.loads(json.dumps(latest_snapshot_payload))
     formal_candidate_payload["as_of_date"] = "2025-08-07"
     formal_candidate_path = formal_snapshot_root / "2025-08-07_stock_selection_by_trader.json"
-    formal_candidate_path.write_text(json.dumps(formal_candidate_payload), encoding="utf-8")
+    # The paired reference needs every comparison date plus its preceding day.
+    # Keep its terminal pool separate from the changing stage2 training pool.
+    formal_snapshot_contents: dict[Path, str] = {}
+    for day in pd.date_range("2025-07-03", periods=36, freq="D"):
+        date_key = day.strftime("%Y-%m-%d")
+        path = formal_snapshot_root / f"{date_key}_stock_selection_by_trader.json"
+        contents = json.dumps({**formal_candidate_payload, "as_of_date": date_key})
+        path.write_text(contents, encoding="utf-8")
+        formal_snapshot_contents[path] = contents
     selector_manifest_path = runtime_dir / "stable_selector_manifest.json"
     selector_manifest_path.write_text(
         json.dumps(
@@ -1969,6 +2096,7 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     assert data_scope["terminal_snapshot_pool_used"] is False
     assert data_scope["training_snapshot_root"] == snapshot_root.as_posix()
     assert data_scope["paired_raw_snapshot_root_unchanged"] == formal_snapshot_root.as_posix()
+    assert {path: path.read_text(encoding="utf-8") for path in formal_snapshot_contents} == formal_snapshot_contents
     assert data_scope["candidate_union_symbols"] == [
         "000001.SZ",
         "000002.SZ",
@@ -2872,7 +3000,10 @@ def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path
     assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_allows_weak_runtime_reward_shaping_with_cap"
 
 
-def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_path: Path, monkeypatch) -> None:
+def test_rl_training_runtime_blocks_initial_formal_registry_write_without_incumbent(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     def _save_snapshot_capable_fake_artifact(
         self: ModelArtifactStore,
         *,
@@ -2969,33 +3100,23 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
     meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
     compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
-    registry_path = Path(str((meta or {}).get("incumbent_registry_path") or ""))
     assert str((meta or {}).get("training_mode") or "") == "scratch"
     assert int((meta or {}).get("stage1_timesteps_effective") or 0) == 48
     assert int((meta or {}).get("stage2_timesteps_effective") or 0) == 24
-    assert str(registry_path).strip()
-    assert registry_path.is_file()
-    stable_row = _load_incumbent_registry_row(registry_path, "stable")
-    assert list(stable_row.keys()) == ("artifact_id trader_type as_of_date manifest_path signature summary compare_score promotion_decision updated_at_utc").split()
-    assert str(stable_row.get("artifact_id") or "") == str(res.get("artifact_id") or "")
-    assert str(stable_row.get("trader_type") or "") == "stable"
-    assert str(stable_row.get("manifest_path") or "") == Path(str(res.get("manifest_path"))).as_posix()
-    assert isinstance(stable_row.get("signature"), dict)
-    assert isinstance(stable_row.get("summary"), dict)
-    assert isinstance(stable_row.get("promotion_decision"), dict)
-    assert isinstance(stable_row.get("compare_score"), float)
-    assert str(stable_row.get("updated_at_utc") or "").endswith("Z")
-    snapshot_index = json.loads(
-        (_runtime_dir / "model_snapshots" / "rl_trader" / "index.json").read_text(encoding="utf-8")
+    assert bool((meta or {}).get("registry_write_enabled")) is True
+    assert not str((meta or {}).get("incumbent_registry_path") or "").strip()
+    assert bool((meta or {}).get("registry_write_applied")) is False
+    assert bool((meta or {}).get("registry_write_skipped")) is True
+    assert str((meta or {}).get("registry_write_skip_reason") or "") == (
+        "formal_registry_expected_incumbent_missing"
     )
-    current_snapshot = snapshot_index["traders"]["stable"][0]
-    snapshot_manifest = json.loads(
-        (Path(str(current_snapshot["local_snapshot_path"])) / "manifest.json").read_text(encoding="utf-8")
+    assert str((meta or {}).get("bootstrap_incumbent_decision", {}).get("reason") or "") == (
+        "formal_incumbent_promoted"
     )
-    assert snapshot_manifest["status"] == "completed"
-    assert str(snapshot_manifest.get("finished_at_utc") or "").endswith("Z")
-    assert snapshot_manifest["stages"] == manifest["stages"]
-    assert snapshot_manifest["metrics"] == manifest["metrics"]
+    assert str((meta or {}).get("serving_model_snapshots", {}).get("status") or "") == "skipped"
+    assert str((meta or {}).get("serving_model_snapshots", {}).get("reason") or "") == (
+        "formal_registry_expected_incumbent_missing"
+    )
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
     assert str((decision or {}).get("decision") or "") == "promote"
     assert bool((decision or {}).get("promoted")) is True
@@ -4346,9 +4467,14 @@ def test_resolve_incumbent_candidate_keeps_registry_for_scratch_compare_on_signa
     assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
 
 
+@pytest.mark.parametrize("new_identity", [
+    {"stage2_candidate_scope_semantics": "pit_daily_union_v1"},
+    {"buy_quantity_contract_version": "a_share_buy_star_min200_step1_v1"},
+])
 def test_pit_union_signature_blocks_old_registry_continue_but_preserves_compare_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    new_identity: dict[str, str],
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -4360,7 +4486,7 @@ def test_pit_union_signature_blocks_old_registry_continue_but_preserves_compare_
     }
     required_signature = {
         **legacy_signature,
-        "stage2_candidate_scope_semantics": "pit_daily_union_v1",
+        **new_identity,
     }
     registry_path.write_text(
         json.dumps(
@@ -6838,13 +6964,13 @@ def test_rl_training_runtime_blocks_registry_write_for_research_only_diagnostic_
     assert float((second_meta or {}).get("initial_balance") or 0.0) == 10000.0
     assert str((second_meta or {}).get("initial_balance_contract_version") or "") == ("research_custom_initial_balance")
     registry_gate = (second_meta or {}).get("registry_write_gate") if isinstance(second_meta, dict) else {}
-    assert bool((second_meta or {}).get("registry_write_enabled")) is True
+    assert bool((second_meta or {}).get("registry_write_enabled")) is False
     assert bool((registry_gate or {}).get("allowed")) is False
     assert str((registry_gate or {}).get("reason") or "") == "research_only_lane_forbids_registry_write"
     assert bool((second_meta or {}).get("registry_write_skipped")) is True
-    assert str((second_meta or {}).get("registry_write_skip_reason") or "") == "research_only_lane_forbids_registry_write"
+    assert str((second_meta or {}).get("registry_write_skip_reason") or "") == "registry_write_disabled"
     serving_snapshots = (second_meta or {}).get("serving_model_snapshots") if isinstance(second_meta, dict) else {}
     assert str((serving_snapshots or {}).get("status") or "") == "skipped"
-    assert str((serving_snapshots or {}).get("reason") or "") == "research_only_lane_forbids_registry_write"
+    assert str((serving_snapshots or {}).get("reason") or "") == "registry_write_disabled"
     stable_row = _load_incumbent_registry_row(registry_path, "stable")
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")

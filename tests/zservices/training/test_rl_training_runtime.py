@@ -23,6 +23,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.training.rl_training_runtime import (
@@ -1477,7 +1478,7 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
-                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+                "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
                 "temporal_oos_qualification": {
                     "status": "ok",
                     "challenger_training_as_of_date": "2026-06-05",

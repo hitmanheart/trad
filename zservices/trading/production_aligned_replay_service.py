@@ -16,7 +16,7 @@ import os
 import time
 import uuid
 from collections.abc import Mapping, MutableMapping, Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +27,7 @@ from share.contracts.model_version_contracts import (
     RL_SERVING_DATE_SEMANTICS as REPLAY_RL_SERVING_DATE_SEMANTICS,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.accounting.account_snapshot_service import (
     ACCOUNT_EVENT_ORDERING_SEMANTICS,
@@ -79,6 +80,9 @@ LOCK_PATH = RUNTIME_DIR / "locks" / "production_aligned_replay.lock"
 GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"
 REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH = Path("research_inputs") / "fair25d_evidence_seed.json"
 REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS = "replay_bound_pit_only_v1"
+REPLAY_SELECTOR_INPUT_FREEZE_SEMANTICS = "run_local_selector_snapshot_copy_v1"
+REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS = "run_scoped_sector_calibration_v1"
+REPLAY_BOUND_MARKET_ENV_INPUT_FREEZE_SEMANTICS = "run_scoped_bound_market_env_csv_v1"
 RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
 
 SUPPORTED_REPLAY_MODES = {
@@ -342,6 +346,13 @@ def _build_policy_raw_signals(
         for symbol in raw_active_symbols
         if str(symbol).strip()
     } if isinstance(raw_active_symbols, list) else set()
+    serving_status = str(serving_summary.get("status") or "").strip().lower()
+    serving_error = str(serving_summary.get("error") or "").strip()
+    if serving_status == "error" or serving_error:
+        upstream_reason = serving_error or "rl_serving_error"
+        raise ValueError(
+            f"policy_raw_target_rows_upstream_error:{trader_type}:{upstream_reason}"
+        )
     # The policy-RAW adapter replaces the executable plan's top-level signals
     # with the frozen serving rows. Carry the serving identity onto each row so
     # the resulting research artifact remains consumable by the shared plan
@@ -861,6 +872,7 @@ def _unavailable_shared_execution_condition_identity(
     body: JsonDict = {
         "identity_version": SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
         "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "calendar_digest": _canonical_payload_digest([str(day) for day in trading_days]),
         "expected_transition_count": max(0, len(trading_days) - 1),
         "transition_market_identities": [],
@@ -962,6 +974,7 @@ def _freeze_shared_execution_conditions(
     body: JsonDict = {
         "identity_version": SHARED_EXECUTION_CONDITION_IDENTITY_VERSION,
         "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
         "commission": float(commission),
         "slippage": float(slippage),
         "cost_model_id": str(cost_model_id),
@@ -1993,13 +2006,30 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     return issues
 
 
+def _uses_frozen_replay_selector_inputs(request_payload: Mapping[str, object]) -> bool:
+    return (
+        str(request_payload.get("alignment_mode") or "") == "formal-current"
+        and str(request_payload.get("replay_mode") or "") == "rebuild_all_with_current_incumbents"
+        and str(request_payload.get("evaluation_seat_allocation_mode") or "") == "equal_seat"
+        and _is_policy_raw_evaluation_target_source(str(request_payload.get("evaluation_target_source") or ""))
+    )
+
+
 def build_request_fingerprint(
     *,
     request_payload: Mapping[str, object],
     current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> str:
+    research_nav_semantics = (
+        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+        if str(request_payload.get("evaluation_seat_allocation_mode") or "") == "equal_seat"
+        else ""
+    )
     compact_request = {
-        "account_valuation_semantics": f"{ACCOUNT_VALUATION_SEMANTICS}:{ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS}",
+        "account_valuation_semantics": (
+            f"{ACCOUNT_VALUATION_SEMANTICS}:{ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS}"
+            + (f":{research_nav_semantics}" if research_nav_semantics else "")
+        ),
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(request_payload.get("end_date") or ""),
         "evaluation_trading_days": _list_or_empty(request_payload.get("evaluation_trading_days")),
@@ -2061,6 +2091,10 @@ def build_request_fingerprint(
     ):
         compact_request["market_env_evidence_semantics"] = REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS
     incumbents_digest = None
+    if _uses_frozen_replay_selector_inputs(request_payload):
+        compact_request["selector_input_freeze_semantics"] = REPLAY_SELECTOR_INPUT_FREEZE_SEMANTICS
+        compact_request["sector_input_freeze_semantics"] = REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS
+        compact_request["bound_market_env_input_freeze_semantics"] = REPLAY_BOUND_MARKET_ENV_INPUT_FREEZE_SEMANTICS
     if str(request_payload.get("replay_mode") or "") in {"rebuild_missing_artifacts", "rebuild_all_with_current_incumbents"}:
         compact_request["rl_serving_date_semantics"] = REPLAY_RL_SERVING_DATE_SEMANTICS
         if _is_policy_raw_evaluation_target_source(
@@ -2206,6 +2240,42 @@ def _content_digest_for_file_set(
     }
 
 
+def _freeze_replay_selector_snapshots(
+    *,
+    snapshot_root: Path,
+    generated_plan_root: Path,
+    trading_days: list[str],
+    expected_content_digest: str,
+) -> Path:
+    """Bind plan generation to run-owned files matching its original identity."""
+    if not trading_days or not expected_content_digest:
+        raise ValueError("frozen_selector_input_identity_missing")
+    frozen_root = generated_plan_root / "research_inputs" / "selector_snapshots"
+    frozen_root.mkdir(parents=True, exist_ok=True)
+    relative_paths: list[str] = []
+    for day in trading_days:
+        as_of = date.fromisoformat(day)
+        source = snapshot_path_for(snapshot_root=snapshot_root, as_of=as_of)
+        target = snapshot_path_for(snapshot_root=frozen_root, as_of=as_of)
+        payload = source.read_bytes()
+        try:
+            with target.open("xb") as stream:
+                stream.write(payload)
+        except FileExistsError:
+            if target.read_bytes() != payload:
+                raise ValueError(f"frozen_selector_input_existing_content_mismatch:{day}") from None
+        relative_paths.append(target.relative_to(frozen_root).as_posix())
+    identity = _content_digest_for_file_set(
+        root=frozen_root,
+        pattern="*_stock_selection_by_trader.json",
+        source_kind="selector_snapshot_root",
+        relative_paths=relative_paths,
+    )
+    if identity.get("status") != "ok" or identity.get("content_digest") != expected_content_digest:
+        raise ValueError("frozen_selector_input_copy_digest_mismatch")
+    return frozen_root
+
+
 def _build_frozen_replay_input_digests(
     *,
     snapshot_root: Path,
@@ -2301,6 +2371,8 @@ def _build_lane_comparability_evidence(
         shared_execution_condition_identity.get("content_digest") or ""
     ):
         alignment_reasons.append("shared_execution_condition_identity_incomplete")
+    if shared_execution_condition_identity.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION:
+        alignment_reasons.append("shared_execution_buy_quantity_contract_invalid")
 
     for index, execution_date in enumerate(expected_execution_days, start=1):
         plan_date = str(trading_days[index - 1])
@@ -2309,6 +2381,8 @@ def _build_lane_comparability_evidence(
             alignment_reasons.append(f"execution_identity_missing:{execution_date}")
             continue
         actual_identity = _dict_or_empty(execution_row.get("execution_input_identity"))
+        if actual_identity.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION:
+            alignment_reasons.append(f"shared_execution_condition_changed:{execution_date}:buy_quantity_contract_version")
         required_identity_fields = (
             "digest",
             "daily_digest",
@@ -3191,23 +3265,28 @@ class ProductionAlignedReplayRequest:
 
 
 def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> JsonDict:
-    if (_is_policy_raw_evaluation_target_source(str(request.evaluation_target_source).strip().lower())
-        and str(request.replay_mode).strip().lower() == "rebuild_all_with_current_incumbents"
-        and str(request.alignment_mode).strip().lower() == "formal-current"):
-        from zservices.training import rl_serving_runtime_observation as serving_inputs
+    with ExitStack() as input_scope:
+        if (_is_policy_raw_evaluation_target_source(str(request.evaluation_target_source).strip().lower())
+            and str(request.replay_mode).strip().lower() == "rebuild_all_with_current_incumbents"
+            and str(request.alignment_mode).strip().lower() == "formal-current"):
+            from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+            from zservices.training import rl_serving_runtime_observation as serving_inputs
 
-        snapshot = serving_inputs.get_bound_serving_risk_snapshot()
-        if snapshot is None:
-            _, snapshot = serving_inputs.capture_initial_risk_config_snapshot()
-        policy_snapshot = serving_inputs.get_bound_serving_policy_snapshot()
-        if policy_snapshot is None:
-            _, policy_snapshot = serving_inputs.capture_initial_policy_config_snapshot()
-        with serving_inputs.use_bound_serving_risk_snapshot(snapshot), serving_inputs.use_bound_serving_policy_snapshot(policy_snapshot):
-            return _run_production_aligned_replay_impl(request)
-    return _run_production_aligned_replay_impl(request)
+            snapshot = serving_inputs.get_bound_serving_risk_snapshot()
+            if snapshot is None:
+                _, snapshot = serving_inputs.capture_initial_risk_config_snapshot()
+            policy_snapshot = serving_inputs.get_bound_serving_policy_snapshot()
+            if policy_snapshot is None:
+                _, policy_snapshot = serving_inputs.capture_initial_policy_config_snapshot()
+            input_scope.enter_context(serving_inputs.use_bound_serving_risk_snapshot(snapshot))
+            input_scope.enter_context(serving_inputs.use_bound_serving_policy_snapshot(policy_snapshot))
+            input_scope.enter_context(freeze_sector_env_calibration_snapshot())
+        return _run_production_aligned_replay_impl(request, input_scope=input_scope)
 
 
-def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest) -> JsonDict:
+def _run_production_aligned_replay_impl(
+    request: ProductionAlignedReplayRequest, *, input_scope: ExitStack,
+) -> JsonDict:
     started_monotonic = time.monotonic()
     trader_types = _normalize_trader_types(request.trader_types)
     horizons = _normalize_horizons(request.horizons)
@@ -3578,6 +3657,50 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
             _write_report_artifacts(report=out, request=request)
             return out
 
+    if _uses_frozen_replay_selector_inputs(request_payload):
+        from zservices.training.rl_training_runtime_training_setup_helpers import (
+            build_replay_sector_calibration_identity,
+            freeze_replay_bound_market_env_inputs,
+        )
+
+        selection_identity = _dict_value_or_empty(request_payload, "selection_identity")
+        try:
+            sector_identity = build_replay_sector_calibration_identity(
+                registry_path=str(serving_registry_path), trader_types=trader_types,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            out["status"] = "error"
+            out["reason"] = "policy_raw_sector_calibration_identity_unavailable"
+            out["error"] = str(exc)
+            _write_report_artifacts(report=out, request=request)
+            return out
+        if "sector_calibration" in selection_identity and selection_identity["sector_calibration"] != sector_identity:
+            out["status"] = "error"
+            out["reason"] = "policy_raw_sector_calibration_identity_mismatch"
+            _write_report_artifacts(report=out, request=request)
+            return out
+        request_payload["selection_identity"] = {**selection_identity, "sector_calibration": sector_identity}
+
+        try:
+            bound_identities = input_scope.enter_context(freeze_replay_bound_market_env_inputs(
+                registry_paths=[str(serving_registry_path)], trader_types=trader_types, plan_dates=trading_days,
+            ))
+            bound_market_env_identity = bound_identities[str(serving_registry_path)]
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            out["status"] = "error"
+            out["reason"] = "policy_raw_bound_market_env_identity_unavailable"
+            out["error"] = str(exc)
+            _write_report_artifacts(report=out, request=request)
+            return out
+        if "bound_market_env" in selection_identity and selection_identity["bound_market_env"] != bound_market_env_identity:
+            out["status"] = "error"
+            out["reason"] = "policy_raw_bound_market_env_identity_mismatch"
+            _write_report_artifacts(report=out, request=request)
+            return out
+        request_payload["selection_identity"] = {
+            **_dict_value_or_empty(request_payload, "selection_identity"), "bound_market_env": bound_market_env_identity,
+        }
+
     request_fingerprint = build_request_fingerprint(
         request_payload={
             **dict(request_payload),
@@ -3747,6 +3870,15 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
                 _write_report_artifacts(report=out, request=request)
                 return out
 
+        plan_generation_snapshot_root = snapshot_root
+        if not bool(request.dry_run) and _uses_frozen_replay_selector_inputs(request_payload):
+            plan_generation_snapshot_root = _freeze_replay_selector_snapshots(
+                snapshot_root=snapshot_root,
+                generated_plan_root=effective_plan_root,
+                trading_days=list(trading_days),
+                expected_content_digest=str(selector_snapshot_digest.get("content_digest") or ""),
+            )
+
         coverage_before = _inspect_plan_coverage(
             plan_root=effective_plan_root,
             trading_days=trading_days,
@@ -3814,7 +3946,7 @@ def _run_production_aligned_replay_impl(request: ProductionAlignedReplayRequest)
                     )
                 backfill_summary = _rebuild_all_plans_with_current_incumbents(
                     plan_root=effective_plan_root,
-                    snapshot_root=snapshot_root,
+                    snapshot_root=plan_generation_snapshot_root,
                     account_snapshot_root=(
                         Path(str(request.account_snapshot_root))
                         if str(request.account_snapshot_root or "").strip()

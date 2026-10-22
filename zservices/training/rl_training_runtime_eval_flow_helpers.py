@@ -26,6 +26,7 @@ from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
     RL_SERVING_DATE_SEMANTICS,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 from zservices.trading.production_aligned_replay_account_timeline import (
     ROLLING_RESEARCH_SEED_SOURCE,
@@ -2307,6 +2308,7 @@ def _build_formal_reference_compare_summary(
     expected_replay_mode = POLICY_RAW_ORDER_REPLAY_MODE if evaluation_target_source == "policy_raw_seat_local" else FORMAL_CURRENT_ORDER_REPLAY_MODE
     execution_semantics_ok = (
         str(candidate_payload.get("replay_mode") or "").strip() == expected_replay_mode and str(candidate_payload.get("execution_semantics") or "").strip() == NAMED_SEAT_EXECUTION_SEMANTICS
+        and candidate_payload.get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION
     )
     # Full plan-file coverage is necessary but not sufficient. The offline evaluator
     # intentionally removes return metrics when the 25d signal evidence is weak;
@@ -2589,6 +2591,9 @@ def _build_rolling_research_account_evidence(
     execution_days = [dict(item) for item in _list_value(rolling_account, "execution_days") if isinstance(item, dict)]
     observed_execution_days = [str(item.get("execution_date") or "").strip() for item in execution_days]
     observed_execution_semantics = {str(item.get("execution_semantics") or "").strip() for item in execution_days}
+    quantity_versions_current = all(
+        _dict_value(item, "execution_input_identity").get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION for item in execution_days
+    )
     account_root = _resolve_existing_path(str(rolling_account.get("account_snapshot_root") or ""))
     account_epoch = _read_json_dict(account_root / "account_epoch.json" if isinstance(account_root, Path) else None)
     history_root = (
@@ -2605,6 +2610,7 @@ def _build_rolling_research_account_evidence(
     observed_execution_day_count = _int_or_default(rolling_account.get("execution_day_count"), 0)
     execution_timeline_complete = (
         observed_execution_day_count == len(expected_evaluation_days) and observed_execution_days == expected_evaluation_days and observed_execution_semantics == {NAMED_SEAT_EXECUTION_SEMANTICS}
+        and quantity_versions_current
     )
     epoch_ready = (
         str(account_epoch.get("source") or "").strip() == ROLLING_RESEARCH_SEED_SOURCE

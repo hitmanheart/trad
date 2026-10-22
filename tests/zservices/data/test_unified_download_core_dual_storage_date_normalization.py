@@ -261,6 +261,85 @@ def test_convert_cyq_snapshot_batch_deduplicates_existing_rows(tmp_path: Path) -
     assert out["trade_date"].tolist() == ["20260901", "20260902"]
 
 
+@pytest.mark.parametrize("conversion", ["daily", "batch"])
+@pytest.mark.parametrize("missing_date", ["20260825", "20260826"])
+@pytest.mark.parametrize("timestamp_history", [False, True])
+def test_convert_cyq_sparse_snapshots_preserve_unreplaced_symbol_history(
+    tmp_path: Path, conversion: str, missing_date: str, timestamp_history: bool
+) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.providers.cyq_feature_provider import CyqFeatureProvider
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    symbol = "000538.SZ"
+    relative_path = f"stock/cyq_perf/symbol/{symbol}_cyq_perf.csv"
+    dates = ["20260824", "20260825", "20260826"]
+    original_costs = [49.0, 50.0, 51.0]
+    absent_path = tmp_path / "stock/cyq_perf/symbol/000498.SZ_cyq_perf.csv"
+    _write_csv(absent_path, [{"ts_code": "000498.SZ", "trade_date": dates[1], "cost_50pct": 12.0}])
+    absent_before = absent_path.read_bytes()
+    _write_csv(
+        tmp_path / relative_path,
+        [
+            {
+                "ts_code": symbol,
+                "trade_date": (
+                    f"{day[:4]}-{day[4:6]}-{day[6:]} 00:00:00" if timestamp_history else day
+                ),
+                "cost_50pct": cost,
+            }
+            for day, cost in zip(dates, original_costs, strict=True)
+        ],
+    )
+    for day in dates[1:]:
+        _write_csv(
+            tmp_path / f"stock/cyq_perf/daily/{day}_cyq_perf.csv",
+            [{"ts_code": "000001.SZ" if day == missing_date else symbol,
+              "trade_date": day, "cost_50pct": 99.0}],
+        )
+    expected_costs = [
+        cost if day in {dates[0], missing_date} else 99.0
+        for day, cost in zip(dates, original_costs, strict=True)
+    ]
+    for _ in range(2):
+        if conversion == "daily":
+            for day in dates[1:]:
+                core.convert_date_snapshot_to_symbol_store(DataType.CYQ_PERF, trade_date=day)
+        else:
+            core.convert_date_snapshots_to_symbol_store(
+                DataType.CYQ_PERF, start_date=dates[1], end_date=dates[2]
+            )
+        out = pd.read_csv(tmp_path / relative_path, dtype={"trade_date": str})
+        assert out["trade_date"].tolist() == dates
+        assert out["cost_50pct"].tolist() == expected_costs
+        assert absent_path.read_bytes() == absent_before
+        meta = core.metadata_manager.get_index_mapping(DataType.CYQ_PERF)[symbol]
+        assert meta["record_count"] == 3
+        assert meta["start_date"] == dates[0]
+        assert meta["end_date"] == dates[-1]
+
+    class ConvertedStoreReader:
+        def load_cyq_perf(
+            self, *, symbol: str, start_date: str | None = None, end_date: str | None = None
+        ) -> pd.DataFrame:
+            return pd.read_csv(
+                tmp_path / f"stock/cyq_perf/symbol/{symbol}_cyq_perf.csv",
+                dtype={"trade_date": str},
+            )
+
+    stock = pd.DataFrame(
+        {"close": expected_costs}, index=pd.to_datetime(dates, format="%Y%m%d")
+    )
+    attached = CyqFeatureProvider(ConvertedStoreReader()).attach_cyq_features_to_stock_df(
+        stock_df=stock, symbol=symbol
+    )
+    assert attached.index.equals(stock.index)
+    assert attached["cyq_cost_50pct"].tolist() == expected_costs
+
+
 def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_timestamp_like_trade_date(
     tmp_path: Path,
 ) -> None:
@@ -603,6 +682,7 @@ def test_index_snapshot_unavailable_preserves_existing_store(
 def test_index_symbol_write_failure_preserves_history_and_retry_uses_same_contract(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
     from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
@@ -615,17 +695,17 @@ def test_index_symbol_write_failure_preserves_history_and_retry_uses_same_contra
     target = core.data_root / "index/daily/000300.SH_daily.csv"
     _write_csv(target, [row])
     before = target.read_bytes()
-    writer = core._write_dataframe_csv
+    commit = AtomicFileWriter._atomic_commit
     attempts = 0
 
-    def fail_once(*, df: pd.DataFrame, full_path: Path) -> None:
+    def fail_once(writer: AtomicFileWriter) -> None:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise OSError("isolated write failure before persistence")
-        writer(df=df, full_path=full_path)
+            raise OSError("isolated write failure before atomic commit")
+        commit(writer)
 
-    monkeypatch.setattr(core, "_write_dataframe_csv", fail_once)
+    monkeypatch.setattr(AtomicFileWriter, "_atomic_commit", fail_once)
     new = pd.DataFrame([{**row, "date": "2026-05-08"}])
     with pytest.raises(OSError, match="isolated write failure"):
         core._save_data(DataType.INDEX_DAILY, "000300.SH", new, trade_date=None)

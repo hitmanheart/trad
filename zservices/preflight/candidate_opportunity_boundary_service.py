@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict, cast
 
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_trading_plan_offline_evaluation_report,
 )
@@ -396,10 +397,10 @@ def _advance_fixed_hold_signals(
             price = _float(entry_prices.get(symbol), default=0.0)
             if price <= 0.0 or initial_capital <= 0.0:
                 continue
-            # A-share buys execute in 100-share lots. A fixed-hold opportunity
-            # must allocate enough target value for one lot or it is not
-            # achievable under the frozen account and position limits.
-            entry_weight = max(entry_weight, (price * 100.0 / initial_capital) + 1e-12)
+            # Use the same minimum submission as the offline execution consumer.
+            # An unreachable minimum must not consume exposure or an order slot.
+            minimum_shares = get_buy_quantity_rule(symbol).minimum
+            entry_weight = max(entry_weight, (price * minimum_shares / initial_capital) + 1e-12)
         if current_weight + entry_weight > limits.max_position + 1e-9:
             continue
         if gross_weight + entry_weight > limits.target_gross_exposure + 1e-9:
@@ -678,7 +679,7 @@ def generate_candidate_opportunity_boundary_report(
     rl_reachable_oracle_plan_root = research_root / "rl_reachable_oracle_plans"
     rl_selected_fixed_root = research_root / "rl_selected_fixed_hold"
     report: JsonDict = {
-        "schema_version": "candidate_opportunity_boundary_v3_0",
+        "schema_version": "candidate_opportunity_boundary_v3_1",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,
@@ -1051,7 +1052,7 @@ def generate_current_fair25d_opportunity_boundary_bundle(
         }
 
     bundle: JsonDict = {
-        "schema_version": "current_fair25d_opportunity_boundary_bundle_v7",
+        "schema_version": "current_fair25d_opportunity_boundary_bundle_v8",
         "generated_at": _utc_now_iso(),
         "read_only": True,
         "research_only": True,

@@ -583,6 +583,7 @@ def _bound_execution_market(
     expected = _build_execution_input_identity(
         market_snapshot=frozen, parsed_orders=[], plan_date=plan_day,
         execution_date=day, commission=commission, slippage=slippage,
+        buy_quantity_contract_version=str(identity.get("buy_quantity_contract_version", "")),
     )
     if any(observed.get(key) != value for key, value in expected.items() if key not in {"digest", "plan_set_digest"}):
         raise ValueError("market_identity_binding_invalid")
@@ -621,7 +622,10 @@ def _f_a_market_evidence_error(
     a_plan_root = research / "plans" / "A" / "validated" / plan_day / str(selection.get("request_id") or "")
     a_plan = (_read_json(a_plan_root / "trading_plan_final.json") or {}) if a_allowed else {}
     try:
-        formal_orders = _validate_formal_orders(plan=f_plan, plan_date=plan_day)
+        f_quantity_version = str(_dict_or_empty(receipt.get("execution_input_identity")).get("buy_quantity_contract_version", ""))
+        formal_orders = _validate_formal_orders(
+            plan=f_plan, plan_date=plan_day, buy_quantity_contract_version=f_quantity_version,
+        )
         order_count = receipt.get("order_count")
         fill_count = receipt.get("fill_count")
         rejected_count = receipt.get("rejected_count")
@@ -640,6 +644,17 @@ def _f_a_market_evidence_error(
             account=a_account, plan=a_plan, plan_day=plan_day, day=day,
             execution_allowed=a_allowed, fills=a_fills,
         )
+        a_receipt = None
+        if a_allowed and (a_symbols or f_symbols):
+            a_receipt = load_unified_a_execution_receipt(
+                account_root=a_account, plan_root=a_plan_root,
+                plan_date=plan_day, execution_date=day,
+            )
+            if a_receipt is None:
+                return prefix + "a_market_receipt_missing"
+            a_quantity_version = str(_dict_or_empty(a_receipt.get("execution_input_identity")).get("buy_quantity_contract_version", ""))
+            if a_quantity_version != f_quantity_version:
+                return prefix + "buy_quantity_contract_mismatch"
         markets: list[JsonDict] = []
         if f_symbols:
             market_raw = receipt.get("execution_market_snapshot")
@@ -654,6 +669,7 @@ def _f_a_market_evidence_error(
             expected = _build_execution_input_identity(
                 market_snapshot=frozen, parsed_orders=orders, plan_date=plan_day,
                 execution_date=day, commission=f_cost[1], slippage=f_cost[2],
+                buy_quantity_contract_version=f_quantity_version,
             )
             if identity != expected or receipt.get("fill_count") != len(fills) or any(
                 fill.get("execution_input_digest") != identity.get("digest") for fill in fills
@@ -663,10 +679,6 @@ def _f_a_market_evidence_error(
         if a_symbols:
             if not a_allowed:
                 return prefix + "a_carry_forward_market_unbound"
-            a_receipt = load_unified_a_execution_receipt(
-                account_root=a_account, plan_root=a_plan_root,
-                plan_date=plan_day, execution_date=day,
-            )
             a_market = _read_json(research / "execution_market_snapshots" / f"{day}.json")
             if a_receipt is None or a_market is None:
                 return prefix + "a_market_receipt_missing"

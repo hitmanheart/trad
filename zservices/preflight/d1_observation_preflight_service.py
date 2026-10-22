@@ -636,7 +636,12 @@ def run_d1_observation_preflight(
             reason=str(payload["reason"]),
             as_of_yyyymmdd=as_of_yyyymmdd,
             source_latest_dates=source_latest_dates,
-            cyq_missing_symbols=cyq_missing_symbols,
+            # New-symbol bootstrap skips existing files and cannot repair
+            # their intermediate gaps. Keep those in the original gap facts
+            # and use the existing manual alignment investigation hint.
+            cyq_missing_symbols=[
+                sym for sym in cyq_missing_symbols if sym not in cyq_missing_trade_dates_by_symbol
+            ],
             cyq_missing_columns_by_symbol=cyq_missing_columns_by_symbol,
         )
         if write_report:

@@ -1746,14 +1746,18 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 else:
                     existing = pd.DataFrame()
 
+                replacement_dates = batch_date_values
+                if data_type == DataType.CYQ_PERF:
+                    # Sparse daily snapshots do not invalidate an absent symbol's history.
+                    replacement_dates = set(grp[date_col].dropna().astype(str).tolist())
                 if (
                     data_type != DataType.INDEX_DAILY
                     and not existing.empty
                     and date_col in existing.columns
-                    and batch_date_values
+                    and replacement_dates
                 ):
                     existing = _drop_replaced_symbol_store_dates(
-                        existing, date_col=date_col, trade_dates=sorted(batch_date_values),
+                        existing, date_col=date_col, trade_dates=sorted(replacement_dates),
                     )
 
                 combined = pd.concat([existing, grp], ignore_index=True)
@@ -2430,7 +2434,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             combined = pd.concat([existing, df], ignore_index=True)
             combined = sanitize_index_daily_ohlcv_frame(combined)
             combined["date"] = combined["date"].dt.strftime("%Y-%m-%d")
-            self._write_dataframe_csv(df=combined, full_path=full_path)
+            AtomicFileWriter.write_csv(combined, full_path, backup=False, index=False)
         elif storage_mode == "symbol_based" and full_path.exists():
             self._write_symbol_based_file(full_path=full_path, rel_path=rel_path, df=df)
         else:

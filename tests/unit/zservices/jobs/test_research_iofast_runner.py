@@ -323,6 +323,79 @@ class _Fair25dRunnerScheduler(_RunnerScheduler):
         self._handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = _handle
 
 
+@pytest.mark.parametrize(
+    "setup_error", [RuntimeError("setup failed"), ValueError("invalid setup")]
+)
+@pytest.mark.parametrize("retryable_before_setup", [False, True])
+def test_explicit_runner_closes_claim_after_scheduler_setup_failure(
+    tmp_path: Path, setup_error: Exception, retryable_before_setup: bool
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task()
+    task.metadata["research_retryable_failure"] = retryable_before_setup
+    store.submit(task)
+    other = _research_task("other")
+    other.metadata["months"] = 19
+    store.submit(other)
+    other_path = tmp_path / "jobs" / "other.json"
+    other_before = other_path.read_bytes()
+    setup_calls = 0
+
+    def fail_setup() -> object:
+        nonlocal setup_calls
+        setup_calls += 1
+        raise setup_error
+
+    result = run_research_job_once(
+        job_id=task.task_id, runner_id="setup-failure-test",
+        store=store, scheduler_factory=fail_setup,
+    )
+
+    assert result == {"status": "failed", "job_id": task.task_id}
+    persisted = json.loads((tmp_path / "jobs" / f"{task.task_id}.json").read_text())
+    assert persisted["status"] == "failed"
+    assert persisted["attempt_count"] == 1
+    assert "lease_owner" not in persisted
+    assert "lease_expires_at_utc" not in persisted
+    assert persisted["task"]["status"] == "failed"
+    assert persisted["task"]["error_message"] == (
+        f"research_scheduler_initialization_failed:{type(setup_error).__name__}"
+    )
+    assert persisted["task"]["metadata"]["research_retryable_failure"] is False
+    assert persisted["task"]["metadata"]["months"] == 18
+    assert other_path.read_bytes() == other_before
+    assert run_research_job_once(
+        job_id=task.task_id, runner_id="second-attempt",
+        store=store, scheduler_factory=fail_setup,
+    ) == {"status": "skipped", "reason": "job_not_claimable", "job_id": task.task_id}
+    assert setup_calls == 1
+
+
+@pytest.mark.parametrize(
+    "interruption", [KeyboardInterrupt(), SystemExit(2)]
+)
+def test_setup_failure_handling_does_not_swallow_running_task_interruptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interruption: BaseException
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_research_task())
+    scheduler = _RunnerScheduler([])
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+
+    def interrupt_handler(_task: DataUpdateTask, _context: object) -> None:
+        raise interruption
+
+    scheduler._handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = interrupt_handler
+    with pytest.raises(type(interruption)):
+        run_research_job_once(
+            job_id="research-task", runner_id="interruption-test",
+            store=store, scheduler_factory=lambda: scheduler,
+        )
+    persisted = json.loads((tmp_path / "jobs" / "research-task.json").read_text())
+    assert persisted["status"] != "succeeded"
+    assert "research_scheduler_initialization_failed" not in str(persisted)
+
+
 def test_explicit_runner_executes_claimed_job_without_request_inbox(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

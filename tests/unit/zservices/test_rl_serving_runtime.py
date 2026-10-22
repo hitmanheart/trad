@@ -332,6 +332,80 @@ def _serving_sector_calibration_meta(*, binding_version=RL_SECTOR_CALIBRATION_BI
     }
 
 
+@pytest.mark.parametrize("freeze_inputs", [False, True])
+def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
+    serving_date_contract, monkeypatch, tmp_path, freeze_inputs,
+):
+    from contextlib import nullcontext
+
+    from strategies.ai_traders.trader_stable_observation import D1_SECTOR_FEATURE_NAMES
+    from tests.unit.zservices.sector.test_sector_feature_provider import (
+        _build_cached_stock,
+        _FakeUdm,
+        _write_sector_calibration,
+    )
+    from zservices.sector.sector_feature_provider import (
+        SectorFeatureProvider,
+        freeze_sector_env_calibration_snapshot,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    latest = tmp_path / "runtime_data" / "sector_env_model_last.json"
+    _write_sector_calibration(latest, high=0.2)
+    predict, captured = serving_date_contract
+    captured["meta_overrides"] = {
+        "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
+        "sector_features": {"calibration": {
+            "ready": True, "model_version_id": "legacy_source_label",
+            "source": "runtime_data/sector_env_model_last.json",
+        }},
+    }
+    prices = _build_price_df([10.0 + i / 10.0 for i in range(80)])
+    original_prices = prices.copy(deep=True)
+    owned = {"000001.SZ": {"shares_total": 100.0, "sellable_shares": 100.0, "avg_cost": 10.0}}
+    original_owned = json.dumps(owned, sort_keys=True)
+    producers = []
+
+    def produce_and_predict():
+        produced = _build_cached_stock(SectorFeatureProvider(_FakeUdm(), cache_root=tmp_path / "cache"))
+        producers.append(produced.copy(deep=True))
+        frame = prices.copy(deep=True)
+        # Synthetic observation history: repeat the two real producer rows over
+        # fixed price dates so window scaling sees both heat levels.
+        row_indices = np.arange(len(frame)) % len(produced)
+        for column in D1_SECTOR_FEATURE_NAMES:
+            frame[column] = produced[column].to_numpy()[row_indices]
+        original_frame = frame.copy(deep=True)
+        result = predict({"000001.SZ": frame}, as_of=str(prices["date"].iloc[-1].date()), owned=owned)
+        assert result["diagnostics"]["sector_calibration_binding"]["status"] == "legacy_external_input"
+        pd.testing.assert_frame_equal(frame, original_frame)
+        env = captured["envs"][-1]._get_or_create_symbol_env("000001.SZ")
+        np.testing.assert_array_equal(env.data["sector_heat_level_code"], original_frame["sector_heat_level_code"])
+        return captured["observations"][-1].copy()
+
+    scope = freeze_sector_env_calibration_snapshot() if freeze_inputs else nullcontext()
+    with scope:
+        first = produce_and_predict()
+        _write_sector_calibration(latest, high=0.8)
+        second = produce_and_predict()
+
+    assert producers[0].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == 1.0
+    assert producers[1].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == (1.0 if freeze_inputs else 0.0)
+    assert np.array_equal(first, second) is freeze_inputs
+    pd.testing.assert_frame_equal(
+        producers[0][list(D1_SECTOR_FEATURE_NAMES)].drop(columns="sector_heat_level_code"),
+        producers[1][list(D1_SECTOR_FEATURE_NAMES)].drop(columns="sector_heat_level_code"),
+    )
+    third = produce_and_predict()
+    assert producers[2].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == 0.0
+    assert not np.array_equal(first, third)
+    assert captured["live_states"][0] == captured["live_states"][1] == captured["live_states"][2]
+    pd.testing.assert_frame_equal(prices, original_prices)
+    assert json.dumps(owned, sort_keys=True) == original_owned
+
+
 def test_public_serving_sector_calibration_binding_overrides_upstream_code_and_ignores_latest(serving_date_contract, monkeypatch):
     from zservices.sector import sector_feature_provider as sector
 
@@ -901,6 +975,29 @@ def test_live_seat_runtime_research_budget_filter_preserves_holdings_and_selecto
     assert filter_diag["budget"] == 5_000.0
     excluded = _require_object_list(filter_diag["excluded_preview"])
     assert _require_json_dict(excluded[0])["reason"] == "candidate_one_lot_exceeds_budget"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_research_budget_filter_uses_star_minimum_without_changing_formal_candidates(enabled: bool) -> None:
+    from zservices.training.rl_serving_runtime_observation import _apply_research_candidate_budget_filter
+
+    ranked = ["688601.SH", "000001.SZ"]
+    kept, diagnostic = _apply_research_candidate_budget_filter(
+        ranked_symbols=ranked, available_symbols=set(ranked), held_symbols=[],
+        last_prices={symbol: 10.0 for symbol in ranked}, approved_buying_power=1_500.0,
+        deployable_cash=1_500.0,
+        research_filter={"enabled": enabled, "training_release_lane": "research_only",
+                         "registry_write_enabled": False,
+                         "registry_path_name": "trader_rl_serving_registry_override.json"},
+    )
+    assert kept == (["000001.SZ"] if enabled else ranked)
+    if enabled:
+        from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+
+        assert "lot_size" not in diagnostic
+        assert diagnostic["buy_quantity_contract_version"] == BUY_QUANTITY_CONTRACT_VERSION
+        rows = _require_object_list(diagnostic["excluded_preview"])
+        assert _require_json_dict(rows[0])["one_lot_notional"] == 2_000.0
 
 
 def test_live_seat_runtime_research_budget_filter_fails_closed_without_budget() -> None:

@@ -657,7 +657,7 @@ def _acquire_outer_trader_locks(
     args: argparse.Namespace,
     traders: list[str],
 ) -> tuple[list[Any], dict[str, str], str | None]:
-    if bool(args.inner_child_run):
+    if bool(args.inner_child_run) or bool(args.dry_run):
         return [], {}, None
     return _acquire_trader_locks(traders=traders)
 

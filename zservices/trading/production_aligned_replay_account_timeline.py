@@ -15,6 +15,7 @@ from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
 from zservices.trading.named_seat_order_execution import (
@@ -879,6 +880,9 @@ def _unified_a_execution_receipt_from_events(
             or counts["partial_fill_count"] > counts["fill_count"]):
         raise ValueError("unified_a_execution_receipt_counts_invalid")
     execution_identity = _dict_or_empty(payload.get("execution_input_identity"))
+    quantity_version = execution_identity.get("buy_quantity_contract_version", "")
+    if not isinstance(quantity_version, str) or quantity_version not in {"", BUY_QUANTITY_CONTRACT_VERSION}:
+        raise ValueError("unified_a_execution_receipt_buy_quantity_contract_invalid")
     digest = execution_identity.pop("digest", None)
     commission, slippage = _resolve_plan_cost_model([plan])
     required_digests = (

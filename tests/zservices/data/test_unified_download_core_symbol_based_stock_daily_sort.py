@@ -91,7 +91,7 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
 
 
 @pytest.mark.parametrize("failure_stage", ["read", "merge", "serialize", "replace", "metadata_read"])
-@pytest.mark.parametrize("data_type", [DataType.STOCK, DataType.CYQ_PERF, DataType.STOCK_TECHNICAL])
+@pytest.mark.parametrize("data_type", [DataType.STOCK, DataType.CYQ_PERF, DataType.STOCK_TECHNICAL, DataType.INDEX_DAILY])
 def test_existing_symbol_download_failure_preserves_history_and_metadata_then_retries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -109,17 +109,24 @@ def test_existing_symbol_download_failure_preserves_history_and_metadata_then_re
     core.logger = logging.getLogger("test_unified_download_core_symbol_failure")
     core.fail_fast = False
     core.tushare_handler = Mock()
+    symbol = "000300.SH" if data_type == DataType.INDEX_DAILY else "000001.SZ"
+    date_column = "date" if data_type == DataType.INDEX_DAILY else "trade_date"
+    old_row: dict[str, object] = {date_column: "2026-02-03", "close": 3}
+    new_row: dict[str, object] = {date_column: "2026-02-04", "close": 4}
+    if data_type == DataType.INDEX_DAILY:
+        old_row.update(symbol=symbol, open=3, high=3, low=3, volume=100)
+        new_row.update(symbol=symbol, open=4, high=4, low=4, volume=100)
     core.tushare_handler.download.return_value = pd.DataFrame(
-        [{"trade_date": "2026-02-04", "close": 4}]
+        [new_row]
     )
 
     saved_path = core._save_data(
-        data_type, "000001.SZ",
-        pd.DataFrame([{"trade_date": "2026-02-03", "close": 3}]), trade_date=None,
+        data_type, symbol,
+        pd.DataFrame([old_row]), trade_date=None,
     )
     out_path = tmp_path / saved_path
     core._update_metadata_with_data(
-        data_type, "000001.SZ", pd.read_csv(out_path),
+        data_type, symbol, pd.read_csv(out_path),
         out_path.relative_to(tmp_path).as_posix(), "20260203", "20260203",
     )
     before_csv = out_path.read_bytes()
@@ -142,26 +149,32 @@ def test_existing_symbol_download_failure_preserves_history_and_metadata_then_re
         return original_read_csv(*args, **kwargs)
 
     def fail_after_partial_write(frame: pd.DataFrame, output: Any, **kwargs: Any) -> None:
-        output.write("trade_date,close\npartial")
+        if isinstance(output, Path):
+            output.write_text("date,close\npartial", encoding="utf-8")
+        else:
+            output.write("date,close\npartial")
         fail()
 
     with monkeypatch.context() as fault:
         if failure_stage == "read":
             fault.setattr(pd, "read_csv", fail)
         elif failure_stage == "merge":
-            fault.setattr(core, "_merge_symbol_based_data", fail)
+            if data_type == DataType.INDEX_DAILY:
+                fault.setattr("zservices.data.core.unified_download_core.sanitize_index_daily_ohlcv_frame", fail)
+            else:
+                fault.setattr(core, "_merge_symbol_based_data", fail)
         elif failure_stage == "serialize":
             fault.setattr(pd.DataFrame, "to_csv", fail_after_partial_write)
         elif failure_stage == "metadata_read":
             fault.setattr(pd, "read_csv", fail_metadata_read)
         else:
             fault.setattr(AtomicFileWriter, "_atomic_commit", fail)
-        result = core.download_data(data_type, ["000001.SZ"])
+        result = core.download_data(data_type, [symbol])
     assert result.status == DownloadStatus.FAILED
     assert result.completed_symbols == 0
-    assert result.failed_symbols == ["000001.SZ"]
+    assert result.failed_symbols == [symbol]
     if failure_stage == "metadata_read":
-        assert pd.read_csv(out_path)["trade_date"].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
+        assert pd.read_csv(out_path)[date_column].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
     else:
         assert out_path.read_bytes() == before_csv
     assert {
@@ -171,12 +184,12 @@ def test_existing_symbol_download_failure_preserves_history_and_metadata_then_re
     assert pd.DataFrame.to_csv is original_to_csv
 
     for _ in range(2):
-        retry = core.download_data(data_type, ["000001.SZ"])
+        retry = core.download_data(data_type, [symbol])
         assert retry.status == DownloadStatus.COMPLETED
         assert retry.completed_symbols == 1
     out = pd.read_csv(out_path)
-    assert out["trade_date"].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
-    metadata = core.metadata_manager.get_metadata(data_type, "000001.SZ")
+    assert out[date_column].astype(str).tolist() == ["2026-02-03", "2026-02-04"]
+    metadata = core.metadata_manager.get_metadata(data_type, symbol)
     assert metadata is not None
     assert metadata["record_count"] == 2
     assert metadata["start_date"] == "20260203"

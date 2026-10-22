@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -920,6 +921,81 @@ def test_margin_retry_does_not_guess_natural_day_when_calendar_has_no_next_sessi
     assert delayed.get("schedule_strategy") == "trading_calendar_unavailable"
 
 
+@pytest.mark.parametrize(
+    ("targeted", "task_date", "quarterly_overrides", "expected_calls"),
+    [
+        (True, "2026-04-08", {}, 0),
+        (True, "20260408", {"error": ""}, 0),
+        (False, "2026-04-08", {}, 1),
+        (True, "2026-04-08", None, 1),
+        (True, "2026-04-08", {"status": "failed"}, 1),
+        (True, "2026-04-08", {"error": "provider unavailable"}, 1),
+        (True, "2026-04-08", {"period": "20251231"}, 1),
+        (True, "2026-04-08", {"data_type": "stock"}, 1),
+        (True, "2026-04-07", {}, 1),
+        (True, None, {}, 1),
+    ],
+    ids=[
+        "completed-same-day",
+        "compact-date-empty-error",
+        "ordinary-daily",
+        "first-attempt",
+        "failed",
+        "completed-with-error",
+        "old-period",
+        "wrong-data-type",
+        "different-day",
+        "missing-date",
+    ],
+)
+def test_quarterly_refresh_reuses_only_completed_same_task_retry(
+    targeted: bool,
+    task_date: str | None,
+    quarterly_overrides: dict[str, object] | None,
+    expected_calls: int,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def download_period_snapshot(**kwargs: object) -> SimpleNamespace:
+        calls.append(kwargs)
+        return SimpleNamespace(status=SimpleNamespace(value="completed"), error_message=None)
+
+    svc = SimpleNamespace(
+        facade=SimpleNamespace(
+            service=SimpleNamespace(core=SimpleNamespace(download_period_snapshot=download_period_snapshot))
+        ),
+    )
+    task = DataUpdateTask(task_id="quarterly_retry", task_type=DataUpdateTaskType.STOCK_PRICE)
+    if task_date is not None:
+        task.metadata["date"] = task_date
+    previous: dict[str, object] = {
+        "data_type": "fina_indicator",
+        "period": "20260331",
+        "status": "completed",
+        "error": None,
+        "source_marker": "original-completion",
+    }
+    if quarterly_overrides is not None:
+        previous.update(quarterly_overrides)
+        task.metadata["quarterly_refresh"] = dict(previous)
+    existing = task.metadata.get("quarterly_refresh")
+
+    _Handlers()._refresh_quarterly_snapshot_best_effort(
+        task=task,
+        svc=svc,
+        today="2026-04-08",
+        targeted_daily_retry=targeted,
+        selected_daily_type_values={DataType.CYQ_PERF.value},
+    )
+
+    assert len(calls) == expected_calls
+    if expected_calls == 0:
+        assert task.metadata["quarterly_refresh"] is existing
+        assert task.metadata["quarterly_refresh"] == previous
+    else:
+        assert calls == [{"data_type": DataType.FINA_INDICATOR, "period": "20260331", "force": False}]
+
+
 def test_targeted_non_margin_retry_runs_required_post_processing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -943,10 +1019,16 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
         or bool(kwargs["day_ok"]),
         raising=False,
     )
+    quarterly_calls: list[dict[str, object]] = []
+
+    def download_period_snapshot(**kwargs: object) -> SimpleNamespace:
+        quarterly_calls.append(kwargs)
+        return SimpleNamespace(status=SimpleNamespace(value="completed"), error_message=None)
+
     monkeypatch.setattr(
-        _Handlers,
-        "_refresh_quarterly_snapshot_best_effort",
-        lambda self, **_kwargs: None,
+        svc,
+        "facade",
+        SimpleNamespace(service=SimpleNamespace(core=SimpleNamespace(download_period_snapshot=download_period_snapshot))),
         raising=False,
     )
     monkeypatch.setattr(
@@ -979,10 +1061,15 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
         },
     )
     _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    original_quarterly_result = dict(_require_mapping(task.metadata.get("quarterly_refresh")))
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
-    assert repair_calls == [{DataType.CYQ_PERF.value}]
-    assert behavior_calls == [today]
-    assert index_calls == [today]
+    assert quarterly_calls == [{"data_type": DataType.FINA_INDICATOR, "period": "20260331", "force": False}]
+    assert task.metadata["quarterly_refresh"] == original_quarterly_result
+    assert len(calls) == 2
+    assert repair_calls == [{DataType.CYQ_PERF.value}] * 2
+    assert behavior_calls == [today, today]
+    assert index_calls == [today, today]
     dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
     assert dc.get("success") is True

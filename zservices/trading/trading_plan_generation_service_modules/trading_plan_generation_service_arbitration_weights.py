@@ -18,6 +18,7 @@ from share.contracts.evaluation_contracts import (
     FORMAL_CURRENT_ORDER_REPLAY_MODE,
     POLICY_RAW_ORDER_REPLAY_MODE,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
@@ -133,7 +134,9 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _has_current_formal_execution_semantics(value: object) -> bool:
     candidate = _dict_or_empty(value)
-    return str(candidate.get("replay_mode") or "").strip() == FORMAL_CURRENT_ORDER_REPLAY_MODE and str(candidate.get("execution_semantics") or "").strip() == FORMAL_CURRENT_EXECUTION_SEMANTICS
+    return (str(candidate.get("replay_mode") or "").strip() == FORMAL_CURRENT_ORDER_REPLAY_MODE
+            and str(candidate.get("execution_semantics") or "").strip() == FORMAL_CURRENT_EXECUTION_SEMANTICS
+            and candidate.get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION)
 
 
 def _has_expected_order_execution_semantics(
@@ -143,7 +146,9 @@ def _has_expected_order_execution_semantics(
 ) -> bool:
     candidate = _dict_or_empty(value)
     expected_replay_mode = POLICY_RAW_ORDER_REPLAY_MODE if str(evaluation_target_source).strip().lower() == POLICY_RAW_TARGET_SOURCE else FORMAL_CURRENT_ORDER_REPLAY_MODE
-    return str(candidate.get("replay_mode") or "").strip() == expected_replay_mode and str(candidate.get("execution_semantics") or "").strip() == FORMAL_CURRENT_EXECUTION_SEMANTICS
+    return (str(candidate.get("replay_mode") or "").strip() == expected_replay_mode
+            and str(candidate.get("execution_semantics") or "").strip() == FORMAL_CURRENT_EXECUTION_SEMANTICS
+            and candidate.get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION)
 
 
 def _as_yyyymmdd(v: object) -> str:

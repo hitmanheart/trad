@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -168,6 +169,36 @@ def test_d1_observation_preflight_blocks_cyq_middle_gap_in_actual_training_windo
     assert out["reason"] == "cyq_perf_not_aligned"
     missing = _as_dict(out.get("cyq_missing_trade_dates_by_symbol"))
     assert missing["000001.SZ"] == ["20260228"]
+    hints = _as_dict(out.get("auto_repair_hints"))
+    assert _as_dict(hints.get("cyq_history_bootstrap")) == {
+        "eligible": False, "symbols_count": 0, "symbols_sample": [],
+    }
+    assert _as_dict(hints.get("manual_investigation")) == {
+        "required": True, "reasons": ["cyq_trade_date_alignment_gap"],
+    }
+    assert run_d1_observation_preflight(
+        symbols=["000001.SZ"], as_of_date="20260302",
+        required_trade_dates=["20260227", "20260228", "20260302"], write_report=False,
+    ) == out
+
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot import (
+        _summarize_training_evidence,
+    )
+
+    manifest_path = tmp_path / "training_manifest.json"
+    manifest_path.write_text(
+        json.dumps({"status": "failed", "metadata": {"observation_preflight": out}}), encoding="utf-8",
+    )
+    evidence = _summarize_training_evidence(
+        symbol="000001.SZ", training_run_id=None,
+        training_manifest_path=str(manifest_path), cache={},
+    )
+    assert evidence is not None
+    assert evidence["observation_preflight_status"] == "blocked"
+    assert evidence["observation_auto_repair_cyq_history_bootstrap_eligible"] is False
+    assert evidence["observation_auto_repair_cyq_history_bootstrap_symbols_count"] == 0
+    assert evidence["observation_auto_repair_manual_investigation_required"] is True
+    assert evidence["observation_auto_repair_manual_investigation_reasons"] == ["cyq_trade_date_alignment_gap"]
 
 
 def test_d1_observation_preflight_blocks_when_cyq_missing_for_symbol(monkeypatch, tmp_path) -> None:

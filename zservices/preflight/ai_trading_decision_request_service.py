@@ -1786,6 +1786,34 @@ def _load_stock_discovery_candidates(
                 if not isinstance(symbol_values, list) or not isinstance(score_values, list):
                     reason = f"candidate_history_rows_invalid:{trader}"
                     break
+                expected_discovery_ranks = set(range(21, 29))
+                if len(symbol_values) < 28:
+                    short_symbols = [
+                        item.strip() if isinstance(item, str) else ""
+                        for item in symbol_values
+                    ]
+                    complete_short_pool = (
+                        bool(short_symbols)
+                        and all(short_symbols)
+                        and len(set(short_symbols)) == len(short_symbols)
+                        and len(score_values) == len(short_symbols)
+                    )
+                    for expected_rank, raw_short_row in enumerate(score_values, start=1):
+                        short_row = _dict_or_empty(raw_short_row)
+                        if (
+                            expected_rank > len(short_symbols)
+                            or type(short_row.get("rank")) is not int
+                            or short_row.get("rank") != expected_rank
+                            or str(short_row.get("symbol") or "").strip()
+                            != short_symbols[expected_rank - 1]
+                            or _finite_number(short_row.get("score")) is None
+                        ):
+                            complete_short_pool = False
+                            break
+                    if not complete_short_pool:
+                        reason = f"candidate_history_rank_21_28_incomplete:{trader}"
+                        break
+                    expected_discovery_ranks = set(range(21, len(short_symbols) + 1))
                 declared_symbols = {
                     str(item).strip() for item in symbol_values if str(item).strip()
                 }
@@ -1841,12 +1869,12 @@ def _load_stock_discovery_candidates(
                     }
                 if reason:
                     break
-                if set(ranked_rows) != set(range(21, 29)):
+                if set(ranked_rows) != expected_discovery_ranks:
                     reason = f"candidate_history_rank_21_28_incomplete:{trader}"
                     break
                 projected_by_trader[str(trader)] = [
                     ranked_rows[rank]
-                    for rank in range(21, 29)
+                    for rank in sorted(ranked_rows)
                     if str(ranked_rows[rank].get("symbol") or "") not in excluded_symbols
                 ]
 

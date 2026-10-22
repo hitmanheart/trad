@@ -19,6 +19,23 @@ PLAN_DATE = "2026-01-05"
 EXECUTION_DATE = "2026-01-06"
 
 
+def test_quantity_contract_separates_current_and_historical_identity_shape() -> None:
+    inputs = {
+        "market_snapshot": _snapshot(), "parsed_orders": [],
+        "plan_date": PLAN_DATE, "execution_date": EXECUTION_DATE,
+        "commission": 0.001, "slippage": 0.0002,
+    }
+    current = execution._build_execution_input_identity(**inputs)
+    historical = execution._build_execution_input_identity(**inputs, buy_quantity_contract_version="")
+    assert current["buy_quantity_contract_version"] == execution.BUY_QUANTITY_CONTRACT_VERSION
+    assert "buy_quantity_contract_version" not in historical
+    assert current["digest"] != historical["digest"]
+    assert current["execution_semantics"] == historical["execution_semantics"]
+    assert current == execution._build_execution_input_identity(**inputs)
+    with pytest.raises(ValueError, match="buy_quantity_contract_version_invalid"):
+        execution._build_execution_input_identity(**inputs, buy_quantity_contract_version="unknown")
+
+
 def _require_dict(value: object) -> dict[str, object]:
     assert isinstance(value, dict)
     return value

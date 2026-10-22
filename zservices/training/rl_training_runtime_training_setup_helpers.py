@@ -521,7 +521,12 @@ def build_replay_bound_market_env_identity(
         index = str(features.get("index_symbol") or "").strip()
         frame = bound_frames.get((index, version)) if bound_frames is not None else None
         if frame is None:
-            frame, diag = load_bound_market_env_daily_facts_frame(index_symbol=index, model_version_id=version)
+            frame, diag = load_bound_market_env_daily_facts_frame(
+                index_symbol=index,
+                model_version_id=version,
+                required_start_date=start.isoformat(),
+                required_end_date=end.isoformat(),
+            )
             if frame.empty:
                 raise ValueError(f"replay_bound_market_env_unavailable:{trader}:{diag.get('status')}")
             if bound_frames is not None:

@@ -1961,8 +1961,10 @@ def test_unified_a_receipt_real_execution_is_durable_and_repeatable(
 
 
 @pytest.mark.parametrize("suspended", [(), ("000001.SZ",)])
+@pytest.mark.parametrize("legacy_quantity", [False, True])
 def test_unified_a_receipt_recovers_snapshot_failure_without_reexecution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suspended: tuple[str, ...],
+    legacy_quantity: bool,
 ) -> None:
     account_root, plan_root, market = _prepare_a_receipt_case(
         tmp_path, monkeypatch, quantities=(100,), suspended=suspended,
@@ -1972,6 +1974,20 @@ def test_unified_a_receipt_recovers_snapshot_failure_without_reexecution(
         with pytest.raises(ValueError, match="next_snapshot_not_ready"):
             _advance_a_receipt_case(account_root, plan_root, market)
     events_path = account_root / "account_events.jsonl"
+    if legacy_quantity:
+        import hashlib
+        events = [json.loads(line) for line in events_path.read_text().splitlines()]
+        receipt = next(event["payload"] for event in events if event["type"] == "execution_receipt")
+        identity = receipt["execution_input_identity"]
+        identity.pop("digest")
+        identity.pop("buy_quantity_contract_version")
+        identity["digest"] = hashlib.sha256(json.dumps(
+            identity, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode()).hexdigest()
+        for event in events:
+            if event["type"] == "fill":
+                event["payload"]["execution_input_digest"] = identity["digest"]
+        events_path.write_text("".join(json.dumps(event) + "\n" for event in events))
     ledger_bytes = events_path.read_bytes()
     assert sum(event["type"] == "execution_receipt" for event in
                AccountLedger(paths=AccountLedgerPaths(base_dir=account_root)).load_events()) == 1

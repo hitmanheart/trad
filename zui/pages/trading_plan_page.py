@@ -975,7 +975,7 @@ def _build_trader_weight_rows(
                         "机会边界持有期": opportunity_horizon_label,
                         "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
                         "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
-                        "RL槽位机会覆盖": "-",
+                        "槽位/候选边界收益比": "-",
                         "RL入选固定持有收益": "-",
                         "训练提醒": "证据不足：暂不判断",
                     }
@@ -1007,7 +1007,7 @@ def _build_trader_weight_rows(
                     "机会边界持有期": opportunity_horizon_label,
                     "选股可执行机会边界(风格期·5万)": selector_opportunity_label,
                     "RL槽位可执行机会边界(风格期·5万)": rl_reachable_opportunity_label,
-                    "RL槽位机会覆盖": _format_ratio_metric(projection_capture),
+                    "槽位/候选边界收益比": _format_ratio_metric(projection_capture),
                     "RL入选固定持有收益": _format_ratio_metric(rl_selected_fixed_hold_return),
                     "训练提醒": training_reminder,
                 }
@@ -1023,7 +1023,7 @@ def _build_trader_weight_rows(
                     "机会边界持有期": "-",
                     "选股可执行机会边界(风格期·5万)": "-",
                     "RL槽位可执行机会边界(风格期·5万)": "-",
-                    "RL槽位机会覆盖": "-",
+                    "槽位/候选边界收益比": "-",
                     "RL入选固定持有收益": "-",
                     "训练提醒": "证据不可用：暂不判断",
                 }
@@ -1138,7 +1138,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
         source_report_matches = bool(source_report_path) and (Path(source_report_path).resolve() == Path(path_text).resolve())
         if (
             str(candidate_bundle.get("status") or "") in {"ready", "partial"}
-            and str(candidate_bundle.get("schema_version") or "") == "current_fair25d_opportunity_boundary_bundle_v7"
+            and str(candidate_bundle.get("schema_version") or "") == "current_fair25d_opportunity_boundary_bundle_v8"
             and source_report_matches
             and str(window.get("execution_window_end") or "") == str(payload.get("window_end") or "")
         ):
@@ -3108,8 +3108,10 @@ class TradingPlanPage(ZBasePage):
                 "RL槽位可执行机会边界(风格期·5万)只使用同日"
                 "模型实际看见的槽位。两者均复用同一 fair25d 冻结身份，并按每个 trader"
                 "独立5万元标准席位、正式单票/总敞口/一手/费用约束，以及冻结 selector"
-                "标签对应的持有期计算。RL槽位机会覆盖只描述较小槽位池覆盖了多少事后oracle机会，"
-                "低值不能单独证明投影错误或应该扩槽，必须结合rank IC、TopK和排名分段收益。"
+                "标签对应的持有期计算。槽位/候选边界收益比是两种事后边界收益的比值；"
+                "实际槽位优先保留已有持仓，可能包含当天候选之外的股票，两个集合不保证包含关系，"
+                "比率可能超过100%，不能当作覆盖概率或投影损失。低值不能单独证明投影错误或应该扩槽，"
+                "必须结合rank IC、TopK和排名分段收益。"
                 "RL入选固定持有收益用于展示正式RL serving正目标股票按同一风格期"
                 "固定持有后的费后结果，可直接与旁边的RL槽位可执行机会边界比较。"
                 "绝对收益为负不能单独判断选股或RL需要优化；只有在同日、同持有期、"
@@ -3117,7 +3119,7 @@ class TradingPlanPage(ZBasePage):
                 "当前冠军晋级时间追溯能力冠军的原始训练manifest；V11等价迁移或恢复时间不冒充晋级时间。"
                 "该边界不读取生产动态权重，也不证明当时能够"
                 "识别赢家，也不代表RL可学习收益。训练提醒只做选股、候选投影、"
-                "是否进入分层归因；事后机会边界、固定持有和槽位覆盖只展示诊断，"
+                "是否进入分层归因；事后机会边界、固定持有和边界收益比只展示诊断，"
                 "不得单独把责任归给selector或RL，"
                 "不会自动改权重、下单或启动训练。"
             )

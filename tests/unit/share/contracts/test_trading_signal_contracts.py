@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 import ast
+import math
 from pathlib import Path
+
+import pytest
 
 import zinfra.persistence.structures as legacy_structures
 from share.contracts.trading_signal_contracts import (
@@ -16,7 +19,33 @@ from share.contracts.trading_signal_contracts import (
     OrderRequest as DirectOrderRequest,
     OrderSide as DirectOrderSide,
     Signal as DirectSignal,
+    get_buy_quantity_rule,
 )
+
+
+@pytest.mark.parametrize("symbol", ["688001.SH", "689009.SH", "688001", "688001.sh"])
+def test_star_buy_minimum_is_separate_from_increment(symbol: str) -> None:
+    rule = get_buy_quantity_rule(symbol)
+    assert (rule.minimum, rule.increment) == (200, 1)
+    for quantity in (0, 1, 100, 199, -200, math.nan, math.inf, -math.inf, True):
+        assert rule.floor(quantity) == 0
+        assert not rule.is_valid(quantity)
+    for quantity in (200, 201, 299, 300):
+        assert rule.floor(quantity) == quantity
+        assert rule.is_valid(quantity)
+    assert rule.floor(201.9) == 201
+    assert not rule.is_valid(201.9)
+
+
+@pytest.mark.parametrize("symbol", ["000001.SZ", "600000.SH", "300001.SZ", "688001.SZ", "", "bad"])
+def test_other_buy_quantity_rules_keep_existing_hundred_share_increment(symbol: str) -> None:
+    rule = get_buy_quantity_rule(symbol)
+    assert (rule.minimum, rule.increment) == (100, 100)
+    assert rule.floor(99.9) == 0
+    assert rule.floor(201) == 200
+    assert not rule.is_valid(201)
+    assert rule.is_valid(100)
+    assert rule.is_valid(200)
 
 
 def test_zinfra_structures_no_longer_reexports_trading_signal_contracts() -> None:

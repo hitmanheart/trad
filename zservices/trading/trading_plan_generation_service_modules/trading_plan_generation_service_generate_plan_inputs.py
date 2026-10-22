@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -135,6 +136,10 @@ def build_plan_input_seat_state_snapshot(
         str(budget_arbitration.get("evaluation_seat_allocation_mode") or "").strip()
         == "equal_seat"
     )
+    research_equal_seat_budget = (
+        equal_seat_evaluation
+        and str(budget.get("mode") or "").strip() == "research_equal_seat_budget_v1"
+    )
 
     account_seats = _dict_or_empty(account_config.get("seats"))
     account_snapshot_meta = _dict_or_empty(account_config.get("account_snapshot"))
@@ -218,6 +223,26 @@ def build_plan_input_seat_state_snapshot(
                 approved_buying_power,
             )
         )
+        if research_equal_seat_budget:
+            market_value = _float_or_default(budget_row.get("current_position_market_value"), math.nan)
+            research_cash = _float_or_default(account_seat_row.get("cash"), math.nan)
+            research_reserved = _float_or_default(account_seat_row.get("reserved_cash"), 0.0)
+            if (
+                not account_seat_row
+                or str(budget_row.get("position_market_value_status") or "") != "ok"
+                or not all(math.isfinite(value) for value in (
+                    production_seat_cap, market_value, research_cash, research_reserved,
+                ))
+                or production_seat_cap <= 0.0
+                or min(market_value, research_cash, research_reserved) < 0.0
+                or research_reserved > research_cash
+                or not math.isclose(
+                    production_seat_cap, research_cash + market_value,
+                    rel_tol=1e-9, abs_tol=1e-6,
+                )
+            ):
+                raise ValueError(f"research_seat_nav_unavailable:{seat_id}")
+            total_capital_estimate = production_seat_cap
         constraints_applied = _list_or_empty(budget_row.get("constraints_applied"))
         if not account_seat_row:
             constraints_applied = list(

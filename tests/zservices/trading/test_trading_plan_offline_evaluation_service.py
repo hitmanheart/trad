@@ -1224,6 +1224,7 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
             "blocked_order_count": 0,
             "blocked_orders": [],
             "capital_scope": "named_seat",
+            "buy_quantity_contract_version": svc.BUY_QUANTITY_CONTRACT_VERSION,
             "evaluation_seat_id": "stable",
             "evaluation_initial_capital": 50000.0,
         }
@@ -1285,6 +1286,7 @@ def test_production_aligned_candidate_replays_orders_with_target_specific_semant
 
     candidate = _require_json_path(report["results"], "stable__2", "candidate")
     assert candidate["replay_mode"] == expected_replay_mode
+    assert candidate["buy_quantity_contract_version"] == svc.BUY_QUANTITY_CONTRACT_VERSION
     assert _require_json_dict(candidate["raw"])["daily_returns"] == [0.1, 0.0]
     assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx(0.1)
     assert _require_json_dict(candidate["metrics"])["max_drawdown"] == pytest.approx(0.0)

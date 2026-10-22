@@ -512,8 +512,17 @@ def run_research_job_once(
         return {"status": "skipped", "reason": "job_not_claimable", "job_id": str(job_id)}
     if scheduler_factory is None:
         scheduler_factory = _build_research_scheduler
-    scheduler = scheduler_factory()
     task = task_from_research_job(claimed)
+    try:
+        scheduler = scheduler_factory()
+    except Exception as exc:
+        # The handler has not started; close only this claim through its store.
+        task.status = TaskStatus.FAILED
+        task.completed_at = datetime.now()
+        task.error_message = f"research_scheduler_initialization_failed:{type(exc).__name__}"
+        task.metadata["research_retryable_failure"] = False
+        result = active_store.finish(job_id=job_id, task=task)
+        return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
     try:
         config = getattr(scheduler, "config", None)
         if config is not None:

@@ -62,6 +62,95 @@ def _require_int(value: object) -> int:
     return value
 
 
+@pytest.mark.parametrize("missing_boundary", ["", "start", "end"])
+def test_bound_market_env_preflight_consumes_loader_calendar_range_proof(
+    monkeypatch: pytest.MonkeyPatch,
+    missing_boundary: str,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    version = "test_bound_calendar_range"
+    symbol_map = {
+        "000001.SZ": pd.DataFrame({"close": [10.0]}, index=pd.to_datetime(["2024-12-13"]))
+    }
+    # The 90-day warm-up begins on Saturday 09-14, before the Mid-Autumn holiday.
+    dates = pd.to_datetime(["2024-09-13", "2024-09-18", "2024-12-12", "2024-12-13", "2024-12-16"])
+    source = pd.DataFrame(
+        {"market_env_model_version_id": [version] * len(dates)},
+        index=pd.DatetimeIndex(dates, name="trade_date"),
+    )
+    if missing_boundary == "start":
+        source = source.loc[source.index >= "2024-09-18"]
+    elif missing_boundary == "end":
+        source = source.loc[source.index <= "2024-12-12"]
+    monkeypatch.setattr(
+        mod, "resolve_market_env_model_context",
+        lambda requested: {"status": "ready", "model_version_id": requested},
+    )
+    calls = {"count": 0}
+    with facts.use_bound_market_env_daily_facts_frames(frames={("000001.SH", version): source}):
+        preflight = mod._build_market_env_preflight_summary(
+            symbol_map=symbol_map, index_symbol="000001.SH", lookback_days=45, model_version_id=version,
+        )
+        frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+            symbol_map=symbol_map, data_manager=_NoLoadDataManager(calls),
+            market_env_service=_StubMarketEnvService(), index_symbol="000001.SH",
+            lookback_days=45, market_env_model_version_id=version,
+        )
+        out = mod._reconcile_market_env_preflight_effective_state(preflight=preflight, frame_diag=diag)
+        repeated = mod._reconcile_market_env_preflight_effective_state(preflight=preflight, frame_diag=diag)
+
+    assert calls["count"] == 0
+    assert repeated == out
+    assert out["required_range_start"] == "2024-09-14"
+    if missing_boundary:
+        assert frame.empty
+        assert out["effective_ready"] is False
+        assert out["effective_status"] == f"bound_range_not_covered_{missing_boundary}"
+    else:
+        assert not frame.empty
+        assert diag["requested_start_date"] == "2024-09-14"
+        assert diag["feature_trade_date_min"] == "2024-09-18"
+        assert out["effective_ready"] is True
+        assert out["effective_status"] == "ready"
+        assert out["effective_reason"] == ""
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "missing"), ("requested_start_date", ""),
+        ("requested_start_date", "2024-09-15"), ("requested_end_date", ""),
+        ("requested_end_date", "2024-12-14"), ("model_version_id", "other"),
+        ("model_version_id", ""), ("cache_source", ""),
+        ("cache_source", "recomputed_runtime"), ("feature_trade_date_min", ""),
+        ("feature_trade_date_max", ""), ("feature_rows_built", 0),
+    ],
+)
+def test_bound_market_env_calendar_range_shortcut_requires_matching_proof(field: str, value: object) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    preflight = {
+        "ready": True, "status": "ready", "reason": "",
+        "model_version_id": "test_bound_calendar_range",
+        "required_range_start": "2024-09-14", "required_range_end": "2024-12-13",
+    }
+    diag: dict[str, object] = {
+        "status": "ready", "cache_source": "bound_market_env_daily_facts",
+        "model_version_id": "test_bound_calendar_range", "feature_rows_built": 3,
+        "requested_start_date": "2024-09-14", "requested_end_date": "2024-12-13",
+        "feature_trade_date_min": "2024-09-18", "feature_trade_date_max": "2024-12-13",
+    }
+    diag[field] = value
+
+    out = mod._reconcile_market_env_preflight_effective_state(preflight=preflight, frame_diag=diag)
+
+    assert out["effective_ready"] is False
+    assert out["effective_status"] != "ready"
+    assert out["effective_reason"]
+
+
 def test_predict_market_env_feature_row_does_not_call_rule_fallback_when_model_missing() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod

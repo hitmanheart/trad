@@ -53,12 +53,6 @@ class _MarketDataManager(Protocol):
     def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
 
 
-class _InitializableSymbolService(Protocol):
-    is_initialized: bool
-
-    def initialize(self) -> None: ...
-
-
 class _HistoricalStockPoolManager(Protocol):
     is_initialized: bool
 
@@ -1134,9 +1128,7 @@ def _coerce_float(value: object) -> float | None:
 class _SelectionRunnerContext:
     """仅为 Team Gate sandbox 回放复用重对象，避免长窗阶段重复初始化。"""
 
-    universe: list[str]
     data_manager: _MarketDataManager
-    stock_pool: DataFrame | None
     stock_pool_manager: _HistoricalStockPoolManager | None
     stock_pool_by_as_of: dict[str, DataFrame]
     stock_pool_source_by_as_of: dict[str, str]
@@ -1314,25 +1306,11 @@ def _build_selection_runner_context(
     style_fit_formal_blend_weight_override: float | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
-    from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
-    from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
+    from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-    symbol_service = symbol_service_provider()
-    initializable_symbol_service = cast(_InitializableSymbolService, symbol_service)
-    if not initializable_symbol_service.is_initialized:
-        initializable_symbol_service.initialize()
-    cfg = SymbolServiceConfig(
-        source=SymbolSource.STOCK_POOL_MANAGER,
-        filter_st_stocks=True,
-        config_manager=None,
-    )
-    res = symbol_service.get_stock_symbols(cfg)
-    universe = [str(x) for x in list(res.symbols or []) if str(x).strip()]
-
-    dm_factory = resolve_unified_data_manager_factory()
-    data_manager = dm_factory.get_instance(source="local")
-
-    stock_pool = None
+    # Keep the provider argument for existing replay callers. Actual universes
+    # come from the dated pool; querying the live symbol service refreshes it.
+    data_manager = get_local_unified_data_manager()
     stock_pool_manager: _HistoricalStockPoolManager | None = None
     try:
         factory = _get_stock_pool_factory(stock_pool_factory)
@@ -1340,13 +1318,8 @@ def _build_selection_runner_context(
         stock_pool_manager = cast(_HistoricalStockPoolManager, spm)
         if not spm.is_initialized:
             spm.initialize()
-        if not universe:
-            # Normal replay obtains its universe from the symbol SSOT. Only the
-            # compatibility fallback needs a current pool before a date is known.
-            stock_pool = spm.build_stock_pool()
-            universe = _symbols_from_stock_pool(stock_pool)
     except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as exc:  # pragma: no cover
-        logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
+        logger.warning("Replay dated stock pool initialization failed: %s [trace_id=%s]", exc, trace_id)
 
     selector_config = get_config_value("stock_selector", {})
     if not isinstance(selector_config, dict):
@@ -1385,9 +1358,7 @@ def _build_selection_runner_context(
         )
 
     return _SelectionRunnerContext(
-        universe=universe,
         data_manager=data_manager,
-        stock_pool=stock_pool,
         stock_pool_manager=stock_pool_manager,
         stock_pool_by_as_of={},
         stock_pool_source_by_as_of={},

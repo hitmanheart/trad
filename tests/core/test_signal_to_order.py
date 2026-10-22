@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from share.contracts.trading_signal_contracts import MarketSnapshot, OrderSide, Signal
 from zcore.signal_to_order import SignalConverter
 
@@ -72,3 +74,36 @@ def test_convert_caps_buy_orders_by_cash_and_rounds_to_a_share_lot() -> None:
     assert [(order.asset_id, order.side, order.quantity) for order in orders] == [
         ("BUY", OrderSide.BUY, 900),
     ]
+
+
+@pytest.mark.parametrize(("symbol", "requested", "expected"), [
+    ("688001.SH", 100, 0), ("688001.SH", 199, 0),
+    ("688001.SH", 200, 200), ("688001.SH", 201, 201),
+    ("689009.SH", 299, 299), ("000001.SZ", 201, 200),
+])
+def test_converter_buy_submission_quantity_rule(symbol: str, requested: int, expected: int) -> None:
+    portfolio = PortfolioStub(decision_value=10_000.0, available_cash=10_000.0, positions={})
+    orders = SignalConverter().convert(
+        [Signal(symbol=symbol, target_position=requested / 1000.0)],
+        portfolio, {symbol: {"last_price": 10.0}},
+    )
+    assert [order.quantity for order in orders] == ([expected] if expected else [])
+
+
+def test_converter_star_sell_keeps_existing_rounding() -> None:
+    portfolio = PortfolioStub(decision_value=10_000.0, available_cash=0.0, positions={"688001.SH": 299})
+    orders = SignalConverter().convert(
+        [Signal(symbol="688001.SH", target_position=0.0)], portfolio,
+        {"688001.SH": {"last_price": 10.0}},
+    )
+    assert [(order.side, order.quantity) for order in orders] == [(OrderSide.SELL, 200)]
+
+
+@pytest.mark.parametrize(("cash", "expected"), [(2000.0, 0), (2040.0, 201)])
+def test_converter_star_cash_cap_does_not_raise_submission(cash: float, expected: int) -> None:
+    orders = SignalConverter().convert(
+        [Signal(symbol="688001.SH", target_position=0.5)],
+        PortfolioStub(decision_value=10_000.0, available_cash=cash, positions={}),
+        {"688001.SH": {"last_price": 10.0}},
+    )
+    assert [order.quantity for order in orders] == ([expected] if expected else [])

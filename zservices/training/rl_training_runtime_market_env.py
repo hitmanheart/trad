@@ -298,21 +298,46 @@ def _reconcile_market_env_preflight_effective_state(
             return False
         return bool(lower <= req_lower and upper >= req_upper)
 
-    effective_ready = bool(
-        effective_source
-        and _covers(
-            effective_trade_date_min,
-            effective_trade_date_max,
-            required_range_start,
-            required_range_end,
+    if effective_source == "bound_market_env_daily_facts":
+        model_version_id = str(out.get("model_version_id") or "").strip()
+        # The bound loader checks the full source before slicing trading rows.
+        effective_ready = bool(
+            cache_ready
+            and cache_status == "ready"
+            and diag.get("status") == "ready"
+            and model_version_id
+            and diag.get("model_version_id") == model_version_id
+            and required_range_start
+            and required_range_end
+            and diag.get("requested_start_date") == required_range_start
+            and diag.get("requested_end_date") == required_range_end
+            and _int_or_default(diag.get("feature_rows_built")) > 0
+            and effective_trade_date_min
+            and effective_trade_date_max
+            and required_range_start
+            <= effective_trade_date_min
+            <= effective_trade_date_max
+            <= required_range_end
         )
-    )
+    else:
+        effective_ready = bool(
+            effective_source
+            and _covers(
+                effective_trade_date_min,
+                effective_trade_date_max,
+                required_range_start,
+                required_range_end,
+            )
+        )
+    failure_status = str(diag.get("status") or cache_status or "attention")
+    if failure_status == "ready":
+        failure_status = "effective_range_not_covered"
     out["effective_source"] = str(effective_source)
     out["effective_trade_date_min"] = str(effective_trade_date_min)
     out["effective_trade_date_max"] = str(effective_trade_date_max)
     out["effective_ready"] = bool(effective_ready)
-    out["effective_status"] = "ready" if effective_ready else str(cache_status or "attention")
-    out["effective_reason"] = "" if effective_ready else str(cache_reason or out.get("reason") or "")
+    out["effective_status"] = "ready" if effective_ready else failure_status
+    out["effective_reason"] = "" if effective_ready else str(diag.get("reason") or cache_reason or failure_status)
     return out
 
 

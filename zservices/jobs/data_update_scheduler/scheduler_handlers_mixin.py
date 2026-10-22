@@ -1134,6 +1134,17 @@ class DataUpdateSchedulerHandlersMixin:
             ]
             last_q = max([day for day in q_ends if day <= dt0] or [datetime(dt0.year - 1, 12, 31)])
             period = last_q.strftime("%Y%m%d")
+            previous = _as_dict(task.metadata.get("quarterly_refresh"))
+            task_day = str(task.metadata.get("date") or "").strip().replace("-", "")
+            if (
+                targeted_daily_retry
+                and task_day == dt0.strftime("%Y%m%d")
+                and previous.get("data_type") == DataType.FINA_INDICATOR.value
+                and previous.get("period") == period
+                and previous.get("status") == "completed"
+                and previous.get("error") in (None, "")
+            ):
+                return
             q_res = svc.facade.service.core.download_period_snapshot(
                 data_type=DataType.FINA_INDICATOR,
                 period=period,

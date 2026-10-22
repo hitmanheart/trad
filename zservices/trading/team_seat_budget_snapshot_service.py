@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -554,10 +555,12 @@ def build_team_seat_budget_snapshot(
         for position_row in positions.values():
             position = _as_dict(position_row)
             value = _try_float(position.get("market_value"))
-            if value is None or value < 0.0:
+            if value is None or value < 0.0 or (equal_seat_evaluation and not math.isfinite(value)):
                 market_value_ready = False
                 break
             position_market_value += float(value)
+        if equal_seat_evaluation and not math.isfinite(position_market_value):
+            market_value_ready = False
         position_market_value_by_seat[str(seat_id)] = float(position_market_value)
         position_market_value_ready_by_seat[str(seat_id)] = bool(market_value_ready)
         if not equal_seat_evaluation:
@@ -642,10 +645,16 @@ def build_team_seat_budget_snapshot(
         )
         if equal_seat_evaluation:
             seat_budget_value = (
-                float(max(0.0, current_cash + current_reserved_cash + position_market_value))
+                float(current_cash + position_market_value)
                 if seat_row and market_value_ready
+                and all(math.isfinite(value) for value in (current_cash, current_reserved_cash, current_deployable_cash))
+                and 0.0 <= current_reserved_cash <= current_cash
+                and 0.0 <= current_deployable_cash <= current_cash - current_reserved_cash + 1e-6
                 else None
             )
+            if seat_budget_value is not None and not math.isfinite(seat_budget_value):
+                seat_budget_value = None
+            market_value_ready = market_value_ready and seat_budget_value is not None
         else:
             seat_budget_value = (
                 float(total_value * seat_nav_target_ratio) if total_value is not None else None
