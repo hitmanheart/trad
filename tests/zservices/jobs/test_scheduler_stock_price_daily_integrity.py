@@ -107,6 +107,84 @@ def _make_task(*, mode: str, date: str) -> DataUpdateTask:
     )
 
 
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("force", [False, True])
+def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
+    monkeypatch: pytest.MonkeyPatch, failed: bool, force: bool,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as handlers_mod
+    from zservices.data.data_download_web_service import DataDownloadWebService
+
+    calls: list[dict[str, object]] = []
+    converted: list[str] = []
+    terminal: list[str] = []
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        pytest.fail("standalone request invoked unrelated daily work")
+
+    def snapshot(**kwargs: object) -> SimpleNamespace:
+        calls.append(dict(kwargs))
+        return SimpleNamespace(
+            status=SimpleNamespace(value="failed" if failed else "completed"),
+            error_message="provider unavailable" if failed else None,
+            metadata={"record_count": 0},
+        )
+
+    def convert(data_type: DataType, *, trade_date: str) -> None:
+        assert data_type == DataType.CYQ_PERF
+        converted.append(trade_date)
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    monkeypatch.setattr(svc, "calendar", _StubCalendar({"2026-08-25"}), raising=False)
+    monkeypatch.setattr(svc, "status_manager", SimpleNamespace(
+        start_daily_update=lambda **kwargs: "isolated",
+        record_download_attempt=lambda **kwargs: None,
+        update_daily_progress=lambda *args, **kwargs: None,
+        complete_daily_update=lambda task_id, status: terminal.append(status),
+    ), raising=False)
+    monkeypatch.setattr(svc, "facade", SimpleNamespace(service=SimpleNamespace(core=SimpleNamespace(
+        download_date_snapshot=snapshot, convert_date_snapshot_to_symbol_store=convert,
+    ))), raising=False)
+    monkeypatch.setattr(svc, "_load_base_stock_pool_symbols", lambda: ["000498.SZ", "000538.SZ"])
+    for name in (
+        "_bootstrap_cyq_history_for_new_pool_symbols",
+        "_run_unified_metadata_recent_consistency_check",
+        "_refresh_trad_data_asset_index_for_trade_date",
+    ):
+        monkeypatch.setattr(svc, name, forbidden)
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        forbidden,
+    )
+    for name in (
+        "_run_auto_weekly_redownload_if_needed", "_run_previous_day_retry_if_needed",
+        "_run_daily_snapshot_repairs", "_refresh_quarterly_snapshot_best_effort",
+        "_refresh_stock_behavior_after_stock_price_update",
+        "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update",
+        "_refresh_trad_data_asset_index_after_stock_price_update",
+    ):
+        monkeypatch.setattr(_Handlers, name, forbidden)
+    monkeypatch.setattr(handlers_mod, "_get_data_download_web_service", lambda: svc)
+    task = _make_task(mode="daily", date="20260825")
+    task.metadata.update({
+        "request_id": "isolated_cyq", "data_types": ["cyq_perf"], "force_download": force,
+    })
+    for _ in range(2):
+        if failed:
+            with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+                _Handlers()._handle_stock_price_update(task, _task_context(task))
+        else:
+            _Handlers()._handle_stock_price_update(task, _task_context(task))
+    assert calls == [{
+        "data_type": DataType.CYQ_PERF, "trade_date": "20260825", "force": force,
+        "expected_symbols": ["000498.SZ", "000538.SZ"],
+    }] * 2
+    assert converted == ([] if failed else ["20260825"] * 2)
+    assert terminal == ["failed" if failed else "completed"] * 2
+    for section in ("stock_daily_snapshot_gap_repair", "required_open_day_snapshot_gap_repair", "quarterly_refresh"):
+        assert task.metadata[section] == {"status": "skipped", "reason": "standalone_targeted_request"}
+
+
 def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
     svc = _StubWebService(calendar=_StubCalendar(trading_days=set()), calls=calls)
@@ -996,8 +1074,10 @@ def test_quarterly_refresh_reuses_only_completed_same_task_retry(
         assert calls == [{"data_type": DataType.FINA_INDICATOR, "period": "20260331", "force": False}]
 
 
+@pytest.mark.parametrize("origin", ["workflow", "full_request_retry", "legacy"])
 def test_targeted_non_margin_retry_runs_required_post_processing(
     monkeypatch: pytest.MonkeyPatch,
+    origin: str,
 ) -> None:
     calls: list[dict[str, Any]] = []
     today = "2026-04-08"
@@ -1055,11 +1135,22 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
         task_type=DataUpdateTaskType.STOCK_PRICE,
         priority=TaskPriority.NORMAL,
         metadata={
+            "request_id": "daily_request",
             "download_mode": "daily",
             "date": today,
             "data_types": [DataType.CYQ_PERF.value],
         },
     )
+    if origin == "workflow":
+        task.metadata["workflow_id"] = "daily_workflow_20260408"
+    elif origin == "full_request_retry":
+        from zservices.data.data_download_web_service import DAILY_UPDATE_DATA_TYPES
+
+        task.metadata["data_collection"] = {
+            "retry_original_data_types": [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES],
+        }
+    else:
+        task.metadata.pop("request_id")
     _Handlers()._handle_stock_price_update(task, context=_task_context(task))
     original_quarterly_result = dict(_require_mapping(task.metadata.get("quarterly_refresh")))
     _Handlers()._handle_stock_price_update(task, context=_task_context(task))

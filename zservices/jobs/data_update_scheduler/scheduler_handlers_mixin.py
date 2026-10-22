@@ -112,6 +112,8 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         data_types: list[DataType] | None = None,
         force: bool = False,
         post_process_symbol: bool = True,
+        *,
+        post_process_daily: bool = True,
     ) -> JsonDict: ...
 
     def repair_recent_stock_daily_snapshot_gaps(
@@ -1238,6 +1240,18 @@ class DataUpdateSchedulerHandlersMixin:
             selected_daily_type_values = {dt.value for dt in selected_daily_types}
             default_daily_type_values = {dt.value for dt in DAILY_UPDATE_DATA_TYPES}
             targeted_daily_retry = selected_daily_type_values != default_daily_type_values
+            request_id = task.metadata.get("request_id")
+            original_retry_types = _as_dict(task.metadata.get("data_collection")).get("retry_original_data_types")
+            standalone_targeted_request = (
+                targeted_daily_retry
+                and isinstance(request_id, str)
+                and bool(request_id.strip())
+                and not task.metadata.get("workflow_id")
+                and not (
+                    isinstance(original_retry_types, list)
+                    and _string_set(original_retry_types) == default_daily_type_values
+                )
+            )
             non_blocking_daily_type_values = (
                 {dt.value for dt in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES}
                 if not targeted_daily_retry
@@ -1302,12 +1316,21 @@ class DataUpdateSchedulerHandlersMixin:
 
             _metadata_section(task, "data_collection")["auto_weekly_redownload"] = dict(auto_weekly)
 
-            r = svc.download_single_day(
-                date=today,
-                data_types=selected_daily_types,
-                force=force_download,
-                post_process_symbol=True,
-            )
+            if standalone_targeted_request:
+                r = svc.download_single_day(
+                    date=today,
+                    data_types=selected_daily_types,
+                    force=force_download,
+                    post_process_symbol=True,
+                    post_process_daily=False,
+                )
+            else:
+                r = svc.download_single_day(
+                    date=today,
+                    data_types=selected_daily_types,
+                    force=force_download,
+                    post_process_symbol=True,
+                )
             failed_rows = _extract_failed_rows(r)
             blocking_failed_rows = _blocking_failed_rows(
                 failed_rows,
@@ -1327,22 +1350,30 @@ class DataUpdateSchedulerHandlersMixin:
                 selected_daily_type_values=selected_daily_type_values,
                 day_ok=day_ok,
             )
-            day_ok = self._run_daily_snapshot_repairs(
-                task=task,
-                svc=svc,
-                today=str(today),
-                trace_id=trace_id,
-                targeted_daily_retry=targeted_daily_retry,
-                selected_daily_type_values=selected_daily_type_values,
-                day_ok=day_ok,
-            )
-            self._refresh_quarterly_snapshot_best_effort(
-                task=task,
-                svc=svc,
-                today=str(today),
-                targeted_daily_retry=targeted_daily_retry,
-                selected_daily_type_values=selected_daily_type_values,
-            )
+            if standalone_targeted_request:
+                for section in (
+                    "stock_daily_snapshot_gap_repair",
+                    "required_open_day_snapshot_gap_repair",
+                    "quarterly_refresh",
+                ):
+                    task.metadata[section] = {"status": "skipped", "reason": "standalone_targeted_request"}
+            else:
+                day_ok = self._run_daily_snapshot_repairs(
+                    task=task,
+                    svc=svc,
+                    today=str(today),
+                    trace_id=trace_id,
+                    targeted_daily_retry=targeted_daily_retry,
+                    selected_daily_type_values=selected_daily_type_values,
+                    day_ok=day_ok,
+                )
+                self._refresh_quarterly_snapshot_best_effort(
+                    task=task,
+                    svc=svc,
+                    today=str(today),
+                    targeted_daily_retry=targeted_daily_retry,
+                    selected_daily_type_values=selected_daily_type_values,
+                )
 
             _metadata_section(task, "data_collection").update(
                 {
@@ -1385,7 +1416,7 @@ class DataUpdateSchedulerHandlersMixin:
             margin_only_retry = targeted_daily_retry and selected_daily_type_values <= {
                 DataType.MARGIN.value
             }
-            if bool(day_ok) and not margin_only_retry:
+            if bool(day_ok) and not margin_only_retry and not standalone_targeted_request:
                 self._refresh_stock_behavior_after_stock_price_update(
                     task=task,
                     today=str(today),

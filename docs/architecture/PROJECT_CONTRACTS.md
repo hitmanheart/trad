@@ -592,6 +592,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `trader_plan_export`：创建 `DataUpdateTaskType.TRADER_PLAN_EXPORT`（默认 `plan_generation.mode=generate_if_missing`，避免覆盖 daily_workflow 的当日计划）
     - `trading_account_reset`：创建 `DataUpdateTaskType.TRADING_ACCOUNT_RESET`；UI 只允许提交请求，禁止在 UI 进程内直接归档、删除账户资产或写入 epoch/snapshot。请求必须带 `confirm_text="确认重置"` 和基于 `TRADING_ACCOUNT_RESET_PASSWORD` 计算的 `auth_proof`；口令只允许来自环境变量/`.env`，不得写入 Git 跟踪文件、runtime JSON 或请求 payload。
   - `data_download` 延迟/补缺语义（发布级，确定性）
+    - 独立定向日请求（显式部分 `data_types`、具有 `request_id` 且无 `workflow_id`，并排除 `data_collection.retry_original_data_types` 为完整日更集合的重试）只处理指定日期/类型及其必要 symbol 派生；不触发其他日期补缺、CYQ 股票池历史 bootstrap、季度刷新、股性刷新、快照同步或全局诊断/资产索引写入。下载状态、指定数据及对应 metadata 仍沿原入口更新；`force_download` 必须原样透传，不因“修复”字样自动强制重拉。下载服务内部以 `post_process_daily=false` 接收此范围，默认值保持普通日更行为，不新增 request 字段、调度入口或落盘目录。有 `workflow_id`、原始范围为全量日更的失败重试及缺乏请求身份的旧任务保持原收尾，不能仅凭部分 `data_types` 判断为独立修复。
     - `not_before` 只用于"稍后再消费同一条正式 request"，不是第二套调度系统；scheduler 在 `not_before > now_utc` 时必须保留 inbox 原文件，等未来 tick 再消费。
     - `margin` 若出现“当日空返回/空表”或 `margin_detail` 交易所覆盖不完整，且其余日更硬依赖已满足，允许 scheduler 自动追加定向补拉 request：按供应商下一交易日约 `08:45` 发布窗口安排首次补拉；首次仍失败时，在同一发布窗口后延迟 `1` 小时安排第二次补拉。AI 数据健康发现同类缺口且该发布时间尚未到达时，必须复用同一发布时间计算，以 request `not_before` 延后首次消费，不得先做一次必然为空的供应商调用。只补 `margin`，不阻断其余正式日更主链。覆盖不足时下载器必须失败关闭，不写入或覆盖 partial 快照；scheduler 接受 `YYYY-MM-DD` 与 `YYYYMMDD` 请求日期并统一为 ISO。
     - `margin` 同日补拉仍必须走 `data_download` 正式入口，且正式写盘执行者只能是 `scheduler`；`scheduler_iofast/heavy` 只负责长跑读快照，禁止消费写盘型正式 request。

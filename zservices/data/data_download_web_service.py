@@ -1351,6 +1351,8 @@ class DataDownloadWebService:
         data_types: list[DataType] | None = None,
         force: bool = False,
         post_process_symbol: bool = True,
+        *,
+        post_process_daily: bool = True,
     ) -> JsonDict:
         """下载单日数据
 
@@ -1359,6 +1361,7 @@ class DataDownloadWebService:
             data_types: 数据类型列表
             force: 强制下载（覆盖已有）
             post_process_symbol: 是否执行"日期快照 -> symbol 派生"后处理
+            post_process_daily: 是否执行日更历史准备和全局收尾；独立定向请求关闭
 
         Returns:
             下载结果
@@ -1437,18 +1440,19 @@ class DataDownloadWebService:
                                 "base stock pool unavailable for data_type="
                                 f"{data_type.value} (formal daily cyq update requires stock_pool_manager output)"
                             )
-                        try:
-                            history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
-                                trade_date=str(date),
-                                symbols=list(cyq_symbols),
-                                force=force,
-                            )
-                        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
-                            history_bootstrap_diag = {
-                                "status": "failed",
-                                "trade_date": str(date),
-                                "error": str(exc),
-                            }
+                        if post_process_daily:
+                            try:
+                                history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
+                                    trade_date=str(date),
+                                    symbols=list(cyq_symbols),
+                                    force=force,
+                                )
+                            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
+                                history_bootstrap_diag = {
+                                    "status": "failed",
+                                    "trade_date": str(date),
+                                    "error": str(exc),
+                                }
 
                         download_result = self.facade.service.core.download_date_snapshot(
                             data_type=DataType.CYQ_PERF,
@@ -1656,6 +1660,25 @@ class DataDownloadWebService:
                         exc_info=True,
                     )
             raise
+
+        if not post_process_daily:
+            return {
+                "date": date,
+                "status": final_status,
+                "results": results,
+                "non_blocking_failed_types": [str(row.get("data_type") or "") for row in non_blocking_failed_rows],
+                "blocking_failed_types": [str(row.get("data_type") or "") for row in blocking_failed_rows],
+                "raw_snapshot_coverage_audit": {
+                    "generated": False, "skipped": True, "reason": "standalone_targeted_request",
+                },
+                "unified_metadata_recent_consistency": {
+                    "generated": False, "skipped": True, "reason": "standalone_targeted_request",
+                },
+                "trad_data_asset_index_refresh": {
+                    "status": "skipped", "reason": "standalone_targeted_request",
+                    "formal_consumer_changed": False,
+                },
+            }
 
         # Facts-only: raw snapshot coverage audit (daily, light lookback) for early detection of missing datasets.
         # Must not block the download flow.
