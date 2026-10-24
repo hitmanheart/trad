@@ -34,6 +34,20 @@ def test_internal_runtime_helpers_preserve_seed_and_selection_artifact_contract(
     assert seed_contract["selection_reuse_required"] is True
     assert seed_contract["promotion_eligible"] is False
 
+    research_seed_contract = runtime._build_training_seed_contract(
+        canonical_seed=7,
+        algorithm_seed=7,
+        research_only=True,
+    )
+    assert research_seed_contract["algorithm_seed_decoupled"] is False
+    assert research_seed_contract["promotion_eligible"] is False
+
+    formal_seed_contract = runtime._build_training_seed_contract(
+        canonical_seed=7,
+        algorithm_seed=7,
+    )
+    assert formal_seed_contract["promotion_eligible"] is True
+
     artifact = runtime._build_selection_artifact_payload(
         run_id="rl_test_1",
         trader_type="stable",

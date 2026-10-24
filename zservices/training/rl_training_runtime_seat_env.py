@@ -2256,6 +2256,11 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             "buy_zero_fill_count": _safe_int_default(buy_summary.get("buy_zero_fill_count")),
             "buy_lot_size_adjusted_count": _safe_int_default(buy_summary.get("buy_lot_size_adjusted_count")),
             "buy_lot_size_blocked_count": _safe_int_default(buy_summary.get("buy_lot_size_blocked_count")),
+            "buy_reallocation_fill_count": _safe_int_default(buy_summary.get("buy_reallocation_fill_count")),
+            "buy_reallocated_value_total": _safe_float_default(
+                buy_summary.get("buy_reallocated_value_total"),
+                0.0,
+            ),
             "buy_requested_value_total": buy_summary.get("requested_value_total"),
             "buy_executed_value_total": buy_summary.get("executed_value_total"),
             "buy_fill_ratio_total": buy_summary.get("fill_ratio_total"),

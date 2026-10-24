@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -36,6 +37,28 @@ JsonDict = dict[str, object]
 FORMAL_CURRENT_EXECUTION_SEMANTICS = NAMED_SEAT_EXECUTION_SEMANTICS
 FORMAL_CURRENT_TARGET_SOURCE = "formal_current"
 POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
+
+_CURRENT_FAIR25D_RUNTIME_FILENAME_PATTERNS = {
+    FORMAL_CURRENT_TARGET_SOURCE: (
+        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_fair25d_\d{8}(?:_r\d+)?_200kacct\.json$"),
+        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_fair25d_\d{8}_r\d+\.json$"),
+    ),
+    POLICY_RAW_TARGET_SOURCE: (
+        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_\d{8}(?:_r\d+)?_200kacct\.json$"),
+        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_\d{8}_r\d+\.json$"),
+    ),
+}
+
+
+def _is_supported_current_fair25d_runtime_filename(
+    *,
+    filename: str,
+    target_source: str,
+) -> bool:
+    return any(
+        pattern.fullmatch(filename)
+        for pattern in _CURRENT_FAIR25D_RUNTIME_FILENAME_PATTERNS.get(target_source, ())
+    )
 
 
 def _research_fair25d_request_fingerprint(
@@ -340,17 +363,23 @@ def resolve_current_research_fair25d_evidence(
     patterns = (
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_r*.json",
         )
         if target_source == POLICY_RAW_TARGET_SOURCE
         else (
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_r*.json",
             "production_aligned_replay_runtime__research_formal_current_fair25d_*.json",
         )
     )
     for pattern in patterns:
         try:
             for item in runtime_root.glob(pattern):
+                if item.name.startswith("production_aligned_replay_runtime__research_current_incumbents") and not _is_supported_current_fair25d_runtime_filename(
+                    filename=item.name,
+                    target_source=target_source,
+                ):
+                    continue
                 candidate_mtimes[item] = item.stat().st_mtime
         except (OSError, ValueError):
             continue

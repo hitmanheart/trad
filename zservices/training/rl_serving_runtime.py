@@ -49,6 +49,7 @@ from zservices.training.rl_training_runtime_helpers import _extract_runtime_risk
 from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
     _build_market_env_feature_frame_for_symbol_map,
+    resolve_market_env_feature_range_start,
 )
 from zservices.training.rl_training_runtime_observation import (
     _DEFAULT_SEAT_SYMBOL_COUNT,
@@ -197,6 +198,7 @@ def _attach_manifest_bound_market_env_features_for_serving(
     data_manager: object | None,
     symbol_to_df: Mapping[str, pd.DataFrame],
     observation_switches: Mapping[str, object],
+    as_of_date: str | None = None,
 ) -> tuple[SymbolDataFrames, JsonDict]:
     safe_frames = _clone_symbol_to_df_frames(symbol_to_df)
     meta = _as_dict(bundle.get("meta"))
@@ -228,8 +230,15 @@ def _attach_manifest_bound_market_env_features_for_serving(
         str(symbol): _frame_trade_dates_for_market_env(symbol=str(symbol), frame=frame)
         for symbol, frame in safe_frames.items()
     }
-    required_start_date = min(dates.min() for dates in dates_by_symbol.values()).date().isoformat()
-    required_end_date = max(dates.max() for dates in dates_by_symbol.values()).date().isoformat()
+    if str(as_of_date or "").strip():
+        serving_as_of = pd.Timestamp(str(as_of_date)).normalize()
+        required_start_date = resolve_market_env_feature_range_start(
+            serving_as_of, lookback_days
+        ).date().isoformat()
+        required_end_date = serving_as_of.date().isoformat()
+    else:
+        required_start_date = min(dates.min() for dates in dates_by_symbol.values()).date().isoformat()
+        required_end_date = max(dates.max() for dates in dates_by_symbol.values()).date().isoformat()
     if data_manager is None:
         raise TraderRlServingRuntimeError("market_env_data_manager_missing")
     market_env_frame, load_diag = _build_market_env_feature_frame_for_symbol_map(
@@ -241,6 +250,8 @@ def _attach_manifest_bound_market_env_features_for_serving(
         market_env_model_version_id=str(model_version_id),
         enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
+        required_start_date=str(required_start_date),
+        required_end_date=str(required_end_date),
     )
     if market_env_frame.empty or str(load_diag.get("model_version_id") or "") != model_version_id:
         reason = str(load_diag.get("status") or "bound_market_env_daily_facts_not_ready")
@@ -1248,6 +1259,7 @@ def predict_trader_rl_target_rows(
         data_manager=data_manager,
         symbol_to_df=active_symbol_to_df,
         observation_switches=dict(observation_switches),
+        as_of_date=str(as_of_date),
     )
     prediction = _predict_live_target_position_ratios(
         bundle=dict(bundle),

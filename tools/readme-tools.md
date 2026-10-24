@@ -199,6 +199,7 @@
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 证据边界：默认读板只展示训练 run 内 `model20`、paired / formal-current fair25、model gate 和计划一致性；不再读取已退役的全局 `trading_plan_offline_eval_history`，也不把历史 20 日均值称为 live 表现。
+    - `context` 的 `train_pool` 只展示实际 run manifest 的 `candidate_snapshot_path`；缺失或无效时为 `unavailable`，不推测训练池或生产池路径。
     - 推荐容器：`scheduler_iofast`
   - `tools/show_stock_selection_quality_summary.py`
     - 用途：查看最新 `ICIR / 选股质量` 摘要（只读，不重算）

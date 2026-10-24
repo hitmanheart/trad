@@ -11,6 +11,8 @@ import signal
 import sys
 from pathlib import Path
 
+import pytest
+
 import tools.run_rl_manual_compat_training as manual_tool_mod
 import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
@@ -732,6 +734,7 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
                 "metadata": {
                     "optimization_summary_line": "优化类型=基线续训｜优化包=baseline__stable__2026-03-17",
                     "selection_reuse_summary_line": "选股池=复用",
+                    "candidate_snapshot_path": " runtime_data/candidate_history/2026-03-22_candidate_symbols_by_trader.json ",
                     "role_contract_version": "stable_income_v1",
                     "role_identity": "稳健质量持有",
                     "role_source": "docs/architecture/RL_TRAINING_GOVERNANCE.md",
@@ -833,6 +836,9 @@ def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypa
     assert "gate=限制独立腿宣称" in out
     assert "behavior=低换手｜耐心持有｜回撤先收缩" in out
     assert "context.stable opt=优化类型=基线续训｜优化包=baseline__stable__2026-03-17" in out
+    assert "train_pool=runtime_data/candidate_history/2026-03-22_candidate_symbols_by_trader.json" in out
+    assert "train_pool=runtime_data/candidate_symbols_by_trader.json" not in out
+    assert "prod_pool=" not in out
     assert "selection=选股池=复用" in out
     assert "registry=registry_gate=block(compare=degraded,reason=训练对比摘要未就绪)" in out
     assert "reward.stable reward_audit=ready" in out
@@ -931,13 +937,21 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_identity(monkeyp
     assert "exec=friction_visible 执行摩擦可见：blocked=2" in out
 
 
-def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(monkeypatch, tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize(
+    "candidate_metadata",
+    [{}, {"candidate_snapshot_path": ""}, {"candidate_snapshot_path": "   "}, {"candidate_snapshot_path": None}, {"candidate_snapshot_path": {"path": "invalid"}}],
+    ids=["missing", "empty", "whitespace", "null", "malformed"],
+)
+def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(
+    monkeypatch, tmp_path: Path, capsys, candidate_metadata: dict[str, object]
+) -> None:
     manifest_path = tmp_path / "explorer_manifest.json"
     manifest_path.write_text(
         json_dumps(
             {
                 "metadata": {
                     "optimization_summary_line": "优化类型=基线续训｜优化包=baseline__explorer__2026-03-22",
+                    **candidate_metadata,
                     "selection_reuse_summary_line": "选股池=独立采样",
                     "role_contract_version": "explorer_repair_v1",
                     "role_identity": "修复探索型",
@@ -1015,6 +1029,8 @@ def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(mon
     assert "research.explorer obs_fit=fit_with_limits" in out
     assert "new_standard_precheck=on" in out
     assert "不作为正式赚钱结论" in out
+    assert "train_pool=unavailable" in out
+    assert "prod_pool=" not in out
 
 
 def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path: Path, capsys) -> None:

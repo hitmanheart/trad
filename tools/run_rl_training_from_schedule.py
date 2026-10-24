@@ -1152,6 +1152,20 @@ def _build_trader_plan_context(
     buy_execution_projection_mode = str(
         getattr(args, "buy_execution_projection_mode", "") or ""
     ).strip().lower()
+    configured_projection_mode = str(
+        meta.get("buy_execution_projection_mode") or ""
+    ).strip().lower()
+    retired_projection_modes = {
+        "research_lot_floor_projection_candidate_v1",
+        "research_budget_lot_priority_projection_candidate_v1",
+    }
+    if (
+        configured_projection_mode in retired_projection_modes
+        or buy_execution_projection_mode in retired_projection_modes
+    ) and not bool(
+        getattr(args, "allow_retired_research_projection_replay", False)
+    ):
+        raise ValueError("retired_research_projection_requires_explicit_replay_opt_in")
     if buy_execution_projection_mode:
         if buy_execution_projection_mode != "training_cash_only_v1" and not (
             smoke_schedule or diagnostic_schedule or research_schedule
@@ -1376,6 +1390,8 @@ def _build_parallel_child_command(
                 str(args.buy_execution_projection_mode).strip(),
             ]
         )
+    if bool(getattr(args, "allow_retired_research_projection_replay", False)):
+        command.append("--allow-retired-research-projection-replay")
     research_continuous_action_mean_init = getattr(
         args,
         "research_continuous_action_mean_init",
@@ -1835,6 +1851,14 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
             "风险留现候选按同一步风险留现后的现金对全部买入请求同比例缩放；"
             "lot-floor 候选只把现金足够的低于一手请求投影到一手；"
             "budget-lot-priority 候选只改变低于一手请求的排序并复用 lot-floor 投影；formal 入口拒绝。"
+        ),
+    )
+    ap.add_argument(
+        "--allow-retired-research-projection-replay",
+        action="store_true",
+        help=(
+            "仅旧 research batch 复现：允许重新生成已关闭的一手投影候选；"
+            "默认拒绝新运行，不能用于 formal、生产训练或晋级。"
         ),
     )
     ap.add_argument(

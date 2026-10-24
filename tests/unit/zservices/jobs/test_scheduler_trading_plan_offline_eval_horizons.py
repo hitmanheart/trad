@@ -15,12 +15,17 @@ import pytest
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
     _build_fair25d_baseline_refresh_plan,
+    _build_fair25d_generate_plan_payload,
     _find_latest_research_current_incumbents_fair25d,
     _rebuild_current_selector_snapshots_for_fair25d,
+    _validate_fair25d_runtime_channel,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+    _is_supported_current_fair25d_runtime_filename,
+)
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -168,6 +173,87 @@ def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(
         10,
         25,
     ]
+
+
+@pytest.mark.parametrize(
+    ("runtime_channel", "expected_status"),
+    [
+        ("research_current_incumbents_policy_raw_fair25d_20261023_200kacct", "ok"),
+        ("research_current_incumbents_policy_raw_fair25d_20261023_r1_200kacct", "ok"),
+        ("research_current_incumbents_policy_raw_fair25d_20261023_r1", "rejected"),
+        ("research_current_incumbents_policy_raw_fair25d_20261023_scratch", "rejected"),
+        ("research_budget_probe_20261023", "ok"),
+    ],
+)
+def test_fair25d_runtime_channel_contract_keeps_current_outputs_discoverable(
+    runtime_channel: str,
+    expected_status: str,
+) -> None:
+    result = _validate_fair25d_runtime_channel(runtime_channel=runtime_channel)
+    assert result["status"] == expected_status
+
+
+def test_fair25d_plan_rejects_invalid_runtime_channel_prefix() -> None:
+    task = DataUpdateTask(
+        task_id="fair25d-invalid-prefix",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "runtime_channel_prefix": (
+                "research_current_incumbents_policy_raw_fair25d_20261023_scratch"
+            )
+        },
+    )
+
+    result = _build_fair25d_generate_plan_payload(
+        task=task,
+        latest_completed_day="2026-10-23",
+        selected_days=["2026-10-22", "2026-10-23"],
+        research={},
+        research_lag=None,
+        max_stale=3,
+        selector_activation=_selector_activation(),
+    )
+
+    assert result["should_generate"] is False
+    assert result["reason"] == "research_fair25d_runtime_channel_noncanonical"
+    assert result["facts_only"] is True
+
+
+@pytest.mark.parametrize(
+    ("filename", "target_source", "expected"),
+    [
+        (
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20261023_r1.json",
+            "policy_raw_seat_local",
+            True,
+        ),
+        (
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20261023_200kacct.json",
+            "policy_raw_seat_local",
+            True,
+        ),
+        (
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20261023_scratch.json",
+            "policy_raw_seat_local",
+            False,
+        ),
+        (
+            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_frequency_window1.json",
+            "policy_raw_seat_local",
+            False,
+        ),
+    ],
+)
+def test_current_fair25d_runtime_filename_compatibility_is_narrow(
+    filename: str,
+    target_source: str,
+    expected: bool,
+) -> None:
+    assert _is_supported_current_fair25d_runtime_filename(
+        filename=filename,
+        target_source=target_source,
+    ) is expected
 
 
 def test_offline_eval_scheduler_no_longer_auto_refreshes_trading_policy_tuning() -> None:

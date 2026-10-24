@@ -3374,19 +3374,28 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", sidecar_dir)
     challenger_version = "incumbent_version" if binding == "shared" else "challenger_version"
     versions = ["incumbent_version", challenger_version]
+    from zservices.trading.production_aligned_replay_service import _load_replay_generation_base_config
+
+    replay_days = _fair_replay_days("2026-06-22")
+    lookback_days = _load_replay_generation_base_config().candidate_ohlcv_lookback_days
+    facts_start = date.fromisoformat(replay_days[0]) - timedelta(
+        days=lookback_days + max(90, 20 * 2)
+    )
+    # The pair freezes the complete serving input range before either replay.
+    facts_days = pd.date_range(facts_start, replay_days[-1], freq="D").strftime("%Y-%m-%d")
     for manifest_file, version in ((sidecar_dir / "incumbent_manifest.json", versions[0]), (challenger_manifest_path, versions[1])):
         manifest_payload = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
         manifest_payload["metadata"] = {
             "enable_sector_features": True,
             "enable_market_env_features": True,
             "market_env_model_version_id": f" {version} ",
-            "market_env_features": {"index_symbol": " 000001.SH "},
+            "market_env_features": {"index_symbol": " 000001.SH ", "lookback_days": 20},
             "observation_contract": {"feature_count": 485, "enable_market_env_features": True, "enable_sector_features": True},
         }
         manifest_file.write_text(json.dumps(manifest_payload), encoding="utf-8")
         pd.DataFrame({
-            "trade_date": ["2026-06-22"], "market_env_model_version_id": [version],
-            "market_env_probability_distribution_json": [json.dumps({"trend_up": 0.5, "trend_down": 0.5})],
+            "trade_date": facts_days, "market_env_model_version_id": version,
+            "market_env_probability_distribution_json": json.dumps({"trend_up": 0.5, "trend_down": 0.5}),
         }).to_csv(sidecar_dir / f"market_env_daily_facts__000001.SH__{version}.csv", index=False)
 
     if binding == "missing":
@@ -4248,12 +4257,13 @@ def test_replay_bound_market_env_identity_controls_resume_root(
     registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}), encoding="utf-8")
     facts_path = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
     distribution = json.dumps({"high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3})
+    fixture_dates = pd.date_range("2025-10-04", "2026-01-10", freq="D").strftime("%Y-%m-%d")
     frame = pd.DataFrame({
-        "trade_date": ["2026-01-01", "2026-01-05", "2026-01-10"],
-        "market_env_model_version_id": ["fixture_version"] * 3,
-        "market_env_probability_distribution_json": [distribution] * 3,
-        "unused_notes": ["before"] * 3,
-        "probe_a": [0.1] * 3,
+        "trade_date": fixture_dates,
+        "market_env_model_version_id": ["fixture_version"] * len(fixture_dates),
+        "market_env_probability_distribution_json": [distribution] * len(fixture_dates),
+        "unused_notes": ["before"] * len(fixture_dates),
+        "probe_a": [0.1] * len(fixture_dates),
     })
     if change != "legacy":
         frame = _ensure_market_env_probability_feature_columns(frame)
@@ -4287,9 +4297,10 @@ def test_replay_bound_market_env_identity_controls_resume_root(
             fingerprint()
         assert registry_path.read_bytes() == original_registry
         return
+    target_idx = len(frame) - 2
     if change in {"inside", "disabled"}:
-        frame.loc[2, "market_env_prob_trend_up"] = 0.25
-        frame.loc[2, "market_env_prob_trend_down"] = 0.25
+        frame.loc[target_idx, "market_env_prob_trend_up"] = 0.25
+        frame.loc[target_idx, "market_env_prob_trend_down"] = 0.25
     elif change == "append":
         extra = frame.iloc[[-1]].copy()
         extra["trade_date"] = "2026-01-11"
@@ -4298,11 +4309,11 @@ def test_replay_bound_market_env_identity_controls_resume_root(
         frame["unused_notes"] = "after"
         frame.loc[0, "market_env_prob_trend_up"] = 0.8
     elif change == "legacy":
-        frame.loc[2, "market_env_probability_distribution_json"] = json.dumps({
+        frame.loc[target_idx, "market_env_probability_distribution_json"] = json.dumps({
             "high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.25, "trend_down": 0.25, "neutral": 0.3,
         })
     elif change == "probe":
-        frame.loc[2, "probe_a"] = 0.9
+        frame.loc[target_idx, "probe_a"] = 0.9
     frame.to_csv(facts_path, index=False)
     after = fingerprint()
     changed = change in {"inside", "legacy", "probe"}
@@ -4352,11 +4363,12 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
         json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
+    fixture_dates = pd.date_range("2025-10-04", "2026-01-10", freq="D").strftime("%Y-%m-%d")
     pd.DataFrame(
         {
-            "trade_date": ["2026-01-01", "2026-01-05", "2026-01-10"],
-            "market_env_model_version_id": ["fixture_version"] * 3,
-            "market_env_probability_distribution_json": ["{}"] * 3,
+            "trade_date": fixture_dates,
+            "market_env_model_version_id": ["fixture_version"] * len(fixture_dates),
+            "market_env_probability_distribution_json": ["{}"] * len(fixture_dates),
         }
     ).to_csv(tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv", index=False)
 

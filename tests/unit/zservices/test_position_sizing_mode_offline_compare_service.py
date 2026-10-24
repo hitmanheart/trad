@@ -211,9 +211,7 @@ def test_position_sizing_mode_compare_default_plan_inputs_merge_by_trader_snapsh
     assert _require_string(paths.get("runtime_history")).endswith("2026-03-06_stock_selection_by_trader.json")
 
 
-def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -229,7 +227,7 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(
                 "policy_entry_score": 0.9,
             }
         ],
-        "trading_plan": {"orders": [{"symbol": "000001.SZ"}], "status": "ready"},
+        "trading_plan": {"orders": [{"symbol": "000001.SZ"}], "total_value": 400.0, "status": "ready"},
         "diagnostics": {
             "position_sizing_preview": {
                 "status": "success",
@@ -276,6 +274,9 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(
         signals = _require_mapping(kwargs["signals"])
         signal = _require_mapping(signals["000001.SZ"])
         assert signal["target_position"] == 0.02
+        portfolio = _require_mapping(kwargs["portfolio"])
+        assert portfolio["total_value"] == 20000.0
+        assert portfolio["cash"] == 0.0
         return (
             [{"symbol": "000001.SZ", "action": "buy", "value": 200.0}],
             {"status": "success", "reason": "", "order_count": 1},
@@ -293,6 +294,7 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(
         cfg=TradingPlanGenerationConfig(),
         overwrite=False,
         calibration_evidence={"diagnostics": {"ready_for_governed_enforce": True}},
+        account_config={"as_of_date": "2026-03-06", "total_value": 20000.0, "cash": 0.0},
     )
 
     out = svc.try_read_json(target_path)
@@ -304,7 +306,7 @@ def test_position_sizing_mode_compare_fair_replay_reprices_b_from_a_plan(
     position_sizing = _require_mapping(diag.get("position_sizing"))
     assert position_sizing.get("mode_effective") == "bayes_kelly_sizing_overlay_v0"
     fair = _require_mapping(diag.get("position_sizing_compare_fair_replay"))
-    assert fair.get("claim_boundary") == "same_trader_signals_position_sizing_and_orders_recomputed_v2"
+    assert fair.get("claim_boundary") == "same_trader_signals_position_sizing_and_orders_recomputed_v3"
     assert fair.get("orders_rebuilt") is True
     assert fair.get("order_count") == 1
     executable_orders = _require_mapping(diag.get("executable_orders"))
@@ -372,9 +374,7 @@ def test_research_local_intent_cap_only_reduces_formal_target_when_local_intent_
     assert diag["missing_or_invalid_local_intent_symbols"] == ["CCC"]
 
 
-def test_research_local_intent_cap_replays_source_formal_then_caps_before_orders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_research_local_intent_cap_replays_source_formal_then_caps_before_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -415,6 +415,7 @@ def test_research_local_intent_cap_replays_source_formal_then_caps_before_orders
         apply_mode="enforce",
         cfg=TradingPlanGenerationConfig(),
         overwrite=False,
+        account_config={"as_of_date": "2026-03-06", "total_value": 20000.0, "cash": 20000.0},
     )
 
     out = svc.try_read_json(target_path)
@@ -616,9 +617,278 @@ def test_position_sizing_mode_compare_fingerprint_marks_fair_replay_contract() -
 
     _sha, fp = svc.inputs_fingerprint_sha1_12(args=args)
 
-    assert fp["compare_fairness_contract"] == "same_trader_signals_position_sizing_and_orders_recomputed_v2"
+    assert fp["compare_fairness_contract"] == "same_trader_signals_position_sizing_and_orders_recomputed_v3"
     assert fp["fair_replay_b_from_a"] is True
     assert fp["account_snapshot_root"] == "runtime_data/held_action_replay_sandboxes/demo/accounting"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("as_of_date", "2025-02-26"),
+        ("as_of_date", None),
+        ("current_portfolio_value", None),
+        ("current_portfolio_value", "nan"),
+        ("current_portfolio_value", -1),
+        ("cash", None),
+        ("cash", "inf"),
+        ("cash", -1),
+    ],
+)
+def test_compare_snapshot_rejects_incomplete_funds_without_fabricating_zero(
+    tmp_path: Path,
+    field: str,
+    value: object,
+) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    snapshot: dict[str, object] = {
+        "as_of_date": "2025-02-27",
+        "status": "ok",
+        "cash": 0.0,
+        "current_portfolio_value": 23456.0,
+        "positions": {"000001.SZ": {"shares": 100}},
+    }
+    snapshot[field] = value
+    root = tmp_path / "account_snapshot_history"
+    svc.safe_write_json(root / "2025-02-27_account_snapshot.json", snapshot)
+    assert svc.try_build_compare_account_config(day="2025-02-27", account_snapshot_root=root) == {}
+
+
+@pytest.mark.parametrize("empty_signals", [False, True])
+def test_fair_replay_missing_account_only_allows_empty_result(
+    tmp_path: Path,
+    empty_signals: bool,
+) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    source_path = tmp_path / "a" / "2026-03-06" / "trading_plan_final.json"
+    target_path = tmp_path / "b" / "2026-03-06" / "trading_plan_final.json"
+    svc.safe_write_json(
+        source_path,
+        {
+            "plan_metadata": {"as_of_date": "2026-03-06"},
+            "trading_plan": {"total_value": 100000.0},
+            "signals": [] if empty_signals else [{"symbol": "000001.SZ", "target_position": 0.1}],
+        },
+    )
+    if not empty_signals:
+        with pytest.raises(RuntimeError, match="fair_replay_account_context_date_unavailable"):
+            svc.write_fair_replay_position_sizing_plan(
+                source_plan_path=source_path,
+                target_plan_path=target_path,
+                mode="off",
+                apply_mode="enforce",
+                cfg=TradingPlanGenerationConfig(),
+                overwrite=False,
+            )
+        assert not target_path.exists()
+        return
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode="off",
+        apply_mode="enforce",
+        cfg=TradingPlanGenerationConfig(),
+        overwrite=False,
+    )
+    result = svc.try_read_json(target_path) or {}
+    assert _require_mapping(result["trading_plan"])["total_value"] == 0.0
+    assert _require_mapping(result["trading_plan"])["orders"] == []
+    before = target_path.read_bytes()
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode="off",
+        apply_mode="enforce",
+        cfg=TradingPlanGenerationConfig(),
+        overwrite=False,
+    )
+    assert target_path.read_bytes() == before
+    with pytest.raises(RuntimeError, match="fair_replay_existing_plan_incompatible"):
+        svc.write_fair_replay_position_sizing_plan(
+            source_plan_path=source_path,
+            target_plan_path=target_path,
+            mode="off",
+            apply_mode="shadow",
+            cfg=TradingPlanGenerationConfig(),
+            overwrite=False,
+        )
+    assert target_path.read_bytes() == before
+
+
+def test_compare_snapshot_to_real_order_builder_and_persisted_consumer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc, trading_plan_generation_service as planner
+    from zservices.trading.trading_plan_generation_shared import build_success_trading_plan_result
+    from zservices.trading.trading_plan_offline_evaluation_service import _extract_orders_list
+
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "account_snapshot_history"
+    svc.safe_write_json(
+        root / "2026-03-06_account_snapshot.json",
+        {
+            "as_of_date": "2026-03-06",
+            "status": "ok",
+            "cash": 50000.0,
+            "current_portfolio_value": 50000.0,
+            "positions": {},
+        },
+    )
+    account = svc.try_build_compare_account_config(day="2026-03-06", account_snapshot_root=root)
+    original_plan = build_success_trading_plan_result(orders=[{"value": 1000.0}], source="test")
+    source_path = tmp_path / "a" / "2026-03-06" / "trading_plan_final.json"
+    target_path = tmp_path / "b" / "2026-03-06" / "trading_plan_final.json"
+    svc.safe_write_json(
+        source_path,
+        {
+            **original_plan,
+            "plan_metadata": {"as_of_date": "2026-03-06"},
+            "signals": [{"symbol": "000001.SZ", "target_position": 0.1, "action_hint": "buy"}],
+        },
+    )
+    monkeypatch.setattr(planner, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(planner, "try_get_last_close_price", lambda **_kwargs: 10.0)
+    cfg = planner.TradingPlanGenerationConfig(
+        rebalance_scheduler_mode_requested_override="off",
+        rebalance_scheduler_apply_mode_requested_override="off",
+    )
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode="off",
+        apply_mode="enforce",
+        cfg=cfg,
+        overwrite=False,
+        account_config=account,
+    )
+    payload = svc.try_read_json(target_path) or {}
+    orders = _extract_orders_list(payload)
+    assert len(orders) == 1
+    assert orders[0]["quantity"] == 500
+    assert orders[0]["value"] == 5000.0
+    assert _require_mapping(payload["trading_plan"])["total_value"] == 5000.0
+    source_before = source_path.read_bytes()
+    target_before = target_path.read_bytes()
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode="off",
+        apply_mode="enforce",
+        cfg=cfg,
+        overwrite=False,
+        account_config=account,
+    )
+    assert source_path.read_bytes() == source_before
+    assert target_path.read_bytes() == target_before
+
+
+def test_fair_replay_rejects_conflicting_frozen_budget_nav() -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    with pytest.raises(RuntimeError, match="fair_replay_source_account_nav_mismatch"):
+        svc._build_fair_replay_portfolio_context(
+            source_plan={
+                "plan_metadata": {"as_of_date": "2026-03-06"},
+                "signals": [{"symbol": "000001.SZ", "target_position": 0.1}],
+                "diagnostics": {
+                    "team_seat_budget": {
+                        "as_of_date": "2026-03-06",
+                        "inputs": {"total_value": 99999.0},
+                    }
+                },
+            },
+            account_config={"as_of_date": "2026-03-06", "total_value": 50000.0, "cash": 30000.0},
+        )
+
+
+@pytest.mark.parametrize("change", ["old_contract", "account", "evidence", "source", "apply_mode"])
+def test_skip_and_resume_cannot_reuse_incompatible_fair_replay_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    from unittest.mock import Mock
+
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    day = "2026-03-06"
+    root_a, root_b = tmp_path / "a", tmp_path / "b"
+    source_path = svc._plan_path_for(root_a, day=day)
+    target_path = svc._plan_path_for(root_b, day=day)
+    source: dict[str, object] = {"plan_metadata": {"as_of_date": day}, "signals": []}
+    account: dict[str, object] = {"as_of_date": day, "total_value": 50000.0, "cash": 30000.0}
+    evidence: dict[str, object] = {"source": "frozen"}
+    cfg = svc.TradingPlanGenerationConfig()
+    svc.safe_write_json(source_path, source)
+    svc.write_fair_replay_position_sizing_plan(
+        source_plan_path=source_path,
+        target_plan_path=target_path,
+        mode="off",
+        apply_mode="enforce",
+        cfg=cfg,
+        overwrite=False,
+        account_config=account,
+        calibration_evidence=evidence,
+    )
+    if change == "old_contract":
+        payload = svc.try_read_json(target_path) or {}
+        diagnostics = _require_mapping(payload["diagnostics"])
+        fair = _require_mapping(diagnostics["position_sizing_compare_fair_replay"])
+        fair["claim_boundary"] = "same_trader_signals_position_sizing_and_orders_recomputed_v2"
+        diagnostics["position_sizing_compare_fair_replay"] = fair
+        payload["diagnostics"] = diagnostics
+        svc.safe_write_json(target_path, payload)
+    elif change == "account":
+        account["cash"] = 40000.0
+    elif change == "evidence":
+        evidence["source"] = "changed"
+    elif change == "source":
+        svc.safe_write_json(source_path, {**source, "source_changed": True})
+
+    before = target_path.read_bytes()
+    args = argparse.Namespace(
+        eval_horizon_trading_days=1,
+        mode_a="off",
+        mode_b="off",
+        apply_mode="shadow" if change == "apply_mode" else "enforce",
+        overwrite_plans=False,
+        max_trade_fraction_per_day=0.5,
+        snapshot_root=str(tmp_path / "snapshots"),
+        plan_root_a=str(root_a),
+        plan_root_b=str(root_b),
+        require_evidence=False,
+        resume=True,
+    )
+    monkeypatch.setattr(svc, "try_build_compare_account_config", lambda **_kwargs: account)
+    monkeypatch.setattr(svc, "resolve_calibration_for_window", lambda **_kwargs: {})
+    monkeypatch.setattr(svc, "resolve_posterior_for_window", lambda **_kwargs: {})
+    monkeypatch.setattr(svc, "calibration_evidence_for_offline_compare", lambda _path: evidence)
+    monkeypatch.setattr(svc, "posterior_evidence_for_offline_compare", lambda _path: None)
+    monkeypatch.setattr(svc, "_preflight_evidence", lambda **_kwargs: {})
+    evaluator = Mock(side_effect=AssertionError("must reject before evaluation"))
+    resume = Mock(side_effect=AssertionError("must reject before history resume"))
+    monkeypatch.setattr(svc, "_load_or_build_offline_eval_report", evaluator)
+    monkeypatch.setattr(svc, "_maybe_resume_skip", resume)
+    with pytest.raises(RuntimeError, match="fair_replay_existing_plan_"):
+        svc.run_one(
+            args=args,
+            window_end=day,
+            fp_sha12="same",
+            fp_obj={},
+            cal_svc=Mock(spec=svc.TradingCalendarService),
+            plan_cfg=cfg,
+            preflight={},
+            window_days_override=[day],
+            skip_plan_generation=True,
+        )
+    evaluator.assert_not_called()
+    resume.assert_not_called()
+    assert target_path.read_bytes() == before
 
 
 def test_position_sizing_mode_offline_compare_rejects_formal_trading_plan_root(
@@ -814,14 +1084,30 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
         out = tmp_path / output_dir / "trading_plan_final.json"
         svc.safe_write_json(out, {"plan_metadata": {"as_of_date": as_of_date}, "signals": []})
 
+    real_writer = svc.write_fair_replay_position_sizing_plan
+
     def _fake_fair_replay(**kwargs: object) -> None:
         assert kwargs["calibration_evidence"] == {"diagnostics": {"ready_for_governed_enforce": True}}
+        account = _require_mapping(kwargs["account_config"])
+        source_plan_path = _require_path(kwargs["source_plan_path"])
         target_plan_path = _require_path(kwargs["target_plan_path"])
-        svc.safe_write_json(target_plan_path, {"diagnostics": {"position_sizing_compare_fair_replay": {}}})
+        assert account["as_of_date"] == source_plan_path.parent.name
+        assert account["total_value"] == 20000.0
+        cfg = kwargs["cfg"]
+        assert isinstance(cfg, TradingPlanGenerationConfig)
+        real_writer(
+            source_plan_path=source_plan_path,
+            target_plan_path=target_plan_path,
+            mode=_require_string(kwargs["mode"]),
+            apply_mode=_require_string(kwargs["apply_mode"]),
+            cfg=cfg,
+            overwrite=bool(kwargs["overwrite"]),
+            account_config=account,
+            calibration_evidence=_require_mapping(kwargs["calibration_evidence"]),
+            posterior_evidence=None,
+        )
 
-    def _fake_offline_eval_report(
-        *, cache_key: str, plan_root: str | Path, window_end: str, hz: int
-    ) -> dict[str, object]:
+    def _fake_offline_eval_report(*, cache_key: str, plan_root: str | Path, window_end: str, hz: int) -> dict[str, object]:
         return {
             "results": {
                 f"default__{int(hz)}": {
@@ -856,6 +1142,11 @@ def test_position_sizing_mode_batch_prebuild_fair_replay_uses_compare_evidence(
     )
     monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
     monkeypatch.setattr(svc, "write_fair_replay_position_sizing_plan", _fake_fair_replay)
+    monkeypatch.setattr(
+        svc,
+        "try_build_compare_account_config",
+        lambda **kwargs: {"as_of_date": kwargs["day"], "total_value": 20000.0, "cash": 20000.0},
+    )
     monkeypatch.setattr(svc, "_load_or_build_offline_eval_report", _fake_offline_eval_report)
     monkeypatch.setattr(
         svc,

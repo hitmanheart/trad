@@ -24,6 +24,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -210,26 +211,13 @@ def _resolve_account_snapshot_history_dir(account_snapshot_root: str | Path | No
 
 
 def _snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bool:
-    cash = _to_float(snapshot.get("cash"))
-    total_value = _to_float(snapshot.get("current_portfolio_value"))
-    positions = _dict_or_empty(snapshot.get("positions"))
-    has_position = False
-    for row in positions.values():
-        try:
-            if isinstance(row, dict):
-                row_payload = _dict_or_empty(row)
-                qty = max(
-                    _to_float(row_payload.get("shares")),
-                    _to_float(row_payload.get("shares_total")),
-                )
-            else:
-                qty = _to_float(row)
-        except (TypeError, ValueError, OverflowError):
-            qty = 0.0
-        if qty > 0.0:
-            has_position = True
-            break
-    return bool(cash > 0.0 or total_value > 0.0 or has_position)
+    cash = _coerce_float(snapshot.get("cash"))
+    total_value = _coerce_float(snapshot.get("current_portfolio_value"))
+    if cash is None or not math.isfinite(cash) or cash < 0.0:
+        return False
+    if total_value is None or not math.isfinite(total_value) or total_value <= 0.0:
+        return False
+    return cash <= total_value
 
 
 def _build_compare_account_config_from_snapshot(
@@ -271,7 +259,9 @@ def _build_compare_account_config_from_snapshot(
 
 
 def try_build_compare_account_config(
-    *, day: str, account_snapshot_root: str | Path | None = None,
+    *,
+    day: str,
+    account_snapshot_root: str | Path | None = None,
     research_root: str | Path | None = None,
 ) -> JsonDict:
     hist_dir = _resolve_account_snapshot_history_dir(account_snapshot_root)
@@ -280,6 +270,8 @@ def try_build_compare_account_config(
         if not isinstance(snap, dict):
             return {}
         if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        if str(snap.get("as_of_date") or "") != str(day):
             return {}
         if not _snapshot_has_effective_account_context(snap):
             return {}
@@ -297,6 +289,8 @@ def try_build_compare_account_config(
         if not isinstance(snap, dict):
             return {}
         if str(snap.get("status") or "").lower() != "ok":
+            return {}
+        if str(snap.get("as_of_date") or "") != str(day):
             return {}
         if not _snapshot_has_effective_account_context(snap):
             return {}
@@ -365,8 +359,8 @@ def _build_off_eval_cache_key(
     posterior_path: str | Path | None = None,
 ) -> JsonDict:
     return {
-        "schema_version": 4,
-        "cache_scope": "position_sizing_mode_single_arm_offline_eval_v4",
+        "schema_version": 5,
+        "cache_scope": "position_sizing_mode_single_arm_offline_eval_v5",
         "plan_root": str(plan_root).replace("\\", "/"),
         "mode": str(mode),
         "apply_mode": str(apply_mode),
@@ -607,8 +601,8 @@ _preflight_evidence = build_offline_compare_evidence_preflight
 def inputs_fingerprint_sha1_12(*, args: argparse.Namespace) -> tuple[str, JsonDict]:
     # Fingerprint should NOT include window_end, so resume works for batch loops.
     fp = {
-        "schema_version": 3,
-        "compare_fairness_contract": "same_trader_signals_position_sizing_and_orders_recomputed_v2",
+        "schema_version": 4,
+        "compare_fairness_contract": "same_trader_signals_position_sizing_and_orders_recomputed_v3",
         "eval_horizon_trading_days": int(args.eval_horizon_trading_days),
         "snapshot_root": str(args.snapshot_root),
         "calibration_path": str(getattr(args, "calibration_path", "") or ""),
@@ -641,9 +635,28 @@ def _is_fair_replay_plan_for_mode(plan_path: Path, *, mode: str) -> bool:
         return False
     if str(fair.get("mode_requested") or "") != str(mode):
         return False
+    if str(fair.get("claim_boundary") or "") != "same_trader_signals_position_sizing_and_orders_recomputed_v3":
+        return False
     if not bool(fair.get("orders_rebuilt")):
         return False
+    if not str(fair.get("inputs_sha1_12") or "").strip():
+        return False
     return True
+
+
+def _plan_root_content_sha256(*, plan_root: Path, days: Sequence[str]) -> str:
+    """Bind offline-eval cache identity to the actual isolated plan bytes."""
+    digest = hashlib.sha256()
+    for day in sorted({str(item) for item in days if str(item).strip()}):
+        plan_path = _plan_path_for(plan_root, day=day)
+        digest.update(day.encode("utf-8"))
+        digest.update(b"\0")
+        try:
+            digest.update(plan_path.read_bytes())
+        except OSError:
+            digest.update(b"<missing>")
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def baseline_signals_for_position_sizing(plan: Mapping[str, object]) -> dict[str, JsonDict]:
@@ -782,48 +795,76 @@ def _build_fair_replay_portfolio_context(
     source_plan: Mapping[str, object],
     account_config: Mapping[str, object] | None,
 ) -> tuple[JsonDict, dict[str, float]]:
-    trading_plan = _dict_or_empty(source_plan.get("trading_plan"))
     diagnostics = _dict_or_empty(source_plan.get("diagnostics"))
 
-    total_value = trading_plan.get("total_value")
-    if total_value is None and isinstance(account_config, dict):
-        total_value = account_config.get("total_value")
-    total_value_f = _to_float(total_value)
+    account = _dict_or_empty(account_config)
+    source_day = str(_dict_or_empty(source_plan.get("plan_metadata")).get("as_of_date") or "").strip()
+    account_day = str(account.get("as_of_date") or "").strip()
+    if not account_day or (source_day and account_day != source_day):
+        raise RuntimeError("fair_replay_account_context_date_unavailable")
 
-    cash_value = None
-    if isinstance(account_config, dict):
-        cash_value = account_config.get("available_cash")
-        if cash_value is None:
-            cash_value = account_config.get("cash")
-    if cash_value is None:
-        cash_value = total_value_f
-    cash_value_f = _to_float(cash_value)
+    total_value_raw = account.get("total_value")
+    cash_value_raw = account.get("available_cash")
+    if cash_value_raw is None:
+        cash_value_raw = account.get("cash")
+    total_value_f = _coerce_float(total_value_raw)
+    cash_value_f = _coerce_float(cash_value_raw)
+    if total_value_f is None or not math.isfinite(total_value_f) or total_value_f <= 0.0:
+        raise RuntimeError("fair_replay_account_nav_unavailable")
+    if cash_value_f is None or not math.isfinite(cash_value_f) or cash_value_f < 0.0:
+        raise RuntimeError("fair_replay_account_cash_unavailable")
+    if cash_value_f > total_value_f:
+        raise RuntimeError("fair_replay_account_cash_exceeds_nav")
+    seat_budget = _dict_or_empty(diagnostics.get("team_seat_budget"))
+    budget_inputs = _dict_or_empty(seat_budget.get("inputs"))
+    if "total_value" in budget_inputs:
+        frozen_nav = _coerce_float(budget_inputs.get("total_value"))
+        if frozen_nav is None or not math.isfinite(frozen_nav) or not math.isclose(frozen_nav, total_value_f, rel_tol=1e-9, abs_tol=1e-6) or str(seat_budget.get("as_of_date") or "") != account_day:
+            raise RuntimeError("fair_replay_source_account_nav_mismatch")
 
-    shares_by_symbol = _extract_shares_by_symbol_from_account_config(account_config)
+    shares_by_symbol = _extract_shares_by_symbol_from_account_config(account)
     if not shares_by_symbol:
-        signal_rows = [
-            _dict_or_empty(row)
-            for row in _list_or_empty(source_plan.get("signals"))
-            if isinstance(row, dict)
-        ]
+        signal_rows = [_dict_or_empty(row) for row in _list_or_empty(source_plan.get("signals")) if isinstance(row, dict)]
         shares_by_symbol = _extract_shares_by_symbol_from_signals(signal_rows)
 
     positions_detected = ""
     port_diag = _dict_or_empty(diagnostics.get("portfolio"))
     positions_detected = str(port_diag.get("positions_schema_detected") or "")
 
-    positions_weight_view = {
-        str(sym): 0.0 for sym, shares in shares_by_symbol.items() if str(sym).strip() and float(shares or 0.0) > 0.0
-    }
+    positions_weight_view = {str(sym): 0.0 for sym, shares in shares_by_symbol.items() if str(sym).strip() and float(shares or 0.0) > 0.0}
     return (
         {
-            "total_value": float(max(0.0, total_value_f)),
-            "cash": float(max(0.0, cash_value_f)),
+            "total_value": float(total_value_f),
+            "cash": float(cash_value_f),
             "positions": dict(positions_weight_view),
             "source": "position_sizing_mode_offline_compare_fair_replay",
             "positions_schema_detected": positions_detected or None,
+            "account_as_of_date": account_day,
         },
         shares_by_symbol,
+    )
+
+
+def _fair_replay_inputs_sha1_12(
+    *,
+    source_plan: Mapping[str, object],
+    account_config: Mapping[str, object] | None,
+    mode: str,
+    apply_mode: str,
+    cfg: TradingPlanGenerationConfig,
+    calibration_evidence: Mapping[str, object] | None,
+    posterior_evidence: Mapping[str, object] | None,
+) -> str:
+    return _sha1_12(
+        {
+            "source_plan": dict(source_plan),
+            "account_config": dict(account_config or {}),
+            "mode": str(mode),
+            "apply_mode": str(apply_mode),
+            "config": dict(cfg.__dict__),
+            "calibration_evidence": dict(calibration_evidence or {}),
+            "posterior_evidence": dict(posterior_evidence or {}),
+        }
     )
 
 
@@ -839,11 +880,25 @@ def write_fair_replay_position_sizing_plan(
     posterior_evidence: Mapping[str, object] | None = None,
     account_config: Mapping[str, object] | None = None,
 ) -> None:
-    if target_plan_path.exists() and not overwrite and _is_fair_replay_plan_for_mode(target_plan_path, mode=str(mode)):
-        return
     src = try_read_json(source_plan_path)
     if not isinstance(src, dict):
-        return
+        raise RuntimeError("fair_replay_source_plan_unavailable")
+    input_identity = _fair_replay_inputs_sha1_12(
+        source_plan=src,
+        account_config=account_config,
+        mode=mode,
+        apply_mode=apply_mode,
+        cfg=cfg,
+        calibration_evidence=calibration_evidence,
+        posterior_evidence=posterior_evidence,
+    )
+    if target_plan_path.exists() and not overwrite:
+        existing = try_read_json(target_plan_path) or {}
+        existing_diag = _dict_or_empty(existing.get("diagnostics"))
+        existing_fair = _dict_or_empty(existing_diag.get("position_sizing_compare_fair_replay"))
+        if _is_fair_replay_plan_for_mode(target_plan_path, mode=str(mode)) and existing_fair.get("inputs_sha1_12") == input_identity:
+            return
+        raise RuntimeError("fair_replay_existing_plan_incompatible_with_current_contract")
 
     target: JsonDict = copy.deepcopy(src)
     diagnostics = _dict_or_empty(target.get("diagnostics"))
@@ -852,6 +907,9 @@ def write_fair_replay_position_sizing_plan(
     signals = baseline_signals_for_position_sizing(src)
     plan_metadata = _dict_or_empty(target.get("plan_metadata"))
     as_of_date = str(plan_metadata.get("as_of_date") or source_plan_path.parent.name)
+    source_day = str(source_plan_path.parent.name)
+    if as_of_date != source_day:
+        raise RuntimeError("fair_replay_source_plan_date_mismatch")
 
     if signals:
         research_local_intent_cap = str(mode).strip() == RESEARCH_LOCAL_INTENT_CAP_MODE
@@ -932,7 +990,9 @@ def write_fair_replay_position_sizing_plan(
         "mode_requested": str(mode),
         "apply_mode_requested": str(apply_mode),
         "source_plan_path": str(source_plan_path).replace("\\", "/"),
-        "claim_boundary": "same_trader_signals_position_sizing_and_orders_recomputed_v2",
+        "source_plan_sha1_12": _sha1_12(src),
+        "inputs_sha1_12": input_identity,
+        "claim_boundary": "same_trader_signals_position_sizing_and_orders_recomputed_v3",
         "orders_rebuilt": True,
         "order_count": int(len(orders)),
         "offline_compare_paper_evidence_bridge": bool(
@@ -984,36 +1044,15 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: Mapping[str, o
         return None
     fp_prev = _dict_or_empty(prev.get("inputs_fingerprint"))
     sha_prev = str(fp_prev.get("sha1_12") or "").strip()
-    if sha_prev:
-        if sha_prev != str(fp_sha12):
-            return None
-    else:
-        # Backward-compatible resume: older history may not have inputs_fingerprint.
-        # In that case, compare core inputs fields.
-        inp = _dict_or_empty(prev.get("inputs"))
-
-        def _norm_path(x: object) -> str:
-            return str(x or "").strip().replace("\\", "/")
-
-        def _norm_str(x: object) -> str:
-            return str(x or "").strip()
-
-        def _norm_f(x: object) -> float:
-            coerced = _coerce_float(x)
-            return float("nan") if coerced is None else float(coerced)
-
-        same = True
-        same = same and (_norm_str(inp.get("eval_horizon_trading_days")) == _norm_str(fp_obj.get("eval_horizon_trading_days")))
-        same = same and (_norm_path(inp.get("snapshot_root")) == _norm_path(fp_obj.get("snapshot_root")))
-        same = same and (_norm_path(inp.get("account_snapshot_root")) == _norm_path(fp_obj.get("account_snapshot_root")))
-        same = same and (_norm_path(inp.get("plan_root_a")) == _norm_path(fp_obj.get("plan_root_a")))
-        same = same and (_norm_path(inp.get("plan_root_b")) == _norm_path(fp_obj.get("plan_root_b")))
-        same = same and (_norm_str(inp.get("mode_a")) == _norm_str(fp_obj.get("mode_a")))
-        same = same and (_norm_str(inp.get("mode_b")) == _norm_str(fp_obj.get("mode_b")))
-        same = same and (_norm_str(inp.get("apply_mode")) == _norm_str(fp_obj.get("apply_mode")))
-        same = same and (_norm_f(inp.get("max_trade_fraction_per_day")) == _norm_f(fp_obj.get("max_trade_fraction_per_day")))
-        same = same and (bool(inp.get("require_evidence")) == bool(fp_obj.get("require_evidence")))
-        if not same:
+    if not sha_prev or sha_prev != str(fp_sha12):
+        return None
+    artifacts = _dict_or_empty(prev.get("artifacts"))
+    days = [str(item) for item in _list_or_empty(artifacts.get("window_days"))]
+    if not days:
+        return None
+    for branch in ("a", "b"):
+        root = Path(str(fp_obj.get(f"plan_root_{branch}") or ""))
+        if artifacts.get(f"plan_content_sha256_{branch}") != _plan_root_content_sha256(plan_root=root, days=days):
             return None
     # Attach artifact hint, but keep original payload mostly intact.
     prev = dict(prev)
@@ -1092,12 +1131,8 @@ def run_one(
 
     # Evidence is resolved per window.  A batch must never reuse a newer
     # calibration/posterior report for an older window (future-evidence leak).
-    calibration_resolution = resolve_calibration_for_window(
-        window_end=str(window_end), explicit_path=getattr(args, "calibration_path", None)
-    )
-    posterior_resolution = resolve_posterior_for_window(
-        window_end=str(window_end), explicit_path=getattr(args, "posterior_path", None)
-    )
+    calibration_resolution = resolve_calibration_for_window(window_end=str(window_end), explicit_path=getattr(args, "calibration_path", None))
+    posterior_resolution = resolve_posterior_for_window(window_end=str(window_end), explicit_path=getattr(args, "posterior_path", None))
     effective_calibration_path = str(calibration_resolution.get("path") or "").strip() or None
     effective_posterior_path = str(posterior_resolution.get("path") or "").strip() or None
 
@@ -1116,15 +1151,9 @@ def run_one(
     bayes_modes = {"bayes_kelly", "bayes_kelly_sizing_overlay_v0"}
     if mode_a in bayes_modes or mode_b in bayes_modes:
         if not bool(calibration_preflight.get("ready_for_offline_compare")):
-            raise RuntimeError(
-                "calibration_not_ready:"
-                f"{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}"
-            )
+            raise RuntimeError(f"calibration_not_ready:{calibration_preflight.get('status')}:{calibration_preflight.get('reason')}")
         if not bool(posterior_preflight.get("ready_for_offline_compare")):
-            raise RuntimeError(
-                "posterior_not_ready:"
-                f"{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}"
-            )
+            raise RuntimeError(f"posterior_not_ready:{posterior_preflight.get('status')}:{posterior_preflight.get('reason')}")
 
     # Resolve window days (allow precomputed to avoid O(windows*horizon) calendar calls in batch).
     if window_days_override is not None:
@@ -1157,23 +1186,15 @@ def run_one(
             if not snap.exists():
                 # Skip: offline eval will carry-forward and record missing days (facts-only).
                 continue
-            day_cal = resolve_calibration_for_window(
-                window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
-            )
-            day_post = resolve_posterior_for_window(
-                window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
-            )
+            day_cal = resolve_calibration_for_window(window_end=str(d), explicit_path=getattr(args, "calibration_path", None))
+            day_post = resolve_posterior_for_window(window_end=str(d), explicit_path=getattr(args, "posterior_path", None))
             cfg_for_mode = TradingPlanGenerationConfig(
                 **{
                     **cfg.__dict__,
                     "position_sizing_mode_requested_override": str(mode),
                     "position_sizing_apply_mode_requested_override": str(apply_mode),
-                    "position_sizing_calibration_path_override": (
-                        str(day_cal.get("path") or "").strip() or None
-                    ),
-                    "position_sizing_posterior_path_override": (
-                        str(day_post.get("path") or "").strip() or None
-                    ),
+                    "position_sizing_calibration_path_override": (str(day_cal.get("path") or "").strip() or None),
+                    "position_sizing_posterior_path_override": (str(day_post.get("path") or "").strip() or None),
                     "position_sizing_candidate_behavior_allowed_override": True,
                     "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
                     "rebalance_scheduler_apply_mode_requested_override": "enforce",
@@ -1194,12 +1215,8 @@ def run_one(
                 plan_inputs=plan_inputs,
                 config=cfg_for_mode,
                 prefer_governed_output=False,
-                position_sizing_calibration_evidence=calibration_evidence_for_offline_compare(
-                    str(day_cal.get("path") or "").strip() or None
-                ),
-                position_sizing_posterior_evidence=posterior_evidence_for_offline_compare(
-                    str(day_post.get("path") or "").strip() or None
-                ),
+                position_sizing_calibration_evidence=calibration_evidence_for_offline_compare(str(day_cal.get("path") or "").strip() or None),
+                position_sizing_posterior_evidence=posterior_evidence_for_offline_compare(str(day_post.get("path") or "").strip() or None),
             )
 
     def _gen_fair_replay_root(*, source_plan_root: Path, plan_root: Path, mode: str, days_to_build: list[str]) -> None:
@@ -1210,12 +1227,8 @@ def run_one(
                 continue
             out_dir = plan_root / str(d)
             out_dir.mkdir(parents=True, exist_ok=True)
-            day_cal = resolve_calibration_for_window(
-                window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
-            )
-            day_post = resolve_posterior_for_window(
-                window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
-            )
+            day_cal = resolve_calibration_for_window(window_end=str(d), explicit_path=getattr(args, "calibration_path", None))
+            day_post = resolve_posterior_for_window(window_end=str(d), explicit_path=getattr(args, "posterior_path", None))
             write_fair_replay_position_sizing_plan(
                 source_plan_path=source_plan_path,
                 target_plan_path=_plan_path_for(plan_root, day=str(d)),
@@ -1223,12 +1236,8 @@ def run_one(
                 apply_mode=str(apply_mode),
                 cfg=cfg,
                 overwrite=bool(overwrite),
-                calibration_evidence=calibration_evidence_for_offline_compare(
-                    str(day_cal.get("path") or "").strip() or None
-                ),
-                posterior_evidence=posterior_evidence_for_offline_compare(
-                    str(day_post.get("path") or "").strip() or None
-                ),
+                calibration_evidence=calibration_evidence_for_offline_compare(str(day_cal.get("path") or "").strip() or None),
+                posterior_evidence=posterior_evidence_for_offline_compare(str(day_post.get("path") or "").strip() or None),
                 account_config=try_build_compare_account_config(
                     day=str(d),
                     account_snapshot_root=getattr(args, "account_snapshot_root", None),
@@ -1265,9 +1274,7 @@ def run_one(
 
     cost_a = _plan_generation_cost_for_root(plan_root=plan_root_a, days_to_build=list(window_days))
     cost_b = _plan_generation_cost_for_root(plan_root=plan_root_b, days_to_build=list(window_days))
-    total_planned_build_count = _to_int(cost_a.get("planned_build_count")) + _to_int(
-        cost_b.get("planned_build_count")
-    )
+    total_planned_build_count = _to_int(cost_a.get("planned_build_count")) + _to_int(cost_b.get("planned_build_count"))
     max_plan_build_count = _to_int(getattr(args, "max_plan_build_count", 40), 40)
     plan_generation_cost: JsonDict = {
         "a": dict(cost_a),
@@ -1303,14 +1310,52 @@ def run_one(
         )
 
     # Run offline-eval on both plan roots (write=False to avoid overwriting global SSOT last).
+    for d in window_days:
+        target_path = _plan_path_for(plan_root_b, day=str(d))
+        if not target_path.exists():
+            continue  # Missing coverage remains the evaluator's responsibility.
+        target = try_read_json(target_path) or {}
+        fair_diag = _dict_or_empty(_dict_or_empty(target.get("diagnostics")).get("position_sizing_compare_fair_replay"))
+        source = try_read_json(_plan_path_for(plan_root_a, day=str(d)))
+        if (
+            not _is_fair_replay_plan_for_mode(target_path, mode=mode_b)
+            or fair_diag.get("apply_mode_requested") != apply_mode
+            or source is None
+            or fair_diag.get("source_plan_sha1_12") != _sha1_12(source)
+        ):
+            raise RuntimeError(f"fair_replay_existing_plan_incompatible_with_current_contract:{d}")
+        day_cal = resolve_calibration_for_window(window_end=str(d), explicit_path=getattr(args, "calibration_path", None))
+        day_post = resolve_posterior_for_window(window_end=str(d), explicit_path=getattr(args, "posterior_path", None))
+        account = try_build_compare_account_config(
+            day=str(d),
+            account_snapshot_root=getattr(args, "account_snapshot_root", None),
+            research_root=plan_root_b,
+        )
+        expected_identity = _fair_replay_inputs_sha1_12(
+            source_plan=source,
+            account_config=account,
+            mode=mode_b,
+            apply_mode=apply_mode,
+            cfg=cfg,
+            calibration_evidence=calibration_evidence_for_offline_compare(str(day_cal.get("path") or "") or None),
+            posterior_evidence=posterior_evidence_for_offline_compare(str(day_post.get("path") or "") or None),
+        )
+        if fair_diag.get("inputs_sha1_12") != expected_identity:
+            raise RuntimeError(f"fair_replay_existing_plan_inputs_changed:{d}")
+    if bool(getattr(args, "resume", False)):
+        prev = _maybe_resume_skip(window_end=window_end, fp_sha12=fp_sha12, fp_obj=fp_obj)
+        if prev is not None:
+            return prev
+    plan_content_a = _plan_root_content_sha256(plan_root=plan_root_a, days=window_days)
+    plan_content_b = _plan_root_content_sha256(plan_root=plan_root_b, days=window_days)
     rep_a = _load_or_build_offline_eval_report(
-        cache_key=(dict(off_eval_cache_key_a) if isinstance(off_eval_cache_key_a, dict) else None),
+        cache_key=({**off_eval_cache_key_a, "plan_content_sha256": plan_content_a} if off_eval_cache_key_a is not None else None),
         plan_root=plan_root_a,
         window_end=str(window_end),
         hz=int(hz),
     )
     rep_b = _load_or_build_offline_eval_report(
-        cache_key=(dict(off_eval_cache_key_b) if isinstance(off_eval_cache_key_b, dict) else None),
+        cache_key=({**off_eval_cache_key_b, "plan_content_sha256": plan_content_b} if off_eval_cache_key_b is not None else None),
         plan_root=plan_root_b,
         window_end=str(window_end),
         hz=int(hz),
@@ -1344,6 +1389,9 @@ def run_one(
     )
 
     artifacts: JsonDict = {
+        "window_days": list(window_days),
+        "plan_content_sha256_a": plan_content_a,
+        "plan_content_sha256_b": plan_content_b,
         "window_days_count": int(window_td),
         "window_start": (str(window_days[0]) if window_days else None),
         "window_end": (str(window_days[-1]) if window_days else None),
@@ -1365,11 +1413,7 @@ def run_one(
             "window_end": str(window_end),
             "eval_horizon_trading_days": int(hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
-            "account_snapshot_root": (
-                str(Path(str(args.account_snapshot_root))).replace("\\", "/")
-                if str(getattr(args, "account_snapshot_root", "") or "").strip()
-                else None
-            ),
+            "account_snapshot_root": (str(Path(str(args.account_snapshot_root))).replace("\\", "/") if str(getattr(args, "account_snapshot_root", "") or "").strip() else None),
             "plan_root_a": str(plan_root_a).replace("\\", "/"),
             "plan_root_b": str(plan_root_b).replace("\\", "/"),
             "mode_a": str(mode_a),
@@ -1469,9 +1513,7 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         posterior_path=getattr(args, "posterior_path", None),
     )
     cal_svc = get_calendar_service()
-    plan_cfg = build_trading_plan_generation_config_with_overrides(
-        local_market_data_max_behind_symbols=10
-    )
+    plan_cfg = build_trading_plan_generation_config_with_overrides(local_market_data_max_behind_symbols=10)
 
     if bool(args.overwrite_plans) and bool(args.resume):
         # Overwrite means "regen no matter what"; resume would be misleading.
@@ -1524,9 +1566,7 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
             apply_mode = str(args.apply_mode).strip()
             snapshot_root = Path(str(args.snapshot_root))
 
-            cfg = build_trading_plan_generation_config_with_overrides(
-                local_market_data_max_behind_symbols=10
-            )
+            cfg = build_trading_plan_generation_config_with_overrides(local_market_data_max_behind_symbols=10)
 
             def _gen_all_days(*, plan_root: Path, mode: str) -> None:
                 plan_root.mkdir(parents=True, exist_ok=True)
@@ -1539,23 +1579,15 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                     snap = _snapshot_path_for(snapshot_root, day=str(d))
                     if not snap.exists():
                         continue
-                    day_cal = resolve_calibration_for_window(
-                        window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
-                    )
-                    day_post = resolve_posterior_for_window(
-                        window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
-                    )
+                    day_cal = resolve_calibration_for_window(window_end=str(d), explicit_path=getattr(args, "calibration_path", None))
+                    day_post = resolve_posterior_for_window(window_end=str(d), explicit_path=getattr(args, "posterior_path", None))
                     cfg_for_mode = TradingPlanGenerationConfig(
                         **{
                             **cfg.__dict__,
                             "position_sizing_mode_requested_override": str(mode),
                             "position_sizing_apply_mode_requested_override": str(apply_mode),
-                            "position_sizing_calibration_path_override": (
-                                str(day_cal.get("path") or "").strip() or None
-                            ),
-                            "position_sizing_posterior_path_override": (
-                                str(day_post.get("path") or "").strip() or None
-                            ),
+                            "position_sizing_calibration_path_override": (str(day_cal.get("path") or "").strip() or None),
+                            "position_sizing_posterior_path_override": (str(day_post.get("path") or "").strip() or None),
                             "position_sizing_candidate_behavior_allowed_override": True,
                             "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
                             "rebalance_scheduler_apply_mode_requested_override": "enforce",
@@ -1586,12 +1618,8 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                         continue
                     out_dir = plan_root / str(d)
                     out_dir.mkdir(parents=True, exist_ok=True)
-                    day_cal = resolve_calibration_for_window(
-                        window_end=str(d), explicit_path=getattr(args, "calibration_path", None)
-                    )
-                    day_post = resolve_posterior_for_window(
-                        window_end=str(d), explicit_path=getattr(args, "posterior_path", None)
-                    )
+                    day_cal = resolve_calibration_for_window(window_end=str(d), explicit_path=getattr(args, "calibration_path", None))
+                    day_post = resolve_posterior_for_window(window_end=str(d), explicit_path=getattr(args, "posterior_path", None))
                     write_fair_replay_position_sizing_plan(
                         source_plan_path=source_plan_path,
                         target_plan_path=_plan_path_for(plan_root, day=str(d)),
@@ -1599,11 +1627,12 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                         apply_mode=str(apply_mode),
                         cfg=cfg,
                         overwrite=bool(overwrite),
-                        calibration_evidence=calibration_evidence_for_offline_compare(
-                            str(day_cal.get("path") or "").strip() or None
-                        ),
-                        posterior_evidence=posterior_evidence_for_offline_compare(
-                            str(day_post.get("path") or "").strip() or None
+                        calibration_evidence=calibration_evidence_for_offline_compare(str(day_cal.get("path") or "").strip() or None),
+                        posterior_evidence=posterior_evidence_for_offline_compare(str(day_post.get("path") or "").strip() or None),
+                        account_config=try_build_compare_account_config(
+                            day=str(d),
+                            account_snapshot_root=getattr(args, "account_snapshot_root", None),
+                            research_root=plan_root,
                         ),
                     )
 
@@ -1618,9 +1647,7 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                         n += 1
                 return int(n)
 
-            planned_build_count = _batch_plan_build_count(plan_root=plan_root_a) + _batch_plan_build_count(
-                plan_root=plan_root_b
-            )
+            planned_build_count = _batch_plan_build_count(plan_root=plan_root_a) + _batch_plan_build_count(plan_root=plan_root_b)
             max_build = int(getattr(args, "max_plan_build_count", 40) or 40)
             if planned_build_count > max_build and not bool(getattr(args, "allow_long_plan_rebuild", False)):
                 raise RuntimeError(
@@ -1638,29 +1665,6 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         if not we:
             continue
 
-        # Resume: skip only if same fingerprint and previous status ok.
-        if is_batch and bool(args.resume):
-            prev = _maybe_resume_skip(window_end=we, fp_sha12=fp_sha12, fp_obj=fp_obj)
-            if prev is not None:
-                notes = _list_or_empty(prev.get("notes"))
-                items.append(
-                    _batch_item_from_result(
-                        window_end=we,
-                        status="skipped",
-                        result=prev,
-                        duration_sec=0.0,
-                        reason="resume_skip_existing_ok",
-                        used_history_path=notes[-1] if notes else "",
-                    )
-                )
-                LOGGER.info(
-                    "batch_progress %s/%s window_end=%s action=skip status=ok reason=resume_hit",
-                    idx,
-                    len(window_ends),
-                    we,
-                )
-                continue
-
         t0 = _utc_now_ts()
         started_at = _utc_now_iso()
         try:
@@ -1677,6 +1681,19 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 off_eval_cache_key_a=(dict(off_eval_cache_key_a) if isinstance(off_eval_cache_key_a, dict) else None),
                 off_eval_cache_key_b=(dict(off_eval_cache_key_b) if isinstance(off_eval_cache_key_b, dict) else None),
             )
+            notes = _list_or_empty(out.get("notes"))
+            if is_batch and any(str(note).startswith("resume_hit:history=") for note in notes):
+                items.append(
+                    _batch_item_from_result(
+                        window_end=we,
+                        status="skipped",
+                        result=out,
+                        duration_sec=0.0,
+                        reason="resume_skip_existing_ok",
+                        used_history_path=notes[-1] if notes else "",
+                    )
+                )
+                continue
             ended_at = _utc_now_iso()
             dur = float(_utc_now_ts() - t0)
             out["timing"] = {"started_at_utc": started_at, "ended_at_utc": ended_at, "duration_sec": dur}
@@ -1754,11 +1771,7 @@ def run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 "apply_mode": str(args.apply_mode).strip(),
                 "max_trade_fraction_per_day": float(args.max_trade_fraction_per_day),
                 "snapshot_root": str(Path(str(args.snapshot_root))).replace("\\", "/"),
-                "account_snapshot_root": (
-                    str(Path(str(args.account_snapshot_root))).replace("\\", "/")
-                    if str(getattr(args, "account_snapshot_root", "") or "").strip()
-                    else None
-                ),
+                "account_snapshot_root": (str(Path(str(args.account_snapshot_root))).replace("\\", "/") if str(getattr(args, "account_snapshot_root", "") or "").strip() else None),
                 "plan_root_a": str(Path(str(args.plan_root_a))).replace("\\", "/"),
                 "plan_root_b": str(Path(str(args.plan_root_b))).replace("\\", "/"),
                 "overwrite_plans": bool(args.overwrite_plans),

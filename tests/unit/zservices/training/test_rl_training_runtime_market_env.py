@@ -426,6 +426,25 @@ def test_resolve_active_market_env_version_id_returns_registry_current_version(
     assert version_id == "market_env_v_active_02"
 
 
+def test_resolve_active_market_env_version_id_uses_pit_resolver_when_as_of_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    seen: list[str] = []
+
+    def _resolve_pit(as_of_date: str) -> dict[str, object]:
+        seen.append(as_of_date)
+        return {"status": "ready", "model_version_id": "market_env_v_pit_01"}
+
+    monkeypatch.setattr(mod, "resolve_market_env_model_context_for_as_of", _resolve_pit)
+
+    version_id = mod._resolve_active_market_env_version_id(as_of_date="2026-10-09")
+
+    assert version_id == "market_env_v_pit_01"
+    assert seen == ["2026-10-09"]
+
+
 def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

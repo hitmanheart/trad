@@ -500,15 +500,20 @@ def build_replay_bound_market_env_identity(
     from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
     from zservices.trading.production_aligned_replay_service import _load_replay_generation_base_config
     from zservices.training.rl_serving_runtime import _required_market_env_feature_names_for_serving
-    from zservices.training.rl_training_runtime_market_env import _ensure_market_env_probability_feature_columns
+    from zservices.training.rl_training_runtime_market_env import (
+        _ensure_market_env_probability_feature_columns,
+        resolve_market_env_feature_range_start,
+    )
 
     dates = sorted({date.fromisoformat(day) for day in plan_dates})
     if not dates:
         raise ValueError("replay_market_env_plan_dates_empty")
     cfg = _load_replay_generation_base_config()
-    start = dates[0] - timedelta(days=cfg.candidate_ohlcv_lookback_days)
+    candidate_start = dates[0] - timedelta(days=cfg.candidate_ohlcv_lookback_days)
     end = dates[-1]
     identities: JsonDict = {}
+    profiles: list[tuple[str, JsonDict, dict[str, bool], str, str]] = []
+    required_start_by_key: dict[tuple[str, str], date] = {}
     for trader in sorted(set(trader_types)):
         meta, switches = _load_replay_serving_input_profile(registry_path=registry_path, trader=trader)
         counts = _dict_or_empty(_dict_or_empty(meta.get("observation_contract")).get("feature_group_counts"))
@@ -519,16 +524,47 @@ def build_replay_bound_market_env_identity(
         features = _dict_or_empty(meta.get("market_env_features"))
         version = str(meta.get("market_env_model_version_id") or "").strip()
         index = str(features.get("index_symbol") or "").strip()
+        lookback_days = _int_or_default(features.get("lookback_days"), 0)
+        if lookback_days <= 0:
+            raise ValueError(f"replay_market_env_lookback_days_invalid:{trader}")
+        key = (index, version)
+        market_env_start = resolve_market_env_feature_range_start(
+            dates[0], lookback_days
+        ).date()
+        required_start = min(candidate_start, market_env_start)
+        prior_start = required_start_by_key.get(key)
+        if prior_start is None or required_start < prior_start:
+            required_start_by_key[key] = required_start
+        profiles.append((trader, meta, switches, index, version))
+
+    for trader, meta, switches, index, version in profiles:
+        start = required_start_by_key[(index, version)]
         frame = bound_frames.get((index, version)) if bound_frames is not None else None
         if frame is None:
-            frame, diag = load_bound_market_env_daily_facts_frame(
+            source_frame, diag = load_bound_market_env_daily_facts_frame(
                 index_symbol=index,
                 model_version_id=version,
-                required_start_date=start.isoformat(),
-                required_end_date=end.isoformat(),
+                # Validate the immutable source before slicing.  A previously
+                # sliced frame cannot prove that its first row covered the
+                # requested calendar boundary when that boundary is a weekend.
             )
-            if frame.empty:
+            if source_frame.empty:
                 raise ValueError(f"replay_bound_market_env_unavailable:{trader}:{diag.get('status')}")
+            source_start = pd.Timestamp(source_frame.index.min()).normalize()
+            source_end = pd.Timestamp(source_frame.index.max()).normalize()
+            required_start = pd.Timestamp(start).normalize()
+            required_end = pd.Timestamp(end).normalize()
+            if source_start > required_start:
+                raise ValueError(
+                    f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_start"
+                )
+            if source_end < required_end:
+                raise ValueError(
+                    f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_end"
+                )
+            # Keep all historical rows needed by any serving lookback, while
+            # excluding rows after the frozen evaluation window.
+            frame = source_frame.loc[source_frame.index <= required_end].copy(deep=True)
             if bound_frames is not None:
                 bound_frames[(index, version)] = frame.copy(deep=True)
         frame = _ensure_market_env_probability_feature_columns(frame)

@@ -453,14 +453,17 @@ def test_page_no_plan_loads_only_selection_bound_reference_date() -> None:
     assert renderer.call_args.kwargs["continuity_readout"] == _account_readout()
 
 
-def test_page_ready_plan_keeps_exact_date_snapshot_boundary() -> None:
+def test_page_ready_plan_loads_plan_date_reference_when_execution_snapshot_missing() -> None:
     view = _research_view()
     view.update({"status": "ready", "as_of_date": "2026-08-26", "execution_date": "2026-08-27"})
     with (
         patch("zui.pages.trading_plan_page._resolve_ai_trading_decision_research_view", return_value=view),
         patch(
             "zui.pages.trading_plan_page._load_ai_account_readout",
-            return_value={"status": "history_missing", "rows": []},
+            side_effect=[
+                {"status": "history_missing", "rows": []},
+                _account_readout(),
+            ],
         ) as loader,
         patch(
             "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels.render_ai_trading_decision_comparison_panel"
@@ -468,9 +471,12 @@ def test_page_ready_plan_keeps_exact_date_snapshot_boundary() -> None:
     ):
         TradingPlanPage()._render_ai_trading_decision_comparison({"date": "2026-08-26"})
 
-    assert [call.kwargs["requested_as_of_date"] for call in loader.call_args_list] == ["2026-08-27"]
+    assert [call.kwargs["requested_as_of_date"] for call in loader.call_args_list] == [
+        "2026-08-27",
+        "2026-08-26",
+    ]
     assert renderer.call_args.kwargs["account_readout"]["status"] == "history_missing"
-    assert renderer.call_args.kwargs["continuity_readout"] is None
+    assert renderer.call_args.kwargs["continuity_readout"] == _account_readout()
 
 
 def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
@@ -484,9 +490,10 @@ def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
     assert all("未生成" not in item for item in infos)
 
 
-def test_ready_plan_does_not_use_continuity_holdings_when_execution_snapshot_missing() -> None:
+def test_ready_plan_uses_plan_date_continuity_holdings_when_execution_snapshot_missing() -> None:
     mock_st = _streamlit_mock()
     reference = _account_readout()
+    reference.update({"position_count": 0, "rows": []})
     render_ai_trading_decision_comparison_panel(
         st=as_streamlit_like(mock_st),
         research_view={
@@ -500,9 +507,14 @@ def test_ready_plan_does_not_use_continuity_holdings_when_execution_snapshot_mis
         order_rows=[],
         humanize_trader=str,
     )
-    warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
-    assert not any("连续账户参考" in item for item in warnings)
-    assert not any("#### A轨快照持仓-1只" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
+    assert any("计划日 2026-08-26 的连续账户快照" in item for item in infos)
+    assert any("A 轨当前没有持仓" in item for item in infos)
+    assert any("#### A轨快照持仓-0只" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert all(
+        "账户当前不可用" not in str(call.args[0])
+        for call in mock_st.warning.call_args_list
+    )
 
 
 def test_no_plan_does_not_use_unrelated_reference_snapshot() -> None:

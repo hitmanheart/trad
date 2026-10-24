@@ -1378,12 +1378,14 @@ def test_policy_raw_owned_position_restores_contract_identity_fields() -> None:
         ("policy_raw_seat_local_after_budget", 0.025, False),
     ],
 )
+@pytest.mark.parametrize("empty_orders", [False, True])
 def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layers(
     tmp_path: Path,
     monkeypatch,
     evaluation_target_source: str,
     expected_target: float,
     position_sizing_excluded: bool,
+    empty_orders: bool,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
 
@@ -1392,8 +1394,16 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
         json.dumps(
             {
                 "plan_metadata": {},
-                "trading_plan": {"orders": [{"symbol": "old"}]},
+                "trading_plan": {"orders": [{"symbol": "old"}], "total_value": 99999.0},
                 "signals": [],
+                "trader_evidence": {
+                    "as_of_date": "2026-07-31",
+                    "trader_type": "trend",
+                    "stock_selection_snapshot_path": "frozen_selector.json",
+                    "signals": {"count": 99},
+                    "plan_summary": {"status": "old_formal_status", "order_count": 99},
+                    "governance": {"sources": {"policy": "frozen_policy"}},
+                },
                 "plan_inputs": {
                     "default": {
                         "portfolio_context": {
@@ -1435,9 +1445,13 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
 
     def _fake_build_orders(**kwargs):
         captured.update(kwargs)
+        orders = [] if empty_orders else [
+            {"symbol": "000001.SZ", "action": "buy", "quantity": 100, "value": 1000.0},
+            {"symbol": "000002.SZ", "action": "sell", "quantity": 100, "value": 500.0},
+        ]
         return (
-            [{"symbol": "000001.SZ", "action": "buy", "quantity": 100}],
-            {"status": "success", "order_count": 1},
+            orders,
+            {"status": "success", "order_count": len(orders)},
         )
 
     monkeypatch.setattr(svc, "build_executable_orders_from_signals", _fake_build_orders)
@@ -1477,6 +1491,15 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     written = json.loads(plan_path.read_text(encoding="utf-8"))
     assert written["plan_metadata"]["evaluation_target_source"] == evaluation_target_source
     assert written["trading_plan"]["source"] == "policy_raw_signal_converter_v1"
+    assert written["trading_plan"]["total_value"] == (0.0 if empty_orders else 1500.0)
+    evidence = written["trader_evidence"]
+    assert evidence["signals"]["count"] == len(written["signals"]) == 1
+    assert evidence["plan_summary"] == {
+        "status": "no_orders" if empty_orders else "success",
+        "order_count": 0 if empty_orders else 2,
+    }
+    assert evidence["stock_selection_snapshot_path"] == "frozen_selector.json"
+    assert evidence["governance"] == {"sources": {"policy": "frozen_policy"}}
     adapter = written["diagnostics"]["policy_raw_order_adapter"]
     assert written["diagnostics"]["executable_orders"]["order_count"] == adapter["order_builder"]["order_count"]
     assert ("position_sizing" in adapter["excluded_layers"]) is position_sizing_excluded
@@ -1487,6 +1510,20 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     )
     assert "cash" in adapter["retained_execution_constraints"]
     assert adapter["position_coverage"]["status"] == "ok"
+
+    svc._replace_generated_plan_orders_with_policy_raw(
+        plan_path=plan_path,
+        trader_type="trend",
+        as_of_date="2026-07-31",
+        account_config={
+            "total_value": 200000.0,
+            "cash": 50000.0,
+            "seats": {"trend": {"cash": 50000.0, "positions": {"000001.SZ": {"shares_total": 100}}}},
+        },
+        generation_config=svc.TradingPlanGenerationConfig(),
+        evaluation_target_source=evaluation_target_source,
+    )
+    assert json.loads(plan_path.read_text(encoding="utf-8")) == written
 
 
 def test_public_policy_raw_adapter_delegates_to_existing_implementation(
@@ -1524,9 +1561,16 @@ def test_public_policy_raw_adapter_delegates_to_existing_implementation(
     }
 
 
+@pytest.mark.parametrize(
+    ("raw_target", "evidence_state"),
+    [(0.50, "present"), (0.0, "present"), (0.50, "missing"),
+     (0.50, "empty"), (0.50, "malformed")],
+)
 def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
     tmp_path: Path,
     monkeypatch,
+    raw_target: float,
+    evidence_state: str,
 ) -> None:
     from zservices.trading import (
         production_aligned_replay_service as svc,
@@ -1538,8 +1582,14 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
         json.dumps(
             {
                 "plan_metadata": {},
-                "trading_plan": {"orders": []},
+                "trading_plan": {"orders": [], "total_value": 99999.0},
                 "signals": [],
+                "trader_evidence": {
+                    "as_of_date": "2026-07-31",
+                    "trader_type": "trend",
+                    "signals": {"count": 99},
+                    "plan_summary": {"status": "old_formal_status", "order_count": 99},
+                },
                 "plan_inputs": {
                     "default": {
                         "portfolio_context": {
@@ -1569,7 +1619,7 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
                                 {
                                     "symbol": "000001.SZ",
                                     "action_hint": "buy",
-                                    "rl_target_position_seat_local": 0.50,
+                                    "rl_target_position_seat_local": raw_target,
                                     "rl_current_position_seat_local": 0.0,
                                     "seat_to_account_position_scale": 0.225,
                                 }
@@ -1581,6 +1631,14 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
         ),
         encoding="utf-8",
     )
+    original_payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    if evidence_state == "missing":
+        original_payload.pop("trader_evidence")
+    elif evidence_state == "empty":
+        original_payload["trader_evidence"] = {}
+    elif evidence_state == "malformed":
+        original_payload["trader_evidence"] = ["invalid_evidence"]
+    plan_path.write_text(json.dumps(original_payload), encoding="utf-8")
     monkeypatch.setattr(plan_svc, "get_unified_data_manager", lambda: object())
     monkeypatch.setattr(plan_svc, "try_get_last_close_price", lambda **kwargs: 10.0)
 
@@ -1596,14 +1654,34 @@ def test_policy_raw_positive_target_executes_with_equal_seat_cash_cap(
         generation_config=svc.TradingPlanGenerationConfig(),
     )
 
-    assert result["order_count"] == 1
+    assert result["order_count"] == (1 if raw_target > 0.0 else 0)
     written = json.loads(plan_path.read_text(encoding="utf-8"))
     adapter = written["diagnostics"]["policy_raw_order_adapter"]
     order_builder = adapter["order_builder"]
-    trend_budget = order_builder["seat_budget_guard"]["seats"]["trend"]
-    assert trend_budget["status"] == "active"
-    assert trend_budget["initial_budget"] == 45000.0
-    assert written["trading_plan"]["orders"][0]["value"] <= 45000.0
+    orders = written["trading_plan"]["orders"]
+    if raw_target > 0.0:
+        trend_budget = order_builder["seat_budget_guard"]["seats"]["trend"]
+        assert trend_budget["status"] == "active"
+        assert trend_budget["initial_budget"] == 45000.0
+        assert orders[0]["value"] <= 45000.0
+    assert written["trading_plan"]["total_value"] == pytest.approx(
+        sum(order["value"] for order in orders)
+    )
+    from zservices.trading.trading_plan_offline_evaluation_service import _extract_trader_evidence
+
+    evidence = _extract_trader_evidence(written)
+    assert evidence is not None
+    if evidence_state == "present":
+        assert evidence["signals"] == {"count": len(written["signals"])}
+        assert evidence["plan_summary"] == {
+            "status": "success" if orders else "no_orders",
+            "order_count": len(orders),
+        }
+    else:
+        assert written.get("trader_evidence") == original_payload.get("trader_evidence")
+        assert ("trader_evidence" in written) == ("trader_evidence" in original_payload)
+        assert evidence["version"] == "fallback_v0"
+        assert "plan_summary" not in evidence
 
 
 def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symbol(
@@ -1649,6 +1727,7 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
         encoding="utf-8",
     )
 
+    original_plan_bytes = plan_path.read_bytes()
     with pytest.raises(ValueError, match="policy_raw_signal_position_coverage_mismatch"):
         svc._replace_generated_plan_orders_with_policy_raw(
             plan_path=plan_path,
@@ -1661,6 +1740,7 @@ def test_replace_generated_plan_orders_with_policy_raw_rejects_missing_held_symb
             },
             generation_config=svc.TradingPlanGenerationConfig(),
         )
+    assert plan_path.read_bytes() == original_plan_bytes
 
 
 @pytest.mark.parametrize(
@@ -3888,38 +3968,49 @@ def _execution_alignment_fixture(
     drift_field: str | None = None,
     drift_value: object = None,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    from zservices.trading.named_seat_order_execution import (
+        _build_execution_input_identity,
+        _normalise_execution_market_snapshot,
+    )
+
     market_snapshot: dict[str, object] = {
         "schema_version": "named_seat_execution_market_snapshot_v1",
         "plan_date": "2026-01-05",
         "execution_date": "2026-01-06",
         "daily_by_symbol": {
-            "000001.SZ": {"open": 10.0, "close": 10.2},
-            "000002.SZ": {"open": 20.0, "close": 19.8},
+            "000001.SZ": {
+                "open": 10.0, "high": 10.5, "low": 9.9, "close": 10.2,
+                "volume": 1000.0, "previous_close": 10.0,
+            },
+            "000002.SZ": {
+                "open": 20.0, "high": 20.5, "low": 19.5, "close": 19.8,
+                "volume": 2000.0, "previous_close": 20.0,
+            },
         },
         "limits": {"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}},
         "suspended_symbols": [],
         "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
     }
+    market_snapshot = _normalise_execution_market_snapshot(
+        market_snapshot,
+        required_symbols=["000001.SZ"],
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
     shared_identity = _shared_execution_identity(svc)
-    identity_body: dict[str, object] = {
-        "identity_scope": "named_seat_execution_input_sha256_v1",
-        "execution_semantics": svc.NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
-        "market_snapshot_schema_version": market_snapshot["schema_version"],
-        "plan_date": "2026-01-05",
-        "execution_date": "2026-01-06",
-        "commission": shared_identity["commission"],
-        "slippage": shared_identity["slippage"],
-        "daily_digest": svc._canonical_payload_digest(
-            {"000001.SZ": _require_json_dict(market_snapshot["daily_by_symbol"])["000001.SZ"]}
-        ),
-        "limit_digest": svc._canonical_payload_digest(market_snapshot["limits"]),
-        "suspend_digest": svc._canonical_payload_digest(
-            market_snapshot["suspended_symbols"]
-        ),
-        "calendar_digest": svc._canonical_payload_digest(market_snapshot["calendar"]),
-        "market_snapshot_digest": svc._canonical_payload_digest(market_snapshot),
-        "plan_set_digest": "actual-plan-set",
-    }
+    identity_body = _build_execution_input_identity(
+        market_snapshot=market_snapshot,
+        parsed_orders=[{
+            "source_index": 0, "symbol": "000001.SZ", "side": "buy",
+            "seat_id": "stable", "owner_trader": "stable",
+            "quantity": 100.0, "price": 10.0,
+        }],
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+        commission=_require_json_number(shared_identity["commission"]),
+        slippage=_require_json_number(shared_identity["slippage"]),
+    )
+    identity_body.pop("digest")
     if drift_field is not None:
         identity_body[drift_field] = drift_value
     execution_identity = {
@@ -3960,7 +4051,47 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     assert plan_identity["status"] == "ok"
     rows = plan_identity["plan_sets_by_execution_day"]
     assert isinstance(rows, list)
-    assert rows[0]["plan_set_digest"] == "actual-plan-set"
+    actual = _require_json_path(backfill, "rolling_research_account")["execution_days"]
+    assert isinstance(actual, list)
+    actual_identity = _require_json_path(actual[0], "execution_input_identity")
+    assert rows[0]["plan_set_digest"] == actual_identity["plan_set_digest"]
+    # The frozen selector universe includes a symbol with no order in this lane.
+    assert set(_require_json_dict(market_snapshot["daily_by_symbol"])) == {
+        "000001.SZ", "000002.SZ",
+    }
+
+
+@pytest.mark.parametrize("remove_order_symbol", [False, True])
+def test_lane_comparability_rejects_frozen_symbol_drift(
+    tmp_path: Path, remove_order_symbol: bool,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(svc)
+    daily = _require_json_dict(market_snapshot["daily_by_symbol"])
+    if remove_order_symbol:
+        daily.pop("000001.SZ")
+        reason = "frozen_execution_symbol_coverage_missing:2026-01-06:000001.SZ"
+    else:
+        context = _require_json_dict(daily["000002.SZ"])
+        context["close"] = 19.0
+        daily["000002.SZ"] = context
+        reason = "shared_execution_condition_changed:2026-01-06:daily_digest"
+    market_snapshot["daily_by_symbol"] = daily
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "incomplete"
+    assert reason in _require_json_list(alignment["reasons"])
 
 
 def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbols(
@@ -4637,6 +4768,30 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_accounting_generat
     guard = _require_json_path(report["results"], "generated_plan_root_guard")
     assert guard["status"] == "blocked"
     assert guard["formal_root_kind"] == "formal_accounting_root"
+
+
+def test_policy_raw_research_seed_root_guard_rejects_formal_accounting_tree(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    formal_root = tmp_path / "runtime_data" / "accounting"
+    assert svc._match_formal_accounting_snapshot_root(
+        formal_root / "account_snapshot_history"
+    ) is None
+
+    original_formal_root = svc.FORMAL_ACCOUNTING_ROOT
+    try:
+        svc.FORMAL_ACCOUNTING_ROOT = formal_root
+        guard = svc._match_formal_accounting_snapshot_root(
+            formal_root / "account_snapshot_history"
+        )
+    finally:
+        svc.FORMAL_ACCOUNTING_ROOT = original_formal_root
+
+    assert guard is not None
+    assert guard["formal_root_kind"] == "formal_accounting_root"
+    assert guard["account_snapshot_root"].endswith("account_snapshot_history")
 
 
 def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(

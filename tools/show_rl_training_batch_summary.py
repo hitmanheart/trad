@@ -1155,6 +1155,8 @@ def main() -> int:
         p1 = build_rl_evaluation_p1_facts(trader=tt, result_node=result_node, manifest_meta=meta)
         if optimization_summary_line or selection_reuse_summary_line:
             registry_gate_summary = _build_registry_write_gate_summary(meta)
+            candidate_snapshot_path = meta.get("candidate_snapshot_path")
+            train_pool = candidate_snapshot_path.strip() if isinstance(candidate_snapshot_path, str) else ""
             print(
                 "context."
                 f"{tt} "
@@ -1163,8 +1165,7 @@ def main() -> int:
                 f"registry={registry_gate_summary} "
                 f"repeat_modes={repeat_modes} "
                 f"repeat_digest={repeat_digest} "
-                f"train_pool=runtime_data/candidate_symbols_by_trader.json "
-                f"prod_pool=runtime_data/stock_selection_by_trader.json"
+                f"train_pool={train_pool or 'unavailable'}"
             )
         print(
             "model20."

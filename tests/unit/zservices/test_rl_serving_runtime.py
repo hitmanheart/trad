@@ -1811,6 +1811,7 @@ def test_rl_serving_attaches_manifest_bound_market_env_without_mutating_input(mo
             "enable_market_env_raw_breadth": False,
             "enable_market_env_probe_features": False,
         },
+        as_of_date="2026-04-03",
     )
 
     assert list(input_df.columns) == original_columns
@@ -1819,6 +1820,138 @@ def test_rl_serving_attaches_manifest_bound_market_env_without_mutating_input(mo
     assert diag["status"] == "ready"
     assert diag["model_version_id"] == "market-v1"
     assert captured["market_env_model_version_id"] == "market-v1"
+    assert captured["required_start_date"] == "2025-08-06"
+    assert captured["required_end_date"] == "2026-04-03"
+
+
+def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.training import rl_serving_runtime as mod
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        freeze_replay_bound_market_env_inputs,
+    )
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    plan_date = "2026-09-07"
+    dates = pd.bdate_range("2025-01-01", "2026-10-22")
+    facts_path = tmp_path / "market_env_daily_facts__000001.SH__market-v1.csv"
+    source = pd.DataFrame({
+        "trade_date": dates,
+        "market_env_model_version_id": "market-v1",
+        "market_env_probability_distribution_json": json.dumps({
+            "high_volatility": 0.1, "low_volatility": 0.1,
+            "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3,
+        }),
+    })
+    source.to_csv(facts_path, index=False)
+    entries: dict[str, object] = {}
+    profiles: dict[str, JsonDict] = {}
+    for trader, lookback in (("stable", 120), ("trend", 180)):
+        meta: JsonDict = {
+            "enable_market_env_features": True,
+            "market_env_model_version_id": "market-v1",
+            "market_env_features": {
+                "enabled_effective": True, "index_symbol": "000001.SH",
+                "lookback_days": lookback,
+            },
+            "observation_contract": {"feature_count": 485, "enable_market_env_features": True},
+        }
+        profiles[trader] = meta
+        manifest_path = tmp_path / f"{trader}_manifest.json"
+        manifest_path.write_text(json.dumps({"metadata": meta}), encoding="utf-8")
+        entries[trader] = {"manifest_path": str(manifest_path)}
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(json.dumps({"incumbents": entries}), encoding="utf-8")
+    price_dates = pd.bdate_range("2026-03-11", plan_date)
+    price_frame = pd.DataFrame({"date": price_dates, "close": 10.0}, index=price_dates)
+    original_price_frame = price_frame.copy(deep=True)
+    switches = {"enable_market_env_features": True}
+    with freeze_replay_bound_market_env_inputs(
+        registry_paths=[str(registry_path)], trader_types=["stable", "trend"],
+        plan_dates=[plan_date, "2026-10-20"],
+    ) as identities:
+        stable_identity = _require_json_dict(identities[str(registry_path)]["stable"])
+        trend_identity = _require_json_dict(identities[str(registry_path)]["trend"])
+        assert stable_identity["range_start"] == trend_identity["range_start"] == "2025-09-12"
+        assert stable_identity["range_end"] == trend_identity["range_end"] == "2026-10-20"
+        # Refreshing a live source after freeze must not alter either consumer.
+        source["market_env_probability_distribution_json"] = json.dumps({"trend_up": 1.0})
+        source.to_csv(facts_path, index=False)
+        expected_serving_starts = {"stable": "2026-01-10", "trend": "2025-09-12"}
+        for trader in profiles:
+            attached, diag = mod._attach_manifest_bound_market_env_features_for_serving(
+                bundle={"meta": profiles[trader]}, data_manager=object(),
+                symbol_to_df={"AAA.SZ": price_frame}, observation_switches=switches,
+                as_of_date=plan_date,
+            )
+            assert diag["status"] == "ready"
+            assert diag["model_version_id"] == "market-v1"
+            assert diag["required_start_date"] == expected_serving_starts[trader]
+            assert diag["required_end_date"] == plan_date
+            assert float(attached["AAA.SZ"]["market_env_prob_trend_up"].iloc[-1]) == 0.2
+    pd.testing.assert_frame_equal(price_frame, original_price_frame)
+
+
+def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.training import rl_serving_runtime as mod
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        freeze_replay_bound_market_env_inputs,
+    )
+
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    model_version = "market-v1"
+    facts_path = tmp_path / f"market_env_daily_facts__000001.SH__{model_version}.csv"
+    dates = pd.bdate_range("2025-01-01", "2026-10-22")
+    pd.DataFrame(
+        {
+            "trade_date": dates,
+            "market_env_model_version_id": model_version,
+            "market_env_probability_distribution_json": json.dumps(
+                {"high_volatility": 0.1, "low_volatility": 0.1,
+                 "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3}
+            ),
+        }
+    ).to_csv(facts_path, index=False)
+    meta: JsonDict = {
+        "enable_market_env_features": True,
+        "market_env_model_version_id": model_version,
+        "market_env_features": {
+            "enabled_effective": True, "index_symbol": "000001.SH", "lookback_days": 120,
+        },
+        "observation_contract": {"feature_count": 485, "enable_market_env_features": True},
+    }
+    manifest_path = tmp_path / "stable_manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": meta}), encoding="utf-8")
+    registry_path = tmp_path / "registry.json"
+    registry_path.write_text(
+        json.dumps({"incumbents": {"stable": {"manifest_path": str(manifest_path)}}}),
+        encoding="utf-8",
+    )
+    price_dates = pd.bdate_range("2026-03-11", "2026-09-07")
+    price_frame = pd.DataFrame({"date": price_dates, "close": 10.0}, index=price_dates)
+    with freeze_replay_bound_market_env_inputs(
+        registry_paths=[str(registry_path)],
+        trader_types=["stable"],
+        plan_dates=["2026-09-07", "2026-10-20"],
+    ):
+        attached, diag = mod._attach_manifest_bound_market_env_features_for_serving(
+            bundle={"meta": meta}, data_manager=object(), symbol_to_df={"AAA.SZ": price_frame},
+            observation_switches={
+                "enable_market_env_features": True,
+                "enable_market_env_raw_facts": True,
+                "enable_market_env_raw_breadth": False,
+                "enable_market_env_probe_features": False,
+            },
+            as_of_date="2026-09-07",
+        )
+    assert diag["status"] == "ready"
+    assert diag["required_start_date"] == "2026-01-10"
+    assert float(attached["AAA.SZ"]["market_env_prob_trend_up"].iloc[-1]) == 0.2
 
 
 def test_rl_serving_market_env_fails_closed_without_manifest_version() -> None:

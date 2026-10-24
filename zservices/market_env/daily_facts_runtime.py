@@ -17,7 +17,7 @@ import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 
@@ -250,6 +250,72 @@ def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]
         "tags": tags,
         "source": "registry_bound_version",
     }
+
+
+def resolve_market_env_model_context_for_as_of(as_of_date: str) -> dict[str, object]:
+    """Resolve the newest usable MarketEnv model whose fit window ends by ``as_of_date``.
+
+    This is a read-only PIT resolver for training/research input binding.  It never
+    consults or changes the active pointer.  Versions without a valid
+    ``performance_metrics.sample_dates.end`` or without a local model file are
+    ineligible; when no eligible version exists the result is explicitly blocked.
+    """
+
+    cutoff = str(as_of_date or "").strip()
+    try:
+        cutoff_day = date.fromisoformat(cutoff)
+    except (TypeError, ValueError):
+        return {
+            "status": "market_env_pit_as_of_date_invalid",
+            "as_of_date": cutoff,
+            "source": "registry_pit_resolver",
+        }
+
+    from zservices.market_env.model_management import ModelRegistry
+
+    registry = ModelRegistry("models/registry")
+    eligible: list[tuple[date, datetime, str]] = []
+    for version in registry.list_versions(model_type="KMeansTransformer", tags=["market_env"], limit=max(len(registry.versions), 1)):
+        performance = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
+        raw_sample_dates = performance.get("sample_dates")
+        sample_dates = raw_sample_dates if isinstance(raw_sample_dates, dict) else {}
+        fit_end = str(sample_dates.get("end") or "").strip()
+        try:
+            fit_end_day = date.fromisoformat(fit_end)
+        except (TypeError, ValueError):
+            continue
+        model_path = Path("models/registry") / "models" / f"{version.version_id}.pkl"
+        if fit_end_day > cutoff_day or not model_path.exists():
+            continue
+        eligible.append((fit_end_day, version.created_at, str(version.version_id)))
+
+    if not eligible:
+        return {
+            "status": "market_env_pit_model_unavailable",
+            "as_of_date": cutoff,
+            "source": "registry_pit_resolver",
+            "selection_rule": "sample_dates.end<=as_of_date",
+        }
+
+    _, _, selected_version_id = max(eligible, key=lambda item: (item[0], item[1], item[2]))
+    selected_context = resolve_market_env_model_context(selected_version_id)
+    if str(selected_context.get("status") or "") != "ready":
+        return {
+            "status": "market_env_pit_model_unavailable",
+            "as_of_date": cutoff,
+            "source": "registry_pit_resolver",
+            "selection_rule": "sample_dates.end<=as_of_date",
+            "reason": str(selected_context.get("status") or "selected_model_not_ready"),
+        }
+    selected_context.update(
+        {
+            "source": "registry_pit_resolver",
+            "source_semantics": "latest_fit_end_not_after_as_of",
+            "as_of_date": cutoff,
+            "selection_rule": "sample_dates.end<=as_of_date",
+        }
+    )
+    return selected_context
 
 
 def _log_index_ohlcv_pandera_validation_result(

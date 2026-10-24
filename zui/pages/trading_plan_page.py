@@ -3365,7 +3365,7 @@ class TradingPlanPage(ZBasePage):
         continuity_readout = None
         if (
             str(research_view.get("status") or "").strip().lower()
-            == "no_ai_plan"
+            in {"ready", "no_ai_plan"}
             and account_readout.get("status") == "history_missing"
         ):
             plan_date = str(research_view.get("as_of_date") or "").strip()

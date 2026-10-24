@@ -149,6 +149,18 @@ CURRENT_POINTER_GLOBS = (
     "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
 )
 
+CURRENT_FAIR25D_LEGACY_RN_GLOBS = (
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_r*.json",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_*_r*.json",
+    "runtime_data/production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_r*.json",
+    "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*_r*.json",
+)
+
+_CURRENT_FAIR25D_LEGACY_RN_PATTERN = re.compile(
+    r"^production_aligned_replay_(?:runtime|last)__research_current_incumbents_"
+    r"(?:policy_raw_)?fair25d_\d{8}_r\d+\.json$"
+)
+
 _RUN_ID_PATTERN = re.compile(r"rl_(stable|trend|opportunistic|explorer)_\d{8}_\d{6}_\d+")
 _CURRENT_CLOSURE_JSON_PREFIXES = (
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_",
@@ -272,6 +284,12 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
     pointer_paths = [project_root / rel_pointer for rel_pointer in CURRENT_POINTERS]
     for pattern in CURRENT_POINTER_GLOBS:
         pointer_paths.extend(path for path in project_root.glob(pattern) if path.is_file())
+    for pattern in CURRENT_FAIR25D_LEGACY_RN_GLOBS:
+        pointer_paths.extend(
+            path
+            for path in project_root.glob(pattern)
+            if path.is_file() and _CURRENT_FAIR25D_LEGACY_RN_PATTERN.fullmatch(path.name)
+        )
     for pointer in sorted(set(pointer_paths), key=lambda path: path.as_posix()):
         rel_pointer = _safe_rel(pointer, project_root)
         payload = _read_json(pointer)

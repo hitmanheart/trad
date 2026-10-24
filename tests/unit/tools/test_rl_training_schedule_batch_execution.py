@@ -305,6 +305,7 @@ def _build_args(**overrides: object) -> Namespace:
         "observation_schema_version": "",
         "research_action_space_family": "",
         "buy_execution_projection_mode": "",
+        "allow_retired_research_projection_replay": False,
         "research_continuous_action_mean_init": None,
         "research_continuous_action_log_std_init": None,
         "research_algorithm_seed": None,
@@ -991,7 +992,8 @@ def test_build_parallel_child_command_propagates_research_action_space_family() 
 
 def test_build_parallel_child_command_propagates_research_projection_mode() -> None:
     args = _build_args(
-        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1"
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
+        allow_retired_research_projection_replay=True,
     )
 
     out = _build_parallel_child_command(
@@ -1004,11 +1006,33 @@ def test_build_parallel_child_command_propagates_research_projection_mode() -> N
     assert out[out.index("--buy-execution-projection-mode") + 1] == (
         "research_lot_floor_projection_candidate_v1"
     )
+    assert "--allow-retired-research-projection-replay" in out
+
+
+def test_retired_research_projection_requires_explicit_replay_opt_in() -> None:
+    args = _build_args(
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1"
+    )
+    with pytest.raises(
+        ValueError,
+        match="retired_research_projection_requires_explicit_replay_opt_in",
+    ):
+        _build_trader_plan_context(
+            trader_type="stable",
+            cfg={"formal_repeat_runs": 1},
+            args=args,
+            mode="smoke",
+            batch_id="smoke_retired_projection_rejected",
+            as_of_date="2026-07-10",
+            reuse_selection_map={},
+            compare_baseline_map={},
+        )
 
 
 def test_projection_mode_override_is_research_only() -> None:
     args = _build_args(
-        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1"
+        buy_execution_projection_mode="research_lot_floor_projection_candidate_v1",
+        allow_retired_research_projection_replay=True,
     )
     with pytest.raises(
         ValueError,
@@ -1080,7 +1104,8 @@ def test_risk_reserve_projection_mode_override_is_research_only() -> None:
 
 def test_budget_lot_priority_projection_mode_override_is_research_only() -> None:
     args = _build_args(
-        buy_execution_projection_mode="research_budget_lot_priority_projection_candidate_v1"
+        buy_execution_projection_mode="research_budget_lot_priority_projection_candidate_v1",
+        allow_retired_research_projection_replay=True,
     )
     with pytest.raises(
         ValueError,

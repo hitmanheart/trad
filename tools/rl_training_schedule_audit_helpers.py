@@ -1125,7 +1125,10 @@ def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[st
     sell_block_reasons = _as_dict(sell_exec.get("block_reasons"))
     buy_block_reasons = _as_dict(buy_exec.get("block_reasons"))
     sell_no_position = int(sell_block_reasons.get("no_position") or 0)
-    buy_cash_blocked = int(buy_block_reasons.get("insufficient_cash") or 0)
+    buy_cash_blocked = sum(
+        int(buy_block_reasons.get(key) or 0)
+        for key in ("insufficient_cash_with_fee", "insufficient_cash")
+    )
     blocked_total = int(buy_blocked + sell_blocked)
     top_reasons: list[str] = []
     for side, node in (("buy", buy_exec), ("sell", sell_exec)):

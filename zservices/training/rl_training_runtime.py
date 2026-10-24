@@ -384,6 +384,7 @@ def _build_training_seed_contract(
     canonical_seed: int,
     algorithm_seed: int,
     selection_reuse_required: bool | None = None,
+    research_only: bool = False,
 ) -> JsonDict:
     """Build the facts-only seed contract persisted in an RL run manifest."""
     decoupled = int(algorithm_seed) != int(canonical_seed)
@@ -403,7 +404,11 @@ def _build_training_seed_contract(
     }
     if selection_reuse_required is not None:
         contract["selection_reuse_required"] = bool(selection_reuse_required)
-    contract["promotion_eligible"] = not bool(decoupled)
+    # A research-only run must never advertise itself as promotion evidence,
+    # even when it uses the canonical seed.  The prior implementation only
+    # considered algorithm-seed decoupling, which left smoke manifests with
+    # promotion_eligible=true despite registry writes being disabled.
+    contract["promotion_eligible"] = not bool(decoupled) and not bool(research_only)
     contract["compatibility_signature_changed"] = False
     return contract
 
@@ -1294,6 +1299,10 @@ def run_scheduled_trader_rl_training_job(
         canonical_seed=int(seed),
         algorithm_seed=int(algorithm_seed),
         selection_reuse_required=bool(algorithm_seed_decoupled),
+        research_only=(
+            bool(meta.get("research_only"))
+            or str(meta.get("training_release_lane") or "").strip().lower() == "research_only"
+        ),
     )
     if algorithm_seed_decoupled:
         requested_release_metadata = extra_metadata or {}
@@ -1484,11 +1493,13 @@ def run_scheduled_trader_rl_training_job(
     )
     market_env_binding_version_id = str(meta.get("market_env_model_version_id") or "").strip()
     if bool(enable_market_env_features) and not market_env_binding_version_id:
-        market_env_binding_version_id = _resolve_active_market_env_version_id()
+        market_env_binding_version_id = _resolve_active_market_env_version_id(as_of_date=str(as_of_date))
         meta["market_env_model_version_id"] = str(market_env_binding_version_id)
-        meta["market_env_model_version_binding_source"] = "active_at_training_start"
+        meta["market_env_model_version_binding_source"] = "pit_registry_as_of_date"
     elif market_env_binding_version_id:
         meta["market_env_model_version_binding_source"] = "explicit_training_metadata"
+    if bool(enable_market_env_features) and not market_env_binding_version_id:
+        return preflight_failure("market_env_pit_model_unavailable")
     if (
         bool(meta.get("formal_observation_contract_required"))
         and bool(enable_market_env_features_requested)

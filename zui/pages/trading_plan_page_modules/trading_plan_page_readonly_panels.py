@@ -499,18 +499,25 @@ def render_ai_trading_decision_comparison_panel(
             st.caption("事件风险扫描状态：未知（历史请求未提供）。")
 
     historical_reference = (
-        status == "no_ai_plan"
+        status in {"ready", "no_ai_plan"}
         and account_readout.get("status") == "history_missing"
         and continuity_readout is not None
         and continuity_readout.get("status") == "ok"
         and continuity_readout.get("as_of_date") == research_view.get("as_of_date")
     )
     if historical_reference and continuity_readout is not None:
-        st.warning(
-            f"执行日 {research_view.get('execution_date')} 的账户估值尚未就绪。"
-            f"以下为连续账户参考，快照日 {continuity_readout.get('as_of_date')}；"
-            "资产和市值属于该快照日，可卖数量待本日账户更新。"
-        )
+        if status == "ready":
+            st.info(
+                f"执行日 {research_view.get('execution_date')} 的账户估值尚未生成。"
+                f"当前显示计划日 {continuity_readout.get('as_of_date')} 的连续账户快照；"
+                "空仓/现金信息有效，可卖数量待本日账户更新。"
+            )
+        else:
+            st.warning(
+                f"执行日 {research_view.get('execution_date')} 的账户估值尚未就绪。"
+                f"以下为连续账户参考，快照日 {continuity_readout.get('as_of_date')}；"
+                "资产和市值属于该快照日，可卖数量待本日账户更新。"
+            )
         account_readout = continuity_readout
     account_status = str(account_readout.get("status") or "missing").strip().lower()
     _render_ai_account_metrics(st=st, readout=account_readout)

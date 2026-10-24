@@ -24,10 +24,13 @@ def _require_mapping(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
-def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_market_env_facts_refresh_also_refreshes_market_breadth(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.data.data_download_web_service_helpers as download_helpers
     import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
     import zservices.market_env.daily_facts_runtime as daily_facts_runtime
     import zservices.market_env.market_breadth_service as market_breadth_service
+    import zservices.preflight.raw_snapshot_coverage_audit_service as raw_snapshot_coverage
     import zservices.sector.sector_resonance_daily_service as sector_resonance_daily_service
 
     calls: dict[str, object] = {}
@@ -67,6 +70,15 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
             "no_behavior_change": True,
         }
 
+    def _fake_generate_raw_snapshot_coverage_audit_report(**kwargs: object) -> dict[str, object]:
+        calls["coverage_kwargs"] = dict(kwargs)
+        return {
+            "status": "success",
+            "datasets": [{"key": "stock_daily_snapshot", "latest_present_day": "20260514"}],
+            "summary": {"missing_required_total": 0},
+            "rl_raw_env_facts_readiness": {"status": "ready", "blockers": []},
+        }
+
     monkeypatch.setattr(
         daily_facts_runtime,
         "ensure_active_market_env_daily_facts_ready",
@@ -92,6 +104,12 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
         "generate_sector_resonance_daily_report",
         _fake_generate_sector_resonance_daily_report,
     )
+    monkeypatch.setattr(
+        raw_snapshot_coverage,
+        "generate_raw_snapshot_coverage_audit_report",
+        _fake_generate_raw_snapshot_coverage_audit_report,
+    )
+    monkeypatch.setattr(download_helpers, "load_base_stock_pool_symbols", lambda: [])
 
     task = DataUpdateTask(
         task_id="daily_workflow_test_market_env_daily_facts",
@@ -120,6 +138,62 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
     assert sector_refresh["generated"] is True
     assert sector_refresh["source_trade_date"] == "2026-05-13"
     assert sector_refresh["no_behavior_change"] is True
+    assert calls["coverage_kwargs"] == {
+        "end_day": "20260514",
+        "lookback_years": 0.2,
+        "write": False,
+        "cyq_expected_symbols": [],
+    }
+    coverage_refresh = _require_mapping(task.metadata["raw_snapshot_coverage_refresh"])
+    assert coverage_refresh["generated"] is True
+    assert coverage_refresh["status"] == "success"
+    assert _require_mapping(coverage_refresh["rl_raw_env_facts_readiness"])["status"] == "ready"
+    assert coverage_refresh["transaction_behavior_unchanged"] is True
+
+
+def test_coverage_refresh_does_not_regress_or_replace_ssot_on_bad_report(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as mod
+    import zservices.preflight.raw_snapshot_coverage_audit_service as coverage
+
+    monkeypatch.chdir(tmp_path)
+    out_path = tmp_path / "runtime_data" / "raw_snapshot_coverage_last.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    original = '{"status":"success","inputs":{"end_day":"20261022"}}\n'
+    out_path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(mod, "json", json)
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service_helpers.load_base_stock_pool_symbols",
+        lambda: ["000001.SZ", "600001.SH"],
+    )
+
+    def _report(**kwargs: object) -> dict[str, object]:
+        assert kwargs["write"] is False
+        assert kwargs["cyq_expected_symbols"] == ["000001.SZ", "600001.SH"]
+        return {
+            "status": "success",
+            "datasets": [{"key": "stock_daily_snapshot", "latest_present_day": "20261022"}],
+            "summary": {"missing_required_total": 0},
+            "rl_raw_env_facts_readiness": {"status": "ready"},
+        }
+
+    monkeypatch.setattr(coverage, "generate_raw_snapshot_coverage_audit_report", _report)
+    out = mod._refresh_raw_snapshot_coverage_after_facts_refresh(as_of_date="2026-10-21")
+    assert out["generated"] is False
+    assert out["reason"] == "historical_end_day_would_regress_latest"
+    assert out_path.read_text(encoding="utf-8") == original
+
+    monkeypatch.setattr(
+        coverage,
+        "generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {"status": "error", "error": "calendar unavailable"},
+    )
+    out = mod._refresh_raw_snapshot_coverage_after_facts_refresh(as_of_date="2026-10-22")
+    assert out["generated"] is False
+    assert out["reason"] == "coverage_audit_failed"
+    assert out_path.read_text(encoding="utf-8") == original
 
 
 def test_bound_market_env_refresh_deduplicates_and_skips_active(

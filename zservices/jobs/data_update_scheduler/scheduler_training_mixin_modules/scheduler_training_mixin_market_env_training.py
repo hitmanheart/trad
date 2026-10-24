@@ -278,6 +278,98 @@ def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> JsonDict:
         }
 
 
+def _refresh_raw_snapshot_coverage_after_facts_refresh(*, as_of_date: object) -> JsonDict:
+    """Refresh the existing coverage SSOT after derived daily facts are written."""
+
+    try:
+        from zinfra.utils.atomic_file_writer import AtomicFileWriter
+        from zservices.data.data_download_web_service_helpers import load_base_stock_pool_symbols
+        from zservices.preflight.raw_snapshot_coverage_audit_service import (
+            OUT_LAST_DEFAULT,
+            generate_raw_snapshot_coverage_audit_report,
+        )
+
+        requested_day = str(as_of_date or "").replace("-", "").strip()
+        if len(requested_day) != 8 or not requested_day.isdigit():
+            return {
+                "generated": False,
+                "status": "skipped",
+                "reason": "missing_or_invalid_as_of_date",
+                "facts_only": True,
+                "transaction_behavior_unchanged": True,
+            }
+        expected_symbols = load_base_stock_pool_symbols()
+        report = generate_raw_snapshot_coverage_audit_report(
+            end_day=requested_day,
+            lookback_years=0.2,
+            write=False,
+            cyq_expected_symbols=expected_symbols,
+        )
+        report_status = str(report.get("status") or "")
+        if report_status != "success":
+            return {
+                "generated": False,
+                "status": report_status or "error",
+                "reason": "coverage_audit_failed",
+                "facts_only": True,
+                "transaction_behavior_unchanged": True,
+            }
+        summary = report.get("summary")
+        summary_dict = dict(summary) if isinstance(summary, dict) else {}
+        latest_present_day = ""
+        datasets = report.get("datasets")
+        if isinstance(datasets, list):
+            for item in datasets:
+                row = dict(item) if isinstance(item, dict) else {}
+                if str(row.get("key") or "") == "stock_daily_snapshot":
+                    latest_present_day = str(row.get("latest_present_day") or "").replace("-", "")
+                    break
+        if not latest_present_day:
+            return {
+                "generated": False,
+                "status": "skipped",
+                "reason": "missing_stock_daily_frontier",
+                "facts_only": True,
+                "transaction_behavior_unchanged": True,
+            }
+        if requested_day < latest_present_day:
+            return {
+                "generated": False,
+                "status": "skipped",
+                "reason": "historical_end_day_would_regress_latest",
+                "end_day": requested_day,
+                "latest_present_day": latest_present_day,
+                "facts_only": True,
+                "transaction_behavior_unchanged": True,
+            }
+        AtomicFileWriter.write_text(
+            OUT_LAST_DEFAULT,
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            backup=False,
+        )
+        readiness = report.get("rl_raw_env_facts_readiness")
+        return {
+            "generated": True,
+            "status": report_status,
+            "output_path": str(OUT_LAST_DEFAULT).replace("\\", "/"),
+            "end_day": requested_day,
+            "latest_present_day": latest_present_day,
+            "missing_required_total": summary_dict.get("missing_required_total"),
+            "rl_raw_env_facts_readiness": dict(readiness) if isinstance(readiness, dict) else {},
+            "facts_only": True,
+            "transaction_behavior_unchanged": True,
+        }
+    except MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS as exc:  # pragma: no cover
+        return {
+            "generated": False,
+            "status": "error",
+            "reason": str(exc),
+            "facts_only": True,
+            "transaction_behavior_unchanged": True,
+        }
+
+
 def _execute_market_env_training_task(
     self: _TrainingFailureHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -377,6 +469,16 @@ def _execute_market_env_training_task(
                     "[%s] Sector resonance 日级事实刷新未完成，但不阻断 daily_workflow: %s",
                     trace_id,
                     sector_refresh,
+                )
+            coverage_refresh = _refresh_raw_snapshot_coverage_after_facts_refresh(
+                as_of_date=refresh_as_of_date,
+            )
+            task.metadata["raw_snapshot_coverage_refresh"] = coverage_refresh
+            if not bool(coverage_refresh.get("generated")):
+                logger.warning(
+                    "[%s] raw snapshot coverage 刷新未完成，但不阻断 daily_workflow: %s",
+                    trace_id,
+                    coverage_refresh,
                 )
             logger.info(
                 "[%s] MarketEnv 日级事实刷新完成 [version_id=%s, source=%s]",

@@ -1195,3 +1195,80 @@ def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_w
     assert str(ctx.get("source") or "") == "registry_latest_degraded_read"
     assert str(ctx.get("source_semantics") or "") == "registry_latest_readback_only"
     assert "只回读 registry 最新 market_env 模型上下文" in str(ctx.get("source_human_read") or "")
+
+
+def test_resolve_market_env_model_context_for_as_of_selects_latest_pit_fit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    models_dir = tmp_path / "models" / "registry" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "market_env_old.pkl").write_bytes(b"old")
+    (models_dir / "market_env_recent.pkl").write_bytes(b"recent")
+    versions = {
+        "market_env_old": {
+            "version_id": "market_env_old",
+            "model_type": "KMeansTransformer",
+            "config_hash": "cfg1",
+            "created_at": "2026-04-06T10:17:05",
+            "training_data_hash": "hash1",
+            "performance_metrics": {"sample_dates": {"start": "2025-01-01", "end": "2026-04-05"}},
+            "model_size_mb": 1.0,
+            "tags": ["market_env"],
+            "metadata": {},
+        },
+        "market_env_recent": {
+            "version_id": "market_env_recent",
+            "model_type": "KMeansTransformer",
+            "config_hash": "cfg2",
+            "created_at": "2026-04-07T10:17:05",
+            "training_data_hash": "hash2",
+            "performance_metrics": {"sample_dates": {"start": "2025-01-01", "end": "2026-04-09"}},
+            "model_size_mb": 1.0,
+            "tags": ["market_env"],
+            "metadata": {},
+        },
+    }
+    registry_dir = tmp_path / "models" / "registry"
+    registry_dir.mkdir(parents=True, exist_ok=True)
+    (registry_dir / "versions.json").write_text(json.dumps(versions), encoding="utf-8")
+
+    from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context_for_as_of
+
+    ctx = resolve_market_env_model_context_for_as_of("2026-04-09")
+
+    assert str(ctx.get("status") or "") == "ready"
+    assert str(ctx.get("model_version_id") or "") == "market_env_recent"
+    assert str(ctx.get("source") or "") == "registry_pit_resolver"
+    assert str(ctx.get("selection_rule") or "") == "sample_dates.end<=as_of_date"
+
+
+def test_resolve_market_env_model_context_for_as_of_fails_closed_without_eligible_fit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    models_dir = tmp_path / "models" / "registry" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "market_env_future.pkl").write_bytes(b"future")
+    registry_dir = tmp_path / "models" / "registry"
+    (registry_dir / "versions.json").write_text(
+        json.dumps(
+            {
+                "market_env_future": {
+                    "version_id": "market_env_future",
+                    "model_type": "KMeansTransformer",
+                    "config_hash": "cfg",
+                    "created_at": "2026-04-07T10:17:05",
+                    "training_data_hash": "hash",
+                    "performance_metrics": {"sample_dates": {"start": "2025-01-01", "end": "2026-04-10"}},
+                    "model_size_mb": 1.0,
+                    "tags": ["market_env"],
+                    "metadata": {},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context_for_as_of
+
+    ctx = resolve_market_env_model_context_for_as_of("2026-04-09")
+
+    assert str(ctx.get("status") or "") == "market_env_pit_model_unavailable"
+    assert str(ctx.get("model_version_id") or "") == ""

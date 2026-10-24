@@ -65,6 +65,10 @@ from zservices.trading.trading_plan_generation_service import (
     resolve_cost_model,
     try_build_trading_plan_generation_config_from_ssot,
 )
+from zservices.trading.trading_plan_generation_shared import (
+    build_plan_summary,
+    build_success_trading_plan_result,
+)
 from zservices.trading.trading_plan_offline_evaluation_service import (
     ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS,
     generate_trading_plan_offline_evaluation_report,
@@ -261,6 +265,29 @@ def _match_protected_generated_plan_root(path: str | Path) -> dict[str, str] | N
             "formal_root": str(formal_root).replace("\\", "/"),
         }
     return None
+
+
+def _match_formal_accounting_snapshot_root(path: str | Path) -> dict[str, str] | None:
+    """Return a guard payload when a research seed resolves into formal accounting."""
+    try:
+        candidate = Path(str(path)).resolve()
+        configured_root = FORMAL_ACCOUNTING_ROOT
+        formal_root = (
+            configured_root
+            if configured_root.is_absolute()
+            else Path(__file__).resolve().parents[2] / configured_root
+        ).resolve()
+    except (OSError, RuntimeError):
+        return None
+    try:
+        candidate.relative_to(formal_root)
+    except ValueError:
+        return None
+    return {
+        "formal_root_kind": "formal_accounting_root",
+        "formal_root": str(formal_root).replace("\\", "/"),
+        "account_snapshot_root": str(candidate).replace("\\", "/"),
+    }
 
 
 def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
@@ -618,11 +645,23 @@ def _replace_generated_plan_orders_with_policy_raw(
         enable_rebalance=False,
     )
     trading_plan = _dict_value_or_empty(payload, "trading_plan")
-    trading_plan["orders"] = [dict(row) for row in orders]
+    raw_plan_result = build_success_trading_plan_result(
+        orders=[dict(row) for row in orders],
+        source="policy_raw_signal_converter_v1",
+    )
+    trading_plan.update(_dict_value_or_empty(raw_plan_result, "trading_plan"))
     trading_plan["status"] = "success" if orders else "no_orders"
-    trading_plan["source"] = "policy_raw_signal_converter_v1"
     payload["trading_plan"] = trading_plan
     payload["signals"] = [dict(row) for row in signals.values()]
+    trader_evidence = _dict_value_or_empty(payload, "trader_evidence")
+    if trader_evidence:
+        signal_summary = _dict_value_or_empty(trader_evidence, "signals")
+        signal_summary["count"] = len(signals)
+        trader_evidence["signals"] = signal_summary
+        plan_summary = _dict_value_or_empty(trader_evidence, "plan_summary")
+        plan_summary.update(build_plan_summary(trading_plan))
+        trader_evidence["plan_summary"] = plan_summary
+        payload["trader_evidence"] = trader_evidence
     plan_metadata = _dict_value_or_empty(payload, "plan_metadata")
     plan_metadata["evaluation_target_source"] = str(evaluation_target_source)
     plan_metadata["evaluation_target_semantics"] = (
@@ -2427,7 +2466,7 @@ def _build_lane_comparability_evidence(
             continue
         expected_components = {
             "daily_digest": _canonical_payload_digest(
-                {symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)}
+                daily_by_symbol
             ),
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
@@ -3532,6 +3571,20 @@ def _run_production_aligned_replay_impl(
             }
             _write_report_artifacts(report=out, request=request)
             return out
+        if _is_policy_raw_evaluation_target_source(evaluation_target_source):
+            formal_accounting_guard = _match_formal_accounting_snapshot_root(
+                account_snapshot_root_raw
+            )
+            if formal_accounting_guard is not None:
+                out["status"] = "error"
+                out["reason"] = "policy_raw_equal_seat_account_root_points_to_formal_accounting_root"
+                results_payload["account_snapshot_root_guard"] = {
+                    "status": "blocked",
+                    **formal_accounting_guard,
+                    "facts_only": True,
+                }
+                _write_report_artifacts(report=out, request=request)
+                return out
         account_snapshot_guard = inspect_static_research_seed_account_root(
             account_root=Path(account_snapshot_root_raw)
         )

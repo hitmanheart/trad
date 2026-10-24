@@ -818,7 +818,7 @@ def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
 
     monkeypatch.setattr(market_env, "resolve_market_env_model_context", model_context)
     monkeypatch.setattr(market_env, "resolve_active_market_env_model_context", lambda: model_context(version))
-    monkeypatch.setattr("zservices.training.rl_training_runtime._resolve_active_market_env_version_id", lambda: version)
+    monkeypatch.setattr("zservices.training.rl_training_runtime._resolve_active_market_env_version_id", lambda **_kwargs: version)
     load_calls: list[str] = []
 
     class SyntheticIndexDataManager:

@@ -29,6 +29,7 @@ from zservices.market_env.daily_facts_runtime import (
     load_market_env_daily_facts_frame,
     resolve_active_market_env_model_context,
     resolve_market_env_model_context,
+    resolve_market_env_model_context_for_as_of,
 )
 
 READONLY_MARKET_ENV_EXCEPTIONS = (
@@ -45,6 +46,16 @@ READONLY_MARKET_ENV_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+def resolve_market_env_feature_range_start(
+    min_trade_date: object,
+    lookback_days: int,
+) -> pd.Timestamp:
+    """Return the earliest date required by the serving MarketEnv feature builder."""
+    return pd.Timestamp(str(min_trade_date)).normalize() - pd.Timedelta(
+        days=max(90, int(lookback_days) * 2)
+    )
 
 
 class _MarketEnvDataManagerLike(Protocol):
@@ -136,7 +147,15 @@ def _build_market_env_default_feature_row() -> dict[str, float]:
     }
 
 
-def _resolve_active_market_env_version_id() -> str:
+def _resolve_active_market_env_version_id(*, as_of_date: str = "") -> str:
+    if str(as_of_date or "").strip():
+        try:
+            pit_context = resolve_market_env_model_context_for_as_of(str(as_of_date))
+            if str(pit_context.get("status") or "") != "ready":
+                return ""
+            return str(pit_context.get("model_version_id") or "")
+        except READONLY_MARKET_ENV_EXCEPTIONS:
+            return ""
     try:
         from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
 
@@ -218,8 +237,8 @@ def _build_market_env_preflight_summary(
         summary["reason"] = "symbol_map_trade_date_missing"
         return summary
     min_dt, max_dt = bounds
-    start_date = (
-        pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))
+    start_date = resolve_market_env_feature_range_start(
+        min_dt, int(lookback_days)
     ).strftime("%Y-%m-%d")
     end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
     summary["required_range_start"] = str(start_date)
@@ -1039,6 +1058,8 @@ def _build_market_env_feature_frame_for_symbol_map(
     market_env_model_version_id: str = "",
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
+    required_start_date: str | None = None,
+    required_end_date: str | None = None,
 ) -> tuple[pd.DataFrame, JsonDict]:
     data_manager_typed = cast(_MarketEnvDataManagerLike, data_manager)
     market_env_service_typed = cast(_MarketEnvServiceLike, market_env_service)
@@ -1049,8 +1070,16 @@ def _build_market_env_feature_frame_for_symbol_map(
     if bounds is None:
         return pd.DataFrame(), {"reason": "symbol_map_trade_date_missing"}
     min_dt, max_dt = bounds
-    start_date = (pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))).strftime("%Y-%m-%d")
-    end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
+    start_date = (
+        pd.Timestamp(str(required_start_date)).normalize().strftime("%Y-%m-%d")
+        if str(required_start_date or "").strip()
+        else resolve_market_env_feature_range_start(min_dt, int(lookback_days)).strftime("%Y-%m-%d")
+    )
+    end_date = (
+        pd.Timestamp(str(required_end_date)).normalize().strftime("%Y-%m-%d")
+        if str(required_end_date or "").strip()
+        else pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
+    )
     raw_market_frame = pd.DataFrame()
     if bool(raw_fact_mode):
         try:

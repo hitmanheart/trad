@@ -4899,6 +4899,69 @@ def test_seat_portfolio_env_reallocates_leftover_cash_after_lot_rounding() -> No
     assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 300.0) < 1e-6
 
 
+@pytest.mark.parametrize("action_family", ["continuous_target_position", "bucketed_target_position"])
+@pytest.mark.parametrize(
+    ("balance", "price", "bucket_id", "expected_fills", "expected_value"),
+    [(350.0, 1.0, 4, 1, 100.0), (1000.0, 10.0, 1, 0, 0.0),
+     (10_000.0, 1.0, 1, 0, 0.0), (350.0, 1.0, 0, 0, 0.0)],
+    ids=["reallocated", "lot-blocked", "initial-fill-only", "no-request"],
+)
+def test_seat_reallocation_metrics_reach_eval_and_plan_consumer(
+    tmp_path: Path, action_family: str, balance: float, price: float,
+    bucket_id: int, expected_fills: int, expected_value: float,
+) -> None:
+    from zservices.trading.trading_plan_generation_shared import summarize_buy_execution_diagnostics
+    from zservices.training.rl_training_runtime_eval import (
+        _build_eval_result_payload,
+        _record_eval_episode_completion,
+    )
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    env = _SeatPortfolioEnv(
+        symbol_to_df={symbol: build_env_market_frame(close=np.full(60, price), symbol=symbol) for symbol in symbols},
+        window_size=20, initial_balance=balance, trader_id="stable_rl_trainer", seed=42,
+        seat_symbol_count=2, action_space_family=action_family,
+        risk_params_override={"max_position_size": 0.8}, disable_dynamic_risk_scaling=True,
+        enable_fundamental=False, enable_sector_features=False, enable_cyq_features=False,
+    )
+    action = (
+        np.asarray([bucket_id, bucket_id], dtype=int)
+        if action_family == "bucketed_target_position"
+        else np.asarray([bucket_id / 4.0, bucket_id / 4.0], dtype=np.float32)
+    )
+    for _episode in range(2):
+        env.reset(seed=1, options={"fixed_active_symbols": symbols})
+        env._episode_max_steps = 1
+        _obs, _reward, terminated, truncated, info = env.step(action)
+        assert terminated and not truncated
+        terminal_metrics = _as_dict(info["episode_metrics"])
+        buy_summary = _as_dict(terminal_metrics["buy_execution_summary"])
+        assert terminal_metrics["buy_reallocation_fill_count"] == buy_summary["buy_reallocation_fill_count"] == expected_fills
+        assert terminal_metrics["buy_reallocated_value_total"] == pytest.approx(expected_value)
+        assert terminal_metrics["buy_reallocated_value_total"] == buy_summary["buy_reallocated_value_total"]
+
+        metrics_list: list[dict[str, object]] = []
+        _record_eval_episode_completion(
+            metrics_list=metrics_list, info=info, symbol="", episode_non_hold=False,
+            episode_executed_trade=False,
+        )
+        result = _build_eval_result_payload(
+            eval_episodes=1, metrics_list=metrics_list, profitability_mean=None,
+            profitability_after_fee_estimate={}, risk_response_diagnostics={}, cost_diagnostics={},
+            action_diagnostics={}, reward_step_decomposition={},
+        )
+        # Use the persisted eval shape consumed by the existing plan read model.
+        manifest_path = tmp_path / "manifest.json"
+        manifest_path.write_text(json.dumps({"metrics": {"eval": result}}), encoding="utf-8")
+        manifest = _as_dict(json.loads(manifest_path.read_text(encoding="utf-8")))
+        evaluation = _as_dict(_as_dict(manifest["metrics"])["eval"])
+        diagnostics = _as_dict(evaluation["buy_execution_diagnostics"])
+        consumed = summarize_buy_execution_diagnostics(diagnostics)
+        assert consumed["buy_reallocation_fill_count_mean"] == float(expected_fills)
+        assert consumed["buy_reallocated_value_total_mean"] == pytest.approx(expected_value)
+        assert consumed["buy_reallocation_observed"] is (expected_fills > 0)
+
+
 def test_continuous_buy_preserves_and_blocks_each_sub_lot_intent() -> None:
     import numpy as np
 

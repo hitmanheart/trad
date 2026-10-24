@@ -435,7 +435,13 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
                     },
                     "action_diagnostics": {
                         "trade_execution": {
-                            "buy": {"blocked": 2, "block_reasons": {"insufficient_cash": 2}},
+                            "buy": {
+                                "blocked": 3,
+                                "block_reasons": {
+                                    "insufficient_cash_with_fee": 2,
+                                    "insufficient_cash": 1,
+                                },
+                            },
                             "sell": {"blocked": 1, "block_reasons": {"no_position": 1}},
                         }
                     },
@@ -462,8 +468,8 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
     assert meta["style_divergence_report"]["report_path"] == homo_path.as_posix()
     assert meta["role_observation_fit_audit"]["status"] == "fit_with_limits"
     assert "价格/量能机会腿" in meta["role_observation_fit_audit"]["summary_line"]
-    assert meta["execution_friction_summary"]["blocked_total"] == 3
-    assert meta["execution_friction_summary"]["buy_insufficient_cash_count"] == 2
+    assert meta["execution_friction_summary"]["blocked_total"] == 4
+    assert meta["execution_friction_summary"]["buy_insufficient_cash_count"] == 3
     assert "执行摩擦可见" in meta["execution_friction_summary"]["summary_line"]
 
 

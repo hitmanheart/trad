@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date, timedelta
@@ -26,6 +27,14 @@ logger = get_logger(__name__)
 _FORMAL_TEAM_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 JsonDict = dict[str, object]
 _POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
+_FAIR25D_RUNTIME_CHANNEL_PATTERNS = (
+    re.compile(
+        r"^research_current_incumbents_policy_raw_fair25d_\d{8}(?:_r\d+)?_200kacct$"
+    ),
+    re.compile(
+        r"^research_current_incumbents_fair25d_\d{8}(?:_r\d+)?_200kacct$"
+    ),
+)
 
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,
@@ -90,6 +99,26 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _validate_fair25d_runtime_channel(*, runtime_channel: str) -> JsonDict:
+    """Keep current-incumbent fair25d outputs discoverable by canonical readers."""
+    channel = str(runtime_channel or "").strip()
+    if not channel:
+        return {"status": "rejected", "reason": "research_fair25d_runtime_channel_missing"}
+    if channel.startswith(
+        (
+            "research_current_incumbents_policy_raw_fair25d_",
+            "research_current_incumbents_fair25d_",
+        )
+    ) and not any(pattern.fullmatch(channel) for pattern in _FAIR25D_RUNTIME_CHANNEL_PATTERNS):
+        return {
+            "status": "rejected",
+            "reason": "research_fair25d_runtime_channel_noncanonical",
+            "runtime_channel": channel,
+            "required_suffix": "<YYYYMMDD>[_rN]_200kacct",
+        }
+    return {"status": "ok", "runtime_channel": channel}
 
 
 def _int_or_default(value: object, default: int = 0) -> int:
@@ -325,6 +354,18 @@ def _build_fair25d_generate_plan_payload(
     runtime_channel = str(
         task.metadata.get("runtime_channel") or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_policy_raw_fair25d'}_{latest_completed_day.replace('-', '')}_200kacct"
     )
+    channel_check = _validate_fair25d_runtime_channel(runtime_channel=runtime_channel)
+    if str(channel_check.get("status") or "") != "ok":
+        return {
+            "should_generate": False,
+            "reason": str(
+                channel_check.get("reason")
+                or "research_fair25d_runtime_channel_invalid"
+            ),
+            "runtime_channel": runtime_channel,
+            "channel_check": channel_check,
+            "facts_only": True,
+        }
     return {
         "should_generate": True,
         "reason": "fair25d_baseline_stale_or_missing",
@@ -537,6 +578,20 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
                 "research": dict(research),
                 "facts_only": True,
             }
+
+        requested_runtime_channel = str(task.metadata.get("runtime_channel") or "").strip()
+        if requested_runtime_channel:
+            channel_check = _validate_fair25d_runtime_channel(
+                runtime_channel=requested_runtime_channel,
+            )
+            if str(channel_check.get("status") or "") != "ok":
+                return {
+                    "should_generate": False,
+                    "reason": str(channel_check.get("reason") or "research_fair25d_runtime_channel_invalid"),
+                    "runtime_channel": requested_runtime_channel,
+                    "channel_check": channel_check,
+                    "facts_only": True,
+                }
 
         return _build_fair25d_generate_plan_payload(
             task=task,

@@ -261,6 +261,32 @@ def test_build_index_does_not_treat_non_200k_policy_raw_channel_as_current(tmp_p
     assert status_by_name[f"production_aligned_replay_history__{historical_channel}"] != "current_protected_reference"
 
 
+def test_build_index_protects_exact_legacy_rn_fair25d_pointer(tmp_path: Path) -> None:
+    channel = "research_current_incumbents_policy_raw_fair25d_20261023_r1"
+    selector_snapshot = tmp_path / "runtime_data" / "research_current_selector_snapshots" / "current"
+    account_root = tmp_path / "runtime_data" / "research_accounts" / "cash_200000_current"
+    history = tmp_path / "runtime_data" / f"production_aligned_replay_history__{channel}"
+    for path in (selector_snapshot, account_root, history):
+        path.mkdir(parents=True, exist_ok=True)
+
+    _write_json(
+        tmp_path / "runtime_data" / f"production_aligned_replay_last__{channel}.json",
+        {
+            "request": {
+                "snapshot_root": "runtime_data/research_current_selector_snapshots/current",
+                "account_snapshot_root": "runtime_data/research_accounts/cash_200000_current",
+            },
+            "artifacts": {"history_dir": f"runtime_data/production_aligned_replay_history__{channel}"},
+        },
+    )
+
+    payload = build_index(tmp_path)
+    assets = payload["families"]["research_replay_history"]["assets"]
+    status_by_name = {Path(str(row["path"])).name: row["status"] for row in assets}
+
+    assert status_by_name[f"production_aligned_replay_history__{channel}"] == "current_protected_reference"
+
+
 def test_build_index_includes_legacy_single_underscore_replay_plan_roots(tmp_path: Path) -> None:
     old_roots = [
         tmp_path
