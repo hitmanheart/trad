@@ -232,7 +232,7 @@ def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channe
     canonical_path.unlink()
     noncanonical_path = runtime_root / (
         "production_aligned_replay_runtime__"
-        "research_current_incumbents_policy_raw_fair25d_20260908_scratch.json"
+        "research_current_incumbents_policy_raw_fair25d_20260908_r1.json"
     )
     _write_json(noncanonical_path, runtime_payload)
 

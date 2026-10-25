@@ -41,11 +41,9 @@ POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 _CURRENT_FAIR25D_RUNTIME_FILENAME_PATTERNS = {
     FORMAL_CURRENT_TARGET_SOURCE: (
         re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_fair25d_\d{8}(?:_r\d+)?_200kacct\.json$"),
-        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_fair25d_\d{8}_r\d+\.json$"),
     ),
     POLICY_RAW_TARGET_SOURCE: (
         re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_\d{8}(?:_r\d+)?_200kacct\.json$"),
-        re.compile(r"^production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_\d{8}_r\d+\.json$"),
     ),
 }
 
@@ -363,12 +361,10 @@ def resolve_current_research_fair25d_evidence(
     patterns = (
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_r*.json",
         )
         if target_source == POLICY_RAW_TARGET_SOURCE
         else (
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
-            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_r*.json",
             "production_aligned_replay_runtime__research_formal_current_fair25d_*.json",
         )
     )

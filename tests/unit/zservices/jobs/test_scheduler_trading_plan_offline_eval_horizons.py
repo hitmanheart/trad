@@ -226,7 +226,7 @@ def test_fair25d_plan_rejects_invalid_runtime_channel_prefix() -> None:
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20261023_r1.json",
             "policy_raw_seat_local",
-            True,
+                False,
         ),
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_20261023_200kacct.json",
