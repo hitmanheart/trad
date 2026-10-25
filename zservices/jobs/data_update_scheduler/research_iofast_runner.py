@@ -10,13 +10,15 @@ import hashlib
 import json
 import os
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo
 
 from share.types import TaskStatus
+from zinfra.utils.process_lock import acquire_process_lock
 from zservices.trading.calendar_service import get_calendar_service
 
 from .state_store import DataUpdateTask
@@ -238,6 +240,18 @@ class ResearchJobStore:
     def __init__(self, root: Path = _DEFAULT_ROOT) -> None:
         self._root = Path(root)
 
+    @contextmanager
+    def _store_lock(self) -> Iterator[None]:
+        """Serialize claim and terminal state transitions across runner processes."""
+
+        self._root.mkdir(parents=True, exist_ok=True)
+        lock_path = self._root / ".store.lock"
+        lock = acquire_process_lock(path=str(lock_path), timeout_seconds=30.0)
+        try:
+            yield
+        finally:
+            lock.release()
+
     def _path(self, job_id: str) -> Path:
         return self._root / f"{job_id}.json"
 
@@ -356,6 +370,10 @@ class ResearchJobStore:
         self._write(superseded)
 
     def submit(self, task: DataUpdateTask) -> JsonDict:
+        with self._store_lock():
+            return self._submit_unlocked(task)
+
+    def _submit_unlocked(self, task: DataUpdateTask) -> JsonDict:
         if not is_research_iofast_task(task.metadata):
             raise ValueError("research_job_requires_research_iofast_lane")
         key = build_research_idempotency_key(task)
@@ -399,6 +417,10 @@ class ResearchJobStore:
         return {"job_id": job_id, "created": True, "status": "ready", "idempotency_key": key}
 
     def claim(self, *, job_id: str, runner_id: str, now: datetime | None = None) -> JsonDict | None:
+        with self._store_lock():
+            return self._claim_unlocked(job_id=job_id, runner_id=runner_id, now=now)
+
+    def _claim_unlocked(self, *, job_id: str, runner_id: str, now: datetime | None = None) -> JsonDict | None:
         payload = self._read(job_id)
         if payload is None:
             return None
@@ -432,6 +454,10 @@ class ResearchJobStore:
         return payload
 
     def next_claimable_job_id(self, *, now: datetime | None = None) -> str | None:
+        with self._store_lock():
+            return self._next_claimable_job_id_unlocked(now=now)
+
+    def _next_claimable_job_id_unlocked(self, *, now: datetime | None = None) -> str | None:
         current = now or _utc_now()
         try:
             paths = sorted(self._root.glob("*.json"))
@@ -461,10 +487,37 @@ class ResearchJobStore:
                     return str(payload.get("job_id") or "") or None
         return None
 
-    def finish(self, *, job_id: str, task: DataUpdateTask, now: datetime | None = None) -> JsonDict:
+    def finish(
+        self,
+        *,
+        job_id: str,
+        task: DataUpdateTask,
+        runner_id: str,
+        now: datetime | None = None,
+    ) -> JsonDict:
+        with self._store_lock():
+            return self._finish_unlocked(job_id=job_id, task=task, runner_id=runner_id, now=now)
+
+    def _finish_unlocked(
+        self,
+        *,
+        job_id: str,
+        task: DataUpdateTask,
+        runner_id: str | None = None,
+        now: datetime | None = None,
+    ) -> JsonDict:
         payload = self._read(job_id)
         if payload is None:
             raise ValueError("research_job_not_found")
+        if (
+            str(payload.get("status") or "") != "leased"
+            or str(payload.get("lease_owner") or "") != str(runner_id)
+        ):
+            return {
+                "job_id": str(job_id),
+                "status": "stale_claim",
+                "reason": "research_job_lease_owner_mismatch",
+            }
         current = now or _utc_now()
         completed = task.status == TaskStatus.COMPLETED
         task_payload = _task_to_payload(task)
@@ -521,7 +574,13 @@ def run_research_job_once(
         task.completed_at = datetime.now()
         task.error_message = f"research_scheduler_initialization_failed:{type(exc).__name__}"
         task.metadata["research_retryable_failure"] = False
-        result = active_store.finish(job_id=job_id, task=task)
+        result = active_store.finish(job_id=job_id, task=task, runner_id=runner_id)
+        if str(result.get("status") or "") == "stale_claim":
+            return {
+                "status": "skipped",
+                "reason": "research_job_lease_lost",
+                "job_id": str(job_id),
+            }
         return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
     try:
         config = getattr(scheduler, "config", None)
@@ -535,7 +594,13 @@ def run_research_job_once(
         from .runner import _LegacySchedulerRunnerHost, execute_task
 
         execute_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
-        result = active_store.finish(job_id=job_id, task=task)
+        result = active_store.finish(job_id=job_id, task=task, runner_id=runner_id)
+        if str(result.get("status") or "") == "stale_claim":
+            return {
+                "status": "skipped",
+                "reason": "research_job_lease_lost",
+                "job_id": str(job_id),
+            }
         return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
     finally:
         executor = getattr(scheduler, "executor", None)

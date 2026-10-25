@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import multiprocessing as mp
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
@@ -53,6 +55,27 @@ def _fair25d_research_task(task_id: str = "fair25d-research-task") -> DataUpdate
             "schedule_job_id": "trading_plan_fair25d_baseline_refresh",
         },
     )
+
+
+def _claim_in_process(
+    root: str,
+    runner_id: str,
+    start_event: object,
+    result_queue: object,
+) -> None:
+    """Race two independent runner processes through the public claim path."""
+
+    start_event.wait()  # type: ignore[attr-defined]
+    store = ResearchJobStore(root=Path(root))
+    original_write = store._write
+
+    def delayed_write(payload: dict[str, object]) -> None:
+        time.sleep(0.2)
+        original_write(payload)
+
+    store._write = delayed_write  # type: ignore[method-assign]
+    claimed = store.claim(job_id="research-task", runner_id=runner_id)
+    result_queue.put({"runner_id": runner_id, "claimed": claimed is not None})  # type: ignore[attr-defined]
 
 
 def test_research_job_store_dedupes_semantically_identical_tasks(tmp_path: Path) -> None:
@@ -230,12 +253,77 @@ def test_research_job_store_recovers_expired_lease_and_applies_retry_backoff(tmp
     task.status = TaskStatus.FAILED
     task.error_message = "temporary_io_error"
     task.metadata["research_retryable_failure"] = True
-    result = store.finish(job_id="research-task", task=task, now=started + timedelta(hours=7))
+    result = store.finish(
+        job_id="research-task",
+        task=task,
+        runner_id="runner-b",
+        now=started + timedelta(hours=7),
+    )
 
     assert result["status"] == "retry_wait"
     assert result["next_attempt_at_utc"] == "2026-07-16T10:15:00Z"
     assert store.next_claimable_job_id(now=started + timedelta(hours=7, minutes=14)) is None
     assert store.next_claimable_job_id(now=started + timedelta(hours=7, minutes=15)) == submitted["job_id"]
+
+
+def test_research_job_store_rejects_finish_from_lost_lease_owner(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_research_task())
+    started = datetime(2026, 7, 16, 3, 0, tzinfo=timezone.utc)
+
+    first_claim = store.claim(job_id="research-task", runner_id="runner-a", now=started)
+    assert first_claim is not None
+    second_claim = store.claim(
+        job_id="research-task",
+        runner_id="runner-b",
+        now=started + timedelta(hours=7),
+    )
+    assert second_claim is not None
+
+    task = _research_task()
+    task.status = TaskStatus.COMPLETED
+    stale = store.finish(job_id="research-task", task=task, runner_id="runner-a")
+    assert stale == {
+        "job_id": "research-task",
+        "status": "stale_claim",
+        "reason": "research_job_lease_owner_mismatch",
+    }
+    persisted = store._read("research-task")
+    assert persisted is not None
+    assert persisted["status"] == "leased"
+    assert persisted["lease_owner"] == "runner-b"
+
+    completed = store.finish(job_id="research-task", task=task, runner_id="runner-b")
+    assert completed["status"] == "succeeded"
+
+
+def test_research_job_store_allows_only_one_concurrent_claim(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_research_task())
+    context = mp.get_context("spawn")
+    start_event = context.Event()
+    result_queue = context.Queue()
+    processes = [
+        context.Process(
+            target=_claim_in_process,
+            args=(str(tmp_path / "jobs"), runner_id, start_event, result_queue),
+        )
+        for runner_id in ("runner-a", "runner-b")
+    ]
+    for process in processes:
+        process.start()
+    start_event.set()
+    for process in processes:
+        process.join(timeout=10)
+        assert process.exitcode == 0
+
+    results = [result_queue.get(timeout=2) for _ in processes]
+    assert sum(bool(result["claimed"]) for result in results) == 1
+    persisted = store._read("research-task")
+    assert persisted is not None
+    assert persisted["status"] == "leased"
+    assert persisted["attempt_count"] == 1
+    assert persisted["lease_owner"] in {"runner-a", "runner-b"}
 
 
 class _Logger:
