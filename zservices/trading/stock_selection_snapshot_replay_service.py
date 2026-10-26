@@ -18,7 +18,7 @@ import json
 import math
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -2864,6 +2864,7 @@ def validate_stock_selection_snapshot_time_alignment(
     *,
     snapshot_root: Path,
     current_selector_activation: Mapping[str, object] | None = None,
+    required_as_of_dates: Sequence[str] | None = None,
 ) -> JsonDict:
     """Accept PIT snapshots; an activation boundary applies only when explicit."""
     activation = _dict_or_empty(current_selector_activation)
@@ -2886,6 +2887,21 @@ def validate_stock_selection_snapshot_time_alignment(
             "status": "rejected",
             "reason": "candidate_pool_time_alignment_snapshots_missing",
         }
+    required_dates = {
+        str(item).strip()[:10]
+        for item in (required_as_of_dates or ())
+        if str(item).strip()[:10]
+    }
+    if required_dates:
+        paths_by_date = {path.name[:10]: path for path in paths}
+        missing_required_dates = sorted(required_dates - set(paths_by_date))
+        if missing_required_dates:
+            return {
+                "status": "rejected",
+                "reason": "candidate_pool_time_alignment_required_snapshots_missing",
+                "missing_dates": missing_required_dates,
+            }
+        paths = [paths_by_date[item] for item in sorted(required_dates)]
     invalid_dates: list[str] = []
     invalid_topk_dates: list[str] = []
     selector_identity_mismatches: list[JsonDict] = []

@@ -2464,9 +2464,17 @@ def _build_lane_comparability_evidence(
                 + ",".join(missing_order_symbols)
             )
             continue
+        # The frozen snapshot intentionally contains the cumulative selector
+        # universe so carried positions remain covered.  The execution
+        # identity, however, is built from the symbols that actually appeared
+        # in this lane's orders.  Compare daily market data on that same
+        # scope; limits, suspensions and calendar remain shared conditions.
+        daily_by_order_symbol = {
+            symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)
+        }
         expected_components = {
             "daily_digest": _canonical_payload_digest(
-                daily_by_symbol
+                daily_by_order_symbol
             ),
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
@@ -2584,14 +2592,33 @@ def build_fra_comparability_qualification(
         if str(shared_identity.get("status") or "") != "ok" or not shared_digest:
             reasons.append(f"shared_execution_condition_identity_incomplete:{lane_id}")
         else:
+            # RAW carries evaluation policy/risk snapshots inside the same
+            # request identity so paired RAW seeds can prove that serving
+            # consumed one frozen environment.  Those snapshots are
+            # lane-specific research inputs, however; they are not shared
+            # market/execution conditions for an F/R/A aggregation.  Keep the
+            # full identity digest validation above, but compare only the
+            # common execution-condition body across lanes.
             shared_identity_body = {
+                key: value
+                for key, value in shared_identity.items()
+                if key not in {
+                    "status",
+                    "reasons",
+                    "content_digest",
+                    "facts_only",
+                    "evaluation_policy_config_snapshot",
+                    "evaluation_risk_config_snapshot",
+                }
+            }
+            full_identity_body = {
                 key: value
                 for key, value in shared_identity.items()
                 if key not in {"status", "reasons", "content_digest", "facts_only"}
             }
-            if _canonical_payload_digest(shared_identity_body) != shared_digest:
+            if _canonical_payload_digest(full_identity_body) != shared_digest:
                 reasons.append(f"shared_execution_condition_identity_digest_invalid:{lane_id}")
-            shared_digests.add(shared_digest)
+            shared_digests.add(_canonical_payload_digest(shared_identity_body))
         actual_alignment = _dict_or_empty(evidence.get("actual_execution_alignment"))
         if str(actual_alignment.get("status") or "") != "ok":
             reasons.append(f"actual_execution_alignment_incomplete:{lane_id}")

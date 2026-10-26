@@ -3325,6 +3325,7 @@ def test_research_bound_market_env_disabled_does_not_read_csv(
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.trading import production_aligned_replay_service as svc
+    from zservices.training import rl_training_runtime_market_env as market_env
 
     reports: list[dict[str, object]] = []
     original_entry = svc.generate_production_aligned_replay_report
@@ -3337,11 +3338,20 @@ def test_research_bound_market_env_disabled_does_not_read_csv(
         reports.append(_require_json_dict(report))
         return report
 
-    monkeypatch.setattr(facts, "load_bound_market_env_daily_facts_frame", unexpected)
-    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
-    test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
-        tmp_path, monkeypatch, "policy_raw_seat_local",
-    )
+    # The nested replay helper mutates the same modules while exercising its
+    # failure paths.  Keep this test's disabled-reader patch in a dedicated
+    # context so randomized pytest collection cannot leak it into later cases.
+    with monkeypatch.context() as isolated:
+        isolated.setattr(facts, "load_bound_market_env_daily_facts_frame", unexpected)
+        # The serving helper imports this function into its own module
+        # namespace.  Patch that already-loaded alias too; otherwise a
+        # randomized test that imports the module for the first time inside
+        # this context can retain the temporary function after teardown.
+        isolated.setattr(market_env, "load_bound_market_env_daily_facts_frame", unexpected)
+        isolated.setattr(svc, "generate_production_aligned_replay_report", capture_entry)
+        test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+            tmp_path, isolated, "policy_raw_seat_local",
+        )
     request = _require_json_dict(reports[-1]["request"])
     selection = _require_json_dict(request["selection_identity"])
     assert selection["bound_market_env"] == {"stable": {"status": "disabled"}}
@@ -3889,6 +3899,35 @@ def test_fra_comparability_rejects_shared_execution_condition_drift(
     assert "shared_execution_condition_digest_mismatch" in _require_json_list(qualification["reasons"])
 
 
+def test_fra_comparability_ignores_raw_lane_only_evaluation_snapshots() -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    shared_identity = _shared_execution_identity(svc)
+    raw_identity = {
+        **shared_identity,
+        "evaluation_policy_config_snapshot": {"config_sha256": "policy"},
+        "evaluation_risk_config_snapshot": {"config_sha256": "risk"},
+    }
+    raw_body = {
+        key: value
+        for key, value in raw_identity.items()
+        if key not in {"status", "reasons", "content_digest", "facts_only"}
+    }
+    raw_identity["content_digest"] = svc._canonical_payload_digest(raw_body)
+    evidence = {
+        "F": _lane_evidence(
+            svc, lane_id="F", shared_identity=shared_identity, plan_set_digest="plan-F"
+        ),
+        "R": _lane_evidence(
+            svc, lane_id="R", shared_identity=raw_identity, plan_set_digest="plan-R"
+        ),
+    }
+
+    assert svc.build_fra_comparability_qualification(
+        evidence, required_lanes=("F", "R")
+    ) == {"status": "comparable", "reasons": []}
+
+
 @pytest.mark.parametrize("required_lanes", [(), ("F", "F"), ("F", "unknown")])
 def test_fra_comparability_rejects_invalid_required_lanes(
     required_lanes: tuple[str, ...],
@@ -3997,9 +4036,15 @@ def _execution_alignment_fixture(
         plan_date="2026-01-05",
         execution_date="2026-01-06",
     )
+    execution_identity_snapshot = dict(market_snapshot)
+    execution_identity_snapshot["daily_by_symbol"] = {
+        "000001.SZ": _require_json_dict(
+            _require_json_dict(market_snapshot["daily_by_symbol"])["000001.SZ"]
+        )
+    }
     shared_identity = _shared_execution_identity(svc)
     identity_body = _build_execution_input_identity(
-        market_snapshot=market_snapshot,
+        market_snapshot=execution_identity_snapshot,
         parsed_orders=[{
             "source_index": 0, "symbol": "000001.SZ", "side": "buy",
             "seat_id": "stable", "owner_trader": "stable",
@@ -4061,6 +4106,31 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     }
 
 
+def test_lane_comparability_ignores_cumulative_only_daily_symbol_changes(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(svc)
+    daily = _require_json_dict(market_snapshot["daily_by_symbol"])
+    extra_symbol = _require_json_dict(daily["000002.SZ"])
+    extra_symbol["close"] = 19.0
+    daily["000002.SZ"] = extra_symbol
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    assert _require_json_path(evidence, "actual_execution_alignment")["status"] == "ok"
+
+
 @pytest.mark.parametrize("remove_order_symbol", [False, True])
 def test_lane_comparability_rejects_frozen_symbol_drift(
     tmp_path: Path, remove_order_symbol: bool,
@@ -4074,9 +4144,9 @@ def test_lane_comparability_rejects_frozen_symbol_drift(
         daily.pop("000001.SZ")
         reason = "frozen_execution_symbol_coverage_missing:2026-01-06:000001.SZ"
     else:
-        context = _require_json_dict(daily["000002.SZ"])
+        context = _require_json_dict(daily["000001.SZ"])
         context["close"] = 19.0
-        daily["000002.SZ"] = context
+        daily["000001.SZ"] = context
         reason = "shared_execution_condition_changed:2026-01-06:daily_digest"
     market_snapshot["daily_by_symbol"] = daily
 

@@ -423,9 +423,16 @@ def resolve_current_research_fair25d_evidence(
                 validate_stock_selection_snapshot_time_alignment,
             )
 
+            required_snapshot_dates: list[str] | None = None
+            for date_key in ("replay_trading_days", "evaluation_trading_days"):
+                raw_dates = request.get(date_key)
+                if isinstance(raw_dates, list):
+                    required_snapshot_dates = [str(item) for item in raw_dates]
+                    break
             candidate_alignment = validate_stock_selection_snapshot_time_alignment(
                 snapshot_root=Path(str(request.get("snapshot_root") or "")),
                 current_selector_activation=selector_activation,
+                required_as_of_dates=required_snapshot_dates,
             )
         except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
             candidate_alignment = {

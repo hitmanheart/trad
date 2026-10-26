@@ -1127,6 +1127,48 @@ def test_validate_stock_selection_snapshot_time_alignment_accepts_historical_poo
     assert result["formal_selection_topk"] == 20
 
 
+def test_validate_stock_selection_snapshot_time_alignment_scopes_current_identity_to_required_dates(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    snapshot_root = tmp_path / "scoped_snapshots"
+    snapshot_root.mkdir()
+    valid_payload = {
+        "as_of_date": "2026-03-05",
+        "candidate_pool_time_alignment": {
+            "status": "ok",
+            "policy_version": "candidate_pool_point_in_time_v1",
+            "as_of_date": "2026-03-05",
+            "stock_pool_source": "historical_stock_pool_v1_replay_adapter",
+            "universe_source": "stock_pool_as_of_symbols",
+        },
+        "stock_selection_by_trader": {
+            "stable": {
+                "diagnostics": {
+                    "topk_policy": {
+                        "source": "model_version_contracts.STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK",
+                        "topk": 20,
+                    }
+                }
+            }
+        },
+    }
+    (snapshot_root / "2026-03-05_stock_selection_by_trader.json").write_text(
+        json.dumps(valid_payload, ensure_ascii=False), encoding="utf-8"
+    )
+    (snapshot_root / "2026-03-06_stock_selection_by_trader.json").write_text(
+        json.dumps({"as_of_date": "2026-03-06"}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    result = m.validate_stock_selection_snapshot_time_alignment(
+        snapshot_root=snapshot_root,
+        required_as_of_dates=["2026-03-05"],
+    )
+
+    assert result["status"] == "ok"
+
+
 def test_validate_stock_selection_snapshot_time_alignment_reports_invalid_pool_before_activation(
     tmp_path: Path,
 ) -> None:
