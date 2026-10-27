@@ -621,6 +621,87 @@ def build_market_env_daily_facts_frame(
     return pd.DataFrame(rows)
 
 
+def build_market_env_daily_facts_frame_for_model_version(
+    *,
+    model_version_id: str,
+    index_symbol: str,
+    as_of_date: str,
+    lookback_days: int,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Build an immutable, in-memory facts frame for one research run.
+
+    This reuses the canonical facts producer but deliberately does not write a
+    CSV or update the formal pointer.  The caller must bind the returned frame
+    to the run-local facts context and persist its content digest in the replay
+    identity.  A model-version mismatch or missing source data remains a hard
+    failure; another model version is never used as a fallback.
+    """
+
+    version_id = str(model_version_id or "").strip()
+    symbol = str(index_symbol or "").strip()
+    cutoff = str(as_of_date or "").strip()
+    if not version_id:
+        return pd.DataFrame(), {"status": "model_version_id_missing"}
+    if not symbol:
+        return pd.DataFrame(), {"status": "index_symbol_missing", "model_version_id": version_id}
+    if not cutoff:
+        return pd.DataFrame(), {"status": "as_of_date_missing", "model_version_id": version_id}
+
+    context = resolve_market_env_model_context(version_id)
+    if str(context.get("status") or "") != "ready":
+        return pd.DataFrame(), {**dict(context), "source": "research_run_local_facts"}
+
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
+
+    service = cast(
+        _MarketEnvDailyFactsServiceProtocol,
+        MarketEnvJudgeFactory().create_market_env_judge(config={"model_version": version_id}),
+    )
+    if not service.load_model(str(context.get("model_path") or ""), version=version_id):
+        raise RuntimeError(f"market_env_daily_facts_load_model_failed:{version_id}")
+    index_df = _load_index_daily_csv(symbol, as_of_date=cutoff)
+    frame = build_market_env_daily_facts_frame(
+        index_df=index_df,
+        market_env_service=service,
+        lookback_days=int(lookback_days),
+        model_version_id=version_id,
+    )
+    if frame.empty:
+        return pd.DataFrame(), {
+            "status": "research_bound_facts_empty",
+            "source": "research_run_local_facts",
+            "model_version_id": version_id,
+            "index_symbol": symbol,
+            "as_of_date": cutoff,
+        }
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(
+        subset=["trade_date"], keep="last"
+    ).set_index("trade_date").sort_index()
+    actual_end = str(pd.Timestamp(frame.index.max()).date())
+    if actual_end < cutoff:
+        return pd.DataFrame(), {
+            "status": "bound_range_not_covered_end",
+            "source": "research_run_local_facts",
+            "model_version_id": version_id,
+            "index_symbol": symbol,
+            "required_end_date": cutoff,
+            "actual_end_date": actual_end,
+        }
+    return frame, {
+        "status": "ready",
+        "source": "research_run_local_facts",
+        "binding_semantics": "immutable_run_local_model_version",
+        "model_version_id": version_id,
+        "index_symbol": symbol,
+        "required_end_date": cutoff,
+        "actual_end_date": actual_end,
+        "rows": int(len(frame)),
+        "pointer_updated": False,
+        "formal_global_facts_unchanged": True,
+    }
+
+
 def resolve_active_market_env_model_context() -> dict[str, object]:
     from zservices.market_env.model_management import ModelRegistry
 

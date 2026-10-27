@@ -12,6 +12,7 @@
 > formal-current 只服务执行效果、下游归因与未来资金公式研究，当前生产固定等权不消费其动态权重。RL challenger 仍只使用其自身冻结的同窗
 > paired policy RAW compare。RAW 适配器替换隔离计划的订单和信号后，必须同步既有金额、信号数及计划摘要，复用统一计划摘要函数；不得保留适配前的 formal 摘要冒充 RAW，也不得为此重写历史研究产物。
 > current-incumbents fair25d 新生成必须使用 `research_current_incumbents[_policy_raw]_fair25d_<YYYYMMDD>[_rN]_200kacct` canonical 通道；resolver 保留的无 `_200kacct` `_rN` 命名只用于历史只读兼容，不得作为新 writer 或当前命名依据。
+> 新生成的 production-aligned replay 报告在既有 `artifacts` 对象内写入 `report_content_identity`；其中 `report_revision` 标识报告契约版本，`content_digest` 是排除该身份对象自身后的 canonical JSON SHA-256。该身份只用于报告 provenance 和 resolver 复读，不改变 replay、账户、订单、模型或 registry 语义；历史报告缺少该对象时仍按既有字段和 freshness 规则处理，不自动补写或覆盖。
 > 后文出现 `trading_plan_offline_eval_last/history` 文件名时，只能解释为显式隔离 `input_root` 内的 reader-only 历史 schema；它们固定 `never-current / never-writer`，默认 `runtime_data` 必须走 current fair25d resolver，禁止 fallback 到旧全局路径。
 > 本文件后文凡仍把旧全局 last/history 写成“正式 SSOT、权重证据、默认输入或必须产物”的段落，统一视为迁移前历史说明，不得覆盖本段当前契约；当前消费者必须逐项迁到上述 resolver 或明确退役，迁移未完成不构成恢复旧 writer 的理由。
 > `score_return_calibration_last/history`、`position_sizing_posterior_last/history` 与

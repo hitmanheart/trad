@@ -651,7 +651,7 @@
   - `runtime_data/governance/walk_forward_governance_report_last.json`（+ history）
 - 口径边界：
   - 可复现入口：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/trading_plan_cost_sensitivity.py --window-end <YYYY-MM-DD>"`。该命令只读 `reports/trader_plans`、交易日历与日线行情；结果只写 stdout，调用方需要留档时自行重定向到隔离位置，不得写入正式 `runtime_data` latest/history。
-  - 成本敏感性与流动性诊断固定复用正式 offline evaluator，调用时必须为 `write=False`、`pandera_enabled=False`，且不请求 trajectory 输出；因此不写 `trading_plan_offline_eval_last.json`、offline_eval history 或 Pandera 告警文件。它只在 stdout 输出当前假设（2 bps）、保守压力（5 bps）与数据不足压力（10 bps）的可比结果，以及计划订单相对 T+1 日线成交量/成交额的覆盖与分层事实。
+  - 成本敏感性与流动性诊断固定复用正式 offline evaluator，调用时必须为 `write=False`、`pandera_enabled=False`，且不请求 trajectory 输出；因此不写 `trading_plan_offline_eval_last.json`、offline_eval history 或 Pandera 告警文件。它只在 stdout 输出当前假设（2 bps）、保守压力（5 bps）与数据不足压力（10 bps）的可比结果，以及计划订单相对 T+1 日线成交量/成交额的覆盖与分层事实。顶层 `status=ok` 只适用于所有请求席位、窗口和情景均有成功且有限的收益/回撤指标；部分可用为 `partial`，全无可用结果为 `unavailable`，原始失败原因保留在既有 `cost_scenarios.offline_eval.results.metrics`。只有全部情景通过且至少两种不同滑点值时，结论才允许声明滑点敏感度已由数据支持；流动性事实仍独立保留，不升级为交易或晋级门禁。
   - 该诊断不是成交校准：日线 OHLCV 只能说明订单相对日线流动性的量级，不能证明真实成交偏差、盘口深度或冲击成本；5/10 bps 是压力情景，不得作为已校准滑点接入正式 offline_eval。
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论

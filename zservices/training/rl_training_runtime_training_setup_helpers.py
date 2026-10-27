@@ -432,6 +432,7 @@ def _build_symbol_frame_map_content_digest(
 @contextmanager
 def freeze_replay_bound_market_env_inputs(
     *, registry_paths: Iterable[str], trader_types: Iterable[str], plan_dates: Iterable[str],
+    allow_research_bound_facts: bool = False,
 ) -> Iterator[dict[str, JsonDict]]:
     """Preload both lanes before replay; serving and identities share these frames."""
     from zservices.market_env.daily_facts_runtime import use_bound_market_env_daily_facts_frames
@@ -442,7 +443,13 @@ def freeze_replay_bound_market_env_inputs(
     if any(not path.strip() for path in paths):
         raise ValueError("replay_market_env_registry_path_missing")
     identities = {
-        path: build_replay_bound_market_env_identity(registry_path=path, trader_types=traders, plan_dates=dates, bound_frames=frames)
+        path: build_replay_bound_market_env_identity(
+            registry_path=path,
+            trader_types=traders,
+            plan_dates=dates,
+            bound_frames=frames,
+            allow_research_bound_facts=allow_research_bound_facts,
+        )
         for path in paths
     }
     with use_bound_market_env_daily_facts_frames(frames=frames):
@@ -492,13 +499,17 @@ def build_replay_sector_calibration_identity(*, registry_path: str, trader_types
 def build_replay_bound_market_env_identity(
     *, registry_path: str, trader_types: Iterable[str], plan_dates: Iterable[str],
     bound_frames: dict[tuple[str, str], pd.DataFrame] | None = None,
+    allow_research_bound_facts: bool = False,
 ) -> JsonDict:
     """Bind lane-local probability/probe inputs before a replay can resume plans."""
     # These lazy imports reuse serving interpretation without loading a model or
     # importing the replay/serving dependency graph during training module setup.
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
-    from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
-    from zservices.trading.production_aligned_replay_service import _load_replay_generation_base_config
+    from zservices.market_env.daily_facts_runtime import (
+        build_market_env_daily_facts_frame_for_model_version,
+        load_bound_market_env_daily_facts_frame,
+    )
+    from zservices.trading.replay.index_service import _load_replay_generation_base_config
     from zservices.training.rl_serving_runtime import _required_market_env_feature_names_for_serving
     from zservices.training.rl_training_runtime_market_env import (
         _ensure_market_env_probability_feature_columns,
@@ -548,12 +559,35 @@ def build_replay_bound_market_env_identity(
                 # sliced frame cannot prove that its first row covered the
                 # requested calendar boundary when that boundary is a weekend.
             )
+            required_end = pd.Timestamp(end).normalize()
+            source_status = str(diag.get("status") or "")
+            source_end = (
+                pd.Timestamp(source_frame.index.max()).normalize()
+                if not source_frame.empty
+                else None
+            )
+            if (
+                allow_research_bound_facts
+                and source_status in {
+                    "ready",
+                    "bound_data_file_missing",
+                    "bound_data_file_empty",
+                    "bound_range_not_covered_end",
+                }
+                and (source_end is None or source_end < required_end)
+            ):
+                source_frame, research_diag = build_market_env_daily_facts_frame_for_model_version(
+                    model_version_id=version,
+                    index_symbol=index,
+                    as_of_date=str(required_end.date()),
+                    lookback_days=lookback_days,
+                )
+                diag = research_diag
             if source_frame.empty:
                 raise ValueError(f"replay_bound_market_env_unavailable:{trader}:{diag.get('status')}")
             source_start = pd.Timestamp(source_frame.index.min()).normalize()
             source_end = pd.Timestamp(source_frame.index.max()).normalize()
             required_start = pd.Timestamp(start).normalize()
-            required_end = pd.Timestamp(end).normalize()
             if source_start > required_start:
                 raise ValueError(
                     f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_start"
@@ -567,6 +601,18 @@ def build_replay_bound_market_env_identity(
             frame = source_frame.loc[source_frame.index <= required_end].copy(deep=True)
             if bound_frames is not None:
                 bound_frames[(index, version)] = frame.copy(deep=True)
+        source_start = pd.Timestamp(frame.index.min()).normalize()
+        source_end = pd.Timestamp(frame.index.max()).normalize()
+        required_start = pd.Timestamp(start).normalize()
+        required_end = pd.Timestamp(end).normalize()
+        if source_start > required_start:
+            raise ValueError(
+                f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_start"
+            )
+        if source_end < required_end:
+            raise ValueError(
+                f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_end"
+            )
         frame = _ensure_market_env_probability_feature_columns(frame)
         required = _required_market_env_feature_names_for_serving(meta=meta, observation_switches=switches)
         probe_meta = _dict_or_empty(meta.get("market_env_probe_features"))

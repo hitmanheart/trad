@@ -704,6 +704,52 @@ def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(
     assert runtime_state["parent_trace_id"] == "parent-demo"
 
 
+def test_production_aligned_replay_report_writes_content_identity(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    out_last = tmp_path / "runtime" / "last.json"
+    history_dir = tmp_path / "runtime" / "history"
+    monkeypatch.setattr(
+        svc,
+        "_resolve_runtime_paths",
+        lambda _channel: {
+            "last": out_last,
+            "history_dir": history_dir,
+        },
+    )
+
+    request = svc.ProductionAlignedReplayRequest(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        runtime_channel="research_demo",
+        write_reports=True,
+    )
+    report: dict[str, object] = {
+        "run_id": "production_aligned_replay_test",
+        "request_fingerprint": "fingerprint-test",
+        "runtime_channel": "research_demo",
+        "generated_at": "2026-01-06T00:00:00+00:00",
+        "artifacts": {},
+    }
+
+    svc._write_report_artifacts(report=report, request=request)
+
+    identity = report["artifacts"]["report_content_identity"]
+    assert identity["identity_scope"] == "production_aligned_replay_report_content_sha256_v1"
+    assert identity["report_revision"] == svc.PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION
+    assert identity["facts_only"] is True
+    digest_payload = dict(report)
+    digest_artifacts = dict(report["artifacts"])
+    digest_artifacts.pop("report_content_identity")
+    digest_payload["artifacts"] = digest_artifacts
+    assert identity["content_digest"] == svc._canonical_payload_digest(digest_payload)
+
+    last_path = out_last
+    history_path = history_dir / "2026-01-06_fingerprint-test_production_aligned_replay_test.json"
+    assert json.loads(last_path.read_text(encoding="utf-8"))["artifacts"]["report_content_identity"] == identity
+    assert json.loads(history_path.read_text(encoding="utf-8"))["artifacts"]["report_content_identity"] == identity
+
+
 def test_build_plan_inputs_for_snapshot_includes_research_flags_only_when_provided() -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

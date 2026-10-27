@@ -21,6 +21,7 @@ from zservices.trading.held_action_replay_sandbox_service import (
 from zservices.trading.production_aligned_replay_service import (
     _build_stock_selector_snapshot,
     _file_content_identity,
+    _load_replay_generation_base_config,
     adapt_generated_plan_orders_from_policy_raw,
     build_fra_comparability_qualification,
     build_plan_inputs_for_snapshot,
@@ -69,6 +70,7 @@ __all__ = [
     "generate_production_aligned_replay_report",
     "_build_stock_selector_snapshot",
     "_file_content_identity",
+    "_load_replay_generation_base_config",
     "adapt_generated_plan_orders_from_policy_raw",
     "build_plan_inputs_for_snapshot",
     "build_replay_plan_generation_config",

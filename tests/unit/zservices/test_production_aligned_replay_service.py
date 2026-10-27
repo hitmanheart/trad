@@ -4036,15 +4036,9 @@ def _execution_alignment_fixture(
         plan_date="2026-01-05",
         execution_date="2026-01-06",
     )
-    execution_identity_snapshot = dict(market_snapshot)
-    execution_identity_snapshot["daily_by_symbol"] = {
-        "000001.SZ": _require_json_dict(
-            _require_json_dict(market_snapshot["daily_by_symbol"])["000001.SZ"]
-        )
-    }
     shared_identity = _shared_execution_identity(svc)
     identity_body = _build_execution_input_identity(
-        market_snapshot=execution_identity_snapshot,
+        market_snapshot=market_snapshot,
         parsed_orders=[{
             "source_index": 0, "symbol": "000001.SZ", "side": "buy",
             "seat_id": "stable", "owner_trader": "stable",
@@ -4106,7 +4100,7 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     }
 
 
-def test_lane_comparability_ignores_cumulative_only_daily_symbol_changes(
+def test_lane_comparability_rejects_cumulative_snapshot_daily_symbol_changes(
     tmp_path: Path,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
@@ -4117,6 +4111,7 @@ def test_lane_comparability_ignores_cumulative_only_daily_symbol_changes(
     extra_symbol = _require_json_dict(daily["000002.SZ"])
     extra_symbol["close"] = 19.0
     daily["000002.SZ"] = extra_symbol
+    market_snapshot["daily_by_symbol"] = daily
 
     evidence = svc._build_lane_comparability_evidence(
         lane_id="R",
@@ -4128,7 +4123,11 @@ def test_lane_comparability_ignores_cumulative_only_daily_symbol_changes(
         trader_types=["stable"],
     )
 
-    assert _require_json_path(evidence, "actual_execution_alignment")["status"] == "ok"
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "incomplete"
+    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
+        alignment["reasons"]
+    )
 
 
 @pytest.mark.parametrize("remove_order_symbol", [False, True])
@@ -6078,3 +6077,31 @@ def test_generate_report_holds_snapshot_lease_in_iofast(monkeypatch: pytest.Monk
 
     assert report["status"] == "ok"
     assert events == ["lease_enter", "run", "lease_exit"]
+
+
+def test_fair25d_reader_validates_optional_replay_report_content_identity() -> None:
+    from zservices.trading import production_aligned_replay_service as replay_svc
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    artifacts: dict[str, object] = {"last": "runtime_data/demo.json"}
+    payload: dict[str, object] = {
+        "run_id": "replay-test",
+        "runtime_channel": "research_demo",
+        "artifacts": artifacts,
+    }
+    identity_payload = dict(payload)
+    identity_payload["artifacts"] = dict(artifacts)
+    artifacts["report_content_identity"] = {
+        "identity_scope": "production_aligned_replay_report_content_sha256_v1",
+        "report_revision": replay_svc.PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION,
+        "content_digest": replay_svc._canonical_payload_digest(identity_payload),
+        "facts_only": True,
+    }
+
+    assert weights._validate_optional_report_content_identity(payload)["status"] == "ok"
+    tampered = dict(payload)
+    tampered["run_id"] = "tampered"
+    assert weights._validate_optional_report_content_identity(tampered)["reason"] == "report_content_identity_digest_mismatch"
+    assert weights._validate_optional_report_content_identity({"artifacts": {}})["status"] == "legacy"

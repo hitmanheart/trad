@@ -2815,6 +2815,7 @@ def _execute_formal_reference_eval_sidecar_impl(
             registry_paths=([incumbent_registry_override_path] if incumbent_registry_override_path else []) + [challenger_registry] if raw else [],
             trader_types=[str(item) for item in _list_value(request_payload, "trader_types")],
             plan_dates=replay_trading_days,
+            allow_research_bound_facts=raw,
         ) as bound_identities:
             if raw and incumbent_registry_override_path:
                 bind_policy_raw_lane_identity(
@@ -3420,6 +3421,54 @@ def _execute_policy_raw_compare_sidecar(
     return _persist_policy_raw_compare_result(request_path=request_path, outcome=result)
 
 
+def _refresh_candidate_lane_identity_snapshot(
+    *,
+    snapshot_path: Path,
+    trader_type: str,
+    artifact_id: str,
+) -> None:
+    """Freeze the candidate's final file identities immediately before replay.
+
+    The completed manifest and artifact metadata receive their final promotion
+    fields after the initial sidecar snapshot is written. Refreshing only the
+    matching candidate row closes that write-order gap while preserving the
+    path, artifact id, and all non-candidate incumbent identities.
+    """
+    if not snapshot_path.is_file():
+        return
+    payload = _read_json_dict(snapshot_path)
+    rl_incumbents = payload.get("rl_incumbents")
+    if not isinstance(rl_incumbents, dict):
+        return
+    by_trader = rl_incumbents.get("by_trader")
+    if not isinstance(by_trader, dict):
+        return
+    row = by_trader.get(str(trader_type))
+    if not isinstance(row, dict):
+        return
+    if str(row.get("artifact_id") or "") != str(artifact_id):
+        return
+    from zservices.trading.replay.index_service import _file_content_identity
+
+    for field in (
+        "manifest_content_identity",
+        "model_content_identity",
+        "metadata_content_identity",
+    ):
+        identity = row.get(field)
+        if not isinstance(identity, dict):
+            continue
+        path_text = str(identity.get("path") or "").strip()
+        if path_text:
+            row[field] = _file_content_identity(Path(path_text))
+    row["identity_refresh"] = {
+        "status": "refreshed_before_replay",
+        "reason": "candidate_finalization_write_order",
+        "facts_only": True,
+    }
+    _write_json(snapshot_path, payload)
+
+
 def _evaluate_policy_raw_promotion_decision(
     *,
     challenger_artifact_id: str,
@@ -3651,6 +3700,17 @@ def finalize_policy_raw_compare_after_artifact_ready(
             "bootstrap_incumbent_decision": bootstrap_incumbent_decision,
             "final_artifact_metadata": final_artifact_metadata,
         }
+
+    request_payload = _read_json_dict(request_path)
+    candidate_snapshot_path = _resolve_existing_path(
+        str(request_payload.get("current_incumbents_snapshot_override_path") or "")
+    )
+    if isinstance(candidate_snapshot_path, Path):
+        _refresh_candidate_lane_identity_snapshot(
+            snapshot_path=candidate_snapshot_path,
+            trader_type=trader_type,
+            artifact_id=artifact_id,
+        )
 
     executed_compare = _execute_policy_raw_compare_sidecar(
         runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),

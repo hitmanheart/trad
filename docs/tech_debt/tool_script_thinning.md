@@ -253,10 +253,17 @@
 - `tools/checks/observe_trading_plan_risk.py` 已完成仓内、Windows Task Scheduler 和 `G:\gp` 外部编排检索，未发现自动消费者；因仍不能排除人工命令或未纳入仓库的外部作业，继续保留，不把“低消费者”误判为可删除。
 - `runtime_data/tmp/weekly_s1_s3_readonly_probe_history` 当前为空且无现行消费者；目录删除仍属于对象级删除操作，未取得单独确认前保留。已退役探针不可恢复为正式入口。
 
-### 2026-10-26 四个历史工具脚本退役候选复核
+### 2026-10-26 四个历史工具脚本安全退役
 
-- 当前复核对象：`tools/pytest/test_web_performance.ps1`、`tools/dev/dev_start.sh`、`tools/dev/prod_start.sh`、`tools/pytest/testing/analyze_contracts.sh`。
-- 事实：四个文件仍被 Git 跟踪，但 `trad` 仓内源码、测试、文档、CI/Makefile、scheduler、UI 和 Windows Task Scheduler 均未发现消费者；对唯一需检查的项目 `G:\\gp\\trading_system` 的只读检索也未发现这四个脚本的调用。该项目仍有对 trad 行情和交易日历的只读数据引用，但不构成这些候选脚本的消费者。删除仍需遵守对象级归档和回滚纪律。
-- 状态：标记为 `deprecated_candidate`，不作为当前入口，不恢复、不移动、不删除，也不接入正式调度或交易链。`trading_system\\dingpan\\scripts\\etf_flow.ps1` 属于另一项目，本专题不处理。
-- 后续：观察一个完整工作周期；若仍无消费者，再按对象级退役流程先做可恢复归档、复核 Git/外部消费者和回滚方式，取得删除授权后才可物理删除。若发现消费者，改为保留或迁移到现有 canonical 入口。
-- 本次只更新治理记录，不改变代码、数据、模型、registry/latest/history/manifest、账户、订单或调度行为。
+- 本节退役对象：原路径为 `tools/pytest/test_web_performance.ps1`、`tools/dev/dev_start.sh`、`tools/dev/prod_start.sh`、`tools/pytest/testing/analyze_contracts.sh`；归档副本见下文。
+- 事实：四个文件原先被 Git 跟踪，但 `trad` 仓内源码、测试、文档、CI/Makefile、scheduler、UI 和 Windows Task Scheduler 均未发现消费者；对唯一需检查的项目 `G:\\gp\\trading_system` 的只读检索也未发现这四个脚本的调用。该项目仍有对 trad 行情和交易日历的只读数据引用，但不构成这些脚本的消费者。用户已确认仓库外没有人工引用。
+- 状态：已先复制到 `backups/retired_tool_scripts_20261026/`，并记录 `manifest.json` 中的路径、字节数和 SHA-256；随后从原路径删除。它们不再是当前入口，不接入正式调度或交易链。`trading_system\\dingpan\\scripts\\etf_flow.ps1` 属于另一项目，本专题仍不处理。
+- 验收与回滚：删除后必须复核仓内、`G:\\gp\\trading_system`、Windows Task Scheduler 和治理测试无残留引用；需要恢复时按 manifest 校验归档副本后恢复原路径。若发现消费者，先恢复对应文件，再重新评估，不改造为第二入口。
+- 本次只影响四个无消费者工具脚本及其治理记录，不改变业务代码、数据、模型、registry/latest/history/manifest、账户、订单或调度行为。
+
+### 2026-10-26 无消费者风险观察脚本安全退役
+
+- `tools/checks/observe_trading_plan_risk.py` 只扫描既有 `reports/trader_plans` 的 `risk_hard_limits`，仓内仅被自身与 `mypy.ini` 命中；没有正式、研究、诊断、测试、scheduler、UI、registry、manifest、Windows 任务或 `G:\\gp\\trading_system` 消费者。用户已明确仓库外不存在人工引用。
+- 它与仍受 `quality_governance_gate.py` 保护的 `tools/checks/run_trading_plan_risk_obs.py` 职责不同，但前者没有当前业务消费者或不可替代价值。已先复制到 `backups/retired_tool_scripts_20261026/observe_trading_plan_risk.py`，随后校验 SHA-256 并移除原文件；同步删除其独立 mypy 白名单项。归档副本只用于回滚，不是新入口。
+- Docker/app 已完成 `--help`、单文件 mypy、仓库治理和 `git diff --check` 验证；生产计划、risk_hard_limits 计算、账户、订单、模型、registry/latest/history/manifest 和调度不变。回滚时按 manifest 校验归档副本后恢复文件并恢复 mypy 白名单，再重跑同一验证。
+- `runtime_data/tmp/weekly_s1_s3_readonly_probe_history` 是空的非 Git 目录，对应探针代码、CLI、测试和自动入口已退役；本轮仅清理空目录并记录其退役，不保留误导性历史入口。brief/weekly 只读摘要是现有替代入口。

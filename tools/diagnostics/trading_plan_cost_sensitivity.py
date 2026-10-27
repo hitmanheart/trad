@@ -321,7 +321,9 @@ def _extract_candidate_metrics(report: Mapping[str, object]) -> JsonDict:
                 "horizon": result.get("horizon"),
                 "metrics": {
                     key: metrics.get(key)
-                    for key in ("success", "reason", "total_return", "max_drawdown", "turnover")
+                    for key in (
+                        "success", "reason", "total_return", "max_drawdown", "sharpe_ratio", "volatility", "turnover"
+                    )
                     if key in metrics
                 },
                 "cost": {
@@ -360,6 +362,9 @@ def build_cost_sensitivity_report(
         evaluator = generate_trading_plan_offline_evaluation_report
 
     scenarios: JsonRows = []
+    expected_results = {(str(trader), int(horizon)) for trader in trader_types for horizon in horizons}
+    all_evaluations_valid = bool(expected_results) and bool(slippage_bps)
+    any_evaluation_valid = False
     for bps in slippage_bps:
         value = float(bps)
         report = evaluator(
@@ -372,17 +377,49 @@ def build_cost_sensitivity_report(
             pandera_enabled=False,
             trajectory_output_dir=None,
         )
+        extracted = _extract_candidate_metrics(report)
+        result_rows = _as_rows(extracted.get("results"))
+        valid_results: set[tuple[str, int]] = set()
+        for row in result_rows:
+            metrics = _as_mapping(row.get("metrics"))
+            horizon = row.get("horizon")
+            if (
+                metrics.get("success") is True
+                and _float_or_none(metrics.get("total_return")) is not None
+                and _float_or_none(metrics.get("max_drawdown")) is not None
+                and isinstance(horizon, int)
+                and not isinstance(horizon, bool)
+            ):
+                key = (str(row.get("trader_type") or ""), horizon)
+                valid_results.add(key)
+        any_evaluation_valid = any_evaluation_valid or bool(valid_results & expected_results)
+        all_evaluations_valid = (
+            all_evaluations_valid
+            and valid_results == expected_results
+            and len(result_rows) == len(expected_results)
+        )
         scenarios.append(
             {
                 "name": _SCENARIO_LABELS.get(value, f"stress_{value:g}bps"),
                 "slippage_bps": value,
                 "assumption_status": "not_calibrated_stress_scenario",
-                "offline_eval": _extract_candidate_metrics(report),
+                "offline_eval": extracted,
             }
         )
 
+    sensitivity_supported = all_evaluations_valid and len(set(slippage_bps)) >= 2
+    supported = ["计划订单相对 T+1 日线成交量、成交额与日内振幅的覆盖和分布。"]
+    unsupported = [
+        "真实成交偏差、盘口深度、冲击成本或任何滑点参数已校准。",
+        "策略 alpha、资金决策或正式滑点模型变更。",
+    ]
+    sensitivity_claim = "同一正式 offline_eval 语义下，不同恒定滑点假设对回测指标的敏感性。"
+    if sensitivity_supported:
+        supported.append(sensitivity_claim)
+    else:
+        unsupported.append(sensitivity_claim)
     return {
-        "status": "ok",
+        "status": "ok" if all_evaluations_valid else "partial" if any_evaluation_valid else "unavailable",
         "mode": "facts_only_no_write",
         "inputs": {
             "plan_root": str(root).replace("\\", "/"),
@@ -399,14 +436,8 @@ def build_cost_sensitivity_report(
         "liquidity_facts": _build_liquidity_summary(order_rows, inventory),
         "cost_scenarios": scenarios,
         "conclusion_boundary": {
-            "supported_by_data": [
-                "计划订单相对 T+1 日线成交量、成交额与日内振幅的覆盖和分布。",
-                "同一正式 offline_eval 语义下，不同恒定滑点假设对回测指标的敏感性。",
-            ],
-            "not_supported_by_data": [
-                "真实成交偏差、盘口深度、冲击成本或任何滑点参数已校准。",
-                "策略 alpha、资金决策或正式滑点模型变更。",
-            ],
+            "supported_by_data": supported,
+            "not_supported_by_data": unsupported,
         },
     }
 

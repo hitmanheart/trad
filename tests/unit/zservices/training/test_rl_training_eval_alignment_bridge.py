@@ -4236,12 +4236,17 @@ def test_replay_bound_market_env_identity_controls_resume_root(
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.trading import production_aligned_replay_service as replay
+    from zservices.trading.replay import index_service
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.training.rl_training_runtime_market_env import _ensure_market_env_probability_feature_columns
     from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
 
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
-    monkeypatch.setattr(replay, "_load_replay_generation_base_config", lambda: TradingPlanGenerationConfig(candidate_ohlcv_lookback_days=7))
+    monkeypatch.setattr(
+        index_service,
+        "_load_replay_generation_base_config",
+        lambda: TradingPlanGenerationConfig(candidate_ohlcv_lookback_days=7),
+    )
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps({"metadata": {
         "enable_market_env_features": change != "disabled",
@@ -4332,7 +4337,7 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
-    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.trading.replay import index_service
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.training.rl_training_runtime_training_setup_helpers import (
         build_replay_bound_market_env_identity,
@@ -4340,7 +4345,7 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
 
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
     monkeypatch.setattr(
-        replay,
+        index_service,
         "_load_replay_generation_base_config",
         lambda: TradingPlanGenerationConfig(candidate_ohlcv_lookback_days=7),
     )

@@ -137,6 +137,7 @@ SUPPORTED_EVALUATION_TARGET_SOURCES = {
 }
 SHARED_EXECUTION_CONDITION_IDENTITY_VERSION = "production_aligned_shared_execution_conditions_v1"
 LANE_PLAN_SET_IDENTITY_VERSION = "production_aligned_lane_plan_set_v1"
+PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION = "production_aligned_replay_report_v1"
 FRA_COMPARISON_LANES = ("F", "R", "A")
 
 
@@ -2464,18 +2465,14 @@ def _build_lane_comparability_evidence(
                 + ",".join(missing_order_symbols)
             )
             continue
-        # The frozen snapshot intentionally contains the cumulative selector
-        # universe so carried positions remain covered.  The execution
-        # identity, however, is built from the symbols that actually appeared
-        # in this lane's orders.  Compare daily market data on that same
-        # scope; limits, suspensions and calendar remain shared conditions.
-        daily_by_order_symbol = {
-            symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)
-        }
+        # The execution producer receives and hashes the complete frozen
+        # snapshot.  It intentionally contains the cumulative selector
+        # universe so carried positions remain covered, including symbols
+        # that have no order on this lane/day.  Compare the same scope here;
+        # the explicit order-symbol coverage check above still prevents a
+        # missing traded symbol from being hidden by the wider snapshot.
         expected_components = {
-            "daily_digest": _canonical_payload_digest(
-                daily_by_order_symbol
-            ),
+            "daily_digest": _canonical_payload_digest(daily_by_symbol),
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
             ),
@@ -3286,13 +3283,23 @@ def _write_report_artifacts(*, report: MutableMapping[str, object], request: Pro
     out_last = runtime_paths["last"]
     out_hist_dir = runtime_paths["history_dir"]
     out_hist_dir.mkdir(parents=True, exist_ok=True)
-    _safe_write_json(out_last, report)
     hist_path = out_hist_dir / f"{request.end_date}_{str(report.get('request_fingerprint') or 'na')}_{str(report.get('run_id') or 'run')}.json"
-    _safe_write_json(hist_path, report)
     artifacts = _dict_or_empty(report.get("artifacts"))
     artifacts["last"] = str(out_last).replace("\\", "/")
     artifacts["history"] = str(hist_path).replace("\\", "/")
+    identity_payload = dict(report)
+    identity_artifacts = dict(artifacts)
+    identity_artifacts.pop("report_content_identity", None)
+    identity_payload["artifacts"] = identity_artifacts
+    artifacts["report_content_identity"] = {
+        "identity_scope": "production_aligned_replay_report_content_sha256_v1",
+        "report_revision": PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION,
+        "content_digest": _canonical_payload_digest(identity_payload),
+        "facts_only": True,
+    }
     report["artifacts"] = artifacts
+    _safe_write_json(out_last, report)
+    _safe_write_json(hist_path, report)
 
 
 @dataclass(frozen=True)
@@ -3764,6 +3771,7 @@ def _run_production_aligned_replay_impl(
         try:
             bound_identities = input_scope.enter_context(freeze_replay_bound_market_env_inputs(
                 registry_paths=[str(serving_registry_path)], trader_types=trader_types, plan_dates=trading_days,
+                allow_research_bound_facts=True,
             ))
             bound_market_env_identity = bound_identities[str(serving_registry_path)]
         except (OSError, RuntimeError, TypeError, ValueError) as exc:

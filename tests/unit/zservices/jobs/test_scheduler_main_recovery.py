@@ -318,7 +318,7 @@ def test_scheduler_heartbeat_fingerprints_complete_release_tree(
     assert payload["status"] == "reload_required"
     assert payload["reload_required"] is True
     assert payload["source_file_count"] == 2
-    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v4"
+    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v5"
 
 
 @pytest.mark.parametrize("change", ["add", "modify", "delete"])
@@ -336,6 +336,7 @@ def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
         "ai_trading/test/provider-probe/codex_home/skills/scripts",
         "tmp",
         "temp",
+        "backups/retired",
         "__pycache__",
     ):
         artifact_root = source_root / relative

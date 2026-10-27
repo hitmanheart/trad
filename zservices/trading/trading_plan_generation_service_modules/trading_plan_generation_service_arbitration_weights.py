@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -207,6 +208,43 @@ def _read_json_dict_readonly(path: Path) -> JsonDict | None:
         return _dict_or_empty(payload) if isinstance(payload, dict) else None
     except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
         return None
+
+
+def _validate_optional_report_content_identity(payload: Mapping[str, object]) -> JsonDict:
+    """Validate the optional identity written by the canonical replay writer."""
+    artifacts = payload.get("artifacts")
+    if not isinstance(artifacts, Mapping):
+        return {"status": "legacy", "facts_only": True}
+    raw_identity = artifacts.get("report_content_identity")
+    if raw_identity is None:
+        return {"status": "legacy", "facts_only": True}
+    if not isinstance(raw_identity, Mapping):
+        return {"status": "invalid", "reason": "report_content_identity_not_object", "facts_only": True}
+    if str(raw_identity.get("identity_scope") or "") != "production_aligned_replay_report_content_sha256_v1":
+        return {"status": "invalid", "reason": "report_content_identity_scope_invalid", "facts_only": True}
+    try:
+        from zservices.trading.production_aligned_replay_service import (
+            PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION,
+        )
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+        return {"status": "invalid", "reason": f"report_content_identity_revision_import_error:{type(exc).__name__}", "facts_only": True}
+    if str(raw_identity.get("report_revision") or "") != PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION:
+        return {"status": "invalid", "reason": "report_content_identity_revision_invalid", "facts_only": True}
+    identity_payload = dict(payload)
+    identity_artifacts = dict(artifacts)
+    identity_artifacts.pop("report_content_identity", None)
+    identity_payload["artifacts"] = identity_artifacts
+    encoded = json.dumps(identity_payload, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected_digest = hashlib.sha256(encoded).hexdigest()
+    if str(raw_identity.get("content_digest") or "") != expected_digest:
+        return {"status": "invalid", "reason": "report_content_identity_digest_mismatch", "facts_only": True}
+    return {
+        "status": "ok",
+        "identity_scope": str(raw_identity.get("identity_scope") or ""),
+        "report_revision": str(raw_identity.get("report_revision") or ""),
+        "content_digest": expected_digest,
+        "facts_only": True,
+    }
 
 
 def validate_research_fair25d_plan_contracts(
@@ -455,6 +493,16 @@ def resolve_current_research_fair25d_evidence(
         replay_payload = _read_json_dict_readonly(replay_path)
         if not replay_payload or str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
             continue
+        replay_content_identity = _validate_optional_report_content_identity(replay_payload)
+        if str(replay_content_identity.get("status") or "") == "invalid":
+            if first_rejection is None:
+                first_rejection = {
+                    "status": "rejected",
+                    "reason": str(replay_content_identity.get("reason") or "research_fair25d_report_content_identity_invalid"),
+                    "runtime_path": runtime_path.as_posix(),
+                    "replay_report_path": replay_path.as_posix(),
+                }
+            continue
         replay_results = _dict_or_empty(replay_payload.get("results"))
         qualification = _dict_or_empty(replay_results.get("fairness_window_qualification"))
         identity = _dict_or_empty(replay_results.get("current_incumbents_plan_alignment"))
@@ -489,6 +537,16 @@ def resolve_current_research_fair25d_evidence(
             artifacts = _dict_or_empty(row.get("artifacts"))
             report_path = Path(str(artifacts.get("history") or artifacts.get("research_snapshot") or ""))
             report_payload = _read_json_dict_readonly(report_path)
+            report_content_identity = _validate_optional_report_content_identity(report_payload or {})
+            if str(report_content_identity.get("status") or "") == "invalid":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(report_content_identity.get("reason") or "research_fair25d_report_content_identity_invalid"),
+                        "runtime_path": runtime_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix(),
+                    }
+                continue
             results = _dict_or_empty(report_payload.get("results") if report_payload else None)
             if not _has_effective_fair25d_evidence(results=results, trader_types=trader_types):
                 if first_rejection is None:
