@@ -329,7 +329,7 @@ services:
     image: mongo:6-jammy
     logging: *logging_defaults
     volumes:
-      - mongo_data:/app/trad_data/db
+      - mongo_data:/data/db
     environment:
       - MONGO_INITDB_DATABASE=trade_db
     ports:

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
@@ -422,13 +423,43 @@ def _write_paired_replay_reports(tmp_path: Path) -> dict[str, str]:
     paths: dict[str, str] = {}
     for lane_id, target in (("F", "formal_current"), ("R", "policy_raw_seat_local")):
         plan_body = {"orders": [lane_id]}
+        snapshot_root = tmp_path / f"{target}_selector_snapshots"
+        snapshot_root.mkdir()
+        selector_digest = hashlib.sha256()
+        for day in days:
+            name = f"{day}_stock_selection_by_trader.json"
+            snapshot_payload = {
+                "as_of_date": day,
+                "generated_at": f"generated-{lane_id}",
+                "trace_id": f"root-{lane_id}",
+                "stock_selection_by_trader": {
+                    "trend": {"symbols": ["000001.SZ"], "trace_id": f"nested-{lane_id}"}
+                },
+            }
+            raw_snapshot = json.dumps(snapshot_payload, ensure_ascii=False).encode("utf-8")
+            (snapshot_root / name).write_bytes(raw_snapshot)
+            selector_digest.update(name.encode("utf-8"))
+            selector_digest.update(b"\x00")
+            selector_digest.update(raw_snapshot)
+            selector_digest.update(b"\x00")
+        declared_selector_digest = selector_digest.hexdigest()[:16]
         report = {
             "request": {
                 "evaluation_trading_days": days,
-                "selector_snapshot_content_digest": "same_selector",
+                "replay_trading_days": days,
+                "snapshot_root": snapshot_root.as_posix(),
+                "selector_snapshot_content_digest": declared_selector_digest,
                 "account_seed_content_digest": "same_initial_account",
             },
             "results": {
+                "frozen_replay_input_digests": {
+                    "selector_snapshot": {
+                        "status": "ok",
+                        "root": snapshot_root.as_posix(),
+                        "file_count": len(days),
+                        "content_digest": declared_selector_digest,
+                    }
+                },
                 "current_incumbents_snapshot": {
                     "generated_at": lane_id,
                     "stock_selector": {"version_id": "same_selector"},
@@ -450,6 +481,59 @@ def _write_paired_replay_reports(tmp_path: Path) -> dict[str, str]:
         path.write_text(json.dumps(report), encoding="utf-8")
         paths[target] = path.as_posix()
     return paths
+
+
+def test_replay_channels_allow_only_selector_runtime_metadata_differences(tmp_path: Path) -> None:
+    paths = _write_paired_replay_reports(tmp_path)
+    channels = [
+        {"replay_last_path": paths[target]}
+        for target in ("formal_current", "policy_raw_seat_local")
+    ]
+
+    assert service._replay_channels_are_comparable(channels[0], channels[1])
+
+
+@pytest.mark.parametrize("corruption", ["business_field", "raw_digest", "missing_file", "malformed_json"])
+def test_replay_channels_reject_invalid_frozen_selector_evidence(
+    tmp_path: Path,
+    corruption: str,
+) -> None:
+    paths = _write_paired_replay_reports(tmp_path)
+    raw_path = Path(paths["policy_raw_seat_local"])
+    report = json.loads(raw_path.read_text(encoding="utf-8"))
+    request = report["request"]
+    selector_root = Path(report["results"]["frozen_replay_input_digests"]["selector_snapshot"]["root"])
+    selector_path = selector_root / f"{request['replay_trading_days'][0]}_stock_selection_by_trader.json"
+    if corruption == "business_field":
+        payload = json.loads(selector_path.read_text(encoding="utf-8"))
+        payload["stock_selection_by_trader"]["trend"]["symbols"] = ["600000.SH"]
+        selector_path.write_text(json.dumps(payload), encoding="utf-8")
+        digest = hashlib.sha256()
+        for day in request["replay_trading_days"]:
+            name = f"{day}_stock_selection_by_trader.json"
+            digest.update(name.encode("utf-8"))
+            digest.update(b"\x00")
+            digest.update((selector_root / name).read_bytes())
+            digest.update(b"\x00")
+        request["selector_snapshot_content_digest"] = digest.hexdigest()[:16]
+        report["results"]["frozen_replay_input_digests"]["selector_snapshot"]["content_digest"] = (
+            digest.hexdigest()[:16]
+        )
+        raw_path.write_text(json.dumps(report), encoding="utf-8")
+    elif corruption == "raw_digest":
+        request["selector_snapshot_content_digest"] = "0" * 16
+        report["results"]["frozen_replay_input_digests"]["selector_snapshot"]["content_digest"] = "0" * 16
+        raw_path.write_text(json.dumps(report), encoding="utf-8")
+    elif corruption == "missing_file":
+        selector_path.unlink()
+    else:
+        selector_path.write_text("{broken", encoding="utf-8")
+
+    channels = [
+        {"replay_last_path": paths[target]}
+        for target in ("formal_current", "policy_raw_seat_local")
+    ]
+    assert not service._replay_channels_are_comparable(channels[0], channels[1])
 
 
 def test_rejected_formal_channel_does_not_turn_stale_blockers_into_rl_cause() -> None:

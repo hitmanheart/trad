@@ -674,8 +674,8 @@ def build_index(project_root: Path) -> dict[str, Any]:
     project_root = project_root.resolve()
     current_refs = _collect_current_references(project_root)
     manifest_refs = _collect_manifest_references(project_root)
-    for referenced_path, rows in _collect_replay_pointer_references(project_root).items():
-        manifest_refs[referenced_path].extend(rows)
+    for referenced_path, pointer_rows in _collect_replay_pointer_references(project_root).items():
+        manifest_refs[referenced_path].extend(pointer_rows)
     assets_by_family: dict[str, list[Path]] = {
         family: _list_family_assets(project_root, family, spec)
         for family, spec in MODEL_FAMILIES.items()
@@ -713,7 +713,7 @@ def build_index(project_root: Path) -> dict[str, Any]:
     for family, spec in MODEL_FAMILIES.items():
         assets = assets_by_family[family]
         recent = recent_by_family[family]
-        rows: list[dict[str, Any]] = []
+        asset_rows: list[dict[str, Any]] = []
         for asset_path in assets:
             rel = _safe_rel(asset_path, project_root)
             status, reasons, refs = _classify_asset(
@@ -726,7 +726,7 @@ def build_index(project_root: Path) -> dict[str, Any]:
             )
             stats_by_status[status] += 1
             stat = asset_path.stat()
-            rows.append(
+            asset_rows.append(
                 {
                     "path": rel,
                     "asset_kind": str(spec.get("kind")),
@@ -741,9 +741,9 @@ def build_index(project_root: Path) -> dict[str, Any]:
                 }
             )
         families[family] = {
-            "asset_count": len(rows),
+            "asset_count": len(asset_rows),
             "recent_keep_per_trader_or_family": int(spec.get("recent_keep") or 0),
-            "assets": rows,
+            "assets": asset_rows,
         }
 
     return {

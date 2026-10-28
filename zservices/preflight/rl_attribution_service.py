@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping
@@ -152,6 +153,92 @@ def _try_read_json(path: Path) -> dict[str, object] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _selector_snapshot_semantics(value: object, *, root: bool = True) -> object:
+    if isinstance(value, dict):
+        return {
+            str(key): _selector_snapshot_semantics(item, root=False)
+            for key, item in value.items()
+            if str(key) != "trace_id" and not (root and str(key) == "generated_at")
+        }
+    if isinstance(value, list):
+        return [_selector_snapshot_semantics(item, root=False) for item in value]
+    return value
+
+
+def _frozen_selector_snapshot(
+    report: Mapping[str, object],
+) -> tuple[str, object] | None:
+    request = _as_dict(report.get("request"))
+    results = _as_dict(report.get("results"))
+    frozen_inputs = _as_dict(results.get("frozen_replay_input_digests"))
+    selector_identity = _as_dict(frozen_inputs.get("selector_snapshot"))
+    declared_digest = str(request.get("selector_snapshot_content_digest") or "")
+    if (
+        str(selector_identity.get("status") or "") != "ok"
+        or selector_identity.get("content_digest") != declared_digest
+        or not declared_digest
+    ):
+        return None
+
+    root_value = selector_identity.get("root")
+    request_root = request.get("snapshot_root")
+    trading_days = request.get("replay_trading_days")
+    if (
+        not isinstance(root_value, str)
+        or not root_value
+        or not isinstance(request_root, str)
+        or not request_root
+        or not isinstance(trading_days, list)
+    ):
+        return None
+    root = Path(root_value)
+    try:
+        roots_match = root.resolve() == Path(request_root).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not roots_match:
+        return None
+    digest = hashlib.sha256()
+    semantic_rows: list[tuple[str, str]] = []
+    if (
+        any(not isinstance(day, str) or not day for day in trading_days)
+        or
+        len(trading_days) != len(set(trading_days))
+        or type(selector_identity.get("file_count")) is not int
+        or selector_identity.get("file_count") != len(trading_days)
+    ):
+        return None
+    try:
+        for day_value in trading_days:
+            name = f"{day_value}_stock_selection_by_trader.json"
+            path = root / name
+            raw_content = path.read_bytes()
+            payload = json.loads(raw_content)
+            if not isinstance(payload, dict):
+                return None
+            digest.update(name.encode("utf-8"))
+            digest.update(b"\x00")
+            digest.update(raw_content)
+            digest.update(b"\x00")
+            semantic_rows.append(
+                (
+                    name,
+                    json.dumps(
+                        _selector_snapshot_semantics(payload),
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                )
+            )
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    actual_digest = digest.hexdigest()[:16]
+    if actual_digest != declared_digest:
+        return None
+    return actual_digest, semantic_rows
 
 
 def _quality_snapshot_as_of(payload: Mapping[str, object]) -> str:
@@ -664,14 +751,14 @@ def _replay_channels_are_comparable(
     formal, raw = reports
     formal_request = _as_dict(formal.get("request"))
     raw_request = _as_dict(raw.get("request"))
-    for key in (
-        "evaluation_trading_days",
-        "selector_snapshot_content_digest",
-        "account_seed_content_digest",
-    ):
+    for key in ("evaluation_trading_days", "account_seed_content_digest"):
         value = formal_request.get(key)
         if not value or value != raw_request.get(key):
             return False
+    formal_selector = _frozen_selector_snapshot(formal)
+    raw_selector = _frozen_selector_snapshot(raw)
+    if not formal_selector or not raw_selector or formal_selector[1] != raw_selector[1]:
+        return False
     formal_results = _as_dict(formal.get("results"))
     raw_results = _as_dict(raw.get("results"))
     formal_incumbents = _as_dict(formal_results.get("current_incumbents_snapshot"))
