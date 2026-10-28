@@ -77,6 +77,51 @@ def test_cleanup_model_assets_refuses_when_candidate_becomes_current(tmp_path: P
     assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
 
 
+def test_cleanup_model_assets_refuses_when_research_manifest_references_candidate(tmp_path: Path) -> None:
+    index_path, oldest_run = _build_candidate_index(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "research" / "rl_training_batches"
+        / "batch_demo" / "stable" / "training_runs" / "rl_stable_demo" / "manifest.json",
+        {"incumbent_manifest_path": oldest_run.joinpath("manifest.json").as_posix()},
+    )
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=tmp_path / "runtime_data" / "tmp" / "cleanup.json",
+        apply=True,
+    )
+
+    assert receipt["status"] == "refused_stale_index"
+    assert receipt["deleted"] == []
+    assert oldest_run.is_dir()
+    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+
+
+def test_cleanup_model_assets_refuses_when_replay_report_references_candidate(tmp_path: Path) -> None:
+    index_path, oldest_run = _build_candidate_index(tmp_path)
+    _write_json(
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_history__demo"
+        / "offline_eval_reports"
+        / "report.json",
+        {"results": {"manifest_path": oldest_run.joinpath("manifest.json").as_posix()}},
+    )
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=tmp_path / "runtime_data" / "tmp" / "cleanup.json",
+        apply=True,
+    )
+
+    assert receipt["status"] == "refused_stale_index"
+    assert receipt["deleted"] == []
+    assert oldest_run.is_dir()
+    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+
+
 def test_cleanup_size_read_tolerates_candidate_disappearing_during_walk(
     tmp_path: Path,
     monkeypatch,

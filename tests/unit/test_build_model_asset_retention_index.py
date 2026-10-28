@@ -181,6 +181,94 @@ def test_build_index_keeps_training_run_history_out_of_current_closure(tmp_path:
     assert _status("research_replay_generated_plans", "production_aligned_replay_generated_plans__research_demo") == "recent_candidate"
 
 
+def test_build_index_protects_market_env_facts_referenced_by_research_batch(tmp_path: Path) -> None:
+    facts = (
+        tmp_path
+        / "runtime_data"
+        / "market_env_daily_facts"
+        / "market_env_daily_facts__000001.SH__model_v1.csv"
+    )
+    facts.parent.mkdir(parents=True, exist_ok=True)
+    facts.write_text("trade_date,probability\n2026-10-18,0.5\n", encoding="utf-8")
+    # Exceed recent_keep=8 so this input is a real deletion candidate until
+    # its isolated research manifest is considered.
+    os.utime(facts, (1000, 1000))
+    for idx in range(9):
+        newer = facts.parent / f"market_env_daily_facts__000001.SH__newer_{idx}.csv"
+        newer.write_text("trade_date\n2026-10-26\n", encoding="utf-8")
+        os.utime(newer, (2000 + idx, 2000 + idx))
+    before = build_index(tmp_path)
+    assert next(
+        row["status"] for row in before["families"]["market_env_daily_facts"]["assets"]
+        if row["path"].endswith("model_v1.csv")
+    ) == "unreferenced_cleanup_candidate"
+    manifest = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "rl_training_batches"
+        / "batch_demo"
+        / "stable"
+        / "training_runs"
+        / "rl_stable_demo"
+        / "manifest.json"
+    )
+    _write_json(manifest, {"metadata": {"market_env_daily_facts_path": facts.relative_to(tmp_path).as_posix()}})
+
+    payload = build_index(tmp_path)
+    rows = payload["families"]["market_env_daily_facts"]["assets"]
+    row = next(item for item in rows if item["path"].endswith("model_v1.csv"))
+
+    assert row["status"] == "historical_reference_rebuildable"
+    assert any(
+        ref["source_path"] == manifest.relative_to(tmp_path).as_posix()
+        and ref["source_type"] == "training_manifest_candidate_reference"
+        for ref in row["references"]
+    )
+
+
+def test_build_index_protects_market_env_facts_referenced_by_market_env_manifest(tmp_path: Path) -> None:
+    facts_root = tmp_path / "runtime_data" / "market_env_daily_facts"
+    facts_root.mkdir(parents=True, exist_ok=True)
+    old_facts = facts_root / "market_env_daily_facts__000300.SH__model_v1.csv"
+    old_facts.write_text("trade_date,probability\n2026-10-04,0.5\n", encoding="utf-8")
+    os.utime(old_facts, (1000, 1000))
+    for idx in range(9):
+        newer = facts_root / f"market_env_daily_facts__000300.SH__newer_{idx}.csv"
+        newer.write_text("trade_date\n2026-10-26\n", encoding="utf-8")
+        os.utime(newer, (2000 + idx, 2000 + idx))
+
+    manifest = (
+        tmp_path
+        / "runtime_data"
+        / "market_env_training_runs"
+        / "market_env_demo"
+        / "manifest.json"
+    )
+    _write_json(
+        manifest,
+        {
+            "files_by_index_symbol": {
+                "000300.SH": {"path": old_facts.relative_to(tmp_path).as_posix()}
+            }
+        },
+    )
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["market_env_daily_facts"]["assets"]
+        if item["path"] == old_facts.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "historical_reference_rebuildable"
+    assert any(
+        ref["source_path"] == manifest.relative_to(tmp_path).as_posix()
+        and ref["source_type"] == "training_manifest_candidate_reference"
+        for ref in row["references"]
+    )
+
+
 def test_build_index_protects_current_fair25d_replay_closures(tmp_path: Path) -> None:
     channels = (
         "research_current_incumbents_fair25d_20260804_200kacct",
@@ -258,7 +346,45 @@ def test_build_index_does_not_treat_non_200k_policy_raw_channel_as_current(tmp_p
     status_by_name = {Path(str(row["path"])).name: row["status"] for row in assets}
 
     assert status_by_name[f"production_aligned_replay_history__{current_channel}"] == "current_protected_reference"
-    assert status_by_name[f"production_aligned_replay_history__{historical_channel}"] != "current_protected_reference"
+    assert status_by_name[f"production_aligned_replay_history__{historical_channel}"] == (
+        "historical_reference_rebuildable"
+    )
+
+
+def test_build_index_protects_noncanonical_replay_pointer_targets(tmp_path: Path) -> None:
+    channel = "research_budget_prelimit_demo"
+    history = tmp_path / "runtime_data" / f"production_aligned_replay_history__{channel}"
+    history.mkdir(parents=True, exist_ok=True)
+    os.utime(history, (1000, 1000))
+    for index in range(3):
+        newer = tmp_path / "runtime_data" / f"production_aligned_replay_history__newer_{index}"
+        newer.mkdir(parents=True, exist_ok=True)
+        os.utime(newer, (2000 + index, 2000 + index))
+
+    pointer = tmp_path / "runtime_data" / f"production_aligned_replay_runtime__{channel}.json"
+    _write_json(
+        pointer,
+        {
+            "status": "error",
+            "phase": "finished",
+            "report_history_dir": f"runtime_data/production_aligned_replay_history__{channel}",
+            "report_last_path": f"runtime_data/production_aligned_replay_last__{channel}.json",
+        },
+    )
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["research_replay_history"]["assets"]
+        if item["path"] == history.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "historical_reference_rebuildable"
+    assert any(
+        ref["source_path"] == pointer.relative_to(tmp_path).as_posix()
+        and ref["source_type"] == "replay_pointer_reference"
+        for ref in row["references"]
+    )
 
 
 def test_build_index_protects_exact_legacy_rn_fair25d_pointer(tmp_path: Path) -> None:
@@ -337,6 +463,67 @@ def test_build_index_reverse_checks_cleanup_candidates_against_training_manifest
 
     assert status_by_name[referenced.name] == "historical_reference_rebuildable"
     assert status_by_name[unreferenced.name] == "unreferenced_cleanup_candidate"
+
+
+def test_build_index_reverse_checks_replay_history_and_research_jobs(tmp_path: Path) -> None:
+    candidate = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "old_plan"
+    newer = [
+        tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / f"newer_{index}"
+        for index in range(3)
+    ]
+    for index, path in enumerate((candidate, *newer), start=1):
+        path.mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1000 + index, 1000 + index))
+
+    history_report = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_history__research_demo"
+        / "offline_eval_reports"
+        / "2026-10-20_report.json"
+    )
+    job = tmp_path / "runtime_data" / "research_runner" / "jobs" / "job-1.json"
+    plan_root = "runtime_data/production_aligned_replay_generated_plans/old_plan"
+    _write_json(history_report, {"results": {"effective_plan_root": plan_root}})
+    _write_json(job, {"task": {"metadata": {"research": {"plan_root": plan_root}}}})
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["research_replay_generated_plans"]["assets"]
+        if item["path"] == candidate.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "historical_reference_rebuildable"
+    sources = {str(ref["source_path"]) for ref in row["references"]}
+    assert (
+        "runtime_data/production_aligned_replay_history__research_demo/"
+        "offline_eval_reports/2026-10-20_report.json"
+    ) in sources
+    assert "runtime_data/research_runner/jobs/job-1.json" in sources
+
+
+def test_build_index_does_not_protect_replay_history_from_its_own_report(tmp_path: Path) -> None:
+    history = tmp_path / "runtime_data" / "production_aligned_replay_history__old"
+    _write_json(
+        history / "report.json",
+        {"artifacts": {"history_dir": history.relative_to(tmp_path).as_posix()}},
+    )
+    os.utime(history, (1000, 1000))
+    for index in range(3):
+        newer = tmp_path / "runtime_data" / f"production_aligned_replay_history__newer_{index}"
+        newer.mkdir(parents=True)
+        os.utime(newer, (2000 + index, 2000 + index))
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["research_replay_history"]["assets"]
+        if item["path"] == history.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "unreferenced_cleanup_candidate"
+    assert row["references"] == []
 
 
 def test_build_index_consumes_top_level_market_and_sector_training_histories(tmp_path: Path) -> None:

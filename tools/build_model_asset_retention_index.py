@@ -149,6 +149,15 @@ CURRENT_POINTER_GLOBS = (
     "runtime_data/production_aligned_replay_last__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
 )
 
+# Non-canonical replay channels are not current evidence, but their last/runtime
+# pointers still own a lifecycle edge to the history and artifact roots.  They
+# are added to the historical reference closure below so cleanup cannot leave a
+# dangling pointer or silently lose its replay explanation.
+REPLAY_POINTER_GLOBS = (
+    "runtime_data/production_aligned_replay_runtime__*.json",
+    "runtime_data/production_aligned_replay_last__*.json",
+)
+
 CURRENT_FAIR25D_LEGACY_RN_GLOBS = (
     "runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_r*.json",
     "runtime_data/production_aligned_replay_last__research_current_incumbents_fair25d_*_r*.json",
@@ -320,6 +329,31 @@ def _collect_current_references(project_root: Path) -> dict[str, list[dict[str, 
                     project_root=project_root,
                 )
     _expand_current_reference_closure(project_root=project_root, references=references)
+    return references
+
+
+def _collect_replay_pointer_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
+    """Keep non-canonical replay pointer targets in the historical closure."""
+    references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    pointer_paths = [
+        path
+        for pattern in REPLAY_POINTER_GLOBS
+        for path in project_root.glob(pattern)
+        if path.is_file()
+    ]
+    for pointer in sorted(set(pointer_paths), key=lambda path: path.as_posix()):
+        rel_pointer = _safe_rel(pointer, project_root)
+        payload = _read_json(pointer)
+        if payload is None:
+            continue
+        for raw in _walk_strings(payload):
+            _add_reference(
+                references,
+                raw_path=raw,
+                source_path=rel_pointer,
+                source_type="replay_pointer_reference",
+                project_root=project_root,
+            )
     return references
 
 
@@ -503,7 +537,7 @@ def _collect_training_manifest_candidate_references(
     project_root: Path,
     candidate_paths: set[str],
 ) -> dict[str, list[dict[str, str]]]:
-    """Reverse-check only cleanup candidates against large RL manifests."""
+    """Reverse-check cleanup candidates against manifests, reports and jobs."""
     references: dict[str, list[dict[str, str]]] = defaultdict(list)
     normalized_candidates = {path.rstrip("/") for path in candidate_paths if path.strip()}
     if not normalized_candidates:
@@ -514,10 +548,23 @@ def _collect_training_manifest_candidate_references(
             for path in sorted(normalized_candidates, key=len, reverse=True)
         )
     )
-    manifests_root = project_root / "runtime_data" / "training_runs"
-    if not manifests_root.exists():
-        return references
-    for manifest_path in sorted(manifests_root.glob("*/manifest.json")):
+    source_patterns = (
+        ("runtime_data/training_runs/*/manifest.json", "training_manifest_candidate_reference"),
+        ("runtime_data/market_env_training_runs/*/manifest.json", "training_manifest_candidate_reference"),
+        ("runtime_data/sector_env_training_runs/*/manifest.json", "training_manifest_candidate_reference"),
+        (
+            "runtime_data/research/rl_training_batches/*/*/training_runs/*/manifest.json",
+            "training_manifest_candidate_reference",
+        ),
+        ("runtime_data/production_aligned_replay_history__*/**/*.json", "replay_report_candidate_reference"),
+        ("runtime_data/research_runner/jobs/*.json", "research_job_candidate_reference"),
+    )
+    source_paths = {
+        path: source_type
+        for glob_pattern, source_type in source_patterns
+        for path in project_root.glob(glob_pattern)
+    }
+    for manifest_path, source_type in sorted(source_paths.items()):
         try:
             raw_text = manifest_path.read_text(encoding="utf-8").replace("\\\\", "/")
         except (OSError, UnicodeDecodeError):
@@ -528,11 +575,13 @@ def _collect_training_manifest_candidate_references(
         source_path = _safe_rel(manifest_path, project_root)
         for matched in matches:
             for candidate in normalized_candidates:
+                if source_type == "replay_report_candidate_reference" and source_path.startswith(f"{candidate}/"):
+                    continue
                 if matched == candidate or matched.startswith(f"{candidate}/"):
                     references[candidate].append(
                         {
                             "source_path": source_path,
-                            "source_type": "training_manifest_candidate_reference",
+                            "source_type": source_type,
                         }
                     )
     return references
@@ -625,6 +674,8 @@ def build_index(project_root: Path) -> dict[str, Any]:
     project_root = project_root.resolve()
     current_refs = _collect_current_references(project_root)
     manifest_refs = _collect_manifest_references(project_root)
+    for referenced_path, rows in _collect_replay_pointer_references(project_root).items():
+        manifest_refs[referenced_path].extend(rows)
     assets_by_family: dict[str, list[Path]] = {
         family: _list_family_assets(project_root, family, spec)
         for family, spec in MODEL_FAMILIES.items()
