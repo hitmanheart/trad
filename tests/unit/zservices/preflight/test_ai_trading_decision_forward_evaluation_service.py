@@ -1528,6 +1528,33 @@ def test_fallback_day_remains_outcome_but_is_not_valid_ai_call(tmp_path: Path) -
     assert result["selection_evidence"][0]["alpha_eligible"] is False
 
 
+def test_valid_fallback_between_same_policy_days_stays_in_current_outcome_window(
+    tmp_path: Path,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    values = {lane: _flat_values(3) for lane in ("F", "R", "A")}
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=3,
+        lane_values=values,
+        ai_valid=[True, False, True],
+    )
+
+    result = _resolve(project, research, formal)
+
+    assert result["outcome_day_count"] == 3
+    assert result["outcome_valid_day_count"] == 3
+    assert result["ai_call_valid_day_count"] == 2
+    assert result["fallback_day_count"] == 1
+    assert [row["selection_source"] for row in result["selection_evidence"]] == [
+        "validated",
+        "fallback",
+        "validated",
+    ]
+    assert result["selection_evidence"][1]["ai_call_valid"] is False
+
+
 def test_fallback_without_same_day_outbox_remains_visible_without_ai_provenance(
     tmp_path: Path,
 ) -> None:

@@ -74,7 +74,9 @@ def test_cleanup_model_assets_refuses_when_candidate_becomes_current(tmp_path: P
 
     assert receipt["status"] == "refused_stale_index"
     assert oldest_run.exists()
-    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+    stale_paths = receipt["stale_or_reclassified_paths"]
+    assert isinstance(stale_paths, list)
+    assert oldest_run.relative_to(tmp_path).as_posix() in stale_paths
 
 
 def test_cleanup_model_assets_refuses_when_research_manifest_references_candidate(tmp_path: Path) -> None:
@@ -95,7 +97,9 @@ def test_cleanup_model_assets_refuses_when_research_manifest_references_candidat
     assert receipt["status"] == "refused_stale_index"
     assert receipt["deleted"] == []
     assert oldest_run.is_dir()
-    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+    stale_paths = receipt["stale_or_reclassified_paths"]
+    assert isinstance(stale_paths, list)
+    assert oldest_run.relative_to(tmp_path).as_posix() in stale_paths
 
 
 def test_cleanup_model_assets_refuses_when_replay_report_references_candidate(tmp_path: Path) -> None:
@@ -119,7 +123,49 @@ def test_cleanup_model_assets_refuses_when_replay_report_references_candidate(tm
     assert receipt["status"] == "refused_stale_index"
     assert receipt["deleted"] == []
     assert oldest_run.is_dir()
-    assert oldest_run.relative_to(tmp_path).as_posix() in receipt["stale_or_reclassified_paths"]
+    stale_paths = receipt["stale_or_reclassified_paths"]
+    assert isinstance(stale_paths, list)
+    assert oldest_run.relative_to(tmp_path).as_posix() in stale_paths
+
+
+def test_cleanup_model_assets_refuses_when_research_snapshot_references_candidate(
+    tmp_path: Path,
+) -> None:
+    index_path, oldest_run = _build_candidate_index(tmp_path)
+    snapshot = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "stylefit_demo"
+        / "fold_01"
+        / "snapshots"
+        / "candidate_off"
+        / "2026-07-08_stock_selection_by_trader.json"
+    )
+    _write_json(
+        snapshot,
+        {
+            "replay": {
+                "request_identity": {
+                    "selector_manifest_path": oldest_run.joinpath("manifest.json").as_posix()
+                }
+            }
+        },
+    )
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=tmp_path / "runtime_data" / "tmp" / "cleanup.json",
+        apply=True,
+    )
+
+    assert receipt["status"] == "refused_stale_index"
+    assert receipt["deleted"] == []
+    assert oldest_run.is_dir()
+    stale_paths = receipt["stale_or_reclassified_paths"]
+    assert isinstance(stale_paths, list)
+    assert oldest_run.relative_to(tmp_path).as_posix() in stale_paths
 
 
 def test_cleanup_size_read_tolerates_candidate_disappearing_during_walk(

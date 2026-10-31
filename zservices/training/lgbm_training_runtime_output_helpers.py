@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import json
+import platform
 from collections.abc import Callable
 from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from zservices.training.lgbm_training_runtime_ranker_config import build_lgbm_recipe_identity
@@ -24,6 +26,26 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 _FORMAL_TRADER_TYPES = frozenset({"stable", "trend", "opportunistic", "explorer"})
+
+
+def _runtime_package_version(distribution_name: str) -> str:
+    try:
+        return str(version(distribution_name))
+    except (PackageNotFoundError, ValueError):
+        return "unavailable"
+
+
+def _build_runtime_environment_identity() -> JsonDict:
+    """Capture versions used by a new selector manifest without blocking training."""
+    return {
+        "identity_scope": "lgbm_selector_training_runtime_environment_v1",
+        "python_version": str(platform.python_version() or "unavailable"),
+        "numpy_version": _runtime_package_version("numpy"),
+        "pandas_version": _runtime_package_version("pandas"),
+        "scikit_learn_version": _runtime_package_version("scikit-learn"),
+        "lightgbm_version": _runtime_package_version("lightgbm"),
+        "facts_only": True,
+    }
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -329,6 +351,7 @@ def finalize_ssot_ranker_training_outputs(
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
+        "runtime_environment_identity": _build_runtime_environment_identity(),
         "style_fit_source_mode": str(style_fit_source_mode),
         "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
         "style_fit_shadow_label_version": str(style_fit_shadow_label_version),

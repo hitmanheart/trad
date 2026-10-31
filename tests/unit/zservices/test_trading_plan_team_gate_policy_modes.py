@@ -248,6 +248,105 @@ def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channe
     }
 
 
+def test_research_replay_reader_uses_bound_history_when_last_is_overwritten(tmp_path: Path) -> None:
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    run_id = "production_aligned_replay_success"
+    fingerprint = "frozen-fingerprint"
+    channel = "research_current_incumbents_policy_raw_fair25d_20260908_200kacct"
+    trace_id = "successful-run-trace"
+    history_path = history_dir / f"2026-09-08_{fingerprint}_{run_id}.json"
+    history_payload = {
+        "status": "ok",
+        "run_id": run_id,
+        "request_fingerprint": fingerprint,
+        "runtime_channel": channel,
+        "trace_id": trace_id,
+    }
+    _write_json(history_path, history_payload)
+    last_path = tmp_path / "mutable-last.json"
+    _write_json(
+        last_path,
+        {
+            "status": "error",
+            "run_id": "later-failed-run",
+            "request_fingerprint": fingerprint,
+            "runtime_channel": channel,
+            "trace_id": "later-failed-trace",
+        },
+    )
+    runtime_payload: dict[str, object] = {
+        "run_id": run_id,
+        "request_fingerprint": fingerprint,
+        "runtime_channel": channel,
+        "trace_id": trace_id,
+        "request": {"end_date": "2026-09-08"},
+        "report_history_dir": str(history_dir),
+        "report_last_path": str(last_path),
+    }
+
+    resolved = weights_service._read_bound_research_replay_report(runtime_payload)
+
+    assert resolved == (history_path, history_payload)
+
+
+def test_research_replay_reader_rejects_last_with_different_runtime_identity(tmp_path: Path) -> None:
+    last_path = tmp_path / "mutable-last.json"
+    _write_json(
+        last_path,
+        {
+            "status": "ok",
+            "run_id": "later-run",
+            "request_fingerprint": "fingerprint",
+            "runtime_channel": "channel",
+            "trace_id": "later-trace",
+        },
+    )
+
+    resolved = weights_service._read_bound_research_replay_report(
+        {
+            "run_id": "successful-run",
+            "request_fingerprint": "fingerprint",
+            "runtime_channel": "channel",
+            "trace_id": "successful-trace",
+            "report_last_path": str(last_path),
+        }
+    )
+
+    assert resolved is None
+
+
+def test_fair25d_fingerprint_mismatch_reports_missing_bound_report_separately(
+    tmp_path: Path,
+) -> None:
+    last_path = tmp_path / "mutable-last.json"
+    _write_json(
+        last_path,
+        {
+            "run_id": "later-run",
+            "request_fingerprint": "recorded",
+            "runtime_channel": "channel",
+            "trace_id": "later-trace",
+        },
+    )
+
+    result = weights_service._classify_research_fair25d_fingerprint_mismatch(
+        runtime_payload={
+            "run_id": "successful-run",
+            "request_fingerprint": "recorded",
+            "runtime_channel": "channel",
+            "trace_id": "successful-trace",
+            "report_last_path": str(last_path),
+        },
+        request={"trader_types": ["stable"]},
+        recorded_fingerprint="recorded",
+        expected_fingerprint="expected",
+    )
+
+    assert result["reason"] == "research_fair25d_bound_replay_report_unavailable"
+    assert result["current_incumbents_match_frozen"] is False
+
+
 def test_fair25d_fingerprint_mismatch_distinguishes_contract_upgrade(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -255,7 +354,13 @@ def test_fair25d_fingerprint_mismatch_distinguishes_contract_upgrade(
     replay_path = tmp_path / "replay.json"
     _write_json(
         replay_path,
-        {"results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}}},
+        {
+            "run_id": "run-1",
+            "request_fingerprint": "legacy-contract-fingerprint",
+            "runtime_channel": "channel-1",
+            "trace_id": "trace-1",
+            "results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}},
+        },
     )
     monkeypatch.setattr(
         weights_service,
@@ -264,7 +369,13 @@ def test_fair25d_fingerprint_mismatch_distinguishes_contract_upgrade(
     )
 
     result = weights_service._classify_research_fair25d_fingerprint_mismatch(
-        runtime_payload={"report_last_path": str(replay_path)},
+        runtime_payload={
+            "run_id": "run-1",
+            "request_fingerprint": "legacy-contract-fingerprint",
+            "runtime_channel": "channel-1",
+            "trace_id": "trace-1",
+            "report_last_path": str(replay_path),
+        },
         request={"trader_types": ["stable"]},
         recorded_fingerprint="legacy-contract-fingerprint",
         expected_fingerprint="current-contract-fingerprint",
@@ -282,7 +393,13 @@ def test_fair25d_fingerprint_mismatch_keeps_incumbent_change_reason(
     replay_path = tmp_path / "replay.json"
     _write_json(
         replay_path,
-        {"results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}}},
+        {
+            "run_id": "run-2",
+            "request_fingerprint": "recorded-fingerprint",
+            "runtime_channel": "channel-2",
+            "trace_id": "trace-2",
+            "results": {"current_incumbents_snapshot": {"stock_selector": {"version_id": "v1"}}},
+        },
     )
     monkeypatch.setattr(
         weights_service,
@@ -291,7 +408,13 @@ def test_fair25d_fingerprint_mismatch_keeps_incumbent_change_reason(
     )
 
     result = weights_service._classify_research_fair25d_fingerprint_mismatch(
-        runtime_payload={"report_last_path": str(replay_path)},
+        runtime_payload={
+            "run_id": "run-2",
+            "request_fingerprint": "recorded-fingerprint",
+            "runtime_channel": "channel-2",
+            "trace_id": "trace-2",
+            "report_last_path": str(replay_path),
+        },
         request={"trader_types": ["stable"]},
         recorded_fingerprint="recorded-fingerprint",
         expected_fingerprint="current-incumbents-fingerprint",

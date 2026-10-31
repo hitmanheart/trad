@@ -88,6 +88,9 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.RL_TRAINING] = self._make_business_handler(
             self._host_business_executor("_execute_rl_training_task")
         )
+        handlers[DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK] = self._make_business_handler(
+            self._host_business_executor("_execute_rl_policy_raw_oos_recheck")
+        )
         handlers[DataUpdateTaskType.MARKET_ENV_TRAINING] = self._make_business_handler(
             self._host_business_executor("_execute_market_env_training_task")
         )

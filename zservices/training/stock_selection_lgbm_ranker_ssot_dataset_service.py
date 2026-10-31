@@ -14,8 +14,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
+import pickle
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -59,6 +62,7 @@ from share.validation import (
     validate_feature_matrix_contract,
 )
 from zinfra.logging import get_logger
+from zservices.data.trad_data_snapshot_runtime import read_snapshot_generation_marker
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers as _scan_helpers
 
@@ -113,6 +117,7 @@ _R1_FUTURE_RETURN_HORIZONS = (5, 10, 12, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
+_SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION = "shared_dataset_scan_checkpoint_v1"
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
 _V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
@@ -950,6 +955,63 @@ def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
         feature_date_hist=deque(maxlen=61),
         current_price_factor=1.0,
     )
+
+
+def _shared_scan_checkpoint_sha256(payload: object) -> str:
+    raw = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _shared_scan_checkpoint_file_identity(paths: Sequence[Path]) -> list[JsonDict]:
+    rows: list[JsonDict] = []
+    for path in paths:
+        try:
+            stat = path.stat()
+        except OSError:
+            rows.append({"name": str(path.name), "missing": True})
+            continue
+        rows.append(
+            {
+                "name": str(path.name),
+                "size": int(stat.st_size),
+            }
+        )
+    return rows
+
+
+def _shared_scan_snapshot_generation_identity() -> JsonDict:
+    try:
+        unified_root = PathManager().get_data_dir()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return {"status": "unavailable"}
+    return read_snapshot_generation_marker(unified_root=unified_root)
+
+
+def _write_shared_scan_checkpoint(path: Path, payload: JsonDict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    with temporary.open("wb") as handle:
+        pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temporary.replace(path)
+
+
+def _read_shared_scan_checkpoint(path: Path) -> JsonDict | None:
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as handle:
+            payload = pickle.load(handle)
+    except (OSError, EOFError, pickle.PickleError, TypeError, ValueError, AttributeError):
+        return None
+    return dict(payload) if isinstance(payload, Mapping) else None
 
 
 def _append_roll_sum(q: deque[float], *, x: float, current_sum: float) -> float:
@@ -2209,6 +2271,7 @@ def build_ssot_ranker_datasets_shared_scan(
     max_symbols_per_day: int | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     market_env_model_version_id: str = "",
+    checkpoint_path: Path | None = None,
 ) -> tuple[dict[str, JsonDict], dict[str, JsonDict]]:
     """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
 
@@ -2462,7 +2525,85 @@ def build_ssot_ranker_datasets_shared_scan(
     sector_summary_row_by_date = support_context["sector_summary_row_by_date"]
     structure_intent_by_date = support_context["structure_intent_by_date"]
 
-    for day_idx, p in enumerate(paths):
+    checkpoint_file = Path(checkpoint_path) if checkpoint_path is not None else None
+    checkpoint_identity: JsonDict = {
+        "schema_version": _SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION,
+        "trader_types": sorted(req_by_trader),
+        "requests": {
+            str(tt): {
+                "config": dict(_dict_str_any(stats_by_trader[tt].get("config"))),
+                "include_splits": list(req_by_trader[tt].include_splits),
+            }
+            for tt in sorted(req_by_trader)
+        },
+        "calendar_dates": list(calendar_iso),
+        "snapshot_generation": _shared_scan_snapshot_generation_identity(),
+        "stock_daily_files": _shared_scan_checkpoint_file_identity(paths),
+        "market_env_model_version_id": str(market_env_model_version_id or ""),
+        "market_env_daily_facts_binding": dict(market_env_daily_facts_binding),
+        "industry_code_map": dict(industry_code_map),
+        "feature_flags": dict(feature_flags),
+    }
+    checkpoint_digest = _shared_scan_checkpoint_sha256(checkpoint_identity)
+    resume_day_index = 0
+    if checkpoint_file is not None and checkpoint_file.exists():
+        existing_checkpoint = _read_shared_scan_checkpoint(checkpoint_file)
+        if existing_checkpoint is None:
+            raise ValueError("shared_dataset_checkpoint_corrupt")
+        if (
+            existing_checkpoint.get("schema_version") != _SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION
+            or str(existing_checkpoint.get("identity_digest") or "") != checkpoint_digest
+        ):
+            raise ValueError("shared_dataset_checkpoint_identity_mismatch")
+        resume_day_index = _int_or_zero(existing_checkpoint.get("next_day_index"))
+        if resume_day_index < 0 or resume_day_index > len(paths):
+            raise ValueError("shared_dataset_checkpoint_index_invalid")
+        expected_last_date = paths[resume_day_index - 1].name[:8] if resume_day_index else ""
+        if str(existing_checkpoint.get("last_snapshot_yyyymmdd") or "") != expected_last_date:
+            raise ValueError("shared_dataset_checkpoint_date_continuity_invalid")
+        saved_paths = existing_checkpoint.get("path_names")
+        if (list(saved_paths) if isinstance(saved_paths, list) else []) != [p.name for p in paths]:
+            raise ValueError("shared_dataset_checkpoint_paths_mismatch")
+        saved_states = existing_checkpoint.get("states")
+        saved_parts = existing_checkpoint.get("parts_by_trader")
+        saved_stats = existing_checkpoint.get("stats_by_trader")
+        if not all(isinstance(value, dict) for value in (saved_states, saved_parts, saved_stats)):
+            raise ValueError("shared_dataset_checkpoint_payload_invalid")
+        saved_parts_map = cast(dict[str, object], saved_parts)
+        saved_stats_map = cast(dict[str, object], saved_stats)
+        if set(saved_parts_map) != set(req_by_trader) or set(saved_stats_map) != set(req_by_trader):
+            raise ValueError("shared_dataset_checkpoint_trader_scope_invalid")
+        states = cast(dict[str, _SymbolState], saved_states)
+        parts_by_trader = cast(dict[str, JsonDict], saved_parts)
+        stats_by_trader = cast(dict[str, JsonDict], saved_stats)
+        groups_emitted_total = _int_or_zero(existing_checkpoint.get("groups_emitted_total"))
+        build_profile = cast(dict[str, dict[str, float]], existing_checkpoint.get("build_profile") or {})
+
+    def _persist_scan_checkpoint(*, next_day_index: int, last_snapshot_yyyymmdd: str) -> None:
+        if checkpoint_file is None:
+            return
+        _write_shared_scan_checkpoint(
+            checkpoint_file,
+            {
+                "schema_version": _SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION,
+                "identity_digest": checkpoint_digest,
+                "identity": checkpoint_identity,
+                "status": "running",
+                "next_day_index": int(next_day_index),
+                "last_snapshot_yyyymmdd": str(last_snapshot_yyyymmdd),
+                "path_names": [p.name for p in paths],
+                "states": states,
+                "parts_by_trader": parts_by_trader,
+                "stats_by_trader": stats_by_trader,
+                "groups_emitted_total": int(groups_emitted_total),
+                "build_profile": build_profile,
+            },
+        )
+
+    if resume_day_index:
+        _maybe_report_progress(day_index=resume_day_index - 1, snapshot_date=paths[resume_day_index - 1].name[:8])
+
+    for day_idx, p in enumerate(paths[resume_day_index:], start=resume_day_index):
         as_of_date = _yyyymmdd_to_iso(p.name[:8])
         as_of_yyyymmdd = p.name[:8]
         stage_started_at = time.perf_counter()
@@ -3050,6 +3191,7 @@ def build_ssot_ranker_datasets_shared_scan(
             _increment_stats_counter(stats, "splits", str(split))
             groups_emitted_total += 1
         _add_build_profile_elapsed(build_profile, "group_finalize_numpy", time.perf_counter() - stage_started_at)
+        _persist_scan_checkpoint(next_day_index=day_idx + 1, last_snapshot_yyyymmdd=as_of_yyyymmdd)
 
     shared_build_profile = _finalize_build_profile(build_profile, total_seconds=float(time.time() - build_started_at))
     for tt, stats in list(stats_by_trader.items()):
@@ -3060,6 +3202,24 @@ def build_ssot_ranker_datasets_shared_scan(
                 "phase_rows": [dict(item) for item in _list_any(shared_build_profile.get("phase_rows")) if isinstance(item, Mapping)],
             }
             stats_by_trader[tt] = _finalize_future_return_diag_stats(stats)
+    if checkpoint_file is not None:
+        _write_shared_scan_checkpoint(
+            checkpoint_file,
+            {
+                "schema_version": _SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION,
+                "identity_digest": checkpoint_digest,
+                "identity": checkpoint_identity,
+                "status": "completed",
+                "next_day_index": int(len(paths)),
+                "last_snapshot_yyyymmdd": str(paths[-1].name[:8]) if paths else "",
+                "path_names": [p.name for p in paths],
+                "states": states,
+                "parts_by_trader": parts_by_trader,
+                "stats_by_trader": stats_by_trader,
+                "groups_emitted_total": int(groups_emitted_total),
+                "build_profile": build_profile,
+            },
+        )
     return parts_by_trader, stats_by_trader
 
 

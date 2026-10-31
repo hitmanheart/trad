@@ -16,6 +16,8 @@ from typing import Protocol, TypedDict, runtime_checkable
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
     STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
     STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
@@ -81,6 +83,10 @@ class _LGBMTrainingRecipe(TypedDict, total=False):
 @runtime_checkable
 class _Closeable(Protocol):
     def close(self) -> object: ...
+
+
+class _StockSelectorRegistryReader(Protocol):
+    def get_current(self, env_tag: str) -> Mapping[str, object] | None: ...
 
 
 LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS = (
@@ -340,6 +346,8 @@ def _build_per_trader_prequential_oos_evidence(
     max_date_yyyymmdd: str,
     comparison_mode: str = "recipe_delta_paired_v1",
     market_env_model_version_id: str = "",
+    market_env_source_scope: str = "formal_registry",
+    market_env_shadow_binding: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Partition OOS only by label maturity; registry and promotion remain single-path."""
     if not callable(build_evidence):
@@ -354,6 +362,38 @@ def _build_per_trader_prequential_oos_evidence(
     evidence_by_lookahead: JsonDict = {}
     promotion_eligible: set[str] = set()
     blocked_reasons: JsonDict = {}
+    from zservices.training.lgbm_training_runtime import (
+        prepare_prequential_oos_market_env_input_binding,
+    )
+
+    market_env_binding, market_env_preflight = prepare_prequential_oos_market_env_input_binding(
+        trading_days=trading_days,
+        label_lookahead_trading_days=sorted(grouped),
+        candidate_recipe=candidate_recipe,
+        incumbent_recipe=incumbent_recipe,
+        comparison_mode=comparison_mode,
+        market_env_source_scope=market_env_source_scope,
+        market_env_shadow_binding=market_env_shadow_binding,
+        evidence_id=evidence_id,
+    )
+    if market_env_binding is None:
+        return {
+            "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+            "scope": "selector_raw_posterior_only",
+            "comparison_mode": comparison_mode,
+            "status": "blocked",
+            "reason": str(market_env_preflight.get("reason") or "prequential_oos_market_env_input_unavailable"),
+            "evidence_id": evidence_id,
+            "fold_count": 4,
+            "maturity_partitioning": "per_trader_v1",
+            "market_env_model_version_id": "",
+            "market_env_input_preflight": dict(market_env_preflight),
+            "promotion_eligible_traders": [],
+            "evidence_by_lookahead": {},
+        }
+    bound_market_env_model_version_id = str(
+        market_env_binding.identity.get("market_env_model_version_id") or ""
+    ).strip()
     for lookahead, scope in sorted(grouped.items()):
         scoped_evidence = build_evidence(
             runtime_dir=runtime_dir,
@@ -366,31 +406,33 @@ def _build_per_trader_prequential_oos_evidence(
             trader_types=list(scope),
             max_date_yyyymmdd=max_date_yyyymmdd,
             comparison_mode=comparison_mode,
-            market_env_model_version_id=str(
-                market_env_model_version_id or ""
-            ).strip(),
+            market_env_model_version_id=bound_market_env_model_version_id,
+            market_env_input_binding=market_env_binding,
         )
         evidence = _as_dict(scoped_evidence)
         status = str(evidence.get("status") or "blocked")
-        if str(evidence.get("market_env_model_version_id") or "").strip() != str(
-            market_env_model_version_id or ""
-        ).strip():
-            status = "blocked"
-            evidence = {
-                **evidence,
-                "status": "blocked",
-                "reason": "market_env_model_version_invalid",
-            }
-        elif (
+        metric_contract_invalid = (
             str(evidence.get("schema_version") or "") != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
             or str(evidence.get("sample_weight_anchor_policy") or "") != STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY
             or _int_metadata_or_default(evidence.get("promotion_topk"), 0) != int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK)
-        ):
+        )
+        if metric_contract_invalid and status in {"passed", "partial_passed"}:
             status = "blocked"
             evidence = {
                 **evidence,
                 "status": "blocked",
                 "reason": "prequential_oos_promotion_metric_contract_invalid",
+            }
+        elif (
+            str(evidence.get("market_env_model_version_id") or "").strip()
+            != bound_market_env_model_version_id
+            or _as_dict(evidence.get("market_env_input_identity")) != market_env_binding.identity
+        ):
+            status = "blocked"
+            evidence = {
+                **evidence,
+                "status": "blocked",
+                "reason": "market_env_model_version_invalid",
             }
         eligible = {str(item).strip().lower() for item in _as_list(evidence.get("promotion_eligible_traders")) if str(item).strip().lower() in scope}
         if status not in {"passed", "partial_passed"}:
@@ -420,14 +462,192 @@ def _build_per_trader_prequential_oos_evidence(
         "promotion_horizon_days_by_trader": {trader: int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader]) for trader in trader_types},
         "label_lookahead_trading_days_by_trader": dict(lookahead_by_trader),
         "market_env_model_version_id": str(
-            market_env_model_version_id or ""
+            bound_market_env_model_version_id
         ).strip(),
+        "market_env_source_scope": str(
+            market_env_binding.identity.get("model_source_scope") or ""
+        ),
+        "market_env_input_identity": dict(market_env_binding.identity),
         "promotion_eligible_traders": sorted(promotion_eligible),
         "blocked_reasons_by_lookahead": blocked_reasons,
         "evidence_by_lookahead": evidence_by_lookahead,
         "candidate_recipe": dict(candidate_recipe),
         "incumbent_recipe": dict(incumbent_recipe),
     }
+
+
+def _execute_research_only_lgbm_oos(
+    *,
+    task: DataUpdateTask,
+    runtime_dir: Path,
+    model_dir: Path,
+    trace_id: str,
+    build_evidence: object,
+    registry: _StockSelectorRegistryReader,
+    required_traders: list[str],
+) -> bool:
+    """Run one research OOS request against one immutable snapshot generation."""
+    from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
+
+    if str(task.metadata.get("execution_lane") or "").strip() != "research_iofast":
+        return _execute_research_only_lgbm_oos_locked(
+            task=task,
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            trace_id=trace_id,
+            build_evidence=build_evidence,
+            registry=registry,
+            required_traders=required_traders,
+        )
+    try:
+        with hold_unified_snapshot_read_lease(purpose=f"prequential_oos__{trace_id}"):
+            return _execute_research_only_lgbm_oos_locked(
+                task=task,
+                runtime_dir=runtime_dir,
+                model_dir=model_dir,
+                trace_id=trace_id,
+                build_evidence=build_evidence,
+                registry=registry,
+                required_traders=required_traders,
+            )
+    except (RuntimeError, OSError, TypeError, ValueError) as exc:
+        task.error_message = f"research_only_oos_snapshot_read_lease_unavailable:{exc}"
+        task.max_retries = 0
+        return False
+
+
+def _execute_research_only_lgbm_oos_locked(
+    *,
+    task: DataUpdateTask,
+    runtime_dir: Path,
+    model_dir: Path,
+    trace_id: str,
+    build_evidence: object,
+    registry: _StockSelectorRegistryReader,
+    required_traders: list[str],
+) -> bool:
+    """Run selector OOS in an isolated lane before any formal-training code."""
+    if not bool(task.metadata.get("research_only_oos")):
+        return False
+    if str(task.metadata.get("training_release_lane") or "").strip() != "research_only":
+        task.error_message = "research_only_oos_release_lane_missing"
+        return False
+    if task.metadata.get("registry_write_enabled") is not False or task.metadata.get("no_promotion") is not True:
+        task.error_message = "research_only_oos_formal_side_effect_guard_missing"
+        return False
+    as_of_date = str(task.metadata.get("frozen_as_of_date") or task.metadata.get("as_of_date") or "").strip()
+    try:
+        cutoff = datetime.strptime(as_of_date, "%Y-%m-%d").date()
+    except ValueError:
+        task.error_message = "research_only_oos_invalid_frozen_as_of_date"
+        return False
+    raw_trader_types = task.metadata.get("trader_types")
+    trader_types = (
+        [str(item).strip().lower() for item in raw_trader_types if str(item).strip()]
+        if isinstance(raw_trader_types, list)
+        else []
+    )
+    if sorted(set(trader_types)) != sorted(required_traders):
+        task.error_message = "research_only_oos_trader_scope_invalid"
+        return False
+    candidate_recipe = _as_dict(task.metadata.get("candidate_recipe"))
+    incumbent_recipe = _as_dict(task.metadata.get("incumbent_recipe"))
+    lookahead = _as_dict(task.metadata.get("label_lookahead_by_trader"))
+    if not candidate_recipe or not incumbent_recipe or any(_int_metadata_or_default(lookahead.get(trader), 0) <= 0 for trader in trader_types):
+        task.error_message = "research_only_oos_frozen_inputs_missing"
+        return False
+    for recipe_role, recipe in (("candidate", candidate_recipe), ("incumbent", incumbent_recipe)):
+        if bool(recipe.get("market_state_weight_enabled")):
+            profile = str(recipe.get("market_state_weight_profile") or "").strip()
+            if profile != STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE:
+                task.error_message = (
+                    f"research_only_oos_unsupported_market_state_weight_profile:{recipe_role}:{profile or 'missing'}"
+                )
+                return False
+    daily_dir = get_path_manager().get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    trading_days = [day for day in _list_stock_daily_snapshot_days(daily_dir=daily_dir) if day <= cutoff.strftime("%Y%m%d")]
+    if not trading_days or trading_days[-1] != cutoff.strftime("%Y%m%d"):
+        task.error_message = "research_only_oos_cutoff_snapshot_missing"
+        return False
+    evidence_id = f"{str(task.metadata.get('research_run_id') or task.task_id).strip()}__prequential_oos"
+    current_registry = _as_dict(registry.get_current("global") or {})
+    from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
+
+    market_env_source_scope = str(task.metadata.get("market_env_source_scope") or "formal_registry").strip()
+    market_env_shadow_binding = _as_dict(task.metadata.get("market_env_shadow_binding"))
+    if market_env_source_scope == "formal_registry":
+        market_env_context = _as_dict(resolve_active_market_env_model_context())
+        market_env_model_version_id = str(task.metadata.get("market_env_model_version_id") or market_env_context.get("model_version_id") or "").strip()
+        if not market_env_model_version_id:
+            task.error_message = "research_only_oos_market_env_identity_missing"
+            return False
+        if market_env_shadow_binding:
+            task.error_message = "formal_oos_shadow_binding_forbidden"
+            return False
+    elif market_env_source_scope == "research_only_shadow":
+        market_env_model_version_id = ""
+        if not market_env_shadow_binding:
+            task.error_message = "research_only_oos_shadow_binding_missing"
+            return False
+    else:
+        task.error_message = "research_only_oos_market_env_source_scope_invalid"
+        return False
+    evidence = _build_per_trader_prequential_oos_evidence(
+        build_evidence=build_evidence,
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        evidence_id=evidence_id,
+        trading_days=trading_days,
+        lookahead_by_trader=lookahead,
+        candidate_recipe=candidate_recipe,
+        incumbent_recipe=incumbent_recipe,
+        trader_types=trader_types,
+        max_date_yyyymmdd=cutoff.strftime("%Y%m%d"),
+        comparison_mode=str(task.metadata.get("comparison_mode") or "recipe_delta_paired_v1"),
+        market_env_model_version_id=market_env_model_version_id,
+        market_env_source_scope=market_env_source_scope,
+        market_env_shadow_binding=market_env_shadow_binding or None,
+    )
+    resolved_evidence_id = str(evidence.get("evidence_id") or "").strip()
+    expected_evidence_id = f"{str(task.metadata.get('research_run_id') or task.task_id).strip()}__prequential_oos"
+    if not resolved_evidence_id:
+        task.error_message = "research_only_oos_evidence_id_missing"
+        task.max_retries = 0
+        return False
+    if resolved_evidence_id != expected_evidence_id or any(
+        part in resolved_evidence_id for part in ("/", "\\", "..")
+    ):
+        task.error_message = "research_only_oos_evidence_id_mismatch"
+        task.max_retries = 0
+        return False
+    evidence_root = runtime_dir / "stock_selector_prequential_oos" / resolved_evidence_id
+    evidence_path = evidence_root / "prequential_oos_evidence.json"
+    AtomicFileWriter(evidence_path).write_json_atomic(
+        evidence_path.as_posix(),
+        evidence,
+        backup=False,
+    )
+    evidence["evidence_path"] = evidence_path.as_posix()
+    task.metadata["prequential_oos_evidence_path"] = (
+        evidence_path.relative_to(runtime_dir).as_posix()
+    )
+    task.metadata["lgbm_weekly_training"] = {
+        "success": str(evidence.get("status") or "blocked") in {"passed", "partial_passed", "blocked"},
+        "status": "research_only_completed",
+        "research_only": True,
+        "registry_write_enabled": False,
+        "no_promotion": True,
+        "research_run_id": str(task.metadata.get("research_run_id") or ""),
+        "as_of_date": as_of_date,
+        "trader_types": trader_types,
+        "market_env_source_scope": market_env_source_scope,
+        "evidence": evidence,
+        "trace_id": trace_id,
+        "formal_registry_read_identity": str(current_registry.get("version_id") or current_registry.get("artifact_id") or ""),
+    }
+    task.error_message = "" if str(evidence.get("status") or "") in {"passed", "partial_passed", "blocked"} else str(evidence.get("reason") or "research_only_oos_failed")
+    task.max_retries = 0
+    return not task.error_message
 
 
 def _int_metadata_or_default(value: object, default: int) -> int:
@@ -783,6 +1003,17 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         pm = get_path_manager()
         runtime_dir = pm.get_runtime_dir()
         model_dir = pm.get_model_dir()
+        if bool(task.metadata.get("research_only_oos")):
+            research_registry = get_stock_selector_config_registry(bootstrap=False)
+            return _execute_research_only_lgbm_oos(
+                task=task,
+                runtime_dir=runtime_dir,
+                model_dir=model_dir,
+                trace_id=trace_id,
+                build_evidence=build_prequential_weekly_oos_evidence,
+                registry=research_registry,
+                required_traders=list(REQUIRED_TRADERS),
+            )
         explicit_oos_evidence_path = str(task.metadata.get("prequential_oos_evidence_path") or "").strip()
         explicit_oos_evidence: JsonDict = {}
         if explicit_oos_evidence_path:
@@ -807,10 +1038,19 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         previous_train_meta = _as_dict(task.metadata.get("lgbm_weekly_training"))
         previous_job_id = str(previous_train_meta.get("job_id") or "").strip()
         job_id = str(task.metadata.get("job_id") or "").strip() or previous_job_id or (f"weekly_lgbm__{task.task_id}__{_new_lgbm_job_id()}")
+        research_run_id = (
+            str(task.metadata.get("research_run_id") or "").strip()
+            or job_id
+        )
         trader_types = task.metadata.get("trader_types")
         trader_list = [str(x).strip().lower() for x in trader_types if str(x).strip()] if isinstance(trader_types, list) else None
         requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
         is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
+        is_scheduled_weekly_workflow = (
+            str(task.metadata.get("training_chain_source") or "").strip()
+            == "stock_selection_lgbm_weekly_workflow"
+        )
+        oos_comparison_mode = "weekly_refresh_vs_prior_week_hold_v1"
         prequential_oos_evidence: JsonDict | None = None
         deployment_trader_scope = list(requested_trader_scope)
         daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -830,6 +1070,10 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         has_explicit_recipe = isinstance(explicit_recipe, dict)
         if isinstance(explicit_recipe, dict):
             _apply_lgbm_recipe_overrides(candidate_recipe, explicit_recipe)
+        elif is_full_formal_scope and is_scheduled_weekly_workflow and not explicit_oos_evidence:
+            candidate_recipe["feature_set_version_override"] = (
+                STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION
+            )
         recipe_deviation = _formal_lgbm_recipe_deviation(candidate_recipe)
         if recipe_deviation:
             task.error_message = recipe_deviation
@@ -845,19 +1089,48 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         current_registry = registry.get_current("global") or {}
         current_registry_metadata = _as_dict(_as_dict(current_registry).get("metadata"))
         if is_full_formal_scope and not explicit_oos_evidence:
-            transition_preview = validate_price_contract_transition(
-                {
-                    "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
-                    "candidate_recipe": dict(candidate_recipe),
-                },
-                current_metadata=current_registry_metadata,
-                target_trader_types=set(requested_trader_scope),
-            )
             if has_explicit_recipe:
                 transition_reason = "explicit_recipe_requires_completed_recipe_delta_oos_evidence"
+                transition_preview: JsonDict = {
+                    "ready": False,
+                    "reason": transition_reason,
+                }
+            elif is_scheduled_weekly_workflow:
+                weekly_preview = validate_price_contract_transition(
+                    {
+                        "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+                        "candidate_recipe": dict(candidate_recipe),
+                    },
+                    current_metadata=current_registry_metadata,
+                    target_trader_types=set(requested_trader_scope),
+                )
+                if bool(weekly_preview.get("ready")):
+                    oos_comparison_mode = "weekly_refresh_vs_prior_week_hold_v1"
+                    transition_preview = weekly_preview
+                else:
+                    oos_comparison_mode = "recipe_delta_paired_v1"
+                    transition_preview = validate_price_contract_transition(
+                        {
+                            "comparison_mode": oos_comparison_mode,
+                            "candidate_recipe": dict(candidate_recipe),
+                        },
+                        current_metadata=current_registry_metadata,
+                        target_trader_types=set(requested_trader_scope),
+                    )
             else:
-                transition_reason = str(transition_preview.get("reason") or "price_contract_transition_not_ready")
-            if has_explicit_recipe or not bool(transition_preview.get("ready")):
+                oos_comparison_mode = "weekly_refresh_vs_prior_week_hold_v1"
+                transition_preview = validate_price_contract_transition(
+                    {
+                        "comparison_mode": oos_comparison_mode,
+                        "candidate_recipe": dict(candidate_recipe),
+                    },
+                    current_metadata=current_registry_metadata,
+                    target_trader_types=set(requested_trader_scope),
+                )
+            transition_reason = str(
+                transition_preview.get("reason") or "price_contract_transition_not_ready"
+            )
+            if not bool(transition_preview.get("ready")):
                 task.error_message = transition_reason
                 task.metadata["lgbm_weekly_training"] = {
                     "success": False,
@@ -922,7 +1195,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             and previous_oos_evidence
             and str(previous_manifest.get("job_id") or "").strip() == str(job_id)
             and str(previous_manifest.get("as_of_date") or "").strip() == str(as_of_date)
-            and str(previous_oos_evidence.get("evidence_id") or "").strip() == f"{job_id}__prequential_oos"
+            and str(previous_oos_evidence.get("evidence_id") or "").strip()
+            == f"{research_run_id}__prequential_oos"
             and str(previous_oos_evidence.get("market_env_model_version_id") or "").strip()
             == market_env_model_version_id
             and bool(
@@ -1007,14 +1281,14 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                         build_evidence=build_prequential_weekly_oos_evidence,
                         runtime_dir=runtime_dir,
                         model_dir=model_dir,
-                        evidence_id=f"{job_id}__prequential_oos",
+                        evidence_id=f"{research_run_id}__prequential_oos",
                         trading_days=available_trading_days,
                         lookahead_by_trader=lookahead_by_trader,
                         candidate_recipe=candidate_recipe,
                         incumbent_recipe=incumbent_recipe,
                         trader_types=requested_trader_scope,
                         max_date_yyyymmdd=str(end_ymd),
-                        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+                        comparison_mode=oos_comparison_mode,
                         market_env_model_version_id=market_env_model_version_id,
                     )
             eligible_traders = _validated_prequential_promotion_eligible_traders(

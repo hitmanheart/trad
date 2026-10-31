@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import pickle
 from dataclasses import dataclass, replace
@@ -53,6 +54,124 @@ def _promotion_test_diagnostics(
             }
         }
     }
+
+
+def test_prequential_oos_checkpoint_result_requires_complete_existing_artifacts(tmp_path: Path) -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _prequential_oos_checkpoint_result,
+        _prequential_oos_write_checkpoint,
+    )
+
+    result_path = tmp_path / "result.json"
+    _prequential_oos_write_checkpoint(result_path, {"success": True, "models": []})
+    phase = {
+        "success": True,
+        "completed": True,
+        "result_path": str(result_path),
+        "artifact_paths": [str(result_path)],
+    }
+    assert _prequential_oos_checkpoint_result(phase) == {"success": True, "models": []}
+    result_path.unlink()
+    assert _prequential_oos_checkpoint_result(phase) is None
+
+
+def test_shared_scan_checkpoint_is_atomic_and_rejects_truncated_payload(tmp_path: Path) -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _read_shared_scan_checkpoint,
+        _write_shared_scan_checkpoint,
+    )
+
+    checkpoint_path = tmp_path / "shared_scan.pkl"
+    payload = {
+        "schema_version": "shared_dataset_scan_checkpoint_v1",
+        "next_day_index": 2,
+        "path_names": ["20260101_stock_daily.csv", "20260102_stock_daily.csv"],
+        "states": {},
+        "parts_by_trader": {},
+        "stats_by_trader": {},
+    }
+    _write_shared_scan_checkpoint(checkpoint_path, payload)
+    assert _read_shared_scan_checkpoint(checkpoint_path) == payload
+    checkpoint_path.write_bytes(b"truncated")
+    assert _read_shared_scan_checkpoint(checkpoint_path) is None
+
+
+def test_snapshot_generation_marker_is_explicit_and_fail_closed(tmp_path: Path) -> None:
+    from zservices.data.trad_data_snapshot_runtime import read_snapshot_generation_marker
+
+    assert read_snapshot_generation_marker(unified_root=tmp_path)["status"] == "missing"
+    marker = tmp_path / ".trad_snapshot_generation.json"
+    marker.write_text(
+        json.dumps(
+            {
+                "schema_version": "trad_data_snapshot_generation_v1",
+                "status": "ready",
+                "generation_id": "generation_a",
+                "required_end_ymd": "20261026",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert read_snapshot_generation_marker(unified_root=tmp_path) == {
+        "status": "ready",
+        "schema_version": "trad_data_snapshot_generation_v1",
+        "generation_id": "generation_a",
+        "required_end_ymd": "20261026",
+    }
+
+
+def test_prequential_shared_scan_checkpoint_is_evidence_scoped_and_stable(tmp_path: Path) -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _prequential_oos_shared_scan_checkpoint_path,
+    )
+
+    first = _prequential_oos_shared_scan_checkpoint_path(
+        evidence_root=tmp_path / "run_a",
+        phase_id="fold:1:incumbent",
+    )
+    assert first == _prequential_oos_shared_scan_checkpoint_path(
+        evidence_root=tmp_path / "run_a",
+        phase_id="fold:1:incumbent",
+    )
+    assert first != _prequential_oos_shared_scan_checkpoint_path(
+        evidence_root=tmp_path / "run_a",
+        phase_id="fold:1:candidate",
+    )
+    assert first != _prequential_oos_shared_scan_checkpoint_path(
+        evidence_root=tmp_path / "run_b",
+        phase_id="fold:1:incumbent",
+    )
+    assert first.parent.parent == tmp_path / "run_a" / "checkpoints"
+    assert first.name == "shared_dataset_checkpoint.pkl"
+
+
+def test_prequential_run_checkpoint_is_scoped_to_snapshot_generation(tmp_path: Path) -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _prequential_oos_run_checkpoint_path,
+    )
+
+    first = _prequential_oos_run_checkpoint_path(
+        evidence_root=tmp_path,
+        snapshot_generation={
+            "status": "ready",
+            "schema_version": "trad_data_snapshot_generation_v1",
+            "generation_id": "generation_a",
+        },
+    )
+    assert first.name.startswith("run_state__snapshot_")
+    assert first != _prequential_oos_run_checkpoint_path(
+        evidence_root=tmp_path,
+        snapshot_generation={
+            "status": "ready",
+            "schema_version": "trad_data_snapshot_generation_v1",
+            "generation_id": "generation_b",
+        },
+    )
+    with pytest.raises(ValueError, match="snapshot_generation_unavailable"):
+        _prequential_oos_run_checkpoint_path(
+            evidence_root=tmp_path,
+            snapshot_generation={"status": "missing"},
+        )
 
 
 def test_prequential_metric_uses_trader_business_horizon_not_model_fallback() -> None:
@@ -219,6 +338,69 @@ def _require_str_list(value: object) -> list[str]:
     assert isinstance(value, list)
     assert all(isinstance(item, str) for item in value)
     return value
+
+
+@pytest.fixture(autouse=True)
+def _bind_prequential_market_env_facts_for_unit_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep runtime tests isolated while exercising the explicit PIT contract."""
+    from zservices.training import lgbm_training_runtime as runtime_mod
+
+    dates = pd.date_range("2024-01-01", "2026-12-31", freq="D", name="trade_date")
+    frame = pd.DataFrame(
+        {"market_env_model_version_id": ["market_env_frozen_v1"] * len(dates)},
+        index=dates,
+    )
+    identity: dict[str, object] = {
+        "identity_schema": "selector_prequential_market_env_input_v2_source_scope",
+        "model_source_scope": "formal_registry",
+        "market_env_model_version_id": "market_env_frozen_v1",
+        "model_fit_end_date": "2024-01-01",
+        "pit_training_cutoff_date": "2024-01-01",
+        "index_symbol": "000001.SH",
+        "required_range_start_date": "2024-01-01",
+        "required_range_end_date": "2026-12-31",
+        "facts_range_start_date": "2024-01-01",
+        "facts_range_end_date": "2026-12-31",
+        "facts_lookback_days": 120,
+        "required_trading_date_count": len(dates),
+        "covered_required_trading_date_count": len(dates),
+        "content_sha256": hashlib.sha256(
+            frame.to_csv(
+                index=True,
+                date_format="%Y-%m-%d",
+                float_format="%.17g",
+                lineterminator="\n",
+            ).encode("utf-8")
+        ).hexdigest(),
+    }
+
+    def _fake_prepare(**kwargs: object):
+        del kwargs
+        return runtime_mod.PrequentialMarketEnvInputBinding(
+            frame=frame.copy(deep=True),
+            identity=dict(identity),
+        ), {"status": "ready", **identity}
+
+    monkeypatch.setattr(
+        runtime_mod,
+        "prepare_prequential_oos_market_env_input_binding",
+        _fake_prepare,
+    )
+    marker_path = runtime_mod.get_path_manager().get_data_dir() / ".trad_snapshot_generation.json"
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "trad_data_snapshot_generation_v1",
+                "status": "ready",
+                "generation_id": "unit_test_generation",
+                "required_end_ymd": "20261231",
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 def _require_dict(value: object) -> dict[str, object]:
@@ -555,6 +737,85 @@ def test_prequential_weekly_fold_plan_keeps_full_train_window_after_long_label_e
         assert train["end"] < val["start"] < test["start"]
 
 
+def test_prequential_market_env_shadow_binding_is_explicit_and_research_scoped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.undo()
+    from zservices.market_env import daily_facts_runtime
+    from zservices.training import lgbm_training_runtime as runtime_mod
+
+    trading_days = [value.strftime("%Y-%m-%d") for value in pd.bdate_range("2024-12-30", "2026-02-02")]
+    split_ranges = {
+        "train": {"start": "2025-01-02", "end": "2025-12-05"},
+        "val": {"start": "2025-12-08", "end": "2025-12-31"},
+        "test": {"start": "2026-01-01", "end": "2026-01-30"},
+    }
+    fold = {"fold_number": 1, "exact_split_date_ranges": split_ranges}
+    monkeypatch.setattr(
+        runtime_mod,
+        "_build_prequential_weekly_oos_fold_context",
+        lambda **kwargs: ([fold], [fold], {}, "20250102"),
+    )
+    frame_dates = pd.date_range("2024-12-30", "2026-02-02", freq="D", name="trade_date")
+    frame = pd.DataFrame(
+        {"market_env_model_version_id": ["shadow_market_env_test"] * len(frame_dates)},
+        index=frame_dates,
+    )
+    captured: dict[str, object] = {}
+
+    def _build_shadow_facts(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        captured.update(kwargs)
+        return frame.copy(deep=True), {
+            "status": "ready",
+            "model_source_scope": "research_only_shadow",
+            "model_version_id": "shadow_market_env_test",
+            "model_fit_end_date": "2025-12-05",
+            "model_feature_profile": "index_core_v5",
+            "shadow_manifest_sha256": "a" * 64,
+            "shadow_model_sha256": "b" * 64,
+            "source_index_sha256": "c" * 64,
+        }
+
+    monkeypatch.setattr(
+        daily_facts_runtime,
+        "build_market_env_daily_facts_frame_for_shadow_manifest",
+        _build_shadow_facts,
+    )
+    monkeypatch.setattr(
+        daily_facts_runtime,
+        "resolve_market_env_model_context_for_as_of",
+        lambda *_args, **_kwargs: pytest.fail("shadow binding must not query formal registry"),
+    )
+
+    binding, result = runtime_mod.prepare_prequential_oos_market_env_input_binding(
+        trading_days=trading_days,
+        label_lookahead_trading_days=[6],
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6},
+        comparison_mode="weekly_refresh_vs_prior_week_hold_v1",
+        market_env_source_scope="research_only_shadow",
+        market_env_shadow_binding={
+            "manifest_path": "runtime_data/stock_selector_prequential_oos/test_run__prequential_oos/market_env_shadow/runs/manifest.json",
+            "manifest_sha256": "a" * 64,
+            "model_sha256": "b" * 64,
+            "index_sha256": "c" * 64,
+        },
+        evidence_id="test_run__prequential_oos",
+    )
+
+    assert binding is not None
+    assert result["status"] == "ready"
+    assert binding.identity["model_source_scope"] == "research_only_shadow"
+    assert binding.identity["shadow_manifest_sha256"] == "a" * 64
+    assert binding.identity["shadow_model_sha256"] == "b" * 64
+    assert binding.identity["source_index_sha256"] == "c" * 64
+    assert captured["pit_cutoff_date"] == "2025-12-05"
+    assert captured["as_of_date"] == "2026-02-02"
+    assert captured["evidence_id"] == "test_run__prequential_oos"
+    assert binding.identity["required_range_end_date"] == "2026-02-02"
+    assert binding.identity["facts_range_end_date"] == "2026-02-02"
+
+
 def test_stock_behavior_preflight_uses_exact_test_end_not_label_maturity_end() -> None:
     from zservices.training.lgbm_training_runtime_ranker_config import (
         _run_lgbm_stock_behavior_preflight_if_needed,
@@ -599,6 +860,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
     seen_seed_overlap_flags: dict[str, bool] = {}
     seen_market_env_model_version_ids: dict[str, str] = {}
     seen_risk_adjusted_label: dict[str, bool] = {}
+    seen_checkpoint_paths: dict[str, str] = {}
 
     def _fake_train(**kwargs: object) -> dict[str, object]:
         job_id = str(kwargs["job_id"])
@@ -609,6 +871,7 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
             kwargs.get("market_env_model_version_id") or ""
         )
         seen_risk_adjusted_label[job_id] = bool(kwargs.get("risk_adjusted_label", False))
+        seen_checkpoint_paths[job_id] = str(kwargs.get("shared_dataset_checkpoint_path") or "")
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
         model_horizons = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
@@ -709,6 +972,8 @@ def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promoti
         for job_id, enabled in seen_seed_overlap_flags.items()
         if job_id not in set(seed_run_ids.values())
     )
+    assert all(path.endswith("shared_dataset_checkpoint.pkl") for path in seen_checkpoint_paths.values())
+    assert len(set(seen_checkpoint_paths.values())) == len(seen_checkpoint_paths)
     seed = _require_dict(evidence["prequential_fact_cache_seed"])
     assert seed["success"] is True
     seed_jobs = [_require_dict(value) for value in _require_list(seed["jobs"])]
@@ -878,6 +1143,11 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
     seed = _require_dict(evidence["fact_cache_seed"])
     assert seed["recipe_role"] == "incumbent"
     assert seed["error"] == "seed_dataset_integrity_failed"
+    checkpoints = list((tmp_path / "runtime").rglob("run_state__snapshot_*.json"))
+    assert len(checkpoints) == 1
+    checkpoint = json.loads(checkpoints[0].read_text(encoding="utf-8"))
+    assert checkpoint["status"] == "blocked"
+    assert checkpoint["terminal_reason"] == "prequential_oos_fact_cache_seed_failed"
 
 
 def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> None:
@@ -922,7 +1192,9 @@ def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> No
         train_runner=_fake_train,
     )
 
-    assert evidence["schema_version"] == ("stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20")
+    from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
+
+    assert evidence["schema_version"] == STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
     assert evidence["sample_weight_anchor_policy"] == "train_split_latest_group_v1"
     assert evidence["promotion_topk"] == 20
     first_fold = _require_dict(evidence["folds"][0])
@@ -1720,6 +1992,17 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["style_fit_shadow_label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert manifest["style_fit_shadow_artifact_path"] == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert manifest["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
+    runtime_identity = _require_dict(manifest["runtime_environment_identity"])
+    assert runtime_identity["identity_scope"] == "lgbm_selector_training_runtime_environment_v1"
+    assert runtime_identity["facts_only"] is True
+    for key in (
+        "python_version",
+        "numpy_version",
+        "pandas_version",
+        "scikit_learn_version",
+        "lightgbm_version",
+    ):
+        assert str(runtime_identity[key]).strip()
     assert manifest["train_window_months"] == 6
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing as mp
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +18,12 @@ from types import SimpleNamespace
 import pytest
 
 from share.types import TaskStatus
+from tools import run_research_iofast_runner as io_fast_cli
+from tools.run_research_iofast_runner import (
+    _run_oos_worker_with_continuations,
+    _run_worker_with_deadline,
+    _terminate_worker_process_group,
+)
 from zservices.jobs.data_update_scheduler import (
     research_iofast_runner,
     runner as scheduler_runner,
@@ -167,12 +174,25 @@ def test_explicit_fair25d_request_keeps_its_identity_separate_from_scheduled_job
 
 def test_explicit_fair25d_rerun_does_not_reuse_pending_scheduled_job(tmp_path: Path) -> None:
     store = ResearchJobStore(root=tmp_path / "jobs")
-    store.submit(_fair25d_research_task("scheduled"))
+    scheduled = _fair25d_research_task("scheduled")
+    scheduled.metadata["research_worker_timeout"] = {"timed_out": True}
+    scheduled.metadata["research_retryable_failure"] = False
+    store.submit(scheduled)
 
     rerun = store.rerun(job_id="scheduled")
     assert rerun["created"] is True
     assert rerun["job_id"] != "scheduled"
     assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
+    original = store._read("scheduled")
+    rerun_payload = store._read(str(rerun["job_id"]))
+    assert original is not None and rerun_payload is not None
+    original_task = original["task"]
+    rerun_task = rerun_payload["task"]
+    assert isinstance(original_task, dict) and isinstance(rerun_task, dict)
+    assert original_task["metadata"]["research_run_id"] == "scheduled"
+    assert rerun_task["metadata"]["research_run_id"] == "scheduled"
+    assert "research_worker_timeout" not in rerun_task["metadata"]
+    assert "research_retryable_failure" not in rerun_task["metadata"]
 
 
 def test_stale_scheduled_fair25d_is_superseded_before_next_claim(
@@ -292,9 +312,204 @@ def test_research_job_store_rejects_finish_from_lost_lease_owner(tmp_path: Path)
     assert persisted is not None
     assert persisted["status"] == "leased"
     assert persisted["lease_owner"] == "runner-b"
-
     completed = store.finish(job_id="research-task", task=task, runner_id="runner-b")
     assert completed["status"] == "succeeded"
+
+
+def test_research_job_store_closes_oos_claim_only_after_worker_exit(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task()
+    task.metadata.update({"research_only_oos": True, "task_timeout_seconds": 30})
+    store.submit(task)
+    store.claim(job_id="research-task", runner_id="runner-a")
+
+    result = store.fail_claim_after_worker_exit(
+        job_id="research-task",
+        runner_id="runner-a",
+        error_message="research_worker_hard_timeout:30s",
+        timeout_seconds=30,
+    )
+
+    assert result["status"] == "failed"
+    assert "lease_owner" not in result
+    failed_task = result["task"]
+    assert isinstance(failed_task, dict)
+    metadata = failed_task["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["research_retryable_failure"] is False
+    assert metadata["research_worker_timeout"] == {
+        "timed_out": True,
+        "timeout_seconds": 30,
+        "policy": "process_group_terminated_and_claim_closed",
+    }
+
+    stale = store.fail_claim_after_worker_exit(
+        job_id="research-task",
+        runner_id="runner-b",
+        error_message="should_not_overwrite",
+        timeout_seconds=30,
+    )
+    assert stale["status"] == "stale_claim"
+    assert store._read("research-task") == result
+
+
+def test_terminate_worker_process_group_kills_remaining_descendants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeProcess:
+        pid = 123
+
+        def __init__(self) -> None:
+            self.waited = False
+
+        def poll(self) -> int:
+            return 0
+
+        def wait(self) -> int:
+            self.waited = True
+            return 0
+
+    process = FakeProcess()
+    signals: list[int] = []
+    group_checks = 0
+    clock_values = iter((0.0, 0.0, 0.2))
+
+    def fake_killpg(_pid: int, signum: int) -> None:
+        nonlocal group_checks
+        signals.append(signum)
+        if signum == 0:
+            group_checks += 1
+
+    monkeypatch.setattr(io_fast_cli.os, "killpg", fake_killpg)
+    monkeypatch.setattr(io_fast_cli.time, "monotonic", lambda: next(clock_values))
+    monkeypatch.setattr(io_fast_cli.time, "sleep", lambda _seconds: None)
+
+    _terminate_worker_process_group(process, grace_seconds=0.1)  # type: ignore[arg-type]
+
+    assert signals == [io_fast_cli.signal.SIGTERM, 0, 0, io_fast_cli.signal.SIGKILL]
+    assert group_checks == 2
+    assert process.waited is True
+
+
+def test_oos_worker_timeout_kills_process_group_before_closing_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeProcess:
+        pid = 123
+
+        def __init__(self) -> None:
+            self.wait_count = 0
+            self.exited = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.wait_count += 1
+            if self.wait_count == 1:
+                raise subprocess.TimeoutExpired("worker", timeout)
+            self.exited = True
+            return -15
+
+        def poll(self) -> int:
+            return -15 if self.exited else None
+
+    class FakeStore:
+        def __init__(self) -> None:
+            self.closed_after_exit = False
+
+        def fail_claim_after_worker_exit(self, **_kwargs: object) -> dict[str, str]:
+            self.closed_after_exit = process.exited
+            return {"status": "failed"}
+
+    process = FakeProcess()
+    store = FakeStore()
+    monkeypatch.setattr(
+        io_fast_cli,
+        "_wait_for_worker",
+        lambda _process, _timeout: (_ for _ in ()).throw(
+            subprocess.TimeoutExpired("worker", 1)
+        ),
+    )
+    monkeypatch.setattr(io_fast_cli, "_terminate_worker_process_group", lambda p: setattr(p, "exited", True))
+
+    result = _run_worker_with_deadline(
+        job_id="oos-job",
+        runner_id="runner-a",
+        timeout_seconds=1,
+        store=store,  # type: ignore[arg-type]
+        popen_factory=lambda *_args, **_kwargs: process,  # type: ignore[arg-type]
+    )
+
+    assert result == 124
+    assert store.closed_after_exit is True
+
+
+def test_oos_worker_timeout_continues_same_research_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class FakeStore:
+        def rerun(self, *, job_id: str) -> dict[str, object]:
+            calls.append(job_id)
+            return {"created": True, "job_id": "oos-job-rerun"}
+
+    results = iter((124, 0))
+    monkeypatch.setattr(
+        io_fast_cli,
+        "_run_worker_with_deadline",
+        lambda **_kwargs: next(results),
+    )
+
+    result = _run_oos_worker_with_continuations(
+        job_id="oos-job",
+        runner_id="runner-a",
+        timeout_seconds=10,
+        store=FakeStore(),  # type: ignore[arg-type]
+    )
+
+    assert result == 0
+    assert calls == ["oos-job"]
+
+
+def test_main_applies_declared_hard_timeout_to_non_oos_research_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    class FakeStore:
+        def get_job(self, *, job_id: str) -> dict[str, object]:
+            assert job_id == "fair25d-job"
+            return {"task": {"metadata": {"task_timeout_seconds": 7200}}}
+
+    store = FakeStore()
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(
+        io_fast_cli,
+        "_parse_args",
+        lambda: SimpleNamespace(
+            rerun_job_id=None,
+            runner_id="runner-test",
+            worker=False,
+            next=False,
+            job_id="fair25d-job",
+        ),
+    )
+    monkeypatch.setattr(io_fast_cli, "ResearchJobStore", lambda: store)
+    monkeypatch.setattr(io_fast_cli, "_bootstrap_calendar_facades", lambda: None)
+    monkeypatch.setattr(
+        io_fast_cli,
+        "_run_worker_with_deadline",
+        lambda **kwargs: calls.append(kwargs) or 124,
+    )
+
+    assert io_fast_cli.main() == 124
+    assert calls == [
+        {
+            "job_id": "fair25d-job",
+            "runner_id": "runner-test",
+            "timeout_seconds": 7200,
+            "store": store,
+        }
+    ]
 
 
 def test_research_job_store_allows_only_one_concurrent_claim(tmp_path: Path) -> None:

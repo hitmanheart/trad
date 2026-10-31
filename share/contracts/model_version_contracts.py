@@ -46,7 +46,7 @@ STOCK_SELECTION_LGBM_DEPLOYMENT_REFIT_WEIGHT_ANCHOR_POLICY = (
     "all_mature_splits_latest_group_v1"
 )
 STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION = (
-    "stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20"
+    "stock_selector_prequential_oos_v7_pit_market_env_source_scope"
 )
 STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK = 20
 STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_TOPK = STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK

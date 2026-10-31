@@ -89,13 +89,53 @@ def _valid_weekly_prequential_evidence(
         "opportunistic": 6,
         "explorer": 61,
     }
+    market_env_identity: dict[str, object] = {
+        "identity_schema": "selector_prequential_market_env_input_v2_source_scope",
+        "model_source_scope": "formal_registry",
+        "market_env_model_version_id": "market_env_frozen_v1",
+        "model_fit_end_date": "2025-12-01",
+        "pit_training_cutoff_date": "2025-12-31",
+        "index_symbol": "000001.SH",
+        "required_range_start_date": "2025-01-01",
+        "required_range_end_date": "2026-04-01",
+        "facts_range_start_date": "2024-12-01",
+        "facts_range_end_date": "2026-04-02",
+        "facts_lookback_days": 120,
+        "required_trading_date_count": 100,
+        "covered_required_trading_date_count": 100,
+        "content_sha256": "a" * 64,
+    }
+    fold_identity_rows = [
+        {
+            "fold_number": fold_number,
+            "embargo_trading_days": max(lookahead_by_trader.values()),
+            "comparable": True,
+            "candidate_exact_split_date_ranges": {
+                "train": {"start": "2025-01-01", "end": "2025-12-31"},
+                "val": {"start": "2026-01-05", "end": "2026-01-09"},
+                "test": {"start": "2026-01-19", "end": "2026-01-23"},
+            },
+            "incumbent_exact_split_date_ranges": {
+                "train": {"start": "2025-01-01", "end": "2025-12-31"},
+                "val": {"start": "2026-01-05", "end": "2026-01-09"},
+                "test": {"start": "2026-01-19", "end": "2026-01-23"},
+            },
+            "market_env_input_identity": {
+                **market_env_identity,
+                "candidate_train_cutoff_date": "2025-12-31",
+                "incumbent_train_cutoff_date": "2025-12-31",
+            },
+        }
+        for fold_number in range(1, 5)
+    ]
     return {
-        "schema_version": ("stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20"),
+        "schema_version": "stock_selector_prequential_oos_v7_pit_market_env_source_scope",
         "scope": "selector_raw_posterior_only",
         "comparison_mode": comparison_mode,
         "sample_weight_anchor_policy": "train_split_latest_group_v1",
         "maturity_partitioning": "per_trader_v1",
         "market_env_model_version_id": "market_env_frozen_v1",
+        "market_env_input_identity": market_env_identity,
         "status": status,
         "fold_count": 4,
         "promotion_topk": 20,
@@ -112,7 +152,7 @@ def _valid_weekly_prequential_evidence(
                 "trader_types": [trader],
                 "label_lookahead_trading_days": lookahead,
                 "evidence": {
-                    "schema_version": "stock_selector_prequential_oos_v5_train_only_weight_anchor_trader_horizon_topk20",
+                    "schema_version": "stock_selector_prequential_oos_v7_pit_market_env_source_scope",
                     "scope": "selector_raw_posterior_only",
                     "comparison_mode": comparison_mode,
                     "status": status,
@@ -120,16 +160,13 @@ def _valid_weekly_prequential_evidence(
                     "label_lookahead_trading_days": lookahead,
                     "sample_weight_anchor_policy": "train_split_latest_group_v1",
                     "market_env_model_version_id": "market_env_frozen_v1",
+                    "market_env_input_identity": market_env_identity,
                     "candidate_recipe": _formal_recipe(),
                     "incumbent_recipe": _formal_recipe(),
                     "fold_count": 4,
                     "folds": [
-                        {
-                            "fold_number": fold_number,
-                            "embargo_trading_days": lookahead,
-                            "comparable": True,
-                        }
-                        for fold_number in range(1, 5)
+                        {**row, "embargo_trading_days": lookahead}
+                        for row in fold_identity_rows
                     ],
                     "summary_by_trader": {
                         trader: {
@@ -697,6 +734,21 @@ def test_auto_promotion_rejects_market_env_version_mismatch_between_wrapper_and_
     assert gate["ready"] is False
     assert gate["market_env_model_version_valid"] is False
     assert gate["reason"] == "market_env_model_version_invalid"
+
+
+def test_auto_promotion_rejects_research_only_shadow_market_env_source() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _prequential_oos_gate
+
+    evidence = _valid_weekly_prequential_evidence()
+    identity = evidence["market_env_input_identity"]
+    assert isinstance(identity, dict)
+    identity["model_source_scope"] = "research_only_shadow"
+
+    gate = _prequential_oos_gate(evidence, target_trader_types={"stable"})
+
+    assert gate["ready"] is False
+    assert gate["market_env_source_scope_valid"] is False
+    assert gate["reason"] == "market_env_model_source_scope_not_promotable"
 
 
 def test_manifest_market_env_lineage_gate_rejects_deployment_version_mismatch() -> None:

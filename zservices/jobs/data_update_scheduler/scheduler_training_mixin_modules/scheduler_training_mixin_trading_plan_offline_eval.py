@@ -691,7 +691,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(*, task: DataUpdateT
                 "window_end": window_end,
                 "runtime_channel": str(plan.get("runtime_channel") or ""),
                 "account_snapshots": dict(account_snapshots),
-                "replay_report_path": str(_dict_or_empty(replay.get("artifacts")).get("last") or ""),
+                "replay_report_path": str(_dict_or_empty(replay.get("artifacts")).get("history") or ""),
                 "replay_summary": str(replay.get("summary") or ""),
             }
         )

@@ -46,6 +46,7 @@ _IDEMPOTENCY_EXCLUDED_METADATA_KEYS = {
     "lane_guard_preferred_container",
     "lane_guard_checked_at",
     "research_runner",
+    "research_run_id",
 }
 
 
@@ -99,6 +100,14 @@ def _task_metadata_for_key(metadata: Mapping[str, object]) -> JsonDict:
         for key, value in metadata.items()
         if str(key) not in _IDEMPOTENCY_EXCLUDED_METADATA_KEYS
     }
+    # Legacy research jobs receive a generated run id only for traceability;
+    # retaining it in their key would break semantic deduplication. Explicit
+    # research-only OOS requests use the run id as part of their frozen input
+    # identity, so distinct runs must not collapse into one job.
+    if bool(metadata.get("research_only_oos")):
+        research_run_id = str(metadata.get("research_run_id") or "").strip()
+        if research_run_id:
+            keyed["research_run_id"] = research_run_id
     if bool(metadata.get("force_rerun")):
         request_id = str(metadata.get("request_id") or "").strip()
         if request_id:
@@ -373,9 +382,19 @@ class ResearchJobStore:
         with self._store_lock():
             return self._submit_unlocked(task)
 
+    def get_job(self, *, job_id: str) -> JsonDict | None:
+        """Read one queued job without changing its lease or status."""
+        with self._store_lock():
+            return self._read(job_id)
+
     def _submit_unlocked(self, task: DataUpdateTask) -> JsonDict:
         if not is_research_iofast_task(task.metadata):
             raise ValueError("research_job_requires_research_iofast_lane")
+        # A manual rerun gets a new queue/job identity, but it must retain the
+        # same research run identity so run-local OOS checkpoints can resume.
+        # Input identity validation remains the authority for rejecting drift.
+        if bool(task.metadata.get("research_only_oos")) or _is_scheduled_fair25d(task.metadata):
+            task.metadata.setdefault("research_run_id", str(task.task_id or "").strip())
         key = build_research_idempotency_key(task)
         scheduled_fair25d = _is_scheduled_fair25d(task.metadata)
         scheduled_local_date = task.created_at.date().isoformat() if scheduled_fair25d else None
@@ -498,6 +517,46 @@ class ResearchJobStore:
         with self._store_lock():
             return self._finish_unlocked(job_id=job_id, task=task, runner_id=runner_id, now=now)
 
+    def fail_claim_after_worker_exit(
+        self,
+        *,
+        job_id: str,
+        runner_id: str,
+        error_message: str,
+        timeout_seconds: int,
+        now: datetime | None = None,
+    ) -> JsonDict:
+        """Close only this worker's lease after its isolated process has exited."""
+        with self._store_lock():
+            payload = self._read(job_id)
+            if payload is None:
+                raise ValueError("research_job_not_found")
+            if (
+                str(payload.get("status") or "") != "leased"
+                or str(payload.get("lease_owner") or "") != str(runner_id)
+            ):
+                return {
+                    "job_id": str(job_id),
+                    "status": "stale_claim",
+                    "reason": "research_job_lease_owner_mismatch",
+                }
+            task = task_from_research_job(payload)
+            task.status = TaskStatus.FAILED
+            task.completed_at = datetime.now()
+            task.error_message = str(error_message)
+            task.metadata["research_retryable_failure"] = False
+            task.metadata["research_worker_timeout"] = {
+                "timed_out": True,
+                "timeout_seconds": int(timeout_seconds),
+                "policy": "process_group_terminated_and_claim_closed",
+            }
+            return self._finish_unlocked(
+                job_id=job_id,
+                task=task,
+                runner_id=runner_id,
+                now=now,
+            )
+
     def _finish_unlocked(
         self,
         *,
@@ -548,6 +607,8 @@ class ResearchJobStore:
             raise ValueError("research_job_not_found")
         task = task_from_research_job(payload)
         task.task_id = uuid.uuid4().hex
+        task.metadata.pop("research_worker_timeout", None)
+        task.metadata.pop("research_retryable_failure", None)
         task.metadata["research_rerun_nonce"] = uuid.uuid4().hex
         return self.submit(task)
 

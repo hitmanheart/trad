@@ -72,6 +72,8 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "data_download",
     "daily_workflow",
     "weekly_lgbm_training_workflow",
+    "research_only_lgbm_oos",
+    "research_only_policy_raw_oos",
     "trader_plan_export",
     "trading_plan_fair25d_baseline_refresh",
     "trade_gate_offline_compare",
@@ -1125,6 +1127,190 @@ def process_task_request_inbox(
                 created_task_ids.append(str(created_workflow_id or workflow_id))
                 resolved["workflow_id"] = str(created_workflow_id or workflow_id)
                 resolved["training_chain_source"] = "stock_selection_lgbm_weekly_workflow"
+
+            elif rtype == "research_only_lgbm_oos":
+                as_of_date = str(payload.get("as_of_date") or "").strip()
+                try:
+                    parsed_as_of = datetime.strptime(as_of_date, "%Y-%m-%d")
+                except ValueError as exc:
+                    raise RuntimeError("research_only_lgbm_oos_requires_as_of_date") from exc
+                if parsed_as_of.date().isoformat() != as_of_date:
+                    raise RuntimeError("research_only_lgbm_oos_invalid_as_of_date")
+                raw_traders = payload.get("trader_types")
+                trader_types = (
+                    [str(item).strip().lower() for item in raw_traders if str(item).strip()]
+                    if isinstance(raw_traders, list)
+                    else []
+                )
+                if sorted(set(trader_types)) != ["explorer", "opportunistic", "stable", "trend"]:
+                    raise RuntimeError("research_only_lgbm_oos_requires_complete_trader_scope")
+                research_run_id = str(payload.get("research_run_id") or "").strip()
+                if not research_run_id:
+                    raise RuntimeError("research_only_lgbm_oos_requires_research_run_id")
+                candidate_recipe = payload.get("candidate_recipe")
+                incumbent_recipe = payload.get("incumbent_recipe")
+                lookahead_by_trader = payload.get("label_lookahead_by_trader")
+                if not isinstance(candidate_recipe, dict) or not isinstance(incumbent_recipe, dict):
+                    raise RuntimeError("research_only_lgbm_oos_requires_frozen_recipes")
+                if not isinstance(lookahead_by_trader, dict) or any(
+                    int(lookahead_by_trader.get(trader) or 0) <= 0 for trader in trader_types
+                ):
+                    raise RuntimeError("research_only_lgbm_oos_requires_frozen_label_lookahead")
+                comparison_mode = str(payload.get("comparison_mode") or "recipe_delta_paired_v1").strip()
+                if comparison_mode not in {"recipe_delta_paired_v1", "weekly_refresh_vs_prior_week_hold_v1"}:
+                    raise RuntimeError("research_only_lgbm_oos_invalid_comparison_mode")
+                market_env_source_scope = str(payload.get("market_env_source_scope") or "formal_registry").strip()
+                if market_env_source_scope not in {"formal_registry", "research_only_shadow"}:
+                    raise RuntimeError("research_only_lgbm_oos_invalid_market_env_source_scope")
+                raw_shadow_binding = payload.get("market_env_shadow_binding")
+                market_env_shadow_binding = dict(raw_shadow_binding) if isinstance(raw_shadow_binding, dict) else {}
+                if market_env_source_scope == "research_only_shadow":
+                    manifest_path = str(market_env_shadow_binding.get("manifest_path") or "").strip()
+                    evidence_id = f"{research_run_id}__prequential_oos"
+                    expected_root = (
+                        Path("runtime_data")
+                        / "stock_selector_prequential_oos"
+                        / evidence_id
+                        / "market_env_shadow"
+                    ).resolve()
+                    resolved_manifest = Path(manifest_path).resolve()
+                    digest_values = [
+                        str(market_env_shadow_binding.get(key) or "").strip().lower()
+                        for key in ("manifest_sha256", "model_sha256", "index_sha256")
+                    ]
+                    try:
+                        valid_digests = all(
+                            len(value) == 64 and int(value, 16) >= 0
+                            for value in digest_values
+                        )
+                    except ValueError:
+                        valid_digests = False
+                    if (
+                        not manifest_path
+                        or not resolved_manifest.is_relative_to(expected_root)
+                        or not valid_digests
+                    ):
+                        raise RuntimeError("research_only_lgbm_oos_invalid_market_env_shadow_binding")
+                elif market_env_shadow_binding:
+                    raise RuntimeError("formal_oos_shadow_binding_forbidden")
+                task_id = str(
+                    scheduler.create_task(
+                        DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+                        priority=TaskPriority.NORMAL,
+                        max_retries=0,
+                        metadata={
+                            **RESEARCH_IOFAST_TASK_METADATA,
+                            "request_id": rid,
+                            "research_run_id": research_run_id,
+                            "research_only_oos": True,
+                            "training_release_lane": "research_only",
+                            "registry_write_enabled": False,
+                            "no_promotion": True,
+                            "as_of_date": as_of_date,
+                            "frozen_as_of_date": as_of_date,
+                            "trader_types": list(trader_types),
+                            "candidate_recipe": dict(candidate_recipe),
+                            "incumbent_recipe": dict(incumbent_recipe),
+                            "label_lookahead_by_trader": dict(lookahead_by_trader),
+                            "comparison_mode": comparison_mode,
+                            "market_env_source_scope": market_env_source_scope,
+                            "market_env_shadow_binding": market_env_shadow_binding,
+                            "market_env_model_version_id": str(payload.get("market_env_model_version_id") or "").strip(),
+                            "training_chain_source": "research_only_lgbm_oos_request",
+                            "estimated_duration_minutes": 90,
+                            "task_timeout_seconds": 7200,
+                        },
+                    )
+                )
+                created_task_ids.append(task_id)
+                resolved.update(
+                    {
+                        "task_id": task_id,
+                        "task_type": DataUpdateTaskType.LGBM_WEEKLY_TRAINING.value,
+                        "execution_lane": "research_iofast",
+                        "research_run_id": research_run_id,
+                    }
+                )
+
+            elif rtype == "research_only_policy_raw_oos":
+                run_id = str(payload.get("run_id") or "").strip()
+                evaluation_end_date = str(payload.get("evaluation_end_date") or "").strip()
+                safe_run_id = bool(run_id) and all(
+                    char.isascii() and (char.isalnum() or char in "._-") for char in run_id
+                )
+                if (
+                    not safe_run_id
+                    or Path(run_id).name != run_id
+                    or run_id in {".", ".."}
+                ):
+                    raise RuntimeError("policy_raw_oos_requires_safe_run_id")
+                try:
+                    parsed_end = datetime.strptime(evaluation_end_date, "%Y-%m-%d")
+                except ValueError as exc:
+                    raise RuntimeError("policy_raw_oos_requires_evaluation_end_date") from exc
+                if parsed_end.date().isoformat() != evaluation_end_date:
+                    raise RuntimeError("policy_raw_oos_invalid_evaluation_end_date")
+                if (
+                    payload.get("research_only") is not True
+                    or payload.get("no_promotion") is not True
+                    or payload.get("registry_write_enabled") is not False
+                ):
+                    raise RuntimeError("policy_raw_oos_requires_research_only_flags")
+
+                run_dir = Path("runtime_data") / "training_runs" / run_id
+                manifest = _safe_read_json_dict(run_dir / "manifest.json")
+                metadata = _dict_or_empty(manifest.get("metadata")) if manifest else {}
+                repeat_index = _int_or_none(metadata.get("repeat_index")) or 0
+                repeat_total = _int_or_none(metadata.get("repeat_total")) or 0
+                trader_type = str(manifest.get("trader_type") or "").strip().lower() if manifest else ""
+                if (
+                    not manifest
+                    or str(manifest.get("status") or "").strip().lower() != "completed"
+                    or str(manifest.get("run_id") or "").strip() != run_id
+                    or trader_type not in {"stable", "trend", "opportunistic", "explorer"}
+                    or str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower() != "formal"
+                    or str(metadata.get("training_release_lane") or "").strip().lower() != "formal_challenger"
+                    or repeat_index != 1
+                    or repeat_total != 2
+                    or bool(metadata.get("research_only"))
+                    or bool(metadata.get("diagnostic_only"))
+                    or bool(metadata.get("registry_write_applied"))
+                ):
+                    raise RuntimeError("policy_raw_oos_requires_completed_formal_seed1")
+
+                stable_research_id = f"{run_id}__policy_raw_oos__{evaluation_end_date.replace('-', '')}"
+                task_id = str(
+                    scheduler.create_task(
+                        DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK,
+                        priority=TaskPriority.NORMAL,
+                        max_retries=0,
+                        metadata={
+                            **RESEARCH_IOFAST_TASK_METADATA,
+                            "request_id": rid,
+                            "request_payload_hash": payload_hash,
+                            "training_run_id": run_id,
+                            "run_dir": str(run_dir.as_posix()),
+                            "trader_type": trader_type,
+                            "evaluation_end_date": evaluation_end_date,
+                            "research_run_id": stable_research_id,
+                            "research_only_oos": True,
+                            "research_only": True,
+                            "no_promotion": True,
+                            "registry_write_enabled": False,
+                            "task_timeout_seconds": 7200,
+                            "training_chain_source": "research_only_policy_raw_oos_request",
+                        },
+                    )
+                )
+                created_task_ids.append(task_id)
+                resolved.update(
+                    {
+                        "task_id": task_id,
+                        "task_type": DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK.value,
+                        "execution_lane": "research_iofast",
+                        "research_run_id": stable_research_id,
+                    }
+                )
 
             elif rtype == "trader_plan_export":
                 as_of_mode = str(payload.get("as_of_date_mode") or "latest_snapshot").strip()

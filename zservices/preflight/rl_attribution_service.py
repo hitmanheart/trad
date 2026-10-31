@@ -204,8 +204,7 @@ def _frozen_selector_snapshot(
     semantic_rows: list[tuple[str, str]] = []
     if (
         any(not isinstance(day, str) or not day for day in trading_days)
-        or
-        len(trading_days) != len(set(trading_days))
+        or len(trading_days) != len(set(trading_days))
         or type(selector_identity.get("file_count")) is not int
         or selector_identity.get("file_count") != len(trading_days)
     ):

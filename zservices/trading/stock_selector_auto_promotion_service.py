@@ -48,6 +48,7 @@ _PREQUENTIAL_OOS_COMPARISON_MODES = {
     "recipe_delta_paired_v1",
 }
 _PREQUENTIAL_OOS_MATURITY_PARTITIONING = "per_trader_v1"
+_PREQUENTIAL_MARKET_ENV_INPUT_IDENTITY_SCHEMA = "selector_prequential_market_env_input_v2_source_scope"
 
 JsonDict = dict[str, object]
 JsonMap = dict[str, JsonDict]
@@ -102,6 +103,95 @@ def _targeted_recipe_identity(
             else {}
         )
     return build_lgbm_recipe_identity(targeted)
+
+
+def _prequential_market_env_identity_valid(
+    identity: Mapping[str, object],
+    *,
+    expected_model_version_id: str,
+) -> bool:
+    if (
+        str(identity.get("identity_schema") or "") != _PREQUENTIAL_MARKET_ENV_INPUT_IDENTITY_SCHEMA
+        or str(identity.get("model_source_scope") or "") != "formal_registry"
+        or str(identity.get("market_env_model_version_id") or "").strip() != expected_model_version_id
+        or str(identity.get("index_symbol") or "") != "000001.SH"
+        or _int_or_zero(identity.get("facts_lookback_days")) != 120
+        or _int_or_zero(identity.get("required_trading_date_count")) <= 0
+        or _int_or_zero(identity.get("covered_required_trading_date_count"))
+        != _int_or_zero(identity.get("required_trading_date_count"))
+    ):
+        return False
+    digest = str(identity.get("content_sha256") or "")
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest.lower()):
+        return False
+    try:
+        fit_end = date.fromisoformat(str(identity.get("model_fit_end_date") or ""))
+        pit_cutoff = date.fromisoformat(str(identity.get("pit_training_cutoff_date") or ""))
+        required_start = date.fromisoformat(str(identity.get("required_range_start_date") or ""))
+        required_end = date.fromisoformat(str(identity.get("required_range_end_date") or ""))
+        facts_start = date.fromisoformat(str(identity.get("facts_range_start_date") or ""))
+        facts_end = date.fromisoformat(str(identity.get("facts_range_end_date") or ""))
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        fit_end <= pit_cutoff
+        and required_start <= required_end
+        and facts_start <= required_start
+        and facts_end >= required_end
+    )
+
+
+def _prequential_market_env_fold_identity_valid(
+    fold: Mapping[str, object],
+    *,
+    run_identity: Mapping[str, object],
+) -> bool:
+    fold_identity = _as_dict(fold.get("market_env_input_identity"))
+    base_fold_identity = {
+        key: value
+        for key, value in fold_identity.items()
+        if key not in {"candidate_train_cutoff_date", "incumbent_train_cutoff_date"}
+    }
+    if base_fold_identity != dict(run_identity):
+        return False
+    candidate_ranges = _as_dict(fold.get("candidate_exact_split_date_ranges"))
+    incumbent_ranges = _as_dict(fold.get("incumbent_exact_split_date_ranges"))
+    split_boundaries = [
+        _as_dict(ranges.get(split))
+        for ranges in (candidate_ranges, incumbent_ranges)
+        for split in ("train", "val", "test")
+    ]
+    try:
+        candidate_cutoff = date.fromisoformat(
+            str(_as_dict(candidate_ranges.get("train")).get("end") or "")
+        )
+        incumbent_cutoff = date.fromisoformat(
+            str(_as_dict(incumbent_ranges.get("train")).get("end") or "")
+        )
+        recorded_candidate_cutoff = date.fromisoformat(
+            str(fold_identity.get("candidate_train_cutoff_date") or "")
+        )
+        recorded_incumbent_cutoff = date.fromisoformat(
+            str(fold_identity.get("incumbent_train_cutoff_date") or "")
+        )
+        fit_end = date.fromisoformat(str(run_identity.get("model_fit_end_date") or ""))
+        required_start = date.fromisoformat(str(run_identity.get("required_range_start_date") or ""))
+        required_end = date.fromisoformat(str(run_identity.get("required_range_end_date") or ""))
+        facts_start = date.fromisoformat(str(run_identity.get("facts_range_start_date") or ""))
+        facts_end = date.fromisoformat(str(run_identity.get("facts_range_end_date") or ""))
+        starts = [date.fromisoformat(str(item.get("start") or "")) for item in split_boundaries]
+        ends = [date.fromisoformat(str(item.get("end") or "")) for item in split_boundaries]
+    except (TypeError, ValueError):
+        return False
+    return bool(
+        recorded_candidate_cutoff == candidate_cutoff
+        and recorded_incumbent_cutoff == incumbent_cutoff
+        and fit_end <= min(candidate_cutoff, incumbent_cutoff)
+        and required_start <= min(starts)
+        and required_end >= max(ends)
+        and facts_start <= min(starts)
+        and facts_end >= max(ends)
+    )
 
 
 def _dict_at(row: Mapping[str, object], key: str) -> JsonDict:
@@ -374,6 +464,14 @@ def validate_prequential_oos_evidence(
     market_env_model_version_id = str(
         payload.get("market_env_model_version_id") or ""
     ).strip()
+    market_env_input_identity = _as_dict(payload.get("market_env_input_identity"))
+    market_env_source_scope_valid = (
+        str(market_env_input_identity.get("model_source_scope") or "") == "formal_registry"
+    )
+    market_env_input_identity_valid = _prequential_market_env_identity_valid(
+        market_env_input_identity,
+        expected_model_version_id=market_env_model_version_id,
+    )
     resolved_promotion_topk = _int_or_zero(payload.get("promotion_topk"))
     targets = set(target_trader_types or set(REQUIRED_TRADERS))
     raw_promotion_horizons = _as_dict(payload.get("promotion_horizon_days_by_trader"))
@@ -432,12 +530,23 @@ def validate_prequential_oos_evidence(
             != market_env_model_version_id
         ):
             market_env_model_version_valid = False
+        if _as_dict(scoped_evidence.get("market_env_input_identity")) != market_env_input_identity:
+            market_env_input_identity_valid = False
         scoped_status = str(scoped_evidence.get("status") or "").strip().lower()
         raw_folds = scoped_evidence.get("folds")
         fold_rows = raw_folds if isinstance(raw_folds, list) else []
         scoped_fold_count_raw = scoped_evidence.get("fold_count")
         scoped_fold_count = int(scoped_fold_count_raw) if isinstance(scoped_fold_count_raw, int) and not isinstance(scoped_fold_count_raw, bool) else 0
         fold_numbers = sorted(_int_or_zero(_as_dict(raw_fold).get("fold_number")) for raw_fold in fold_rows)
+        if not all(
+            isinstance(raw_fold, dict)
+            and _prequential_market_env_fold_identity_valid(
+                _as_dict(raw_fold),
+                run_identity=market_env_input_identity,
+            )
+            for raw_fold in fold_rows
+        ):
+            market_env_input_identity_valid = False
         trader_summary = _as_dict(_as_dict(scoped_evidence.get("summary_by_trader")).get(trader))
         raw_fold_deltas = trader_summary.get("fold_deltas")
         fold_deltas = [_as_dict(fold_delta) for fold_delta in raw_fold_deltas if isinstance(fold_delta, dict)] if isinstance(raw_fold_deltas, list) else []
@@ -499,8 +608,12 @@ def validate_prequential_oos_evidence(
         contract_reason = "promotion_horizon_days_by_trader_invalid"
     elif not market_env_model_version_valid:
         contract_reason = "market_env_model_version_invalid"
+    elif not market_env_source_scope_valid:
+        contract_reason = "market_env_model_source_scope_not_promotable"
     elif not embargo_contract_valid:
         contract_reason = "embargo_evidence_invalid"
+    elif not market_env_input_identity_valid:
+        contract_reason = "market_env_input_identity_invalid"
     outcome_passed = bool(
         targets
         and targets.issubset(eligible)
@@ -521,6 +634,8 @@ def validate_prequential_oos_evidence(
         "promotion_topk": int(resolved_promotion_topk),
         "market_env_model_version_id": market_env_model_version_id,
         "market_env_model_version_valid": bool(market_env_model_version_valid),
+        "market_env_source_scope_valid": bool(market_env_source_scope_valid),
+        "market_env_input_identity_valid": bool(market_env_input_identity_valid),
         "embargo_evidence_valid": bool(embargo_contract_valid),
         "evidence_id": str(payload.get("evidence_id") or ""),
         "target_trader_types": sorted(targets),

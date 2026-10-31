@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -709,3 +710,162 @@ def test_leaf_explicit_selector_preflight_precedes_features(
             assert _DummyScheduler()._execute_rl_training_task(task, f"preflight_{attempt}") is False
             assert feature_calls == []
         assert task.error_message
+
+
+def test_policy_raw_oos_handler_reuses_existing_cli_without_training(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from share.types import TaskStatus
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_rl_training as rl_training_module,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    run_dir = Path("runtime_data/training_runs/run1")
+    request_path = run_dir / "policy_raw_compare/oos_recheck_20261030_test/policy_raw_compare_request.json"
+    result_path = request_path.parent / "policy_raw_compare_result.json"
+    request_payload = {
+        "run_id": "run1", "evaluation_end_date": "2026-10-30", "trader_type": "trend",
+    }
+    request_path.parent.mkdir(parents=True)
+    request_path.write_text(json.dumps(request_payload), encoding="utf-8")
+    request_digest = hashlib.sha256(
+        json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    result_path.write_text(
+        json.dumps({
+            "status": "ready",
+            "record_type": "research_only_policy_raw_compare_result",
+            "request_sha256": request_digest,
+        }), encoding="utf-8",
+    )
+
+    command_calls: list[list[str]] = []
+
+    def run(command: list[str], **_: object) -> SimpleNamespace:
+        command_calls.append(command)
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({
+                "status": "ready",
+                "request_path": request_path.as_posix(),
+                "result_path": result_path.as_posix(),
+            }),
+        )
+
+    monkeypatch.setattr(rl_training_module.subprocess, "run", run)
+    task = DataUpdateTask(
+        task_id="oos-job",
+        task_type=DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK,
+        metadata={
+            "training_run_id": "run1",
+            "run_dir": run_dir.as_posix(),
+            "evaluation_end_date": "2026-10-30",
+            "trader_type": "trend",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert rl_training_module._execute_rl_policy_raw_oos_recheck(
+        SimpleNamespace(), task, "trace-oos",
+    ) is True
+    assert len(command_calls) == 1
+    command = command_calls[0]
+    assert command[1] == "tools/run_rl_training_from_schedule.py"
+    assert "--execute-oos-recheck" in command
+    assert "--mode" not in command
+    assert task.metadata["policy_raw_oos_recheck"]["result_path"].endswith(
+        "policy_raw_compare_result.json"
+    )
+    assert task.status != TaskStatus.FAILED
+
+
+@pytest.mark.parametrize("cli_status", ["blocked", "failed"])
+def test_policy_raw_oos_handler_marks_cli_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cli_status: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from share.types import TaskStatus
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_rl_training as rl_training_module,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        rl_training_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=2,
+            stdout=json.dumps({"status": cli_status, "reason": "window_not_mature"}),
+        ),
+    )
+    task = DataUpdateTask(
+        task_id="oos-failed",
+        task_type=DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK,
+        metadata={
+            "training_run_id": "run1",
+            "run_dir": "runtime_data/training_runs/run1",
+            "evaluation_end_date": "2026-10-30",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert rl_training_module._execute_rl_policy_raw_oos_recheck(
+        object(), task, "trace-oos-failed",
+    ) is False
+    assert task.status == TaskStatus.FAILED
+    assert task.error_message is not None
+
+
+def test_policy_raw_oos_handler_rejects_ready_result_outside_run_scope(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from share.types import TaskStatus
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_rl_training as rl_training_module,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    outside_request = tmp_path / "outside_request.json"
+    outside_result = tmp_path / "outside_result.json"
+    outside_request.write_text(json.dumps({"run_id": "run1"}), encoding="utf-8")
+    outside_result.write_text(json.dumps({"status": "ready"}), encoding="utf-8")
+    monkeypatch.setattr(
+        rl_training_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({
+                "status": "ready",
+                "request_path": str(outside_request),
+                "result_path": str(outside_result),
+            }),
+        ),
+    )
+    task = DataUpdateTask(
+        task_id="oos-invalid-result",
+        task_type=DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK,
+        metadata={
+            "training_run_id": "run1",
+            "run_dir": "runtime_data/training_runs/run1",
+            "evaluation_end_date": "2026-10-30",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert rl_training_module._execute_rl_policy_raw_oos_recheck(
+        object(), task, "trace-oos-invalid-result",
+    ) is False
+    assert task.status == TaskStatus.FAILED
+    assert task.error_message == "policy_raw_oos_recheck_ready:policy_raw_oos_result_identity_invalid"

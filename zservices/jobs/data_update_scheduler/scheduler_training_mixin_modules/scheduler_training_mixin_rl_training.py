@@ -9,11 +9,13 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+from share.types import TaskStatus
 from zinfra.logging import get_logger
 from zinfra.utils.process_lock import try_acquire_process_lock
 
@@ -454,6 +456,119 @@ def _execute_rl_training_task(
                 lock.release()
             except (OSError, RuntimeError):
                 logger.warning("[%s] RL 训练席位锁释放失败: %s", trace_id, lock_path, exc_info=True)
+
+
+def _execute_rl_policy_raw_oos_recheck(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
+    """Reuse the canonical CLI orchestration for an isolated completed-run OOS recheck."""
+    logger_instance = getattr(self, "logger", logger)
+    run_id = str(task.metadata.get("training_run_id") or "").strip()
+    evaluation_end_date = str(task.metadata.get("evaluation_end_date") or "").strip()
+    safe_run_id = bool(run_id) and all(
+        char.isascii() and (char.isalnum() or char in "._-") for char in run_id
+    )
+    expected_run_dir = Path("runtime_data") / "training_runs" / run_id
+    supplied_run_dir = Path(str(task.metadata.get("run_dir") or "")).resolve()
+    if (
+        not safe_run_id
+        or Path(run_id).name != run_id
+        or run_id in {".", ".."}
+        or supplied_run_dir != expected_run_dir.resolve()
+        or task.metadata.get("research_only") is not True
+        or task.metadata.get("no_promotion") is not True
+        or task.metadata.get("registry_write_enabled") is not False
+    ):
+        task.metadata["policy_raw_oos_recheck"] = {
+            "status": "blocked",
+            "reason": "policy_raw_oos_task_identity_invalid",
+            "facts_only": True,
+        }
+        task.error_message = "policy_raw_oos_task_identity_invalid"
+        task.status = TaskStatus.FAILED
+        return False
+
+    command = [
+        sys.executable,
+        "tools/run_rl_training_from_schedule.py",
+        "--oos-run-dir",
+        str(supplied_run_dir),
+        "--oos-evaluation-end-date",
+        evaluation_end_date,
+        "--execute-oos-recheck",
+    ]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, check=False)
+        stdout_raw = str(proc.stdout or "").strip()
+        outcome_raw = json.loads(stdout_raw) if stdout_raw else {}
+        outcome = dict(outcome_raw) if isinstance(outcome_raw, dict) else {}
+    except RL_TRAINING_TASK_EXCEPTIONS as exc:
+        task.metadata["policy_raw_oos_recheck"] = {
+            "status": "failed",
+            "reason": "policy_raw_oos_cli_failed",
+            "exception_type": type(exc).__name__,
+            "facts_only": True,
+        }
+        task.error_message = "policy_raw_oos_cli_failed"
+        task.status = TaskStatus.FAILED
+        logger_instance.error("[%s] RL policy RAW OOS CLI failed", trace_id, exc_info=True)
+        return False
+
+    status = str(outcome.get("status") or "").strip().lower()
+    task.metadata["policy_raw_oos_recheck"] = {
+        "status": status or "failed",
+        "reason": str(outcome.get("reason") or ""),
+        "request_path": str(outcome.get("request_path") or ""),
+        "result_path": str(outcome.get("result_path") or ""),
+        "run_id": run_id,
+        "evaluation_end_date": evaluation_end_date,
+        "registry_write_enabled": False,
+        "facts_only": True,
+    }
+    if int(proc.returncode) == 0 and status == "ready":
+        run_root = supplied_run_dir.resolve()
+        compare_root = (run_root / "policy_raw_compare").resolve()
+        request_path = Path(str(outcome.get("request_path") or "")).resolve()
+        result_path = Path(str(outcome.get("result_path") or "")).resolve()
+        try:
+            request_path.relative_to(compare_root)
+            result_path.relative_to(compare_root)
+            expected_sidecar_prefix = f"oos_recheck_{evaluation_end_date.replace('-', '')}_"
+            if (
+                request_path.parent != result_path.parent
+                or not request_path.parent.name.startswith(expected_sidecar_prefix)
+                or request_path.name != "policy_raw_compare_request.json"
+                or result_path.name != "policy_raw_compare_result.json"
+            ):
+                raise ValueError("policy_raw_oos_result_path_invalid")
+            request_payload = json.loads(request_path.read_text(encoding="utf-8"))
+            result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+            if not isinstance(request_payload, dict) or not isinstance(result_payload, dict):
+                raise ValueError("policy_raw_oos_result_contract_invalid")
+            request_digest = hashlib.sha256(
+                json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            result_identity_matches = (
+                str(result_payload.get("record_type") or "")
+                == "research_only_policy_raw_compare_result"
+                and str(result_payload.get("status") or "").strip().lower() == "ready"
+                and str(result_payload.get("request_sha256") or "") == request_digest
+                and str(request_payload.get("run_id") or "") == run_id
+                and str(request_payload.get("evaluation_end_date") or "") == evaluation_end_date
+                and str(request_payload.get("trader_type") or "").strip().lower()
+                == str(task.metadata.get("trader_type") or "").strip().lower()
+            )
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+            result_identity_matches = False
+        if result_identity_matches:
+            return True
+        reason = "policy_raw_oos_result_identity_invalid"
+    else:
+        reason = str(outcome.get("reason") or "policy_raw_oos_result_not_ready")
+    task.error_message = f"policy_raw_oos_recheck_{status or 'failed'}:{reason}"
+    task.status = TaskStatus.FAILED
+    logger_instance.error("[%s] RL policy RAW OOS not ready: %s", trace_id, reason)
+    return False
 
 
 def _execute_training_schedule_runner_task(

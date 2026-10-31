@@ -47,6 +47,7 @@
 - schedule CLI 的 `--dry-run` 只读规划/前检不得创建或获取 trader 训练锁，也不得因真实训练已持锁而跳过前检；它不保留执行资格。实际执行仍须在启动时获取原 trader 锁，保持并发互斥。
 - 已完成 run 的训练后 OOS 补评沿用 `tools/run_rl_training_from_schedule.py --oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>`，在训练初始化前独立分流。默认只读预检，不创建 request、锁、选股快照、账户或回执；`preflight_ready` 仅表示 run/日期/冻结身份声明可进入准备阶段，不表示行情、模型内容摘要、PIT 和成交证据已通过实际评价。
 - 仅显式增加 `--execute-oos-recheck` 才复用已有 sidecar builder/executor 执行；request、选股快照、隔离账户、计划与轨迹写入该 run 的 `policy_raw_compare/oos_recheck_<date>_<identity>/`，使用目录内互斥锁防止重复并发。评价器仍会按既有协议写入唯一 `research_recheck_*` channel 的状态、history/last 和离线报告，属于研究产物，不是正式 latest；不得为此另建评价器或改变正式 channel。冻结 incumbent registry 必须来自 run 的已记录路径，禁止以当前正式 registry 补历史身份；旧请求重用前须复核窗口、身份、执行参数和全部输出路径。结果不自动训练、晋级或更新训练 manifest/正式 latest/正式账户；实际长评价使用 `scheduler_iofast`。
+- 统一调度接线固定为 `research_only_policy_raw_oos`：scheduler 只负责请求校验、幂等 job 和 receipt 编排，iofast 只负责既有 OOS sidecar 执行。必填身份包括 `research_run_id`、`training_as_of_date`、`evaluation_end_date`、四席范围、selector/account/PIT receipts 和 output root；缺失或不一致在执行前 `blocked`。该请求不改变训练、晋级或 registry 规则；只有与原 run、fingerprint 和完整 receipt 匹配的 `ready` 结果才可供现有 resolver 读取，失败/超时保留 incumbent 且不得自动重试输入契约失败。
 - broad/fine 行情的统一交易日轴属于训练数据基础职责，必须在任何可选 observation 特征挂接之前读取项目交易日历 SSOT 并 fail-closed 对齐；MarketEnv 只附加特征，不得再隐式决定训练日期轴或在附加失败后放行未对齐训练。
 - 不把运行期外壳、研究入口、诊断 howto 再各自写成独立治理主文档。
 - challenger 研究 / 挑战阶段的方法、经验教训与更新纪律，统一沉淀到 `docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md`；它只负责方法手册，不替代本文治理红线。

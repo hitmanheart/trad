@@ -110,8 +110,16 @@ def _classify_research_fair25d_fingerprint_mismatch(
     expected_fingerprint: str,
 ) -> JsonDict:
     """Distinguish a stale fingerprint contract from changed live incumbents."""
-    replay_path = Path(str(runtime_payload.get("report_last_path") or ""))
-    replay_payload = _read_json_dict_readonly(replay_path)
+    bound_replay = _read_bound_research_replay_report(runtime_payload)
+    if bound_replay is None:
+        return {
+            "status": "rejected",
+            "reason": "research_fair25d_bound_replay_report_unavailable",
+            "recorded_fingerprint": recorded_fingerprint or None,
+            "expected_fingerprint": expected_fingerprint or None,
+            "current_incumbents_match_frozen": False,
+        }
+    replay_payload = bound_replay[1]
     replay_results = _dict_or_empty(
         replay_payload.get("results") if replay_payload else None
     )
@@ -141,6 +149,44 @@ def _classify_research_fair25d_fingerprint_mismatch(
         "frozen_snapshot_expected_fingerprint": frozen_expected_fingerprint,
         "current_incumbents_match_frozen": current_incumbents_match_frozen,
     }
+
+
+def _read_bound_research_replay_report(
+    runtime_payload: Mapping[str, object],
+) -> tuple[Path, JsonDict] | None:
+    """Read the immutable replay report matching a completed runtime identity."""
+    run_id = str(runtime_payload.get("run_id") or "").strip()
+    fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
+    channel = str(runtime_payload.get("runtime_channel") or "").strip()
+    trace_id = str(runtime_payload.get("trace_id") or "").strip()
+    request = _dict_or_empty(runtime_payload.get("request"))
+    end_date = str(request.get("end_date") or "").strip()
+    history_dir = str(runtime_payload.get("report_history_dir") or "").strip()
+    if not run_id or not fingerprint:
+        return None
+
+    history_path_text = str(runtime_payload.get("report_history_path") or "").strip()
+    if not history_path_text and history_dir and end_date:
+        history_path_text = str(
+            Path(history_dir) / f"{end_date}_{fingerprint}_{run_id}.json"
+        )
+    candidate_paths = [Path(history_path_text)] if history_path_text else []
+    if not candidate_paths and str(runtime_payload.get("report_last_path") or "").strip():
+        candidate_paths.append(Path(str(runtime_payload.get("report_last_path"))))
+
+    for path in candidate_paths:
+        payload = _read_json_dict_readonly(path)
+        if not payload:
+            continue
+        if (
+            str(payload.get("run_id") or "").strip() != run_id
+            or str(payload.get("request_fingerprint") or "").strip() != fingerprint
+            or (channel and str(payload.get("runtime_channel") or "").strip() != channel)
+            or (trace_id and str(payload.get("trace_id") or "").strip() != trace_id)
+        ):
+            continue
+        return path, payload
+    return None
 
 
 class _SeatAllocationConfigLike(Protocol):
@@ -489,8 +535,10 @@ def resolve_current_research_fair25d_evidence(
                     "candidate_pool_time_alignment": candidate_alignment,
                 }
             continue
-        replay_path = Path(str(runtime_payload.get("report_last_path") or ""))
-        replay_payload = _read_json_dict_readonly(replay_path)
+        bound_replay = _read_bound_research_replay_report(runtime_payload)
+        if bound_replay is None:
+            continue
+        replay_path, replay_payload = bound_replay
         if not replay_payload or str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
             continue
         replay_content_identity = _validate_optional_report_content_identity(replay_payload)

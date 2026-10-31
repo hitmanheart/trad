@@ -293,6 +293,98 @@ def test_task_request_inbox_weekly_lgbm_only_passes_completed_oos_path(
     ]
 
 
+def test_task_request_inbox_freezes_research_only_shadow_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    binding = {
+        "manifest_path": (
+            "runtime_data/stock_selector_prequential_oos/shadow_pit_test__prequential_oos/"
+            "market_env_shadow/runs/market_env_shadow_test/manifest.json"
+        ),
+        "manifest_sha256": "a" * 64,
+        "model_sha256": "b" * 64,
+        "index_sha256": "c" * 64,
+    }
+    submit_task_request(
+        request_type="research_only_lgbm_oos",
+        payload={
+            "as_of_date": "2026-10-16",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "research_run_id": "shadow_pit_test",
+            "candidate_recipe": {"train_window_months": 6},
+            "incumbent_recipe": {"train_window_months": 6},
+            "label_lookahead_by_trader": {
+                "stable": 13,
+                "trend": 11,
+                "opportunistic": 6,
+                "explorer": 61,
+            },
+            "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+            "market_env_source_scope": "research_only_shadow",
+            "market_env_shadow_binding": binding,
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    metadata = scheduler.created[0][2]
+    assert metadata["market_env_source_scope"] == "research_only_shadow"
+    assert metadata["market_env_shadow_binding"] == binding
+    assert metadata["research_only_oos"] is True
+    assert metadata["registry_write_enabled"] is False
+    assert metadata["no_promotion"] is True
+
+
+def test_task_request_inbox_rejects_shadow_binding_outside_oos_run_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    submit_task_request(
+        request_type="research_only_lgbm_oos",
+        payload={
+            "as_of_date": "2026-10-16",
+            "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "research_run_id": "shadow_pit_test",
+            "candidate_recipe": {"train_window_months": 6},
+            "incumbent_recipe": {"train_window_months": 6},
+            "label_lookahead_by_trader": {
+                "stable": 13,
+                "trend": 11,
+                "opportunistic": 6,
+                "explorer": 61,
+            },
+            "market_env_source_scope": "research_only_shadow",
+            "market_env_shadow_binding": {
+                "manifest_path": "runtime_data/tmp/market_env_shadow_training/manifest.json",
+                "manifest_sha256": "a" * 64,
+                "model_sha256": "b" * 64,
+                "index_sha256": "c" * 64,
+            },
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert not scheduler.created
+
+
 def test_task_request_inbox_fair25d_baseline_refresh_uses_existing_scheduler_task(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1133,6 +1225,108 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_p
         'trading_plan_opportunistic.json',
         'trading_plan_explorer.json',
     ]
+
+
+def test_task_request_inbox_routes_policy_raw_oos_only_for_formal_seed1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_id = "rl_trend_seed1"
+    run_dir = tmp_path / "runtime_data" / "training_runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({
+            "status": "completed",
+            "run_id": run_id,
+            "trader_type": "trend",
+            "metadata": {
+                "schedule_mode": "formal",
+                "training_release_lane": "formal_challenger",
+                "repeat_index": 1,
+                "repeat_total": 2,
+                "registry_write_applied": False,
+            },
+        }),
+        encoding="utf-8",
+    )
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="research_only_policy_raw_oos",
+        payload={
+            "run_id": run_id,
+            "evaluation_end_date": "2026-10-30",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+        },
+        source="test",
+        paths=paths,
+    )
+    scheduler = _FakeScheduler()
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    task_type, _priority, metadata = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK
+    assert metadata["execution_lane"] == "research_iofast"
+    assert metadata["run_dir"] == "runtime_data/training_runs/rl_trend_seed1"
+    assert metadata["training_run_id"] == run_id
+    assert metadata["trader_type"] == "trend"
+    assert metadata["research_only"] is True
+    assert metadata["research_only_oos"] is True
+    assert metadata["no_promotion"] is True
+    assert metadata["registry_write_enabled"] is False
+    receipt = try_read_task_request_receipt(request_id=str(req["request_id"]), paths=paths)
+    assert receipt and receipt["status"] == "accepted"
+
+
+def test_task_request_inbox_rejects_non_seed1_policy_raw_oos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_id = "rl_trend_seed2"
+    run_dir = tmp_path / "runtime_data" / "training_runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({
+            "status": "completed",
+            "run_id": run_id,
+            "trader_type": "trend",
+            "metadata": {
+                "schedule_mode": "formal",
+                "training_release_lane": "formal_challenger",
+                "repeat_index": 2,
+                "repeat_total": 2,
+                "registry_write_applied": False,
+            },
+        }),
+        encoding="utf-8",
+    )
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    submit_task_request(
+        request_type="research_only_policy_raw_oos",
+        payload={
+            "run_id": run_id,
+            "evaluation_end_date": "2026-10-30",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+        },
+        source="test",
+        paths=paths,
+    )
+    scheduler = _FakeScheduler()
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert not scheduler.created
 
 
 def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

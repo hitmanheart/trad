@@ -931,6 +931,8 @@ def run_market_env_shadow_training_dry_run(
     def _flush_shadow_manifest() -> None:
         payload = asdict(manifest)
         payload["shadow_training_mode"] = "dry_run_isolated"
+        payload["shadow_training"] = True
+        payload["model_source_scope"] = "research_only_shadow"
         payload["training_executed"] = bool(manifest.status == "completed")
         payload["model_artifact_written"] = bool(manifest.model_path)
         payload["candidate_artifact_written_now"] = True
@@ -938,6 +940,7 @@ def run_market_env_shadow_training_dry_run(
         payload["formal_history_written"] = False
         payload["formal_manifest_written"] = False
         payload["active_pointer_updated"] = False
+        payload["daily_facts_written"] = False
         payload["formal_consumers"] = []
         payload["must_not_write_paths"] = [
             "runtime_data/market_env_training_history.json",

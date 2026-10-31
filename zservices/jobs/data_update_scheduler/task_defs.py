@@ -90,6 +90,12 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, TaskParams] = {
         "use_full_market": False,
         "description": "触发 Trader 级 RL 训练任务",
     },
+    DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "已完成 RL seed1 的训练后 policy RAW OOS 研究补评",
+        **RESEARCH_IOFAST_TASK_METADATA,
+    },
     # MarketEnv 模型训练任务（通过调度触发市场环境模型离线训练）
     DataUpdateTaskType.MARKET_ENV_TRAINING: {
         "data_type": "index_daily",

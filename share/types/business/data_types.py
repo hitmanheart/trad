@@ -442,6 +442,7 @@ class DataUpdateTaskType(Enum):
     TRADER_PLAN_EXPORT = "trader_plan_export"  # 导出 Trader 交易计划
     D1D2_EVIDENCE_CHECK = "d1d2_evidence_check"  # D1/D2 证据链护栏（facts-only，fail-fast）
     RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
+    RL_POLICY_RAW_OOS_RECHECK = "rl_policy_raw_oos_recheck"  # 已完成正式 seed1 的训练后 policy RAW 独立补评
     MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练
     STOCK_BEHAVIOR_WEEKLY_PREPARE = "stock_behavior_weekly_prepare"  # 周训前股性补缺/就绪检查
     LGBM_WEEKLY_TRAINING = "lgbm_weekly_training"  # 周度正式 LGBM 选股训练

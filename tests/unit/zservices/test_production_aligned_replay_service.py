@@ -739,6 +739,18 @@ def test_raw_rebuild_executes_frozen_market_through_rolling_account(
     days = [_require_json_dict(row) for row in _require_json_list(rolling["execution_days"])]
     actual_identity = _require_json_dict(days[0]["execution_input_identity"])
     assert actual_identity["daily_digest"] == svc._canonical_payload_digest(daily)
+    recovered_without_execution_history = rebuild([])
+    assert recovered_without_execution_history["errors"] == 0
+    recovered_rolling = _require_json_dict(
+        recovered_without_execution_history["rolling_research_account"]
+    )
+    recovered_days = [
+        _require_json_dict(row)
+        for row in _require_json_list(recovered_rolling["execution_days"])
+    ]
+    assert len(recovered_days) == 1
+    assert _require_json_dict(recovered_days[0]["execution_input_identity"]) == actual_identity
+    assert event_path.read_bytes() == before
     repeated = rebuild(days)
     assert repeated["errors"] == 0
     assert event_path.read_bytes() == before
@@ -3004,7 +3016,15 @@ def test_research_rebuild_freezes_actual_sector_parameters_and_binds_resume(
     replay_path = tmp_path / "consumer_replay_report.json"
     replay_path.write_text(json.dumps(report), encoding="utf-8")
     classification = consumer._classify_research_fair25d_fingerprint_mismatch(
-        runtime_payload={"report_last_path": str(replay_path)}, request=request,
+        runtime_payload={
+            "run_id": report["run_id"],
+            "request_fingerprint": report["request_fingerprint"],
+            "runtime_channel": report["runtime_channel"],
+            "trace_id": report["trace_id"],
+            "request": request,
+            "report_last_path": str(replay_path),
+        },
+        request=request,
         recorded_fingerprint=old_fingerprint, expected_fingerprint=str(report["request_fingerprint"]),
     )
     assert classification["status"] == "rejected"
@@ -3264,7 +3284,15 @@ def test_research_rebuild_freezes_bound_market_env_csv_and_binds_actual_consumer
     replay_path = tmp_path / "bound_market_env_consumer_report.json"
     replay_path.write_text(json.dumps(report), encoding="utf-8")
     classification = consumer._classify_research_fair25d_fingerprint_mismatch(
-        runtime_payload={"report_last_path": str(replay_path)}, request=request,
+        runtime_payload={
+            "run_id": report["run_id"],
+            "request_fingerprint": report["request_fingerprint"],
+            "runtime_channel": report["runtime_channel"],
+            "trace_id": report["trace_id"],
+            "request": request,
+            "report_last_path": str(replay_path),
+        },
+        request=request,
         recorded_fingerprint=old_fingerprint, expected_fingerprint=str(report["request_fingerprint"]),
     )
     assert classification["status"] == "rejected"
@@ -4006,6 +4034,7 @@ def _execution_alignment_fixture(
     *,
     drift_field: str | None = None,
     drift_value: object = None,
+    hash_full_snapshot: bool = False,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     from zservices.trading.named_seat_order_execution import (
         _build_execution_input_identity,
@@ -4030,15 +4059,26 @@ def _execution_alignment_fixture(
         "suspended_symbols": [],
         "calendar": {"trading_days": ["2026-01-05", "2026-01-06"]},
     }
-    market_snapshot = _normalise_execution_market_snapshot(
+    frozen_market_snapshot = _normalise_execution_market_snapshot(
         market_snapshot,
+        required_symbols=["000001.SZ"],
+        plan_date="2026-01-05",
+        execution_date="2026-01-06",
+    )
+    execution_market_snapshot = _normalise_execution_market_snapshot(
+        {
+            **market_snapshot,
+            "daily_by_symbol": {
+                "000001.SZ": _require_json_dict(market_snapshot["daily_by_symbol"])["000001.SZ"],
+            },
+        },
         required_symbols=["000001.SZ"],
         plan_date="2026-01-05",
         execution_date="2026-01-06",
     )
     shared_identity = _shared_execution_identity(svc)
     identity_body = _build_execution_input_identity(
-        market_snapshot=market_snapshot,
+        market_snapshot=(frozen_market_snapshot if hash_full_snapshot else execution_market_snapshot),
         parsed_orders=[{
             "source_index": 0, "symbol": "000001.SZ", "side": "buy",
             "seat_id": "stable", "owner_trader": "stable",
@@ -4066,7 +4106,7 @@ def _execution_alignment_fixture(
             ]
         }
     }
-    return shared_identity, market_snapshot, backfill
+    return shared_identity, frozen_market_snapshot, backfill
 
 
 def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> None:
@@ -4100,7 +4140,35 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     }
 
 
-def test_lane_comparability_rejects_cumulative_snapshot_daily_symbol_changes(
+def test_formal_lane_comparability_ignores_unordered_frozen_symbol_changes(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(svc)
+    daily = _require_json_dict(market_snapshot["daily_by_symbol"])
+    extra_symbol = _require_json_dict(daily["000002.SZ"])
+    extra_symbol["close"] = 19.0
+    daily["000002.SZ"] = extra_symbol
+    market_snapshot["daily_by_symbol"] = daily
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="F",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "ok"
+    assert _require_json_list(alignment["reasons"]) == []
+
+
+def test_policy_raw_lane_comparability_ignores_unordered_frozen_symbol_changes(
     tmp_path: Path,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
@@ -4124,10 +4192,8 @@ def test_lane_comparability_rejects_cumulative_snapshot_daily_symbol_changes(
     )
 
     alignment = _require_json_path(evidence, "actual_execution_alignment")
-    assert alignment["status"] == "incomplete"
-    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
-        alignment["reasons"]
-    )
+    assert alignment["status"] == "ok"
+    assert _require_json_list(alignment["reasons"]) == []
 
 
 @pytest.mark.parametrize("remove_order_symbol", [False, True])

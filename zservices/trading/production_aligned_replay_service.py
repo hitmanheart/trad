@@ -96,6 +96,7 @@ SUPPORTED_REPLAY_MODES = {
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
 DEFAULT_RUNTIME_CHANNEL = "official"
+MAX_RUNTIME_CHANNEL_LENGTH = 96
 _REGISTERED_RESEARCH_EXPERIMENT_FLAGS = frozenset(
     {
         "preserve_selector_candidate_order_v1",
@@ -2465,14 +2466,16 @@ def _build_lane_comparability_evidence(
                 + ",".join(missing_order_symbols)
             )
             continue
-        # The execution producer receives and hashes the complete frozen
-        # snapshot.  It intentionally contains the cumulative selector
-        # universe so carried positions remain covered, including symbols
-        # that have no order on this lane/day.  Compare the same scope here;
-        # the explicit order-symbol coverage check above still prevents a
-        # missing traded symbol from being hidden by the wider snapshot.
+        # The frozen snapshot may retain the cumulative selector universe so
+        # carried positions remain executable, but comparability is defined on
+        # the symbols actually ordered on this execution day for every lane.
+        # This keeps the reader aligned with the shared execution contract and
+        # avoids treating an unreferenced carried symbol as execution drift.
+        identity_daily_by_symbol = {
+            symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)
+        }
         expected_components = {
-            "daily_digest": _canonical_payload_digest(daily_by_symbol),
+            "daily_digest": _canonical_payload_digest(identity_daily_by_symbol),
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
             ),
@@ -2849,7 +2852,11 @@ def _normalize_runtime_channel(raw: str | None) -> str:
         return DEFAULT_RUNTIME_CHANNEL
     safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in text)
     safe = safe.strip("_-")
-    return safe[:64] or DEFAULT_RUNTIME_CHANNEL
+    # Canonical fair25d channels with an explicit retry suffix (for example
+    # ``..._20261023_r5_200kacct``) are longer than 64 characters.  Truncating
+    # them makes the runtime payload identity differ from its on-disk path and
+    # causes the canonical resolver to skip an otherwise valid report.
+    return safe[:MAX_RUNTIME_CHANNEL_LENGTH] or DEFAULT_RUNTIME_CHANNEL
 
 
 def _normalize_alignment_mode(raw: str | None) -> str:
@@ -3112,16 +3119,22 @@ def _rebuild_all_plans_with_current_incumbents(
             evaluation_target_source=evaluation_target_source,
         ):
             if rolling_account_root is not None and index > 1:
-                try:
-                    build_account_config_from_rolling_snapshot(
-                        account_root=rolling_account_root,
-                        as_of_date=day.isoformat(),
-                        lane_id=research_lane_id,
-                    )
-                except ValueError:
+                execution_day = day.isoformat()
+                if execution_day not in rolling_execution_days_by_date:
                     prior_day = str(trading_days[index - 2])
                     _, execution_summary = advance_account(prior_day, day.isoformat())
-                    rolling_execution_days_by_date[day.isoformat()] = dict(execution_summary)
+                    rolling_execution_days_by_date[execution_day] = dict(execution_summary)
+                else:
+                    try:
+                        build_account_config_from_rolling_snapshot(
+                            account_root=rolling_account_root,
+                            as_of_date=execution_day,
+                            lane_id=research_lane_id,
+                        )
+                    except ValueError:
+                        prior_day = str(trading_days[index - 2])
+                        _, execution_summary = advance_account(prior_day, execution_day)
+                        rolling_execution_days_by_date[execution_day] = dict(execution_summary)
             skipped_complete_days += 1
             write_day_progress(index, str(trading_day))
             continue

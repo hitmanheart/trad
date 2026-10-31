@@ -115,6 +115,14 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
+    def _execute_rl_policy_raw_oos_recheck(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Run the existing completed-run OOS CLI through the research task handler."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_rl_training import (
+            _execute_rl_policy_raw_oos_recheck as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
     def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_market_env_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training import (

@@ -216,9 +216,17 @@ _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
 _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
+_PREQUENTIAL_OOS_CHECKPOINT_SCHEMA_VERSION = "prequential_oos_run_checkpoint_v1"
+_PREQUENTIAL_OOS_CHECKPOINT_FILENAME = "run_state.json"
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+@dataclass(frozen=True)
+class PrequentialMarketEnvInputBinding:
+    frame: pd.DataFrame
+    identity: JsonDict
 
 
 class _FutureReturnSliceBucket(TypedDict):
@@ -299,6 +307,125 @@ def _str_list_parts_or_empty(value: object) -> dict[str, list[str]]:
     if isinstance(value, dict):
         return cast(dict[str, list[str]], value)
     return {"train": [], "val": [], "test": []}
+
+
+def _prequential_oos_stable_sha256(payload: object) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _prequential_oos_shared_scan_checkpoint_path(
+    *, evidence_root: Path, phase_id: str
+) -> Path:
+    """Return the durable checkpoint for one run-local shared scan phase.
+
+    The run checkpoint and its day-level scan checkpoint must share the same
+    evidence root.  Keeping the latter under the process temp directory made
+    an interrupted Docker run restart from day zero after the tmpfs vanished.
+    """
+    identity_digest = _prequential_oos_stable_sha256(
+        {"phase_id": str(phase_id)}
+    )
+    return Path(evidence_root) / "checkpoints" / identity_digest / "shared_dataset_checkpoint.pkl"
+
+
+def _prequential_oos_snapshot_generation_key(identity: Mapping[str, object]) -> str:
+    if (
+        str(identity.get("status") or "") != "ready"
+        or str(identity.get("schema_version") or "") != "trad_data_snapshot_generation_v1"
+    ):
+        return ""
+    generation_id = str(identity.get("generation_id") or "").strip()
+    if not generation_id:
+        return ""
+    return _prequential_oos_stable_sha256(
+        {
+            "schema_version": str(identity.get("schema_version") or ""),
+            "generation_id": generation_id,
+        }
+    )[:16]
+
+
+def _prequential_oos_run_checkpoint_path(
+    *, evidence_root: Path, snapshot_generation: Mapping[str, object]
+) -> Path:
+    key = _prequential_oos_snapshot_generation_key(snapshot_generation)
+    if not key:
+        raise ValueError("prequential_oos_snapshot_generation_unavailable")
+    return evidence_root / f"run_state__snapshot_{key}.json"
+def _prequential_oos_read_checkpoint(path: Path) -> JsonDict | None:
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except LGBM_RUNTIME_JSON_READ_EXCEPTIONS:
+        return None
+    return _dict_or_empty(payload) if isinstance(payload, Mapping) else None
+
+
+def _prequential_oos_write_checkpoint(path: Path, payload: JsonDict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+def _prequential_oos_collect_artifact_paths(value: object, *, key_hint: str = "") -> list[str]:
+    paths: list[str] = []
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            paths.extend(
+                _prequential_oos_collect_artifact_paths(
+                    item,
+                    key_hint=str(key),
+                )
+            )
+    elif isinstance(value, list):
+        for item in value:
+            paths.extend(_prequential_oos_collect_artifact_paths(item, key_hint=key_hint))
+    elif isinstance(value, str):
+        text = value.strip()
+        lowered_key = key_hint.lower()
+        if (
+            text
+            and ("path" in lowered_key or text.endswith((".json", ".pkl", ".pickle")))
+            and not text.startswith(("http://", "https://"))
+        ):
+            paths.append(text)
+    return sorted(set(paths))
+
+
+def _prequential_oos_checkpoint_phase_valid(phase: Mapping[str, object]) -> bool:
+    if not bool(phase.get("success", phase.get("completed", False))):
+        return False
+    raw_paths = phase.get("artifact_paths")
+    if not isinstance(raw_paths, list):
+        return True
+    return all(Path(str(path)).is_file() for path in raw_paths if str(path).strip())
+
+
+def _prequential_oos_checkpoint_result(phase: Mapping[str, object]) -> JsonDict | None:
+    if not _prequential_oos_checkpoint_phase_valid(phase):
+        return None
+    result_path = str(phase.get("result_path") or "").strip()
+    if not result_path:
+        return None
+    result = _prequential_oos_read_checkpoint(Path(result_path))
+    if not result or not bool(result.get("success")):
+        return None
+    return result
+
+
+def _read_prequential_snapshot_generation_identity() -> JsonDict:
+    from zservices.data.trad_data_snapshot_runtime import read_snapshot_generation_marker
+
+    try:
+        return read_snapshot_generation_marker(unified_root=get_path_manager().get_data_dir())
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return {"status": "unavailable"}
 
 
 def _compute_ranker_future_return_diagnostics(
@@ -1386,6 +1513,249 @@ def _build_prequential_weekly_oos_fold_context(
     return candidate_fold_plan, incumbent_fold_plan, prequential_fact_ranges, shared_dataset_source_start
 
 
+def prepare_prequential_oos_market_env_input_binding(
+    *,
+    trading_days: Sequence[str],
+    label_lookahead_trading_days: Sequence[int],
+    candidate_recipe: Mapping[str, object],
+    incumbent_recipe: Mapping[str, object],
+    comparison_mode: str,
+    market_env_source_scope: str = "formal_registry",
+    market_env_shadow_binding: Mapping[str, object] | None = None,
+    evidence_id: str = "",
+) -> tuple[PrequentialMarketEnvInputBinding | None, JsonDict]:
+    """Freeze one PIT MarketEnv facts frame shared by every maturity group."""
+    candidate = _prequential_recipe_from_snapshot(candidate_recipe)
+    incumbent = _prequential_recipe_from_snapshot(incumbent_recipe)
+    candidate_train_months = _int_or_default(
+        candidate.get("train_window_months"),
+        int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+    )
+    incumbent_train_months = _int_or_default(
+        incumbent.get("train_window_months"),
+        int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+    )
+    all_fold_ranges: list[JsonDict] = []
+    train_cutoffs: list[str] = []
+    for lookahead in sorted({int(value) for value in label_lookahead_trading_days if int(value) > 0}):
+        fold_context = _build_prequential_weekly_oos_fold_context(
+            trading_days=trading_days,
+            label_lookahead_trading_days=lookahead,
+            candidate_train_months=candidate_train_months,
+            incumbent_train_months=incumbent_train_months,
+            comparison_mode=str(comparison_mode),
+        )
+        if isinstance(fold_context, dict):
+            return None, {
+                "status": "blocked",
+                "reason": str(fold_context.get("reason") or "prequential_oos_fold_plan_invalid"),
+            }
+        candidate_folds, incumbent_folds, _, _ = fold_context
+        for candidate_fold, incumbent_fold in zip(candidate_folds, incumbent_folds, strict=True):
+            candidate_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
+            incumbent_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
+            all_fold_ranges.extend([candidate_ranges, incumbent_ranges])
+            for ranges in (candidate_ranges, incumbent_ranges):
+                train_end = str(_dict_or_empty(ranges.get("train")).get("end") or "")
+                if not train_end:
+                    return None, {"status": "blocked", "reason": "prequential_oos_train_cutoff_missing"}
+                train_cutoffs.append(train_end)
+    if not all_fold_ranges or not train_cutoffs:
+        return None, {"status": "blocked", "reason": "prequential_oos_fold_ranges_missing"}
+
+    split_boundaries = [
+        _dict_or_empty(raw_ranges.get(split))
+        for raw_ranges in all_fold_ranges
+        for split in ("train", "val", "test")
+    ]
+    required_start = min(str(item.get("start") or "") for item in split_boundaries)
+    required_oos_end = max(str(item.get("end") or "") for item in split_boundaries)
+    if not trading_days:
+        return None, {"status": "blocked", "reason": "prequential_oos_trading_days_missing"}
+    # The shared dataset scan reads every frozen snapshot before applying fold splits.
+    # Bind facts through that frozen source end; fold plans still constrain model samples.
+    frozen_data_end = max(_parse_trading_day(str(value)) for value in trading_days).isoformat()
+    required_end = max(required_oos_end, frozen_data_end)
+    pit_cutoff = min(train_cutoffs)
+    if not required_start or not required_end or required_start > pit_cutoff:
+        return None, {"status": "blocked", "reason": "prequential_oos_market_env_range_invalid"}
+
+    from zservices.market_env.daily_facts_runtime import (
+        build_market_env_daily_facts_frame_for_model_version,
+        build_market_env_daily_facts_frame_for_shadow_manifest,
+        resolve_market_env_model_context_for_as_of,
+    )
+
+    source_scope = str(market_env_source_scope or "").strip()
+    if source_scope not in {"formal_registry", "research_only_shadow"}:
+        return None, {"status": "blocked", "reason": "prequential_oos_market_env_source_scope_invalid"}
+    shadow_identity: JsonDict = {}
+    if source_scope == "formal_registry":
+        if market_env_shadow_binding is not None:
+            return None, {"status": "blocked", "reason": "formal_oos_shadow_binding_forbidden"}
+        model_context = resolve_market_env_model_context_for_as_of(pit_cutoff)
+        if str(model_context.get("status") or "") != "ready":
+            return None, {
+                "status": "blocked",
+                "reason": "prequential_oos_pit_market_env_model_unavailable",
+                "pit_cutoff": pit_cutoff,
+                "model_context_status": str(model_context.get("status") or "missing_status"),
+            }
+        model_version_id = str(model_context.get("model_version_id") or "").strip()
+        fit_end = str(model_context.get("model_training_sample_end_date") or "").strip()
+        try:
+            if not model_version_id or not fit_end or date.fromisoformat(fit_end) > date.fromisoformat(pit_cutoff):
+                raise ValueError("market_env_fit_cutoff_invalid")
+            frame, facts_meta = build_market_env_daily_facts_frame_for_model_version(
+                model_version_id=model_version_id,
+                index_symbol="000001.SH",
+                as_of_date=required_end,
+                lookback_days=120,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            return None, {
+                "status": "blocked",
+                "reason": f"prequential_oos_market_env_facts_build_failed:{exc}",
+                "market_env_model_version_id": model_version_id,
+            }
+    else:
+        binding = dict(market_env_shadow_binding or {})
+        manifest_path = str(binding.get("manifest_path") or "").strip()
+        manifest_sha256 = str(binding.get("manifest_sha256") or "").strip().lower()
+        model_sha256 = str(binding.get("model_sha256") or "").strip().lower()
+        index_sha256 = str(binding.get("index_sha256") or "").strip().lower()
+        digests = (manifest_sha256, model_sha256, index_sha256)
+        try:
+            if not evidence_id or not manifest_path or any(len(value) != 64 for value in digests):
+                raise ValueError("research_only_oos_shadow_binding_incomplete")
+            for value in digests:
+                int(value, 16)
+            frame, facts_meta = build_market_env_daily_facts_frame_for_shadow_manifest(
+                evidence_id=evidence_id,
+                manifest_path=manifest_path,
+                expected_manifest_sha256=manifest_sha256,
+                expected_model_sha256=model_sha256,
+                expected_index_sha256=index_sha256,
+                pit_cutoff_date=pit_cutoff,
+                index_symbol="000001.SH",
+                as_of_date=required_end,
+                lookback_days=120,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            return None, {
+                "status": "blocked",
+                "reason": f"prequential_oos_shadow_market_env_facts_build_failed:{exc}",
+                "pit_cutoff": pit_cutoff,
+            }
+        model_version_id = str(facts_meta.get("model_version_id") or "").strip()
+        fit_end = str(facts_meta.get("model_fit_end_date") or "").strip()
+        shadow_identity = {
+            "shadow_manifest_sha256": manifest_sha256,
+            "shadow_model_sha256": model_sha256,
+            "source_index_sha256": index_sha256,
+            "model_feature_profile": str(facts_meta.get("model_feature_profile") or ""),
+        }
+        try:
+            if (
+                str(facts_meta.get("model_source_scope") or "") != "research_only_shadow"
+                or not model_version_id
+                or not fit_end
+                or date.fromisoformat(fit_end) > date.fromisoformat(pit_cutoff)
+                or not shadow_identity["model_feature_profile"]
+                or str(facts_meta.get("shadow_manifest_sha256") or "").lower() != manifest_sha256
+                or str(facts_meta.get("shadow_model_sha256") or "").lower() != model_sha256
+                or str(facts_meta.get("source_index_sha256") or "").lower() != index_sha256
+            ):
+                raise ValueError("research_only_oos_shadow_identity_invalid")
+        except (TypeError, ValueError) as exc:
+            return None, {
+                "status": "blocked",
+                "reason": f"prequential_oos_shadow_market_env_identity_invalid:{exc}",
+                "pit_cutoff": pit_cutoff,
+            }
+    if str(facts_meta.get("status") or "") != "ready" or frame.empty:
+        return None, {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_facts_unavailable",
+            "facts_status": str(facts_meta.get("status") or "missing_status"),
+            "market_env_model_version_id": model_version_id,
+        }
+    if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.name != "trade_date":
+        return None, {"status": "blocked", "reason": "prequential_oos_market_env_trade_date_index_invalid"}
+    if "market_env_model_version_id" not in frame.columns:
+        return None, {"status": "blocked", "reason": "prequential_oos_market_env_version_column_missing"}
+
+    normalized_frame = frame.copy(deep=True).sort_index()
+    normalized_frame.index = pd.to_datetime(normalized_frame.index, errors="coerce").normalize()
+    normalized_frame = normalized_frame.loc[normalized_frame.index.notna()]
+    actual_versions = {
+        str(value).strip()
+        for value in normalized_frame["market_env_model_version_id"].dropna().tolist()
+        if str(value).strip()
+    }
+    if actual_versions != {model_version_id}:
+        return None, {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_model_version_mismatch",
+            "market_env_model_version_id": model_version_id,
+            "actual_model_version_ids": sorted(actual_versions),
+        }
+    required_dates = sorted(
+        day.isoformat()
+        for day in {_parse_trading_day(value) for value in trading_days}
+        if required_start <= day.isoformat() <= required_end
+    )
+    available_dates = {pd.Timestamp(value).date().isoformat() for value in normalized_frame.index}
+    missing_dates = [value for value in required_dates if value not in available_dates]
+    if missing_dates:
+        return None, {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_facts_date_gap",
+            "missing_required_date_count": len(missing_dates),
+            "first_missing_required_date": missing_dates[0],
+            "last_missing_required_date": missing_dates[-1],
+            "market_env_model_version_id": model_version_id,
+        }
+    actual_start = pd.Timestamp(normalized_frame.index.min()).date().isoformat()
+    actual_end = pd.Timestamp(normalized_frame.index.max()).date().isoformat()
+    if actual_start > required_start or actual_end < required_end:
+        return None, {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_facts_range_not_covered",
+            "required_start_date": required_start,
+            "required_end_date": required_end,
+            "actual_start_date": actual_start,
+            "actual_end_date": actual_end,
+        }
+    canonical_csv = normalized_frame.to_csv(
+        index=True,
+        date_format="%Y-%m-%d",
+        float_format="%.17g",
+        lineterminator="\n",
+    )
+    identity: JsonDict = {
+        "identity_schema": "selector_prequential_market_env_input_v2_source_scope",
+        "model_source_scope": source_scope,
+        "market_env_model_version_id": model_version_id,
+        "model_fit_end_date": fit_end,
+        "pit_training_cutoff_date": pit_cutoff,
+        "index_symbol": "000001.SH",
+        "required_range_start_date": required_start,
+        "required_range_end_date": required_end,
+        "facts_range_start_date": actual_start,
+        "facts_range_end_date": actual_end,
+        "facts_lookback_days": 120,
+        "required_trading_date_count": len(required_dates),
+        "covered_required_trading_date_count": len(required_dates),
+        "content_sha256": hashlib.sha256(canonical_csv.encode("utf-8")).hexdigest(),
+        **shadow_identity,
+    }
+    return PrequentialMarketEnvInputBinding(frame=normalized_frame, identity=identity), {
+        "status": "ready",
+        **identity,
+    }
+
+
 def build_prequential_weekly_oos_evidence(
     *,
     runtime_dir: Path,
@@ -1400,6 +1770,7 @@ def build_prequential_weekly_oos_evidence(
     train_runner: Callable[..., JsonDict] | None = None,
     comparison_mode: str = _PREQUENTIAL_COMPARISON_MODE_RECIPE_DELTA,
     market_env_model_version_id: str = "",
+    market_env_input_binding: PrequentialMarketEnvInputBinding | None = None,
 ) -> JsonDict:
     """Run isolated, paired weekly OOS comparisons before deployment training.
 
@@ -1492,8 +1863,222 @@ def build_prequential_weekly_oos_evidence(
         return fold_context
     candidate_fold_plan, incumbent_fold_plan, prequential_fact_ranges, shared_dataset_source_start = fold_context
 
-    runner: Callable[..., JsonDict] = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    binding = market_env_input_binding
+    if binding is None:
+        binding, binding_result = prepare_prequential_oos_market_env_input_binding(
+            trading_days=trading_days,
+            label_lookahead_trading_days=[int(label_lookahead_trading_days)],
+            candidate_recipe=candidate,
+            incumbent_recipe=incumbent,
+            comparison_mode=resolved_comparison_mode,
+        )
+        if binding is None:
+            return {
+                "status": "blocked",
+                "reason": str(binding_result.get("reason") or "prequential_oos_market_env_input_unavailable"),
+                "market_env_input_preflight": dict(binding_result),
+                "scope": "selector_raw_posterior_only",
+            }
+    market_env_identity = dict(binding.identity)
+    bound_market_env_version_id = str(market_env_identity.get("market_env_model_version_id") or "").strip()
+    try:
+        fit_end = date.fromisoformat(str(market_env_identity.get("model_fit_end_date") or ""))
+        required_start = date.fromisoformat(str(market_env_identity.get("required_range_start_date") or ""))
+        required_end = date.fromisoformat(str(market_env_identity.get("required_range_end_date") or ""))
+        actual_start = date.fromisoformat(str(market_env_identity.get("facts_range_start_date") or ""))
+        actual_end = date.fromisoformat(str(market_env_identity.get("facts_range_end_date") or ""))
+        group_start = min(
+            date.fromisoformat(str(_dict_or_empty(prequential_fact_ranges.get(split)).get("start") or ""))
+            for split in ("train", "val", "test")
+        )
+        group_end = max(
+            date.fromisoformat(str(_dict_or_empty(prequential_fact_ranges.get(split)).get("end") or ""))
+            for split in ("train", "val", "test")
+        )
+        fold_train_cutoffs = [
+            date.fromisoformat(
+                str(_dict_or_empty(_dict_or_empty(fold.get("exact_split_date_ranges")).get("train")).get("end") or "")
+            )
+            for fold in [*candidate_fold_plan, *incumbent_fold_plan]
+        ]
+    except (TypeError, ValueError):
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_input_identity_invalid",
+            "scope": "selector_raw_posterior_only",
+        }
+    frame_versions = (
+        {
+            str(value).strip()
+            for value in binding.frame["market_env_model_version_id"].dropna().tolist()
+            if str(value).strip()
+        }
+        if "market_env_model_version_id" in binding.frame.columns
+        else set()
+    )
+    binding_digest = hashlib.sha256(
+        binding.frame.sort_index()
+        .to_csv(
+            index=True,
+            date_format="%Y-%m-%d",
+            float_format="%.17g",
+            lineterminator="\n",
+        )
+        .encode("utf-8")
+    ).hexdigest()
+    required_group_dates = {
+        day.isoformat()
+        for day in {_parse_trading_day(value) for value in trading_days}
+        if group_start <= day <= group_end
+    }
+    frame_dates = {
+        pd.Timestamp(value).date().isoformat()
+        for value in binding.frame.index
+        if not pd.isna(value)
+    }
+    if (
+        not bound_market_env_version_id
+        or market_env_identity.get("identity_schema") != "selector_prequential_market_env_input_v2_source_scope"
+        or market_env_identity.get("index_symbol") != "000001.SH"
+        or frame_versions != {bound_market_env_version_id}
+        or not fold_train_cutoffs
+        or fit_end > min(fold_train_cutoffs)
+        or required_start > group_start
+        or required_end < group_end
+        or actual_start > group_start
+        or actual_end < group_end
+        or not required_group_dates.issubset(frame_dates)
+        or len(str(market_env_identity.get("content_sha256") or "")) != 64
+        or binding_digest != str(market_env_identity.get("content_sha256") or "")
+    ):
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_market_env_input_binding_invalid",
+            "scope": "selector_raw_posterior_only",
+        }
+    _ = market_env_model_version_id
+    runner_impl: Callable[..., JsonDict] = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    from zservices.market_env.daily_facts_runtime import use_bound_market_env_daily_facts_frames
+
+    def _run_with_bound_market_env_facts(**kwargs: object) -> JsonDict:
+        with use_bound_market_env_daily_facts_frames(
+            frames={("000001.SH", bound_market_env_version_id): binding.frame},
+        ):
+            return runner_impl(**kwargs)
+
+    runner: Callable[..., JsonDict] = _run_with_bound_market_env_facts
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
+    evidence_root.mkdir(parents=True, exist_ok=True)
+    binding_digest = str(market_env_identity.get("content_sha256") or "")
+    snapshot_generation = _read_prequential_snapshot_generation_identity()
+    checkpoint_identity: JsonDict = {
+        "identity_schema": "selector_prequential_oos_run_v1",
+        "evidence_id": str(evidence_id),
+        "candidate_recipe_signature": _prequential_effective_recipe_signature(candidate),
+        "incumbent_recipe_signature": _prequential_effective_recipe_signature(incumbent),
+        "trader_types": list(requested_traders),
+        "trading_days": [str(value) for value in trading_days],
+        "label_lookahead_trading_days": int(label_lookahead_trading_days),
+        "max_date_yyyymmdd": str(max_date_yyyymmdd),
+        "comparison_mode": resolved_comparison_mode,
+        "snapshot_generation": dict(snapshot_generation),
+        "market_env_input_identity": dict(market_env_identity),
+        "market_env_binding_digest": binding_digest,
+        "candidate_fold_plan": [dict(item) for item in candidate_fold_plan],
+        "incumbent_fold_plan": [dict(item) for item in incumbent_fold_plan],
+        "prequential_fact_ranges": dict(prequential_fact_ranges),
+        "shared_dataset_source_start": str(shared_dataset_source_start),
+    }
+    snapshot_generation_key = _prequential_oos_snapshot_generation_key(snapshot_generation)
+    if not snapshot_generation_key:
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_snapshot_generation_unavailable",
+            "snapshot_generation": dict(snapshot_generation),
+            "scope": "selector_raw_posterior_only",
+        }
+    checkpoint_path = _prequential_oos_run_checkpoint_path(
+        evidence_root=evidence_root,
+        snapshot_generation=snapshot_generation,
+    )
+    existing_checkpoint = (
+        _prequential_oos_read_checkpoint(checkpoint_path)
+        if checkpoint_path.is_file()
+        else None
+    )
+    if checkpoint_path.is_file() and existing_checkpoint is None:
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_checkpoint_corrupt",
+            "checkpoint_path": str(checkpoint_path.as_posix()),
+            "scope": "selector_raw_posterior_only",
+        }
+    checkpoint_digest = _prequential_oos_stable_sha256(checkpoint_identity)
+    if existing_checkpoint is not None:
+        if (
+            existing_checkpoint.get("schema_version") != _PREQUENTIAL_OOS_CHECKPOINT_SCHEMA_VERSION
+            or str(existing_checkpoint.get("identity_digest") or "") != checkpoint_digest
+        ):
+            return {
+                "status": "blocked",
+                "reason": "prequential_oos_checkpoint_identity_mismatch",
+                "checkpoint_path": str(checkpoint_path.as_posix()),
+                "scope": "selector_raw_posterior_only",
+            }
+        completed_evidence_path = str(existing_checkpoint.get("evidence_path") or "").strip()
+        if str(existing_checkpoint.get("status") or "") == "completed" and completed_evidence_path:
+            completed_evidence = _prequential_oos_read_checkpoint(Path(completed_evidence_path))
+            if completed_evidence and str(completed_evidence.get("evidence_id") or "") == str(evidence_id):
+                completed_evidence["evidence_path"] = completed_evidence_path
+                completed_evidence["resumed_from_checkpoint"] = True
+                return completed_evidence
+        checkpoint = dict(existing_checkpoint)
+    else:
+        checkpoint = {
+            "schema_version": _PREQUENTIAL_OOS_CHECKPOINT_SCHEMA_VERSION,
+            "identity_digest": checkpoint_digest,
+            "identity": checkpoint_identity,
+            "status": "running",
+            "fact_cache_seed": {},
+            "folds": {},
+        }
+
+    def _persist_checkpoint() -> None:
+        _prequential_oos_write_checkpoint(checkpoint_path, checkpoint)
+
+    def _finish_blocked_checkpoint(*, reason: str) -> None:
+        checkpoint["status"] = "blocked"
+        checkpoint["terminal_reason"] = str(reason)
+        _persist_checkpoint()
+
+    def _persist_runner_result(
+        *,
+        result: Mapping[str, object],
+        result_path: Path,
+    ) -> JsonDict:
+        payload = _dict_or_empty(result)
+        if not bool(payload.get("success")):
+            return payload
+        _prequential_oos_write_checkpoint(result_path, payload)
+        artifact_paths = [str(result_path)]
+        artifact_paths.extend(_prequential_oos_collect_artifact_paths(payload))
+        return {
+            "success": True,
+            "completed": True,
+            "result_path": str(result_path.as_posix()),
+            "artifact_paths": sorted(set(artifact_paths)),
+        }
+
+    def _checkpoint_phase_result(phase: Mapping[str, object]) -> JsonDict | None:
+        return _prequential_oos_checkpoint_result(phase)
+
+    def _run_prequential_phase(**kwargs: object) -> JsonDict:
+        try:
+            return _dict_or_empty(runner(**kwargs))
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+
+    _persist_checkpoint()
     incumbent_encoding_kwargs: JsonDict = (
         {"research_only_target_encoding_enabled": True}
         if str(incumbent.get("target_encoding") or LGBM_TARGET_ENCODING_DEFAULT)
@@ -1514,31 +2099,59 @@ def build_prequential_weekly_oos_evidence(
     fact_cache_seed_jobs: JsonRows = []
     for recipe_role, seed_recipe, seed_encoding_kwargs in fact_cache_seed_specs:
         fact_cache_seed_run_id = f"{evidence_id}__fact_cache_seed__{recipe_role}"
-        fact_cache_seed_result = runner(
-            runtime_dir=evidence_root / f"fact_cache_seed_{recipe_role}_runtime",
-            model_dir=evidence_root / f"fact_cache_seed_{recipe_role}_models",
-            job_id=fact_cache_seed_run_id,
-            as_of_date=str(_dict_or_empty(prequential_fact_ranges.get("test")).get("end") or ""),
-            trader_types=list(requested_traders),
-            max_date_yyyymmdd_override=str(max_date_yyyymmdd),
-            stock_behavior_allow_refresh=False,
-            exact_split_date_ranges=dict(prequential_fact_ranges),
-            shared_dataset_cache_run_id=fact_cache_seed_run_id,
-            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
-            allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
-            market_env_model_version_id=str(market_env_model_version_id or "").strip(),
-            **seed_encoding_kwargs,
-            **seed_recipe,
+        fact_cache_state = _dict_or_empty(
+            _dict_or_empty(checkpoint.get("fact_cache_seed")).get(recipe_role)
         )
+        fact_cache_seed_result = _checkpoint_phase_result(fact_cache_state)
+        resumed_from_checkpoint = fact_cache_seed_result is not None
+        if fact_cache_seed_result is None:
+            fact_cache_seed_result = _run_prequential_phase(
+                runtime_dir=evidence_root / f"fact_cache_seed_{recipe_role}_runtime",
+                model_dir=evidence_root / f"fact_cache_seed_{recipe_role}_models",
+                job_id=fact_cache_seed_run_id,
+                as_of_date=str(_dict_or_empty(prequential_fact_ranges.get("test")).get("end") or ""),
+                trader_types=list(requested_traders),
+                max_date_yyyymmdd_override=str(max_date_yyyymmdd),
+                stock_behavior_allow_refresh=False,
+                exact_split_date_ranges=dict(prequential_fact_ranges),
+                shared_dataset_cache_run_id=fact_cache_seed_run_id,
+                shared_dataset_checkpoint_path=_prequential_oos_shared_scan_checkpoint_path(
+                    evidence_root=evidence_root,
+                    phase_id=f"fact_cache_seed:{recipe_role}:snapshot:{snapshot_generation_key}",
+                ),
+                shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+                allow_overlapping_exact_split_ranges_for_fact_cache_seed=True,
+                market_env_model_version_id=bound_market_env_version_id,
+                **seed_encoding_kwargs,
+                **seed_recipe,
+            )
+            if bool(fact_cache_seed_result.get("success")):
+                phase = _persist_runner_result(
+                    result=fact_cache_seed_result,
+                    result_path=evidence_root / f"fact_cache_seed_{recipe_role}_result.json",
+                )
+                fact_cache_states = checkpoint.setdefault("fact_cache_seed", {})
+                if isinstance(fact_cache_states, dict):
+                    fact_cache_states[recipe_role] = phase
+                _persist_checkpoint()
         fact_cache_seed_job = {
             "job_id": fact_cache_seed_run_id,
             "recipe_role": recipe_role,
             "success": bool(fact_cache_seed_result.get("success")),
+            "resumed_from_checkpoint": bool(resumed_from_checkpoint),
         }
         fact_cache_seed_jobs.append(fact_cache_seed_job)
         if not bool(fact_cache_seed_result.get("success")):
+            checkpoint["last_error"] = {
+                "phase": "fact_cache_seed",
+                "recipe_role": recipe_role,
+                "error": str(fact_cache_seed_result.get("error") or "fact_cache_seed_failed"),
+            }
             fact_cache_seed_error = str(
                 fact_cache_seed_result.get("error") or "fact_cache_seed_failed"
+            )
+            _finish_blocked_checkpoint(
+                reason="prequential_oos_fact_cache_seed_failed",
             )
             return {
                 "status": "blocked",
@@ -1550,6 +2163,7 @@ def build_prequential_weekly_oos_evidence(
                     "shared_dataset_source_start": shared_dataset_source_start,
                     "error": fact_cache_seed_error,
                 },
+                "checkpoint_path": str(checkpoint_path.as_posix()),
             }
     fold_rows: JsonRows = []
     aggregate: dict[str, dict[str, float]] = {
@@ -1586,8 +2200,10 @@ def build_prequential_weekly_oos_evidence(
             and str(candidate_fold.get("label_mature_cutoff") or "") == str(incumbent_fold.get("label_mature_cutoff") or "")
         )
         if not test_end or not candidate_split_ranges or not incumbent_split_ranges:
+            _finish_blocked_checkpoint(reason="prequential_oos_fold_payload_invalid")
             return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
         if not same_exam_window:
+            _finish_blocked_checkpoint(reason="prequential_oos_exam_window_mismatch")
             return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
         fold_root = evidence_root / f"fold_{fold_number:02d}"
         shared_dataset_cache_run_id = f"{evidence_id}__fold_{fold_number:02d}__shared_dataset"
@@ -1598,30 +2214,96 @@ def build_prequential_weekly_oos_evidence(
             # OOS must only consume the already-frozen fact snapshot. The
             # writable scheduler prepares missing derived facts beforehand.
             "stock_behavior_allow_refresh": False,
-            "market_env_model_version_id": str(market_env_model_version_id or "").strip(),
+            "market_env_model_version_id": bound_market_env_version_id,
         }
-        incumbent_result = runner(
-            runtime_dir=fold_root / "incumbent_runtime",
-            model_dir=fold_root / "incumbent_models",
-            job_id=f"{evidence_id}__fold_{fold_number:02d}__incumbent",
-            **shared,
-            exact_split_date_ranges=dict(incumbent_split_ranges),
-            shared_dataset_cache_run_id=shared_dataset_cache_run_id,
-            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
-            **incumbent_encoding_kwargs,
-            **incumbent,
-        )
-        candidate_result = runner(
-            runtime_dir=fold_root / "candidate_runtime",
-            model_dir=fold_root / "candidate_models",
-            job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
-            **shared,
-            exact_split_date_ranges=dict(candidate_split_ranges),
-            shared_dataset_cache_run_id=shared_dataset_cache_run_id,
-            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
-            **candidate_encoding_kwargs,
-            **candidate,
-        )
+        fold_states = checkpoint.setdefault("folds", {})
+        fold_state = _dict_or_empty(fold_states.get(str(fold_number))) if isinstance(fold_states, dict) else {}
+        incumbent_result = _checkpoint_phase_result(_dict_or_empty(fold_state.get("incumbent")))
+        incumbent_resumed = incumbent_result is not None
+        if incumbent_result is None:
+            incumbent_result = _run_prequential_phase(
+                runtime_dir=fold_root / "incumbent_runtime",
+                model_dir=fold_root / "incumbent_models",
+                job_id=f"{evidence_id}__fold_{fold_number:02d}__incumbent",
+                **shared,
+                exact_split_date_ranges=dict(incumbent_split_ranges),
+                shared_dataset_cache_run_id=shared_dataset_cache_run_id,
+                shared_dataset_checkpoint_path=_prequential_oos_shared_scan_checkpoint_path(
+                    evidence_root=evidence_root,
+                    phase_id=f"fold:{fold_number}:incumbent:snapshot:{snapshot_generation_key}",
+                ),
+                shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+                **incumbent_encoding_kwargs,
+                **incumbent,
+            )
+            if bool(incumbent_result.get("success")):
+                incumbent_phase = _persist_runner_result(
+                    result=incumbent_result,
+                    result_path=fold_root / "incumbent_result.json",
+                )
+                if isinstance(fold_states, dict):
+                    fold_state["incumbent"] = incumbent_phase
+                    fold_states[str(fold_number)] = fold_state
+                _persist_checkpoint()
+        if not bool(incumbent_result.get("success")):
+            checkpoint["last_error"] = {
+                "phase": "fold_incumbent",
+                "fold_number": int(fold_number),
+                "error": str(incumbent_result.get("error") or "incumbent_runner_failed"),
+            }
+            _finish_blocked_checkpoint(
+                reason="prequential_oos_incumbent_runner_failed",
+            )
+            return {
+                "status": "blocked",
+                "reason": "prequential_oos_incumbent_runner_failed",
+                "fold_number": int(fold_number),
+                "checkpoint_path": str(checkpoint_path.as_posix()),
+                "scope": "selector_raw_posterior_only",
+            }
+        candidate_result = _checkpoint_phase_result(_dict_or_empty(fold_state.get("candidate")))
+        candidate_resumed = candidate_result is not None
+        if candidate_result is None:
+            candidate_result = _run_prequential_phase(
+                runtime_dir=fold_root / "candidate_runtime",
+                model_dir=fold_root / "candidate_models",
+                job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
+                **shared,
+                exact_split_date_ranges=dict(candidate_split_ranges),
+                shared_dataset_cache_run_id=shared_dataset_cache_run_id,
+                shared_dataset_checkpoint_path=_prequential_oos_shared_scan_checkpoint_path(
+                    evidence_root=evidence_root,
+                    phase_id=f"fold:{fold_number}:candidate:snapshot:{snapshot_generation_key}",
+                ),
+                shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+                **candidate_encoding_kwargs,
+                **candidate,
+            )
+            if bool(candidate_result.get("success")):
+                candidate_phase = _persist_runner_result(
+                    result=candidate_result,
+                    result_path=fold_root / "candidate_result.json",
+                )
+                if isinstance(fold_states, dict):
+                    fold_state["candidate"] = candidate_phase
+                    fold_states[str(fold_number)] = fold_state
+                _persist_checkpoint()
+        if not bool(candidate_result.get("success")):
+            checkpoint["last_error"] = {
+                "phase": "fold_candidate",
+                "fold_number": int(fold_number),
+                "error": str(candidate_result.get("error") or "candidate_runner_failed"),
+            }
+            _finish_blocked_checkpoint(
+                reason="prequential_oos_candidate_runner_failed",
+            )
+            return {
+                "status": "blocked",
+                "reason": "prequential_oos_candidate_runner_failed",
+                "fold_number": int(fold_number),
+                "checkpoint_path": str(checkpoint_path.as_posix()),
+                "scope": "selector_raw_posterior_only",
+            }
         candidate_reuse = _dict_or_empty(candidate_result.get("shared_dataset_build_reuse"))
         # The global cache key already includes the immutable fact semantics.  Keeping
         # a validated entry lets later OOS folds and interrupted retries reuse the
@@ -1644,8 +2326,12 @@ def build_prequential_weekly_oos_evidence(
             trader_types=requested_traders,
         )
         comparable = all(trader in candidate_metrics and trader in incumbent_metrics for trader in requested_traders)
-        fold_rows.append(
-            {
+        fold_market_env_identity = {
+            **market_env_identity,
+            "candidate_train_cutoff_date": str(_dict_or_empty(candidate_split_ranges.get("train")).get("end") or ""),
+            "incumbent_train_cutoff_date": str(_dict_or_empty(incumbent_split_ranges.get("train")).get("end") or ""),
+        }
+        fold_row: JsonDict = {
                 "fold_number": int(fold_number),
                 "shared_dataset_cache_run_id": shared_dataset_cache_run_id,
                 "shared_dataset_cache_run_ids": {
@@ -1658,6 +2344,7 @@ def build_prequential_weekly_oos_evidence(
                 "embargo_trading_days": int(candidate_embargo),
                 "candidate_exact_split_date_ranges": dict(candidate_split_ranges),
                 "incumbent_exact_split_date_ranges": dict(incumbent_split_ranges),
+                "market_env_input_identity": fold_market_env_identity,
                 "comparison_mode": resolved_comparison_mode,
                 "exam_window_semantics": (
                     "same_test_val_and_maturity_cutoff_candidate_refresh_vs_prior_week_hold_v1"
@@ -1667,13 +2354,20 @@ def build_prequential_weekly_oos_evidence(
                 "incumbent_held_training_anchor": _dict_or_empty(incumbent_fold.get("held_training_anchor")),
                 "candidate_success": bool(candidate_result.get("success")),
                 "incumbent_success": bool(incumbent_result.get("success")),
+                "candidate_resumed_from_checkpoint": bool(candidate_resumed),
+                "incumbent_resumed_from_checkpoint": bool(incumbent_resumed),
                 "candidate_by_trader": dict(candidate_metrics),
                 "incumbent_by_trader": dict(incumbent_metrics),
                 "candidate_missing_test_metrics_by_trader": dict(candidate_missing_test_metrics),
                 "incumbent_missing_test_metrics_by_trader": dict(incumbent_missing_test_metrics),
                 "comparable": bool(comparable),
             }
-        )
+        fold_rows.append(fold_row)
+        if isinstance(fold_states, dict):
+            fold_state["row"] = dict(fold_row)
+            fold_state["completed"] = True
+            fold_states[str(fold_number)] = fold_state
+        _persist_checkpoint()
         if not comparable:
             continue
         for trader in requested_traders:
@@ -1880,7 +2574,8 @@ def build_prequential_weekly_oos_evidence(
         "comparison_mode": resolved_comparison_mode,
         "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),
-        "market_env_model_version_id": str(market_env_model_version_id or "").strip(),
+        "market_env_model_version_id": bound_market_env_version_id,
+        "market_env_input_identity": dict(market_env_identity),
         "candidate_recipe": dict(candidate),
         "incumbent_recipe": dict(incumbent),
             "prequential_fact_cache_seed": {
@@ -1895,10 +2590,14 @@ def build_prequential_weekly_oos_evidence(
         "rejected_traders": list(rejected_traders),
         "pass_rule": ("per_trader_mean_and_latest_fold_candidate_return_and_excess_not_below_incumbent"),
     }
-    evidence_root.mkdir(parents=True, exist_ok=True)
     evidence_path = evidence_root / "prequential_oos_evidence.json"
     evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     evidence["evidence_path"] = str(evidence_path.as_posix())
+    checkpoint["status"] = "completed"
+    checkpoint["evidence_path"] = str(evidence_path.as_posix())
+    checkpoint["completed_fold_count"] = int(len(fold_rows))
+    checkpoint.pop("last_error", None)
+    _persist_checkpoint()
     return evidence
 
 
@@ -1940,6 +2639,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     exact_split_date_ranges_by_trader: Mapping[str, object] | None = None,
     deployment_refit_all_mature_splits: bool = False,
     shared_dataset_cache_run_id: str | None = None,
+    shared_dataset_checkpoint_path: str | Path | None = None,
     shared_dataset_source_start_yyyymmdd: str | None = None,
     allow_overlapping_exact_split_ranges_for_fact_cache_seed: bool = False,
     stock_behavior_allow_refresh: bool = True,
@@ -2564,10 +3264,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 }
             )
         else:
+            group_checkpoint_path = None
+            if shared_dataset_checkpoint_path is not None:
+                raw_checkpoint_path = Path(shared_dataset_checkpoint_path)
+                group_checkpoint_path = raw_checkpoint_path.with_name(
+                    f"{raw_checkpoint_path.stem}.group_{group_index:02d}{raw_checkpoint_path.suffix or '.pkl'}"
+                )
             built_group_parts, built_group_stats = build_ssot_ranker_datasets_shared_scan(
                 requests=group_requests,
                 progress_callback=group_progress_cb,
                 market_env_model_version_id=str(market_env_model_version_id or "").strip(),
+                checkpoint_path=group_checkpoint_path,
             )
             group_parts = dict(built_group_parts or {})
             group_stats = dict(built_group_stats or {})

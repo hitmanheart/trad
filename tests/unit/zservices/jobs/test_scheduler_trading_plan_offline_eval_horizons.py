@@ -530,7 +530,11 @@ def test_fair25d_success_preserves_existing_evidence_and_audit_references(
             path.write_text(json.dumps(payload), encoding="utf-8")
         return {
             "status": "ok", "summary": "fresh-evidence",
-            "artifacts": {"last": str(new_last), "runtime_status": str(new_runtime)},
+            "artifacts": {
+                "last": str(new_last),
+                "history": str(new_history / "replay_history.json"),
+                "runtime_status": str(new_runtime),
+            },
             "results": {"offline_eval_replay": {"items": [{"status": "ok", "artifacts": {"research_snapshot": str(fresh_report)}}]}},
         }
 
@@ -551,7 +555,7 @@ def test_fair25d_success_preserves_existing_evidence_and_audit_references(
         result = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id="preserve-evidence")
         assert result["generated"] is True
         assert result["status"] == "ok"
-        assert result["replay_report_path"] == str(new_last)
+        assert result["replay_report_path"] == str(new_history / "replay_history.json")
         assert result["replay_summary"] == "fresh-evidence"
         assert _require_mapping(result["candidate_opportunity_boundary"])["status"] == "ok"
         assert task.metadata["trading_plan_fair25d_baseline_refresh"] == result

@@ -537,7 +537,7 @@ def _collect_training_manifest_candidate_references(
     project_root: Path,
     candidate_paths: set[str],
 ) -> dict[str, list[dict[str, str]]]:
-    """Reverse-check cleanup candidates against manifests, reports and jobs."""
+    """Reverse-check cleanup candidates against manifests, reports, snapshots and jobs."""
     references: dict[str, list[dict[str, str]]] = defaultdict(list)
     normalized_candidates = {path.rstrip("/") for path in candidate_paths if path.strip()}
     if not normalized_candidates:
@@ -557,6 +557,10 @@ def _collect_training_manifest_candidate_references(
             "training_manifest_candidate_reference",
         ),
         ("runtime_data/production_aligned_replay_history__*/**/*.json", "replay_report_candidate_reference"),
+        (
+            "runtime_data/research/**/snapshots/**/*_stock_selection_by_trader.json",
+            "research_selector_snapshot_reference",
+        ),
         ("runtime_data/research_runner/jobs/*.json", "research_job_candidate_reference"),
     )
     source_paths = {

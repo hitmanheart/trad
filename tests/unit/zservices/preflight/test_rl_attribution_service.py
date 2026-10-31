@@ -493,7 +493,10 @@ def test_replay_channels_allow_only_selector_runtime_metadata_differences(tmp_pa
     assert service._replay_channels_are_comparable(channels[0], channels[1])
 
 
-@pytest.mark.parametrize("corruption", ["business_field", "raw_digest", "missing_file", "malformed_json"])
+@pytest.mark.parametrize(
+    "corruption",
+    ["business_field", "raw_digest", "missing_file", "malformed_json", "malformed_dates"],
+)
 def test_replay_channels_reject_invalid_frozen_selector_evidence(
     tmp_path: Path,
     corruption: str,
@@ -523,6 +526,9 @@ def test_replay_channels_reject_invalid_frozen_selector_evidence(
     elif corruption == "raw_digest":
         request["selector_snapshot_content_digest"] = "0" * 16
         report["results"]["frozen_replay_input_digests"]["selector_snapshot"]["content_digest"] = "0" * 16
+        raw_path.write_text(json.dumps(report), encoding="utf-8")
+    elif corruption == "malformed_dates":
+        request["replay_trading_days"] = [{"invalid": "date"}]
         raw_path.write_text(json.dumps(report), encoding="utf-8")
     elif corruption == "missing_file":
         selector_path.unlink()

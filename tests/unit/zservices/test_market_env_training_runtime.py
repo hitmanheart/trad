@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -129,10 +130,15 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
         )
 
 
-def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monkeypatch) -> None:
+def test_market_env_shadow_training_manifest_feeds_run_scoped_oos_facts(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     repo_root = Path(__file__).resolve().parents[3]
     src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
     assert src.exists(), f"missing local SSOT sample: {src}"
+    source_dates = pd.read_csv(src, usecols=["date"])["date"]
+    as_of_date = str(pd.to_datetime(source_dates, errors="coerce").max().date())
 
     dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
     dest.mkdir(parents=True, exist_ok=True)
@@ -140,12 +146,23 @@ def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monk
 
     monkeypatch.chdir(tmp_path)
 
+    from zservices.market_env.daily_facts_runtime import (
+        build_market_env_daily_facts_frame_for_shadow_manifest,
+    )
     from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
 
+    evidence_id = "shadow_oos_test__prequential_oos"
+    shadow_root = (
+        Path("runtime_data")
+        / "stock_selector_prequential_oos"
+        / evidence_id
+        / "market_env_shadow"
+    )
     res = run_market_env_shadow_training_dry_run(
         window_days=180,
         index_universe=["000300.SH"],
-        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training",
+        as_of_date=as_of_date,
+        output_root=shadow_root,
         trigger_source="pytest_shadow",
         extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
     )
@@ -158,7 +175,7 @@ def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monk
     model_path = Path(str(res["model_path"] or ""))
     assert model_path.exists()
     assert str(model_path).replace("\\", "/").startswith(
-        "runtime_data/tmp/market_env_shadow_training/models/"
+        f"runtime_data/stock_selector_prequential_oos/{evidence_id}/market_env_shadow/models/"
     )
 
     manifest_path = Path(str(res["manifest_path"] or ""))
@@ -166,12 +183,55 @@ def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monk
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "completed"
     assert manifest["shadow_training_mode"] == "dry_run_isolated"
+    assert manifest["shadow_training"] is True
+    assert manifest["model_source_scope"] == "research_only_shadow"
     assert manifest["training_executed"] is True
     assert manifest["model_artifact_written"] is True
     assert manifest["formal_latest_written"] is False
     assert manifest["formal_history_written"] is False
     assert manifest["active_pointer_updated"] is False
+    assert manifest["daily_facts_written"] is False
     assert manifest["formal_consumers"] == []
+
+    frame, facts_meta = build_market_env_daily_facts_frame_for_shadow_manifest(
+        evidence_id=evidence_id,
+        manifest_path=manifest_path,
+        expected_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        expected_model_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest(),
+        expected_index_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+        pit_cutoff_date=str(manifest["data_end_date"]),
+        index_symbol="000300.SH",
+        as_of_date=str(manifest["data_end_date"]),
+        lookback_days=120,
+    )
+    assert facts_meta["status"] == "ready"
+    assert facts_meta["model_source_scope"] == "research_only_shadow"
+    assert not frame.empty
+
+
+def test_shadow_index_identity_is_scoped_to_frozen_cutoff(tmp_path: Path) -> None:
+    from zservices.market_env.daily_facts_runtime import _index_daily_prefix_sha256
+
+    original = (
+        b"ts_code,date,open,high,low,close,pre_close,change,pct_chg,vol,amount\n"
+        b"000001.SH,2026-10-24,1,1,1,1,,,0,1,1\n"
+        b"000001.SH,2026-10-26,2,2,2,2,,,0,2,2\n"
+    )
+    source = tmp_path / "000001.SH_daily.csv"
+    source.write_bytes(original)
+    expected = hashlib.sha256(original).hexdigest()
+
+    source.write_bytes(
+        original
+        + b"000001.SH,2026-10-29,3,3,3,3,,,0,3,3\n"
+    )
+    assert _index_daily_prefix_sha256(path=source, as_of_date="2026-10-26") == expected
+
+    source.write_bytes(
+        original.replace(b",2026-10-26,2,", b",2026-10-26,9,")
+        + b"000001.SH,2026-10-29,3,3,3,3,,,0,3,3\n"
+    )
+    assert _index_daily_prefix_sha256(path=source, as_of_date="2026-10-26") != expected
 
 
 def test_market_env_shadow_training_dry_run_candidate_resampling_proxy(

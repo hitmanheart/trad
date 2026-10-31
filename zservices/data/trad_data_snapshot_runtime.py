@@ -84,6 +84,29 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def read_snapshot_generation_marker(*, unified_root: Path) -> JsonDict:
+    """Read the published generation identity for a frozen unified snapshot."""
+    marker_path = unified_root / SNAPSHOT_GENERATION_MARKER_NAME
+    try:
+        payload = json.loads(marker_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {
+            "status": "missing",
+            "schema_version": "trad_data_snapshot_generation_v1",
+        }
+    if not isinstance(payload, dict):
+        return {
+            "status": "invalid",
+            "schema_version": "trad_data_snapshot_generation_v1",
+        }
+    return {
+        "status": str(payload.get("status") or "invalid"),
+        "schema_version": str(payload.get("schema_version") or ""),
+        "generation_id": str(payload.get("generation_id") or ""),
+        "required_end_ymd": str(payload.get("required_end_ymd") or ""),
+    }
+
+
 def _normalise_requirement_path(*, unified_root: Path, relative_path: str) -> tuple[str, Path]:
     normalized = str(relative_path or "").strip().replace("\\", "/")
     relative = Path(normalized)
@@ -850,6 +873,7 @@ __all__ = [
     "SNAPSHOT_UNIFIED_ROOT",
     "SNAPSHOT_STATUS_LAST_PATH",
     "SNAPSHOT_GENERATION_MARKER_NAME",
+    "read_snapshot_generation_marker",
     "SnapshotInputFileRequirement",
     "build_snapshot_input_receipt",
     "build_snapshot_status",

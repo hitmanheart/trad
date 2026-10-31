@@ -208,6 +208,35 @@ def test_frozen_execution_input_identity_is_stable_and_binds_each_market_compone
         assert variant_identity["digest"] != first_identity["digest"]
 
 
+def test_execution_identity_covers_unordered_frozen_daily_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _forbid_default_market_reads(monkeypatch)
+    base_snapshot = _snapshot()
+    extra_symbol = "000002.SZ"
+    base_snapshot["daily_by_symbol"] = {
+        **_require_dict(base_snapshot["daily_by_symbol"]),
+        extra_symbol: {
+            "symbol": extra_symbol,
+            "open": 20.0,
+            "high": 20.2,
+            "low": 19.8,
+            "close": 20.1,
+            "volume": 200000.0,
+            "previous_close": 19.9,
+        },
+    }
+    changed_extra = deepcopy(base_snapshot)
+    _require_dict(_require_dict(changed_extra["daily_by_symbol"])[extra_symbol])["open"] = 20.01
+
+    first_identity = _require_dict(_execute(snapshot=base_snapshot)["execution_input_identity"])
+    changed_identity = _require_dict(_execute(snapshot=changed_extra)["execution_input_identity"])
+
+    assert changed_identity["daily_digest"] != first_identity["daily_digest"]
+    assert changed_identity["market_snapshot_digest"] != first_identity["market_snapshot_digest"]
+    assert changed_identity["digest"] != first_identity["digest"]
+
+
 def test_provider_and_direct_snapshot_have_the_same_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

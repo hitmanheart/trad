@@ -13,6 +13,9 @@
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
 import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -52,6 +55,40 @@ MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
 logger = get_logger(__name__)
 
 _BOUND_FACTS_FRAMES: ContextVar[Mapping[Path, pd.DataFrame] | None] = ContextVar("bound_market_env_facts_frames", default=None)
+
+
+def _index_daily_prefix_sha256(*, path: Path, as_of_date: str) -> str:
+    """Hash the exact index CSV bytes through the requested trading date."""
+    raw = path.read_bytes()
+    lines = raw.splitlines(keepends=True)
+    reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+    header = next(reader, None)
+    if not header:
+        raise ValueError("shadow_index_input_header_missing")
+    date_column = next(
+        (index for index, name in enumerate(header) if str(name).strip().lower() in {"date", "trade_date"}),
+        None,
+    )
+    if date_column is None:
+        raise ValueError("shadow_index_input_date_column_missing")
+    end_line = 0
+    for row in reader:
+        if date_column >= len(row):
+            continue
+        row_date = pd.to_datetime(row[date_column], errors="coerce")
+        if pd.isna(row_date):
+            continue
+        if row_date.date().isoformat() > str(as_of_date):
+            break
+        end_line = reader.line_num
+    else:
+        end_line = reader.line_num
+    if end_line == 0:
+        raise ValueError(f"shadow_index_input_cutoff_missing:{as_of_date}")
+    prefix = b"".join(lines[:end_line])
+    if not prefix:
+        raise ValueError("shadow_index_input_prefix_empty")
+    return hashlib.sha256(prefix).hexdigest()
 
 
 @contextmanager
@@ -699,6 +736,118 @@ def build_market_env_daily_facts_frame_for_model_version(
         "rows": int(len(frame)),
         "pointer_updated": False,
         "formal_global_facts_unchanged": True,
+    }
+
+
+def build_market_env_daily_facts_frame_for_shadow_manifest(
+    *,
+    evidence_id: str,
+    manifest_path: str | Path,
+    expected_manifest_sha256: str,
+    expected_model_sha256: str,
+    expected_index_sha256: str,
+    pit_cutoff_date: str,
+    index_symbol: str,
+    as_of_date: str,
+    lookback_days: int,
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """Build run-local facts only from a frozen, isolated shadow artifact."""
+    evidence_root = (Path("runtime_data") / "stock_selector_prequential_oos" / evidence_id / "market_env_shadow").resolve()
+    try:
+        resolved_manifest = Path(manifest_path).resolve(strict=True)
+        if not resolved_manifest.is_relative_to(evidence_root):
+            return pd.DataFrame(), {"status": "shadow_manifest_outside_evidence_root"}
+        manifest_bytes = resolved_manifest.read_bytes()
+        manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+        if manifest_sha256 != str(expected_manifest_sha256).lower():
+            return pd.DataFrame(), {"status": "shadow_manifest_digest_mismatch"}
+        manifest = json.loads(manifest_bytes.decode("utf-8"))
+        if not isinstance(manifest, dict):
+            return pd.DataFrame(), {"status": "shadow_manifest_invalid"}
+        metadata = manifest.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        contract = metadata.get("shadow_training_contract")
+        contract = contract if isinstance(contract, dict) else {}
+        model_path = Path(str(manifest.get("model_path") or "")).resolve(strict=True)
+        model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+        source_index_path = Path("trad_data/unified/raw/index/daily") / f"{index_symbol}_daily.csv"
+        source_index_sha256 = _index_daily_prefix_sha256(
+            path=source_index_path,
+            as_of_date=str(as_of_date),
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RuntimeError, ValueError) as exc:
+        return pd.DataFrame(), {"status": "shadow_artifact_unavailable", "reason": str(exc)}
+
+    if not model_path.is_relative_to(evidence_root):
+        return pd.DataFrame(), {"status": "shadow_model_outside_evidence_root"}
+    if model_sha256 != str(expected_model_sha256).lower():
+        return pd.DataFrame(), {"status": "shadow_model_digest_mismatch"}
+    if source_index_sha256 != str(expected_index_sha256).lower():
+        return pd.DataFrame(), {"status": "shadow_index_input_digest_mismatch"}
+    if (
+        manifest.get("status") != "completed"
+        or manifest.get("shadow_training") is not True
+        or manifest.get("model_source_scope") != "research_only_shadow"
+        or manifest.get("training_executed") is not True
+        or manifest.get("model_artifact_written") is not True
+        or manifest.get("formal_latest_written") is not False
+        or manifest.get("formal_history_written") is not False
+        or manifest.get("active_pointer_updated") is not False
+        or manifest.get("daily_facts_written") is not False
+        or contract.get("formal_registry_updated") is not False
+        or contract.get("active_pointer_updated") is not False
+        or contract.get("daily_facts_written") is not False
+        or str(manifest.get("primary_index") or "") != str(index_symbol)
+        or str(manifest.get("as_of_date") or "") != str(pit_cutoff_date)
+        or str(manifest.get("data_end_date") or "") != str(pit_cutoff_date)
+        or not str(manifest.get("model_version_id") or "").startswith("shadow_kmeans_transformer_")
+    ):
+        return pd.DataFrame(), {"status": "shadow_manifest_contract_invalid"}
+    feature_contract = metadata.get("model_feature_contract")
+    feature_contract = feature_contract if isinstance(feature_contract, dict) else {}
+    feature_profile = str(metadata.get("model_feature_profile") or feature_contract.get("profile") or "")
+    if feature_profile != MARKET_ENV_ACTIVE_FEATURE_PROFILE:
+        return pd.DataFrame(), {"status": "shadow_feature_profile_invalid", "feature_profile": feature_profile}
+
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
+
+    model_version_id = str(manifest.get("model_version_id") or "").strip()
+    service = cast(
+        _MarketEnvDailyFactsServiceProtocol,
+        MarketEnvJudgeFactory().create_market_env_judge(
+            config={"model_version": model_version_id, "model_feature_profile": feature_profile}
+        ),
+    )
+    if not service.load_model(str(model_path), version=model_version_id):
+        return pd.DataFrame(), {"status": "shadow_model_load_failed", "model_version_id": model_version_id}
+    index_df = _load_index_daily_csv(str(index_symbol), as_of_date=str(as_of_date))
+    frame = build_market_env_daily_facts_frame(
+        index_df=index_df,
+        market_env_service=service,
+        lookback_days=int(lookback_days),
+        model_version_id=model_version_id,
+    )
+    if frame.empty:
+        return pd.DataFrame(), {"status": "shadow_facts_empty", "model_version_id": model_version_id}
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last")
+    frame = frame.set_index("trade_date").sort_index()
+    canonical_csv = frame.to_csv(index=True, date_format="%Y-%m-%d", float_format="%.17g", lineterminator="\n")
+    return frame, {
+        "status": "ready",
+        "model_source_scope": "research_only_shadow",
+        "model_version_id": model_version_id,
+        "model_fit_end_date": str(manifest.get("data_end_date") or ""),
+        "model_feature_profile": feature_profile,
+        "shadow_manifest_sha256": manifest_sha256,
+        "shadow_model_sha256": model_sha256,
+        "source_index_sha256": source_index_sha256,
+        "facts_content_sha256": hashlib.sha256(canonical_csv.encode("utf-8")).hexdigest(),
+        "facts_range_start_date": str(pd.Timestamp(frame.index.min()).date()),
+        "facts_range_end_date": str(pd.Timestamp(frame.index.max()).date()),
+        "rows": int(len(frame)),
+        "formal_registry_unchanged": True,
+        "formal_daily_facts_unchanged": True,
     }
 
 

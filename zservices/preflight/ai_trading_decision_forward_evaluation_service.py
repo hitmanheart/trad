@@ -1213,13 +1213,23 @@ def _current_policy_segment(
     if not identity_digest:
         raise _ForwardEvaluationUnavailable("ai_forward_evaluation_identity_missing")
     start = len(selection_rows) - 1
-    while (
-        start > 0
-        and str(selection_rows[start - 1].get("policy_version") or "") == policy_version
-        and str(selection_rows[start - 1].get("evaluation_identity_digest") or "")
-        == identity_digest
-    ):
-        start -= 1
+    while start > 0:
+        previous = selection_rows[start - 1]
+        if (
+            str(previous.get("policy_version") or "") == policy_version
+            and str(previous.get("evaluation_identity_digest") or "") == identity_digest
+        ):
+            start -= 1
+            continue
+        if (
+            str(previous.get("selection_source") or "") == "fallback"
+            and _dict_or_empty(previous.get("execution_evidence")).get("valid") is True
+        ):
+            # A valid no-request fallback is part of the account outcome path,
+            # but its unavailable AI identity must not count as an AI call.
+            start -= 1
+            continue
+        break
     if any(
         _dict_or_empty(row.get("execution_evidence")).get("status")
         in {"execution_not_allowed_fill_observed", "fallback_fill_observed"}

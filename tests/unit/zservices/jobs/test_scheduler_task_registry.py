@@ -72,6 +72,9 @@ class _Host:
     def _execute_rl_training_task(self, task: object, trace_id: str) -> bool:
         return True
 
+    def _execute_rl_policy_raw_oos_recheck(self, task: object, trace_id: str) -> bool:
+        return True
+
     def _execute_market_env_training_task(self, task: object, trace_id: str) -> bool:
         return True
 
@@ -130,6 +133,7 @@ def test_task_registry_builds_cognitive_task_handlers() -> None:
         DataUpdateTaskType.TRADING_PLAN_BRIEFING,
         DataUpdateTaskType.REVIEW_CASE_PACK,
         DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT,
+        DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK,
     }
     for task_type in expected_task_types:
         assert task_type in handlers

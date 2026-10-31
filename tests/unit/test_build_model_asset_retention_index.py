@@ -503,6 +503,54 @@ def test_build_index_reverse_checks_replay_history_and_research_jobs(tmp_path: P
     assert "runtime_data/research_runner/jobs/job-1.json" in sources
 
 
+def test_build_index_reverse_checks_research_selector_snapshots(tmp_path: Path) -> None:
+    candidate = tmp_path / "runtime_data" / "stock_selector_prequential_oos" / "old_evidence"
+    newer = [
+        tmp_path / "runtime_data" / "stock_selector_prequential_oos" / f"newer_{index}"
+        for index in range(4)
+    ]
+    for index, path in enumerate((candidate, *newer), start=1):
+        path.mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1000 + index, 1000 + index))
+
+    snapshot = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "stylefit_demo"
+        / "fold_01"
+        / "snapshots"
+        / "candidate_off"
+        / "2026-07-08_stock_selection_by_trader.json"
+    )
+    _write_json(
+        snapshot,
+        {
+            "replay": {
+                "request_identity": {
+                    "selector_manifest_path": f"{candidate.as_posix()}/manifest.json",
+                    "selector_model_path": f"{candidate.as_posix()}/model.pkl",
+                }
+            }
+        },
+    )
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["stock_selector_prequential_oos"]["assets"]
+        if item["path"] == candidate.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "historical_reference_rebuildable"
+    assert row["references"] == [
+        {
+            "source_path": snapshot.relative_to(tmp_path).as_posix(),
+            "source_type": "research_selector_snapshot_reference",
+        }
+    ]
+
+
 def test_build_index_does_not_protect_replay_history_from_its_own_report(tmp_path: Path) -> None:
     history = tmp_path / "runtime_data" / "production_aligned_replay_history__old"
     _write_json(

@@ -40,6 +40,17 @@ def test_production_aligned_replay_default_horizons_use_fair25d() -> None:
     assert svc._normalize_horizons(None) == [25]
 
 
+def test_research_fair25d_retry_channel_preserves_canonical_suffix() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    channel = "research_current_incumbents_policy_raw_fair25d_20261023_r5_200kacct"
+    assert len(channel) > 64
+    assert svc._normalize_runtime_channel(channel) == channel
+    paths = svc._resolve_runtime_paths(channel)
+    assert str(paths["runtime_status"]).endswith(f"{channel}.json")
+    assert str(paths["last"]).endswith(f"{channel}.json")
+
+
 def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
     tmp_path: Path,
 ) -> None:
