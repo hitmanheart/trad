@@ -107,6 +107,9 @@ services:
       # The scheduler imports only immutable image code. /app remains the
       # bind-mounted runtime-data surface, but is deliberately not importable.
       - PYTHONPATH=/opt/trad_release
+      # Keep ad-hoc Python subprocesses on immutable image code as well as the
+      # -P scheduler entrypoint; /app remains the runtime-data surface.
+      - PYTHONSAFEPATH=1
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8

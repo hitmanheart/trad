@@ -182,8 +182,36 @@ def test_frozen_execution_input_identity_is_stable_and_binds_each_market_compone
 
     assert repeated_identity == first_identity
     assert first_identity["identity_scope"] == execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE
+    assert first_identity["identity_scope"] == execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2
     assert len(str(first_identity["digest"])) == 64
     assert len(str(first_identity["plan_set_digest"])) == 64
+    assert len(str(first_identity.get("order_daily_digest") or "")) == 64
+
+    v2_identity = _require_dict(
+        execution._build_execution_input_identity(
+            market_snapshot=base_snapshot,
+            parsed_orders=[{"source_index": 0, "symbol": SYMBOL, "side": "buy", "quantity": 100, "price": 10}],
+            plan_date=PLAN_DATE,
+            execution_date=EXECUTION_DATE,
+            commission=0.001,
+            slippage=0.0002,
+            identity_scope=execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+        )
+    )
+    assert len(str(v2_identity.get("order_daily_digest") or "")) == 64
+
+    legacy_identity = _require_dict(
+        execution._build_execution_input_identity(
+            market_snapshot=base_snapshot,
+            parsed_orders=[{"source_index": 0, "symbol": SYMBOL, "side": "buy", "quantity": 100, "price": 10}],
+            plan_date=PLAN_DATE,
+            execution_date=EXECUTION_DATE,
+            commission=0.001,
+            slippage=0.0002,
+            identity_scope=execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
+        )
+    )
+    assert "order_daily_digest" not in legacy_identity
 
     variants: dict[str, dict[str, object]] = {}
     daily_variant = deepcopy(base_snapshot)

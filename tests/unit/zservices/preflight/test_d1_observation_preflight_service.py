@@ -78,6 +78,32 @@ def test_d1_observation_preflight_selects_latest_complete_trade_date(monkeypatch
     assert str(out.get("latest_complete_trade_date") or "") == "20260228"
 
 
+def test_latest_date_based_complete_trade_date_uses_common_source_date(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import (
+        resolve_latest_date_based_complete_trade_date,
+    )
+
+    raw_root = PathManager().get_data_dir("raw")
+    source_files = [
+        "fund/moneyflow/20261029_moneyflow.csv",
+        "fund/moneyflow/20261030_moneyflow.csv",
+        "sector/ths_daily/daily/20261029_ths_daily.csv",
+        "sector/ths_daily/daily/20261030_ths_daily.csv",
+        "sector/moneyflow_ind_ths/daily/20261029_moneyflow_ind_ths.csv",
+        "sector/moneyflow_ind_ths/daily/20261030_moneyflow_ind_ths.csv",
+        "sector/moneyflow_cnt_ths/daily/20261029_moneyflow_cnt_ths.csv",
+    ]
+    for relative_path in source_files:
+        _write_csv(raw_root / relative_path, pd.DataFrame([{"trade_date": "20261029"}]))
+
+    assert resolve_latest_date_based_complete_trade_date() == "20261029"
+
+
 def test_d1_observation_preflight_blocks_on_middle_gap_in_actual_training_window(
     monkeypatch, tmp_path
 ) -> None:

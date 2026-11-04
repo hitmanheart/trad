@@ -21,7 +21,10 @@ from share.contracts.evaluation_contracts import (
     POLICY_RAW_ORDER_REPLAY_MODE,
 )
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
-from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+)
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -219,6 +222,42 @@ def _has_expected_order_execution_semantics(
             and candidate.get("buy_quantity_contract_version") == BUY_QUANTITY_CONTRACT_VERSION)
 
 
+def _validate_current_v2_execution_identity(
+    *,
+    replay_results: Mapping[str, object],
+    lane_id: str,
+    expected_days: int,
+) -> JsonDict:
+    """Require a complete V2 execution identity for current evidence.
+
+    Historical reports remain readable through the legacy reader, but they must
+    not be selected as the current fair25d source after the order-scoped digest
+    migration.  The replay producer already records this fact in the lane
+    comparability evidence, so no historical artifact is rewritten here.
+    """
+    evidence = _dict_or_empty(replay_results.get("lane_comparability_evidence"))
+    if str(evidence.get("lane_id") or "") != str(lane_id):
+        return {"status": "rejected", "reason": "current_execution_lane_identity_missing"}
+    alignment = _dict_or_empty(evidence.get("actual_execution_alignment"))
+    if str(alignment.get("status") or "") != "ok":
+        return {"status": "rejected", "reason": "current_execution_alignment_incomplete"}
+    if _int_or_default(alignment.get("checked_execution_day_count"), -1) != int(expected_days):
+        return {"status": "rejected", "reason": "current_execution_identity_day_count_mismatch"}
+    scopes = alignment.get("execution_identity_scopes")
+    if not isinstance(scopes, list) or scopes != [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2]:
+        return {
+            "status": "rejected",
+            "reason": "current_execution_identity_v2_required",
+            "execution_identity_scopes": list(scopes) if isinstance(scopes, list) else None,
+        }
+    return {
+        "status": "ok",
+        "execution_identity_scopes": [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2],
+        "checked_execution_day_count": int(expected_days),
+        "facts_only": True,
+    }
+
+
 def _as_yyyymmdd(v: object) -> str:
     """Best-effort: normalize date-like value into YYYYMMDD (facts-only helper)."""
     try:
@@ -256,8 +295,19 @@ def _read_json_dict_readonly(path: Path) -> JsonDict | None:
         return None
 
 
+def _resolve_research_scorecard_path(artifacts: Mapping[str, object]) -> Path | None:
+    for key in ("research_snapshot", "history"):
+        path_text = str(artifacts.get(key) or "").strip()
+        if not path_text:
+            continue
+        path = Path(path_text)
+        if path.is_file():
+            return path
+    return None
+
+
 def _validate_optional_report_content_identity(payload: Mapping[str, object]) -> JsonDict:
-    """Validate the optional identity written by the canonical replay writer."""
+    """Validate optional content identities written for replay and scorecard reports."""
     artifacts = payload.get("artifacts")
     if not isinstance(artifacts, Mapping):
         return {"status": "legacy", "facts_only": True}
@@ -266,17 +316,29 @@ def _validate_optional_report_content_identity(payload: Mapping[str, object]) ->
         return {"status": "legacy", "facts_only": True}
     if not isinstance(raw_identity, Mapping):
         return {"status": "invalid", "reason": "report_content_identity_not_object", "facts_only": True}
-    if str(raw_identity.get("identity_scope") or "") != "production_aligned_replay_report_content_sha256_v1":
+    identity_scope = str(raw_identity.get("identity_scope") or "")
+    if identity_scope == "production_aligned_replay_report_content_sha256_v1":
+        try:
+            from zservices.trading.production_aligned_replay_service import (
+                PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION,
+            )
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+            return {"status": "invalid", "reason": f"report_content_identity_revision_import_error:{type(exc).__name__}", "facts_only": True}
+        expected_revision = PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION
+    elif identity_scope == "offline_eval_scorecard_content_sha256_v1":
+        try:
+            from zservices.trading.offline_eval_history_source_policy import (
+                OFFLINE_EVAL_SCORECARD_CONTENT_REVISION,
+            )
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+            return {"status": "invalid", "reason": f"report_content_identity_revision_import_error:{type(exc).__name__}", "facts_only": True}
+        expected_revision = OFFLINE_EVAL_SCORECARD_CONTENT_REVISION
+    else:
         return {"status": "invalid", "reason": "report_content_identity_scope_invalid", "facts_only": True}
-    try:
-        from zservices.trading.production_aligned_replay_service import (
-            PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION,
-        )
-    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
-        return {"status": "invalid", "reason": f"report_content_identity_revision_import_error:{type(exc).__name__}", "facts_only": True}
-    if str(raw_identity.get("report_revision") or "") != PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION:
+    if str(raw_identity.get("report_revision") or "") != expected_revision:
         return {"status": "invalid", "reason": "report_content_identity_revision_invalid", "facts_only": True}
     identity_payload = dict(payload)
+    identity_payload.pop("report_provenance", None)
     identity_artifacts = dict(artifacts)
     identity_artifacts.pop("report_content_identity", None)
     identity_payload["artifacts"] = identity_artifacts
@@ -284,6 +346,26 @@ def _validate_optional_report_content_identity(payload: Mapping[str, object]) ->
     expected_digest = hashlib.sha256(encoded).hexdigest()
     if str(raw_identity.get("content_digest") or "") != expected_digest:
         return {"status": "invalid", "reason": "report_content_identity_digest_mismatch", "facts_only": True}
+    try:
+        from zservices.trading.offline_eval_history_source_policy import (
+            validate_report_provenance,
+        )
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+        return {
+            "status": "invalid",
+            "reason": f"report_provenance_validator_import_error:{type(exc).__name__}",
+            "facts_only": True,
+        }
+    provenance_validation = validate_report_provenance(payload)
+    if str(provenance_validation.get("status") or "") == "invalid":
+        return {
+            "status": "invalid",
+            "reason": str(
+                provenance_validation.get("reason")
+                or "report_provenance_invalid"
+            ),
+            "facts_only": True,
+        }
     return {
         "status": "ok",
         "identity_scope": str(raw_identity.get("identity_scope") or ""),
@@ -291,6 +373,92 @@ def _validate_optional_report_content_identity(payload: Mapping[str, object]) ->
         "content_digest": expected_digest,
         "facts_only": True,
     }
+
+
+def _validate_parent_scorecard_content_identity(
+    *,
+    parent_artifacts: Mapping[str, object],
+    scorecard_payload: Mapping[str, object],
+    parent_report: Mapping[str, object] | None = None,
+) -> JsonDict:
+    parent_identity = parent_artifacts.get("report_content_identity")
+    child_validation = _validate_optional_report_content_identity(scorecard_payload)
+    child_status = str(child_validation.get("status") or "")
+    if parent_identity is None and child_status == "legacy":
+        return {"status": "legacy", "facts_only": True}
+    if not isinstance(parent_identity, Mapping) or child_status != "ok":
+        return {
+            "status": "invalid",
+            "reason": "research_fair25d_scorecard_parent_identity_mismatch",
+            "facts_only": True,
+        }
+    child_artifacts = scorecard_payload.get("artifacts")
+    raw_child_identity = child_artifacts.get("report_content_identity") if isinstance(child_artifacts, Mapping) else None
+    if not isinstance(raw_child_identity, Mapping):
+        return {
+            "status": "invalid",
+            "reason": "research_fair25d_scorecard_parent_identity_mismatch",
+            "facts_only": True,
+        }
+    expected_identity = {
+        "identity_scope": str(child_validation.get("identity_scope") or ""),
+        "report_revision": str(child_validation.get("report_revision") or ""),
+        "content_digest": str(child_validation.get("content_digest") or ""),
+        "facts_only": True,
+    }
+    if any(
+        parent_identity.get(key) != expected_identity[key]
+        or raw_child_identity.get(key) != expected_identity[key]
+        for key in expected_identity
+    ):
+        return {
+            "status": "invalid",
+            "reason": "research_fair25d_scorecard_parent_identity_mismatch",
+            "facts_only": True,
+        }
+    parent_provenance = (
+        _dict_or_empty(parent_report).get("report_provenance")
+        if parent_report is not None
+        else parent_artifacts.get("report_provenance")
+    )
+    child_provenance = scorecard_payload.get("report_provenance")
+    parent_has_provenance = isinstance(parent_provenance, Mapping)
+    child_has_provenance = isinstance(child_provenance, Mapping)
+    if parent_has_provenance != child_has_provenance:
+        return {
+            "status": "invalid",
+            "reason": "research_fair25d_scorecard_provenance_mismatch",
+            "facts_only": True,
+        }
+    if parent_has_provenance and child_has_provenance:
+        parent_provenance_dict = dict(parent_provenance)
+        child_provenance_dict = dict(child_provenance)
+        for key in (
+            "channel",
+            "lane",
+            "window_end",
+            "request_fingerprint",
+            "selector_content_digest",
+            "policy_content_digest",
+            "model_content_digest",
+            "account_seed_content_digest",
+            "account_seed_contract_version",
+            "cost_profile",
+            "execution_identity",
+        ):
+            if parent_provenance.get(key) != child_provenance.get(key):
+                return {
+                    "status": "invalid",
+                    "reason": "research_fair25d_scorecard_provenance_mismatch",
+                    "facts_only": True,
+                }
+        if child_provenance_dict.get("parent_run_id") != parent_provenance_dict.get("run_id"):
+            return {
+                "status": "invalid",
+                "reason": "research_fair25d_scorecard_parent_run_mismatch",
+                "facts_only": True,
+            }
+    return {"status": "ok", **expected_identity, "facts_only": True}
 
 
 def validate_research_fair25d_plan_contracts(
@@ -583,8 +751,13 @@ def resolve_current_research_fair25d_evidence(
             if as_of_ymd and _as_yyyymmdd(window_end) > as_of_ymd:
                 continue
             artifacts = _dict_or_empty(row.get("artifacts"))
-            report_path = Path(str(artifacts.get("history") or artifacts.get("research_snapshot") or ""))
-            report_payload = _read_json_dict_readonly(report_path)
+            report_path = _resolve_research_scorecard_path(artifacts)
+            report_payload = _read_json_dict_readonly(report_path) if report_path is not None else None
+            parent_scorecard_identity = _validate_parent_scorecard_content_identity(
+                parent_artifacts=artifacts,
+                scorecard_payload=report_payload or {},
+                parent_report=replay_payload,
+            )
             report_content_identity = _validate_optional_report_content_identity(report_payload or {})
             if str(report_content_identity.get("status") or "") == "invalid":
                 if first_rejection is None:
@@ -592,7 +765,16 @@ def resolve_current_research_fair25d_evidence(
                         "status": "rejected",
                         "reason": str(report_content_identity.get("reason") or "research_fair25d_report_content_identity_invalid"),
                         "runtime_path": runtime_path.as_posix(),
-                        "offline_eval_report_path": report_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
+                    }
+                continue
+            if str(parent_scorecard_identity.get("status") or "") == "invalid":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(parent_scorecard_identity.get("reason") or "research_fair25d_scorecard_parent_identity_mismatch"),
+                        "runtime_path": runtime_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
                     }
                 continue
             results = _dict_or_empty(report_payload.get("results") if report_payload else None)
@@ -602,7 +784,7 @@ def resolve_current_research_fair25d_evidence(
                         "status": "rejected",
                         "reason": "research_fair25d_effective_25d_evidence_insufficient",
                         "runtime_path": runtime_path.as_posix(),
-                        "offline_eval_report_path": report_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
                     }
                 continue
             if not report_payload or any(
@@ -617,7 +799,24 @@ def resolve_current_research_fair25d_evidence(
                         "status": "rejected",
                         "reason": "research_fair25d_execution_semantics_stale",
                         "runtime_path": runtime_path.as_posix(),
-                        "offline_eval_report_path": report_path.as_posix(),
+                        "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
+                    }
+                continue
+            current_execution_identity = _validate_current_v2_execution_identity(
+                replay_results=replay_results,
+                lane_id="R" if target_source == POLICY_RAW_TARGET_SOURCE else "F",
+                expected_days=max(0, int(horizon)),
+            )
+            if str(current_execution_identity.get("status") or "") != "ok":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(
+                            current_execution_identity.get("reason")
+                            or "current_execution_identity_v2_required"
+                        ),
+                        "runtime_path": runtime_path.as_posix(),
+                        "execution_identity": current_execution_identity,
                     }
                 continue
             plan_contract = validate_research_fair25d_plan_contracts(
@@ -634,7 +833,7 @@ def resolve_current_research_fair25d_evidence(
                 "primary_reason": str(primary_reason),
                 "runtime_path": runtime_path.as_posix(),
                 "replay_last_path": replay_path.as_posix(),
-                "offline_eval_report_path": report_path.as_posix(),
+                "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
                 "window_end": window_end,
                 "alignment_mode": "formal-current",
                 "evaluation_target_source": target_source,

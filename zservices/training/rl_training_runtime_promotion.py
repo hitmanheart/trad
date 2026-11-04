@@ -4,7 +4,7 @@
 文件职责：
 - 承载 `rl_training_runtime.py` 中 compare summary、promotion decision、registry write gate 相关纯 helper；
 - 保持 `zservices/training/rl_training_runtime.py` 作为正式训练入口；
-- 不读取、不写入 runtime_data，不改变模型训练、reward、observation、动作空间或 registry 落盘路径；registry write gate 复用 schedule 的纯时间资格解析。
+- 不读取、不写入 runtime_data，不改变模型训练、reward、observation、动作空间或 registry 落盘路径；registry write gate 仅复用显式、可审计的比较身份和新鲜度事实。
 """
 
 from __future__ import annotations
@@ -319,12 +319,140 @@ def _resolve_formal_promotion_metric_scope(
 ) -> str:
     """Return the evidence scope of metrics used by a formal candidate."""
     explicit = str(challenger_summary.get("promotion_metric_scope") or "").strip().lower()
-    if explicit in {"post_training_oos", "overlap_diagnostic"}:
+    if explicit in {"recent_fair25d", "post_training_oos", "overlap_diagnostic"}:
         return explicit
     # The scope is part of the persisted compare contract. Do not infer it
     # from a separate temporal field: legacy/flattened payloads can carry
     # valid-looking dates while their summary metrics came from overlap.
     return "unavailable"
+
+
+def _resolve_recent_fair25d_freshness_status(
+    challenger_summary: Mapping[str, object],
+) -> tuple[str, str]:
+    """Validate explicit freshness facts required by the recent-F25D lane."""
+    facts = _as_dict(challenger_summary.get("promotion_metric_scope_facts"))
+    if not facts:
+        # Sidecar writers historically nested normalized fields under
+        # ``compare_summary``.  Read that existing shape without inferring
+        # freshness from filenames or window dates.
+        facts = _as_dict(
+            _as_dict(challenger_summary.get("compare_summary")).get(
+                "promotion_metric_scope_facts"
+            )
+        )
+    if str(facts.get("freshness_status") or "").strip().lower() != "ok":
+        return "unavailable", "recent_fair25d_freshness_status_missing"
+    if (
+        str(facts.get("preflight_status") or "").strip().lower() != "success"
+        or str(facts.get("freshness_source") or "").strip()
+        != "recent_fair25d_preflight.latest_complete_trade_date"
+    ):
+        return "unavailable", "recent_fair25d_preflight_source_invalid"
+    latest_mature = str(
+        facts.get("latest_mature_trading_day")
+        or facts.get("latest_completed_trading_day")
+        or ""
+    ).strip()
+    window_end = str(facts.get("evaluation_end") or facts.get("compare_window_end") or "").strip()
+    window_start = str(facts.get("evaluation_window_start") or "").strip()
+    training_as_of = str(facts.get("training_as_of_date") or "").strip()
+    summary_window_end = str(
+        challenger_summary.get("window_end")
+        or challenger_summary.get("compare_window_end")
+        or _as_dict(challenger_summary.get("compare_summary")).get("window_end")
+        or _as_dict(challenger_summary.get("compare_summary")).get("compare_window_end")
+        or ""
+    ).strip()
+    summary_window_start = str(
+        challenger_summary.get("window_start")
+        or challenger_summary.get("compare_window_start")
+        or _as_dict(challenger_summary.get("compare_summary")).get("window_start")
+        or _as_dict(challenger_summary.get("compare_summary")).get("compare_window_start")
+        or ""
+    ).strip()
+    raw_lag = facts.get("trading_day_lag")
+    raw_max_lag = facts.get("max_trading_day_lag", 3)
+    if type(raw_lag) is not int or type(raw_max_lag) is not int:
+        return "unavailable", "recent_fair25d_trading_day_lag_missing"
+    lag = raw_lag
+    max_lag = raw_max_lag
+    if not latest_mature or not window_end or not window_start or not training_as_of:
+        return "unavailable", "recent_fair25d_freshness_dates_missing"
+    latest_date = _parse_iso_date(latest_mature)
+    window_end_date = _parse_iso_date(window_end)
+    window_start_date = _parse_iso_date(window_start)
+    training_date = _parse_iso_date(training_as_of)
+    if (
+        latest_date is None
+        or window_end_date is None
+        or window_start_date is None
+        or training_date is None
+        or window_end_date > latest_date
+        or window_start_date >= window_end_date
+        or not summary_window_end
+        or summary_window_end != window_end
+        or not summary_window_start
+        or summary_window_start != window_start
+    ):
+        return "unavailable", "recent_fair25d_freshness_dates_invalid"
+    temporal_status = str(facts.get("temporal_status") or "").strip().lower()
+    expected_temporal_status = (
+        "research_current_overlap"
+        if window_start_date <= training_date
+        else "ok"
+    )
+    if temporal_status and temporal_status != expected_temporal_status:
+        return "unavailable", "recent_fair25d_temporal_status_mismatch"
+    if expected_temporal_status == "research_current_overlap" and not temporal_status:
+        return "unavailable", "recent_fair25d_temporal_status_missing"
+    raw_calendar_days = facts.get("calendar_trading_days")
+    calendar_days: list[str] = []
+    if isinstance(raw_calendar_days, list):
+        for value in raw_calendar_days:
+            parsed = _parse_iso_date(value)
+            if parsed is None or parsed.isoformat() != str(value):
+                return "unavailable", "recent_fair25d_calendar_dates_invalid"
+            calendar_days.append(parsed.isoformat())
+    if (
+        max_lag != 3
+        or lag < 0
+        or lag > max_lag
+        or not calendar_days
+        or calendar_days != sorted(set(calendar_days))
+        or calendar_days[0] != window_end
+        or calendar_days[-1] != latest_mature
+        or len(calendar_days) - 1 != lag
+        or temporal_status not in {"", "ok", "research_current_overlap"}
+    ):
+        return "stale", "recent_fair25d_window_older_than_three_trading_days"
+    if str(facts.get("selection_policy") or "").strip().lower() != "pre_registered_single_candidate":
+        return "unavailable", "recent_fair25d_selection_policy_missing"
+    return "ok", "recent_fair25d_fresh_and_pre_registered"
+
+
+def _resolve_recent_fair25d_compare_binding_status(
+    *,
+    summary: Mapping[str, object],
+    compare: Mapping[str, object],
+    training_as_of_date: object,
+) -> tuple[str, str]:
+    compare_summary = _as_dict(compare.get("compare_summary"))
+    facts = _as_dict(compare.get("promotion_metric_scope_facts")) or _as_dict(
+        compare_summary.get("promotion_metric_scope_facts")
+    ) or _as_dict(summary.get("promotion_metric_scope_facts"))
+    bound_summary: dict[str, object] = {**compare_summary, **summary}
+    bound_summary["promotion_metric_scope_facts"] = facts
+    bound_summary["window_start"] = str(compare.get("compare_window_start") or "")
+    bound_summary["window_end"] = str(compare.get("compare_window_end") or "")
+    status, reason = _resolve_recent_fair25d_freshness_status(bound_summary)
+    if status != "ok":
+        return status, reason
+    actual_training_date = _parse_iso_date(training_as_of_date)
+    facts_training_date = _parse_iso_date(facts.get("training_as_of_date"))
+    if actual_training_date is None or facts_training_date != actual_training_date:
+        return "unavailable", "recent_fair25d_training_cutoff_binding_invalid"
+    return "ok", "recent_fair25d_compare_binding_valid"
 
 
 def _normalize_trader_type(raw: object) -> str:
@@ -570,14 +698,23 @@ def _evaluate_relative_cross_seed_consensus(
 
     prior_policy_raw = extract_policy_raw_consensus_identity(prior)
     current_policy_raw = extract_policy_raw_consensus_identity(challenger_summary)
-    for label, summary, identity, compare in (
+    for label, summary, _identity, compare in (
         ("prior", _as_dict(prior.get("challenger_compare_summary")), prior_identity, _as_dict(prior.get("policy_raw_compare"))),
         ("current", challenger_summary, current_identity, _as_dict(challenger_summary.get("policy_raw_compare"))),
     ):
-        if _resolve_formal_temporal_oos_status(
-            summary or _as_dict(compare.get("compare_summary")),
-            training_as_of_date=identity.get("as_of_date"), policy_raw_compare=compare,
-        ) != "ok":
+        # ``identity`` is the training-input identity and does not carry the
+        # policy-RAW metric scope.  Read the scope from the compare payload so
+        # the legacy post-training path remains the default for old sidecars.
+        scope = str(extract_policy_raw_consensus_identity(compare).get("promotion_metric_scope") or "")
+        if scope == "recent_fair25d":
+            scope_ok = _resolve_recent_fair25d_compare_binding_status(
+                summary=summary,
+                compare=compare,
+                training_as_of_date=_identity.get("as_of_date"),
+            )[0] == "ok"
+        else:
+            scope_ok = False
+        if not scope_ok:
             _append_unique_reason(reasons, f"{label}_policy_raw_temporal_oos_binding_invalid")
     for label, identity in (("prior", prior_policy_raw), ("current", current_policy_raw)):
         if not identity.get("bound_market_env_content_digest"):
@@ -588,15 +725,19 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(reasons, f"{label}_policy_raw_snapshot_input_receipt_invalid")
         if not identity.get("shared_execution_condition_content_digest"):
             _append_unique_reason(reasons, f"{label}_policy_raw_execution_condition_identity_invalid")
+        if identity.get("execution_identity_scopes") != [
+            "named_seat_execution_input_sha256_v2"
+        ]:
+            _append_unique_reason(reasons, f"{label}_policy_raw_execution_identity_v2_required")
         if str(identity.get("rl_serving_date_semantics") or "") != RL_SERVING_DATE_SEMANTICS:
             _append_unique_reason(reasons, f"{label}_policy_raw_serving_date_semantics_invalid")
         if str(identity.get("status") or "") != "ready":
             _append_unique_reason(reasons, f"{label}_policy_raw_compare_not_ready")
         if str(identity.get("winner") or "") != "challenger":
             _append_unique_reason(reasons, f"{label}_policy_raw_challenger_not_winner")
-        if str(identity.get("promotion_metric_scope") or "") != "post_training_oos":
+        if str(identity.get("promotion_metric_scope") or "") != "recent_fair25d":
             _append_unique_reason(
-                reasons, f"{label}_policy_raw_compare_requires_post_training_oos"
+                reasons, f"{label}_policy_raw_compare_scope_invalid"
             )
         if str(identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id:
             _append_unique_reason(reasons, f"{label}_policy_raw_incumbent_mismatch")
@@ -626,6 +767,7 @@ def _evaluate_relative_cross_seed_consensus(
                 reasons, f"{label}_policy_raw_rolling_account_contract_invalid"
             )
     for key in (
+        "promotion_metric_scope",
         "incumbent_artifact_id",
         "window_start",
         "window_end",
@@ -2457,20 +2599,47 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
         }
     if formal_challenger:
+        promotion_metric_scope = _resolve_formal_promotion_metric_scope(challenger_summary)
         temporal_oos_status = _resolve_formal_temporal_oos_status(
             challenger_summary, training_as_of_date=runtime_metadata.get("as_of_date"),
             policy_raw_compare=policy_raw_compare,
+            strict_recent_identity=promotion_metric_scope == "recent_fair25d",
         )
-        promotion_metric_scope = _resolve_formal_promotion_metric_scope(challenger_summary)
-        if temporal_oos_status != "ok" or promotion_metric_scope != "post_training_oos":
+        recent_fair25d_status, recent_fair25d_reason = (
+            _resolve_recent_fair25d_compare_binding_status(
+                summary=challenger_summary,
+                compare=policy_raw_compare,
+                training_as_of_date=runtime_metadata.get("as_of_date"),
+            )
+            if promotion_metric_scope == "recent_fair25d"
+            else ("", "")
+        )
+        scope_is_valid = (
+            promotion_metric_scope == "recent_fair25d" and recent_fair25d_status == "ok"
+        )
+        if not scope_is_valid:
             return {
                 "allowed": False,
                 "status": "blocked",
                 "reason": (
-                    "formal_challenger_requires_post_training_oos"
-                    if temporal_oos_status
-                    else "formal_challenger_temporal_oos_evidence_missing"
+                    "formal_challenger_recent_fair25d_freshness_invalid"
+                    if promotion_metric_scope == "recent_fair25d"
+                    else "formal_challenger_requires_recent_fair25d"
                 ),
+                "compare_summary_status": str(compare_status or "ready"),
+                "training_release_lane": str(training_release_lane),
+                "request_purpose": str(request_purpose),
+                "diagnostic_only": bool(diagnostic_only),
+                "temporal_oos_status": str(temporal_oos_status or "missing"),
+                "promotion_metric_scope": str(promotion_metric_scope),
+                "recent_fair25d_status": str(recent_fair25d_status or "not_applicable"),
+                "recent_fair25d_reason": str(recent_fair25d_reason or "not_applicable"),
+            }
+        if temporal_oos_status not in {"ok", "research_current_overlap"}:
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "formal_challenger_temporal_oos_evidence_missing",
                 "compare_summary_status": str(compare_status or "ready"),
                 "training_release_lane": str(training_release_lane),
                 "request_purpose": str(request_purpose),
@@ -2483,15 +2652,46 @@ def _evaluate_registry_write_gate(
         prior_compare = _as_dict(prior.get("policy_raw_compare"))
         prior_identity = _as_dict(prior.get("identity"))
         prior_summary = _as_dict(prior.get("challenger_compare_summary")) or _as_dict(prior_compare.get("compare_summary"))
+        prior_metric_scope = str(
+            extract_policy_raw_consensus_identity(prior).get("promotion_metric_scope") or ""
+        )
+        prior_scope_valid = (
+            _resolve_recent_fair25d_compare_binding_status(
+                summary=prior_summary,
+                compare=prior_compare,
+                training_as_of_date=prior_identity.get("as_of_date"),
+            )[0] == "ok"
+        ) if prior_metric_scope == "recent_fair25d" else False
+        prior_temporal_status = _resolve_formal_temporal_oos_status(
+            prior_summary or prior_compare,
+            training_as_of_date=prior_identity.get("as_of_date"),
+            policy_raw_compare=prior_compare,
+            strict_recent_identity=True,
+        )
         if (
             _parse_iso_date(prior_identity.get("as_of_date")) != current_as_of_date
-            or _resolve_formal_temporal_oos_status(
-                prior_summary, training_as_of_date=runtime_metadata.get("as_of_date"), policy_raw_compare=prior_compare,
-            ) != "ok"
+            or not prior_scope_valid
+            or prior_temporal_status not in {"ok", "research_current_overlap"}
+            or prior_metric_scope != promotion_metric_scope
             or any(prior_compare.get(key) != policy_raw_compare.get(key) for key in ("compare_window_start", "compare_window_end"))
         ):
             return {"allowed": False, "status": "blocked", "reason": "formal_challenger_prior_temporal_oos_binding_invalid"}
         prior_compare_identity = extract_policy_raw_consensus_identity(prior)
+        required_execution_identity_scopes = [
+            "named_seat_execution_input_sha256_v2"
+        ]
+        if current_compare_identity.get("execution_identity_scopes") != required_execution_identity_scopes:
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "formal_challenger_current_policy_raw_execution_identity_v2_required",
+            }
+        if prior_compare_identity.get("execution_identity_scopes") != required_execution_identity_scopes:
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "formal_challenger_prior_policy_raw_execution_identity_v2_required",
+            }
         current_market_env_digest = current_compare_identity.get("bound_market_env_content_digest")
         prior_market_env_digest = prior_compare_identity.get("bound_market_env_content_digest")
         if not current_market_env_digest or not prior_market_env_digest:

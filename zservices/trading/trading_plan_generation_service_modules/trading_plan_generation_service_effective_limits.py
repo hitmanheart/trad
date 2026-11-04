@@ -81,7 +81,12 @@ def _compute_effective_generation_config_for_day(
     """
     policy_override_payload = _dict_or_empty(policy_config_override)
     market_env_payload = _dict_or_empty(market_env_evidence)
-    policy_source = "override" if policy_override_payload else "ssot"
+    policy_source_path = str(policy_config_override_source or "").replace("\\", "/").strip()
+    frozen_ssot_snapshot = policy_source_path in {
+        "config/system/trading_policy_config.json",
+        "built_in_baseline_defaults",
+    }
+    policy_source = "override" if policy_override_payload and not frozen_ssot_snapshot else "ssot"
     out: JsonDict = {
         "facts_only": True,
         "status": "success",
@@ -94,7 +99,7 @@ def _compute_effective_generation_config_for_day(
             "max_orders_per_trader_cap": int(cfg.max_orders_per_trader_cap),
             "market_env_cap_factor": float(market_env_cap_factor),
             "policy_source": str(policy_source),
-            "policy_override_source": str(policy_config_override_source or ""),
+            "policy_override_source": "" if frozen_ssot_snapshot else policy_source_path,
         },
     }
 

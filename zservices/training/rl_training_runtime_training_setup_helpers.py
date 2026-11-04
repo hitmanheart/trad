@@ -663,6 +663,28 @@ def _validate_formal_repeat_prepared_data_identity(*, meta: Mapping[str, object]
                 or not str(stage_payload.get("pandas_version") or "")
             ):
                 raise ValueError(f"formal_repeat_prepared_data_identity_missing_or_invalid:{label}:{stage}")
+        if bool(meta.get("enable_market_env_features")):
+            market_env_identity = _dict_or_empty(payload.get("market_env_bound_input"))
+            market_env_digest = _dict_or_empty(market_env_identity.get("frame_content_digest"))
+            digest_sha256 = str(market_env_digest.get("sha256") or "")
+            if (
+                not str(market_env_identity.get("model_version_id") or "")
+                or not str(market_env_identity.get("index_symbol") or "")
+                or not str(market_env_identity.get("range_start") or "")
+                or not str(market_env_identity.get("range_end") or "")
+                or not str(market_env_identity.get("pit_cutoff_date") or "")
+                or not str(market_env_identity.get("model_training_sample_end_date") or "")
+                or len(digest_sha256) != 64
+                or any(char not in "0123456789abcdef" for char in digest_sha256)
+            ):
+                raise ValueError(f"formal_repeat_prepared_data_identity_missing_or_invalid:{label}:market_env_bound_input")
+            try:
+                pit_cutoff = pd.Timestamp(str(market_env_identity["pit_cutoff_date"])).normalize()
+                fit_end = pd.Timestamp(str(market_env_identity["model_training_sample_end_date"])).normalize()
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"formal_repeat_prepared_data_identity_date_invalid:{label}:market_env_bound_input") from exc
+            if fit_end > pit_cutoff:
+                raise ValueError(f"formal_repeat_prepared_data_identity_not_point_in_time:{label}:market_env_bound_input")
     if expected != current:
         raise ValueError("formal_repeat_prepared_data_identity_mismatch")
 
@@ -822,7 +844,45 @@ def build_training_setup_context(
         symbol_maps=[broad_train_map_effective, fine_map_effective, holdout_map],
     )
     execution_facts = build_training_tradability_identity(training_tradability_snapshots)
-    meta["prepared_training_data_identity"] = {
+    market_env_features = _dict_or_empty(meta.get("market_env_features"))
+    market_env_coverage = _dict_or_empty(market_env_features.get("coverage"))
+    market_env_digest = _dict_or_empty(market_env_coverage.get("frame_content_digest"))
+    market_env_bound_identity: JsonDict = {}
+    if bool(meta.get("enable_market_env_features")):
+        required_market_env_identity: JsonDict = {
+            "model_version_id": str(market_env_coverage.get("model_version_id") or ""),
+            "index_symbol": str(market_env_coverage.get("index_symbol") or ""),
+            "range_start": str(market_env_coverage.get("range_start") or ""),
+            "range_end": str(market_env_coverage.get("range_end") or ""),
+            "pit_cutoff_date": str(market_env_coverage.get("pit_cutoff_date") or meta.get("as_of_date") or ""),
+            "model_training_sample_end_date": str(
+                market_env_coverage.get("model_training_sample_end_date")
+                or _dict_or_empty(market_env_features.get("preflight")).get("model_training_sample_end_date")
+                or ""
+            ),
+            "frame_content_digest": dict(market_env_digest),
+        }
+        digest_sha256 = str(market_env_digest.get("sha256") or "")
+        if (
+            not required_market_env_identity["model_version_id"]
+            or not required_market_env_identity["index_symbol"]
+            or not required_market_env_identity["range_start"]
+            or not required_market_env_identity["range_end"]
+            or not required_market_env_identity["pit_cutoff_date"]
+            or not required_market_env_identity["model_training_sample_end_date"]
+            or len(digest_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in digest_sha256)
+        ):
+            raise ValueError("prepared_market_env_bound_input_identity_missing_or_invalid")
+        try:
+            pit_cutoff = pd.Timestamp(str(required_market_env_identity["pit_cutoff_date"])).normalize()
+            fit_end = pd.Timestamp(str(required_market_env_identity["model_training_sample_end_date"])).normalize()
+        except (TypeError, ValueError) as exc:
+            raise ValueError("prepared_market_env_bound_input_identity_date_invalid") from exc
+        if fit_end > pit_cutoff:
+            raise ValueError("prepared_market_env_bound_input_identity_not_point_in_time")
+        market_env_bound_identity = required_market_env_identity
+    prepared_identity: JsonDict = {
         "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
         "execution_facts": execution_facts,
         "stage1_broad": _build_symbol_frame_map_content_digest(
@@ -835,6 +895,9 @@ def build_training_setup_context(
         ),
         "promotion_authority": "facts_only",
     }
+    if bool(enable_market_env_features):
+        prepared_identity["market_env_bound_input"] = market_env_bound_identity
+    meta["prepared_training_data_identity"] = prepared_identity
     seed_contract = _dict_or_empty(meta.get("training_seed_contract"))
     prepared_data = _dict_or_empty(meta.get("prepared_training_data_identity"))
     seed_contract["effective_data_digest"] = {

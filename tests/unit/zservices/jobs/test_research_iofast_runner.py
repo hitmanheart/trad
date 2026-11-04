@@ -124,6 +124,23 @@ def test_research_job_store_force_rerun_is_idempotent_per_request(tmp_path: Path
     assert len(list((tmp_path / "jobs").glob("*.json"))) == 2
 
 
+def test_research_job_store_lists_initial_and_rerun_by_request_id(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    first_task = _research_task("first")
+    first_task.metadata.update({"force_rerun": True, "request_id": "request-a"})
+    first = store.submit(first_task)
+
+    rerun = store.rerun(job_id=str(first["job_id"]))
+    jobs = store.list_jobs_for_request(request_id="request-a")
+
+    assert rerun["created"] is True
+    assert {str(job.get("job_id")) for job in jobs} == {
+        str(first["job_id"]),
+        str(rerun["job_id"]),
+    }
+    assert store.list_jobs_for_request(request_id=" ") == []
+
+
 def test_scheduled_fair25d_supersedes_unclaimed_job_after_a_new_day(tmp_path: Path) -> None:
     store = ResearchJobStore(root=tmp_path / "jobs")
     first_task = _fair25d_research_task("first")

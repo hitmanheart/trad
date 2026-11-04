@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
@@ -27,7 +28,10 @@ from share.contracts.model_version_contracts import (
     RL_SERVING_DATE_SEMANTICS,
 )
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
-from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SEMANTICS
+from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+    NAMED_SEAT_EXECUTION_SEMANTICS,
+)
 from zservices.trading.production_aligned_replay_account_timeline import (
     ROLLING_RESEARCH_SEED_SOURCE,
 )
@@ -89,7 +93,7 @@ from zservices.training.rl_training_runtime_promotion import (
 )
 from zservices.training.rl_training_runtime_schedule import (
     _apply_temporal_oos_qualification,
-    _resolve_formal_temporal_oos_status,
+    _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
     build_training_selection_identity as _build_selection_identity,
     extract_policy_raw_consensus_identity,
@@ -750,6 +754,7 @@ def _resolve_formal_reference_replay_trading_days(
     if len(resolved) == 26 and resolved[1:] == evaluation_days:
         return resolved
 
+
     try:
         first_evaluation_day = date.fromisoformat(evaluation_days[0])
     except ValueError:
@@ -763,6 +768,73 @@ def _resolve_formal_reference_replay_trading_days(
         if previous == [candidate]:
             return [candidate, *evaluation_days]
     return []
+
+
+def _build_recent_fair25d_scope_facts(
+    *,
+    metadata: Mapping[str, object],
+    evaluation_window_start: str,
+    evaluation_end_date: str,
+    selection_policy: str,
+) -> JsonDict:
+    """Bind F25D freshness to the run's successful data preflight and calendar."""
+    end_text = str(evaluation_end_date or "").strip()
+    preflight = _dict_value(metadata, "recent_fair25d_preflight")
+    latest_text = str(metadata.get("recent_latest_complete_trade_date") or "").strip()
+    training_as_of_date = str(metadata.get("as_of_date") or "").strip()
+    facts: JsonDict = {
+        "freshness_status": "unavailable",
+        "preflight_status": str(preflight.get("status") or "").strip().lower(),
+        "evaluation_end": end_text,
+        "evaluation_window_start": str(evaluation_window_start or "").strip(),
+        "training_as_of_date": training_as_of_date,
+        "latest_mature_trading_day": latest_text,
+        "max_trading_day_lag": 3,
+        "selection_policy": str(selection_policy or ""),
+        "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+        "facts_only": True,
+    }
+    if (
+        str(preflight.get("status") or "").strip().lower() != "success"
+        or not end_text
+        or not latest_text
+        or selection_policy != "pre_registered_single_candidate"
+    ):
+        return facts
+    try:
+        end_day = date.fromisoformat(end_text)
+        latest_day = date.fromisoformat(latest_text)
+        if end_day.isoformat() != end_text or latest_day.isoformat() != latest_text or end_day > latest_day:
+            return facts
+        from zservices.trading.calendar_service import get_calendar_service
+
+        dates = get_calendar_service().get_trading_dates(start_date=end_text, end_date=latest_text)
+        normalized = sorted({pd.Timestamp(str(item)).date().isoformat() for item in dates})
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        return facts
+    if not normalized or normalized[0] != end_text or normalized[-1] != latest_text:
+        return facts
+    lag = len(normalized) - 1
+    window_start = str(evaluation_window_start or "").strip()
+    try:
+        start_day = date.fromisoformat(window_start)
+        training_day = date.fromisoformat(training_as_of_date)
+        temporal_status = (
+            "ok"
+            if start_day.isoformat() == window_start
+            and training_day.isoformat() == training_as_of_date
+            and start_day > training_day
+            else "research_current_overlap"
+        )
+    except ValueError:
+        temporal_status = "unavailable"
+    facts.update({
+        "freshness_status": "ok" if lag <= 3 else "stale",
+        "trading_day_lag": int(lag),
+        "calendar_trading_days": normalized,
+        "temporal_status": temporal_status,
+    })
+    return facts
 
 
 def _account_snapshot_root_has_days(*, account_snapshot_root: str, trading_days: Sequence[str]) -> bool:
@@ -1247,6 +1319,21 @@ def _resolve_formal_reference_account_snapshot_root(
             continue
         seen.add(norm)
         payload = _read_json_dict(candidate)
+        report_path = _resolve_existing_path(str(payload.get("report_last_path") or ""))
+        if not isinstance(report_path, Path) or not report_path.exists():
+            continue
+        report_payload = _read_json_dict(report_path)
+        report_results = _dict_value(report_payload, "results")
+        execution_alignment = _dict_value(
+            _dict_value(report_results, "lane_comparability_evidence"),
+            "actual_execution_alignment",
+        )
+        if (
+            str(execution_alignment.get("status") or "") != "ok"
+            or execution_alignment.get("execution_identity_scopes")
+            != [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2]
+        ):
+            continue
         request_raw = payload.get("request")
         request_payload = request_raw if isinstance(request_raw, dict) else {}
         account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
@@ -1499,6 +1586,7 @@ def _build_formal_reference_lane_identity_snapshots(
     challenger_by_trader[str(trader_type)] = {
         "status": candidate_status,
         "artifact_id": str(artifact_id),
+        "trader_type": str(trader_type),
         "run_id": str(run_id),
         "manifest_path": str(challenger_manifest_path.as_posix()),
         "manifest_exists": bool(challenger_manifest_path.exists()),
@@ -1522,6 +1610,7 @@ def _build_formal_reference_lane_identity_snapshots(
     challenger_rl["missing_traders"] = challenger_missing_traders
     challenger_rl["status"] = "ok" if not challenger_missing_traders else "error"
     challenger_snapshot["paired_lane"] = "challenger"
+    challenger_snapshot["challenger_trader_type"] = str(trader_type)
     incumbent_snapshot["paired_lane"] = "incumbent"
     incumbent_path = sidecar_dir / "incumbent_current_incumbents_snapshot.json"
     challenger_path = sidecar_dir / "challenger_current_incumbents_snapshot.json"
@@ -1955,6 +2044,8 @@ def _build_policy_raw_compare_sidecar_contract(
     force_isolated_research_account: bool = False,
     evaluation_end_date: str = "",
     relative_cross_seed_prior: Mapping[str, object] | None = None,
+    promotion_metric_scope: str = "",
+    promotion_metric_scope_facts: Mapping[str, object] | None = None,
 ) -> JsonDict:
     training_as_of_date = str(as_of_date)
     if evaluation_end_date:
@@ -1962,7 +2053,10 @@ def _build_policy_raw_compare_sidecar_contract(
         if (
             len(evaluation_days) != 25
             or evaluation_days[-1] != evaluation_end_date
-            or evaluation_days[0] <= training_as_of_date
+            or (
+                str(promotion_metric_scope or "").strip().lower() != "recent_fair25d"
+                and evaluation_days[0] <= training_as_of_date
+            )
             or list(fair25d_trading_days or []) != evaluation_days
         ):
             return {"status": "blocked", "reason": "policy_raw_oos_evaluation_window_invalid"}
@@ -2037,14 +2131,19 @@ def _build_policy_raw_compare_sidecar_contract(
                 ),
             }
         )
+        if promotion_metric_scope:
+            request_payload["promotion_metric_scope"] = str(promotion_metric_scope)
+        elif evaluation_end_date:
+            request_payload["promotion_metric_scope"] = "post_training_oos"
+        if promotion_metric_scope_facts:
+            request_payload["promotion_metric_scope_facts"] = dict(promotion_metric_scope_facts)
         if evaluation_end_date:
             request_payload.update({
                 "artifact_as_of_date": training_as_of_date, "training_as_of_date": training_as_of_date,
                 "evaluation_end_date": evaluation_end_date,
-                "promotion_metric_scope": "post_training_oos",
             })
         notes = [str(item) for item in _list_value(request_payload, "notes") if str(item)]
-        notes.extend(["paired_policy_raw_is_model_promotion_authority", "overlap_fair25d_is_not_promotion_evidence"])
+        notes.extend(["paired_policy_raw_is_model_promotion_authority", "undeclared_overlap_fair25d_is_not_promotion_evidence"])
         request_payload["notes"] = list(dict.fromkeys(notes))
         _write_json(request_path, request_payload)
         return {
@@ -2294,8 +2393,17 @@ def _build_formal_reference_compare_summary(
         temporal_oos.get("status") or fairness.get("temporal_oos_status") or ""
     ).strip().lower()
     fairness_allowed = fairness.get("can_be_used_for_replace_decision") is True
+    explicit_scope = str(formal_reference_eval.get("promotion_metric_scope") or "").strip().lower()
+    explicit_scope_facts = _dict_value(formal_reference_eval, "promotion_metric_scope_facts")
+    explicit_recent_valid = (
+        explicit_scope == "recent_fair25d"
+        and str(explicit_scope_facts.get("freshness_status") or "").strip().lower() == "ok"
+        and str(explicit_scope_facts.get("selection_policy") or "").strip().lower()
+        == "pre_registered_single_candidate"
+    )
     promotion_metric_scope = (
-        "post_training_oos"
+        "recent_fair25d" if explicit_recent_valid
+        else "post_training_oos"
         if temporal_oos_status == "ok" and fairness_allowed
         else "overlap_diagnostic"
         if temporal_oos_status == "research_current_overlap"
@@ -2313,20 +2421,35 @@ def _build_formal_reference_compare_summary(
     # Full plan-file coverage is necessary but not sufficient. The offline evaluator
     # intentionally removes return metrics when the 25d signal evidence is weak;
     # never turn that diagnostic placeholder into a zero-return promotion baseline.
-    can_replace = fairness_allowed and effective_evidence_ok and execution_semantics_ok
+    can_replace = (fairness_allowed or explicit_recent_valid) and effective_evidence_ok and execution_semantics_ok
     trade_count = candidate_metrics.get("trade_count")
     turnover_cost_ratio: float | None = None
+    turnover_cost_ratio_source = "unavailable_missing_or_invalid_fees_total_or_final_value"
     try:
-        fees_value = float(fees_total) if isinstance(fees_total, (int, float)) else None
-        final_value_num = float(final_value) if isinstance(final_value, (int, float)) else None
-        if fees_value is not None and final_value_num and final_value_num > 0.0:
+        fees_value = (
+            float(fees_total)
+            if isinstance(fees_total, (int, float)) and not isinstance(fees_total, bool)
+            else None
+        )
+        final_value_num = (
+            float(final_value)
+            if isinstance(final_value, (int, float)) and not isinstance(final_value, bool)
+            else None
+        )
+        if (
+            fees_value is not None
+            and math.isfinite(fees_value)
+            and fees_value >= 0.0
+            and final_value_num is not None
+            and math.isfinite(final_value_num)
+            and final_value_num > 0.0
+        ):
             turnover_cost_ratio = float(fees_value / final_value_num)
+            turnover_cost_ratio_source = (
+                "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value"
+            )
     except (TypeError, ValueError, OverflowError, ZeroDivisionError):
         turnover_cost_ratio = None
-    if turnover_cost_ratio is None:
-        turnover_value = cost_diag.get("turnover")
-        if isinstance(turnover_value, (int, float)):
-            turnover_cost_ratio = 0.0
     band_20_profitability = float(total_return) if isinstance(total_return, (int, float)) else None
     secondary_profitability = float(total_return) if isinstance(total_return, (int, float)) else band_20_profitability
     replay_results = _dict_value(replay_report, "results")
@@ -2351,8 +2474,8 @@ def _build_formal_reference_compare_summary(
         "win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
         "positive_day_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
         "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else None,
-        "turnover_cost_ratio": float(turnover_cost_ratio or 0.0),
-        "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
+        "turnover_cost_ratio": turnover_cost_ratio,
+        "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
         "recent_horizon_window_days": int(result_payload.get("horizon") or 25),
         "recent_profitability_mean": (float(total_return) if isinstance(total_return, (int, float)) else 0.0),
         "recent_profitability_after_fee": (float(total_return) if isinstance(total_return, (int, float)) else None),
@@ -2360,7 +2483,18 @@ def _build_formal_reference_compare_summary(
         "recent_compare_status": "ready" if can_replace else "degraded",
         "promotion_metric_scope": str(promotion_metric_scope),
         "promotion_metric_scope_facts": {
-            "status": str(temporal_oos_status or "missing"),
+            **(dict(explicit_scope_facts) if explicit_recent_valid else {}),
+            **(
+                {
+                    "temporal_status": str(
+                        explicit_scope_facts.get("temporal_status")
+                        or temporal_oos_status
+                        or "missing"
+                    )
+                }
+                if explicit_recent_valid
+                else {"status": str(temporal_oos_status or "missing")}
+            ),
             "training_cutoff": str(
                 temporal_oos.get("challenger_training_as_of_date") or ""
             ),
@@ -2368,7 +2502,9 @@ def _build_formal_reference_compare_summary(
                 temporal_oos.get("compare_window_start") or window_start
             ),
             "evaluation_end": str(
-                temporal_oos.get("compare_window_end") or window_end
+                explicit_scope_facts.get("evaluation_end")
+                or temporal_oos.get("compare_window_end")
+                or window_end
             ),
             "facts_only": True,
         },
@@ -2496,6 +2632,17 @@ def _build_formal_reference_compare_candidate(
         candidate_report = _read_json_dict(replay_report_path)
         candidate_results = _dict_value(candidate_report, "results")
         if str(candidate_report.get("status") or "").strip().lower() not in {"ok", "partial_error"}:
+            continue
+        execution_alignment = _dict_value(
+            _dict_value(candidate_results, "lane_comparability_evidence"),
+            "actual_execution_alignment",
+        )
+        if (
+            str(execution_alignment.get("status") or "") != "ok"
+            or _int_or_default(execution_alignment.get("checked_execution_day_count"), -1) != 25
+            or execution_alignment.get("execution_identity_scopes")
+            != [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2]
+        ):
             continue
         if str(_dict_value(candidate_results, "current_incumbents_validation").get("status") or "") == "error":
             continue
@@ -2942,6 +3089,10 @@ def _execute_formal_reference_eval_sidecar_impl(
         "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
         "account_seed_contract_version": str(account_seed_contract.get("contract_version") or ""),
         "shared_execution_condition_identity": _dict_value(replay_results, "shared_execution_condition_identity"),
+        "actual_execution_alignment": _dict_value(
+            _dict_value(replay_results, "lane_comparability_evidence"),
+            "actual_execution_alignment",
+        ),
         "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
         "bound_market_env": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "bound_market_env"),
         "sector_calibration": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "sector_calibration"),
@@ -2953,6 +3104,8 @@ def _execute_formal_reference_eval_sidecar_impl(
         "replay_preroll_date": str(replay_trading_days[0]),
         "compare_window_start": str(compare_window_start),
         "rolling_research_account_evidence": dict(rolling_account_evidence),
+        "promotion_metric_scope": str(request_payload.get("promotion_metric_scope") or ""),
+        "promotion_metric_scope_facts": _dict_value(request_payload, "promotion_metric_scope_facts"),
     }
     compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
@@ -3076,6 +3229,10 @@ def _execute_formal_reference_eval_sidecar_impl(
         "account_seed_content_digest": str(incumbent_account_seed_digest.get("content_digest") or ""),
         "account_seed_contract_version": str(incumbent_account_seed_contract.get("contract_version") or ""),
         "shared_execution_condition_identity": _dict_value(incumbent_replay_results, "shared_execution_condition_identity"),
+        "actual_execution_alignment": _dict_value(
+            _dict_value(incumbent_replay_results, "lane_comparability_evidence"),
+            "actual_execution_alignment",
+        ),
         "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
         "bound_market_env": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "bound_market_env"),
         "sector_calibration": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "sector_calibration"),
@@ -3088,6 +3245,8 @@ def _execute_formal_reference_eval_sidecar_impl(
         "compare_window_start": str(incumbent_window_start),
         "compare_window_end": str(incumbent_window_end),
         "rolling_research_account_evidence": dict(incumbent_rolling_account_evidence),
+        "promotion_metric_scope": str(request_payload.get("promotion_metric_scope") or ""),
+        "promotion_metric_scope_facts": _dict_value(request_payload, "promotion_metric_scope_facts"),
     }
     incumbent_compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=incumbent_offline_eval_payload,
@@ -3157,6 +3316,71 @@ def _persist_policy_raw_compare_result(
         request_sha256 = ""
 
     outcome_payload: JsonDict = dict(outcome)
+    shared_identity = _dict_value(outcome_payload, "shared_execution_condition_identity")
+    execution_scopes = _dict_value(
+        _dict_value(outcome_payload, "challenger_compare_summary"),
+        "actual_execution_alignment",
+    ).get("execution_identity_scopes")
+    if not isinstance(execution_scopes, list):
+        execution_scopes = _dict_value(
+            _dict_value(outcome_payload, "compare_summary"),
+            "policy_raw_execution_evidence",
+        ).get("actual_execution_alignment", {})
+        execution_scopes = execution_scopes.get("execution_identity_scopes") if isinstance(execution_scopes, Mapping) else []
+    if not isinstance(execution_scopes, list):
+        execution_scopes = []
+    selector_snapshot = request_payload.get("selector_snapshot")
+    selector_snapshot_digest = (
+        _dict_value(selector_snapshot, "content_digest")
+        if isinstance(selector_snapshot, Mapping)
+        else ""
+    )
+    request_window_end = str(
+        request_payload.get("evaluation_window_end")
+        or request_payload.get("evaluation_end_date")
+        or ""
+    )
+    report_identity: JsonDict = {
+        "revision": "policy_raw_compare_report_v2",
+        "channel": str(request_payload.get("runtime_channel") or outcome_payload.get("runtime_channel") or ""),
+        "lane": "policy_raw",
+        "window_end": str(outcome_payload.get("compare_window_end") or request_window_end),
+        "generated_at": datetime.now(UTC).isoformat(),
+        "run_id": str(request_payload.get("run_id") or outcome_payload.get("run_id") or ""),
+        "trace_id": str(request_payload.get("trace_id") or outcome_payload.get("trace_id") or ""),
+        "request_fingerprint": str(request_payload.get("request_fingerprint") or request_sha256),
+        "request_fingerprint_source": "request.request_fingerprint" if request_payload.get("request_fingerprint") else "request_sha256",
+        "artifact_id": str(outcome_payload.get("challenger_artifact_id") or request_payload.get("artifact_id") or ""),
+        "report_content_digest": "",
+        "policy_digest": str(request_payload.get("trading_policy_override_digest") or ""),
+        "selector_digest": str(
+            outcome_payload.get("selector_snapshot_content_digest")
+            or request_payload.get("selector_snapshot_content_digest")
+            or selector_snapshot_digest
+            or ""
+        ),
+        "account_seed_digest": str(
+            outcome_payload.get("account_seed_content_digest")
+            or request_payload.get("account_seed_content_digest")
+            or ""
+        ),
+        "cost_profile": {
+            key: shared_identity.get(key)
+            for key in ("commission", "slippage", "cost_model_id")
+            if shared_identity.get(key) not in (None, "")
+        },
+        "execution_identity": {
+            "scopes": [str(scope) for scope in execution_scopes if str(scope).strip()],
+            "shared_condition_digest": str(
+                shared_identity.get("content_digest") or ""
+            ),
+            "execution_semantics": str(
+                shared_identity.get("execution_semantics")
+                or outcome_payload.get("execution_semantics")
+                or ""
+            ),
+        },
+    }
     result_payload: JsonDict = {
         "schema_version": 1,
         "record_type": "research_only_policy_raw_compare_result",
@@ -3165,14 +3389,66 @@ def _persist_policy_raw_compare_result(
         "facts_only": True,
         **outcome_payload,
     }
+    identity_payload = dict(result_payload)
+    identity_payload.pop("report_identity", None)
+    identity_payload.pop("report_content_digest", None)
+    identity_payload.pop("facts_only", None)
+    encoded_identity_payload = json.dumps(
+        identity_payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    report_identity["report_content_digest"] = hashlib.sha256(encoded_identity_payload).hexdigest()
+    result_payload["report_identity"] = report_identity
+    result_payload["report_content_digest"] = str(report_identity["report_content_digest"])
     result_path = request_path.parent / "policy_raw_compare_result.json"
     try:
         _write_json(result_path, result_payload)
     except (OSError, TypeError, ValueError):
         return outcome_payload
 
+    outcome_payload["report_identity"] = dict(report_identity)
+    outcome_payload["report_content_digest"] = str(report_identity["report_content_digest"])
     outcome_payload["result_path"] = str(result_path.as_posix())
     return outcome_payload
+
+
+def _validate_policy_raw_compare_report_identity(
+    payload: Mapping[str, object],
+) -> JsonDict:
+    """Validate the identity digest written into a policy-RAW compare result."""
+    raw_identity = payload.get("report_identity")
+    if not isinstance(raw_identity, Mapping):
+        return {"status": "invalid", "reason": "policy_raw_report_identity_missing"}
+    if str(raw_identity.get("revision") or "") != "policy_raw_compare_report_v2":
+        return {"status": "invalid", "reason": "policy_raw_report_identity_revision_invalid"}
+    if str(raw_identity.get("lane") or "") != "policy_raw":
+        return {"status": "invalid", "reason": "policy_raw_report_identity_lane_invalid"}
+    report_digest = str(payload.get("report_content_digest") or "")
+    identity_digest = str(raw_identity.get("report_content_digest") or "")
+    if not report_digest or report_digest != identity_digest:
+        return {"status": "invalid", "reason": "policy_raw_report_identity_digest_missing"}
+    identity_payload = dict(payload)
+    identity_payload.pop("report_identity", None)
+    identity_payload.pop("report_content_digest", None)
+    identity_payload.pop("facts_only", None)
+    try:
+        encoded = json.dumps(
+            identity_payload,
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        return {"status": "invalid", "reason": "policy_raw_report_identity_payload_invalid"}
+    expected_digest = hashlib.sha256(encoded).hexdigest()
+    if identity_digest != expected_digest:
+        return {"status": "invalid", "reason": "policy_raw_report_identity_digest_mismatch"}
+    return {
+        "status": "ok",
+        "revision": str(raw_identity.get("revision") or ""),
+        "lane": str(raw_identity.get("lane") or ""),
+        "report_content_digest": expected_digest,
+    }
 
 
 def _execute_formal_reference_eval_sidecar(
@@ -3309,6 +3585,8 @@ def _execute_policy_raw_compare_sidecar(
     ).strip().lower()
     if promotion_metric_scope == "post_training_oos":
         evidence_source = "research_paired_policy_raw_post_training_oos"
+    elif promotion_metric_scope == "recent_fair25d":
+        evidence_source = "research_paired_policy_raw_recent_fair25d"
     elif promotion_metric_scope == "overlap_diagnostic":
         evidence_source = "research_paired_fair25d_fallback"
     else:
@@ -3360,8 +3638,12 @@ def _execute_policy_raw_compare_sidecar(
         "policy_raw_fairness_qualification": {
             "status": "ok",
             "can_be_used_for_model_promotion": bool(
-                str(challenger_summary.get("promotion_metric_scope") or "")
-                == "post_training_oos"
+                (
+                    str(challenger_summary.get("promotion_metric_scope") or "")
+                    == "recent_fair25d"
+                    and _resolve_recent_fair25d_freshness_status(challenger_summary)[0]
+                    == "ok"
+                )
                 and _dict_value(incumbent_execution_evidence, "fairness_window_qualification").get(
                     "can_be_used_for_replace_decision"
                 ) is True
@@ -3380,8 +3662,7 @@ def _execute_policy_raw_compare_sidecar(
             ],
             "temporal_overlap_is_diagnostic_only": str(
                 challenger_summary.get("promotion_metric_scope") or ""
-            )
-            != "post_training_oos",
+            ) != "recent_fair25d",
             "facts_only": True,
         },
         "challenger_artifact_id": str(artifact_id),
@@ -3414,6 +3695,7 @@ def _execute_policy_raw_compare_sidecar(
             ),
         },
         "promotion_metric_scope": promotion_metric_scope,
+        "promotion_metric_scope_facts": _dict_value(challenger_summary, "promotion_metric_scope_facts"),
         "facts_only": True,
     }
     result["compare_summary"] = dict(challenger_summary)
@@ -3517,22 +3799,17 @@ def _evaluate_policy_raw_promotion_decision(
     ):
         reasons.append("policy_raw_rolling_account_contract_invalid")
 
-    # A challenger can win the paired comparison on an overlapping/current
-    # window, but that result is research evidence only.  Keep the winner
-    # fact in the compare payload while preventing this intermediate decision
-    # from being mistaken for a promotion-eligible result before the registry
-    # write gate runs.
+    # Recent F25D can support promotion only when its frozen freshness facts
+    # and pre-registered single-candidate policy are valid.
     promotion_metric_scope = str(compare.get("promotion_metric_scope") or "").strip().lower()
-    if promotion_metric_scope != "post_training_oos":
-        reasons.append("policy_raw_compare_requires_post_training_oos")
+    if promotion_metric_scope == "recent_fair25d":
+        if _resolve_recent_fair25d_freshness_status(compare)[0] != "ok":
+            reasons.append("policy_raw_recent_fair25d_freshness_invalid")
+    elif promotion_metric_scope != "recent_fair25d":
+        reasons.append("policy_raw_compare_requires_recent_fair25d")
 
     repeat_context = _dict_value(relative_cross_seed_context or {}, "current")
     prior_context = _dict_value(relative_cross_seed_context or {}, "prior")
-    if _resolve_formal_temporal_oos_status(
-        _dict_value(compare, "compare_summary"), training_as_of_date=repeat_context.get("as_of_date"),
-        policy_raw_compare=compare,
-    ) != "ok":
-        reasons.append("policy_raw_temporal_oos_binding_invalid")
     confirmation_required = bool((relative_cross_seed_context or {}).get("confirmation_required"))
     promotion_final = bool((relative_cross_seed_context or {}).get("promotion_final"))
     prior_compare = _dict_value(prior_context, "policy_raw_compare")
@@ -3548,11 +3825,9 @@ def _evaluate_policy_raw_promotion_decision(
     else:
         prior_compare_identity = extract_policy_raw_consensus_identity(prior_compare)
         prior_identity = _dict_value(prior_context, "identity")
-        prior_summary = _dict_value(prior_context, "challenger_compare_summary") or _dict_value(prior_compare, "compare_summary")
-        if _resolve_formal_temporal_oos_status(
-            prior_summary, training_as_of_date=prior_identity.get("as_of_date"), policy_raw_compare=prior_compare,
-        ) != "ok":
-            reasons.append("prior_policy_raw_temporal_oos_binding_invalid")
+        if promotion_metric_scope == "recent_fair25d":
+            if _resolve_recent_fair25d_freshness_status(prior_compare)[0] != "ok":
+                reasons.append("prior_policy_raw_recent_fair25d_freshness_invalid")
         prior_market_env_digest = prior_compare_identity.get("bound_market_env_content_digest")
         if not sector_digest or prior_compare_identity.get("sector_calibration_content_digest") != sector_digest:
             reasons.append("policy_raw_cross_seed_sector_calibration_identity_mismatch")
@@ -3563,14 +3838,31 @@ def _evaluate_policy_raw_promotion_decision(
             reasons.append("policy_raw_cross_seed_snapshot_input_receipt_mismatch")
         if not prior_execution_digest or prior_execution_digest != execution_digest:
             reasons.append("policy_raw_cross_seed_execution_condition_identity_mismatch")
+        if prior_compare_identity.get("execution_identity_scopes") != [
+            "named_seat_execution_input_sha256_v2"
+        ]:
+            reasons.append("policy_raw_cross_seed_execution_identity_v2_required")
         if str(prior_context.get("provenance") or "") != "batch_policy_raw_repeat_result_v2":
             reasons.append("prior_policy_raw_repeat_provenance_invalid")
         if str(prior_compare.get("status") or "") != "ready":
             reasons.append("prior_policy_raw_compare_not_ready")
         elif str(prior_compare.get("winner") or "") != "challenger":
             reasons.append("prior_policy_raw_challenger_not_winner")
-        if str(prior_compare.get("promotion_metric_scope") or "").strip().lower() != "post_training_oos":
-            reasons.append("prior_policy_raw_compare_requires_post_training_oos")
+        if str(prior_compare.get("promotion_metric_scope") or "").strip().lower() != promotion_metric_scope:
+            reasons.append("prior_policy_raw_compare_scope_mismatch")
+        if promotion_metric_scope == "recent_fair25d":
+            current_facts = _dict_value(
+                _dict_value(compare, "compare_summary"), "promotion_metric_scope_facts"
+            )
+            prior_facts = _dict_value(
+                _dict_value(prior_compare, "compare_summary"), "promotion_metric_scope_facts"
+            )
+            if not current_facts:
+                current_facts = _dict_value(compare, "promotion_metric_scope_facts")
+            if not prior_facts:
+                prior_facts = _dict_value(prior_compare, "promotion_metric_scope_facts")
+            if not current_facts or current_facts != prior_facts:
+                reasons.append("policy_raw_cross_seed_recent_fair25d_facts_mismatch")
         prior_rolling_account = _dict_value(prior_compare, "rolling_research_account_evidence")
         if str(prior_rolling_account.get("status") or "") != "ok":
             reasons.append("prior_policy_raw_rolling_account_not_ready")
@@ -3639,6 +3931,14 @@ def _evaluate_policy_raw_promotion_decision(
             reasons.append(str(exc))
         if int(_safe_float_or_none(prior_identity.get("seed")) or -1) == int(_safe_float_or_none(repeat_context.get("seed")) or -1):
             reasons.append("policy_raw_cross_seed_not_independent")
+    # Repeat 1 is a waiting state by design.  Once an actual final decision is
+    # possible, the current lane must carry the same V2 named-seat scope as the
+    # paired execution validator; unknown or legacy scopes fail closed.
+    execution_scopes = compare_identity.get("execution_identity_scopes")
+    if execution_scopes != ["named_seat_execution_input_sha256_v2"] and (
+        not confirmation_required or promotion_final
+    ):
+        reasons.append("policy_raw_execution_identity_v2_required")
     promoted = not reasons
     reason = "policy_raw_challenger_wins" if promoted else str(reasons[0])
     return {
@@ -3719,6 +4019,19 @@ def finalize_policy_raw_compare_after_artifact_ready(
         artifact_id=artifact_id,
     )
     policy_raw_compare = dict(executed_compare)
+    report_path = _resolve_existing_path(str(executed_compare.get("result_path") or ""))
+    report_identity = _validate_policy_raw_compare_report_identity(
+        _read_json_dict(report_path)
+    ) if isinstance(report_path, Path) else {
+        "status": "invalid",
+        "reason": "policy_raw_report_result_missing",
+    }
+    if str(report_identity.get("status") or "") != "ok":
+        policy_raw_compare["status"] = "error"
+        policy_raw_compare["reason"] = str(
+            report_identity.get("reason") or "policy_raw_report_identity_invalid"
+        )
+        policy_raw_compare["report_identity_validation"] = report_identity
     if str(executed_compare.get("status") or "") == "ready":
         paired_incumbent = executed_compare.get("incumbent_compare_candidate")
         if isinstance(paired_incumbent, dict):
@@ -4596,12 +4909,22 @@ def run_post_training_eval_flow(
         "facts_only": True,
     }
     if not is_smoke_precheck:
+        promotion_scope = str(meta.get("promotion_metric_scope") or "").strip().lower()
         evaluation_end = str(meta.get("evaluation_end_date") or as_of_date)
+        if promotion_scope == "recent_fair25d":
+            # Recent F25D is evaluated on the frozen latest mature data day;
+            # never reuse the model training cutoff as the evaluation end.
+            evaluation_end = str(meta.get("latest_complete_trade_date") or "")
         evaluation_days_raw = meta.get("evaluation_trading_days")
         evaluation_days = (
             [str(item) for item in evaluation_days_raw]
             if isinstance(evaluation_days_raw, list) else None
         )
+        if promotion_scope == "recent_fair25d" and evaluation_end:
+            evaluation_days = _resolve_formal_reference_trading_days(
+                as_of_date=evaluation_end,
+                horizon_days=25,
+            )
         policy_raw_compare_sidecar = _build_policy_raw_compare_sidecar_contract(
             run_dir=run_dir,
             run_id=str(run_id),
@@ -4614,7 +4937,17 @@ def run_post_training_eval_flow(
             compatibility_signature=dict(compatibility_signature),
             selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
             fair25d_trading_days=evaluation_days,
-            evaluation_end_date=evaluation_end if evaluation_end != str(as_of_date) else "",
+            evaluation_end_date=(
+                evaluation_end
+                if str(meta.get("promotion_metric_scope") or "").strip().lower()
+                == "post_training_oos"
+                or (
+                    str(meta.get("promotion_metric_scope") or "").strip().lower()
+                    == "recent_fair25d"
+                    and bool(evaluation_end)
+                )
+                else evaluation_end if evaluation_end != str(as_of_date) else ""
+            ),
             model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
             formal_candidate_snapshot_binding=(_dict_value(meta, "formal_candidate_snapshot_binding")),
             frozen_incumbent_registry_path=str(meta.get("frozen_incumbent_registry_path") or ""),
@@ -4622,6 +4955,13 @@ def run_post_training_eval_flow(
             relative_cross_seed_prior=_dict_value(meta, "relative_cross_seed_prior") if meta.get("formal_repeat_promotion_final") else None,
             promotion_minimum_profitability_delta=(
                 _safe_float_or_none(compare_cfg.get("min_improvement_threshold")) or 0.0
+            ),
+            promotion_metric_scope=str(meta.get("promotion_metric_scope") or ""),
+            promotion_metric_scope_facts=_build_recent_fair25d_scope_facts(
+                metadata=meta,
+                evaluation_window_start=(evaluation_days[0] if evaluation_days else ""),
+                evaluation_end_date=evaluation_end,
+                selection_policy=str(meta.get("promotion_candidate_selection_policy") or ""),
             ),
         )
         promotion_decision = _evaluate_policy_raw_promotion_decision(

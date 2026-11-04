@@ -353,6 +353,35 @@ def _resolve_task_history_dir() -> Path:
     return Path(resolve_history_dir())
 
 
+def _read_research_runner_task_state(task_id: str) -> JsonDict | None:
+    """Read terminal research task state from its runner-owned job record."""
+    try:
+        from .research_iofast_runner import ResearchJobStore
+
+        job = ResearchJobStore().get_job(job_id=str(task_id))
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+        return None
+    if not isinstance(job, Mapping):
+        return None
+    task = job.get("task")
+    task_payload = dict(task) if isinstance(task, Mapping) else {}
+    task_status = str(task_payload.get("status") or "").strip().lower()
+    job_status = str(job.get("status") or "").strip().lower()
+    if task_status not in {"pending", "running", "completed", "failed", "cancelled"}:
+        task_status = {
+            "ready": "pending",
+            "retry_wait": "pending",
+            "leased": "running",
+            "succeeded": "completed",
+            "superseded": "cancelled",
+        }.get(job_status, job_status)
+    return {
+        "status": task_status or "unknown",
+        "error_message": str(task_payload.get("error_message") or ""),
+        "artifact_paths": _collect_path_references(task_payload.get("metadata")),
+    }
+
+
 def get_task_request_execution_status(
     *,
     request_id: str,
@@ -386,10 +415,39 @@ def get_task_request_execution_status(
 
     created_task_ids_raw = receipt.get("created_task_ids") if receipt else []
     created_task_ids = [str(item).strip() for item in created_task_ids_raw if str(item).strip()] if isinstance(created_task_ids_raw, list) else []
+    runner_jobs: list[JsonDict] = []
+    try:
+        from .research_iofast_runner import ResearchJobStore
+
+        runner_jobs = ResearchJobStore().list_jobs_for_request(request_id=rid)
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
+        runner_jobs = []
+    runner_job_ids = [
+        str(job.get("job_id") or "").strip()
+        for job in runner_jobs
+        if str(job.get("job_id") or "").strip()
+    ]
+    for task_id in runner_job_ids:
+        if task_id not in created_task_ids:
+            created_task_ids.append(task_id)
     task_rows: JsonRows = []
     artifact_paths = _collect_path_references(request_payload or {}) + _collect_path_references(receipt or {})
     history_dir = _resolve_task_history_dir()
     for task_id in created_task_ids:
+        runner_state = _read_research_runner_task_state(task_id)
+        if runner_state is not None:
+            artifact_paths.extend(_collect_path_references(runner_state.get("artifact_paths")))
+            history_payload = _safe_read_json_dict(history_dir / f"{task_id}.json")
+            if history_payload is not None:
+                artifact_paths.extend(_collect_path_references(history_payload.get("metadata")))
+            task_rows.append(
+                {
+                    "task_id": task_id,
+                    "status": str(runner_state.get("status") or "unknown"),
+                    "error_message": str(runner_state.get("error_message") or ""),
+                }
+            )
+            continue
         task_payload = _safe_read_json_dict(history_dir / f"{task_id}.json")
         if task_payload is None:
             task_rows.append({"task_id": task_id, "status": "not_found"})
@@ -742,6 +800,28 @@ def _normalize_request(payload: Mapping[str, object]) -> tuple[JsonDict, list[st
     return normalized, issues
 
 
+def _margin_retry_identity(request_type: str, payload: Mapping[str, object]) -> tuple[str, int] | None:
+    if request_type != "data_download" or str(payload.get("download_mode") or "daily") != "daily":
+        return None
+    data_types = payload.get("data_types")
+    if not isinstance(data_types, list) or "margin" not in {
+        str(item).strip().lower() for item in data_types
+    }:
+        return None
+    extra = _dict_or_empty(payload.get("extra_metadata"))
+    attempt = _int_or_none(extra.get("margin_retry_attempt"))
+    if attempt is None or attempt <= 0:
+        return None
+    raw_day = str(extra.get("date") or payload.get("date") or "").strip()
+    for date_format in ("%Y-%m-%d", "%Y%m%d"):
+        try:
+            day = datetime.strptime(raw_day, date_format).date().isoformat()
+            return day, attempt
+        except ValueError:
+            continue
+    return None
+
+
 def process_task_request_inbox(
     *,
     scheduler: _TaskRequestScheduler,
@@ -779,6 +859,7 @@ def process_task_request_inbox(
     inbox = sorted(p.inbox_dir.glob("*.json"))
 
     recent_hashes: dict[str, float] = {}
+    accepted_margin_retries: dict[tuple[str, int], str] = {}
     try:
         for rp in p.receipts_dir.glob("*.json"):
             data = _safe_read_json_dict(rp)
@@ -786,6 +867,14 @@ def process_task_request_inbox(
                 continue
             if str(data.get("status") or "").strip().lower() != "accepted":
                 continue
+            accepted_payload = _dict_or_empty(data.get("payload"))
+            margin_retry = _margin_retry_identity(
+                str(data.get("request_type") or ""), accepted_payload
+            )
+            if margin_retry is not None:
+                accepted_margin_retries.setdefault(
+                    margin_retry, str(data.get("request_id") or rp.stem)
+                )
             h = str(data.get("payload_hash") or "").strip()
             processed_at_ts = data.get("processed_at_ts")
             try:
@@ -831,6 +920,29 @@ def process_task_request_inbox(
         if not_before_dt is not None and not_before_dt > datetime.now(timezone.utc):
             deferred += 1
             _move_file_best_effort(req_path, p.inbox_dir / req_path.name)
+            continue
+
+        margin_retry = _margin_retry_identity(rtype, payload)
+        accepted_request_id = accepted_margin_retries.get(margin_retry) if margin_retry is not None else None
+        if margin_retry is not None and accepted_request_id is not None:
+            skipped += 1
+            _write_receipt(
+                p,
+                rid,
+                {
+                    **norm,
+                    "status": "skipped",
+                    "reasons": ["duplicate_margin_retry_attempt"],
+                    "resolved": {
+                        "date": margin_retry[0],
+                        "margin_retry_attempt": margin_retry[1],
+                        "accepted_request_id": accepted_request_id,
+                    },
+                    "processed_at": _utc_now_iso(),
+                    "processed_at_ts": now_ts,
+                },
+            )
+            _move_file_best_effort(req_path, _processed_marker_path(p, rid))
             continue
 
         if _receipt_path(p, rid).exists() or _processed_marker_path(p, rid).exists():
@@ -1843,6 +1955,8 @@ def process_task_request_inbox(
             }
             _write_receipt(p, rid, receipt)
             recent_hashes[payload_hash] = now_ts
+            if margin_retry is not None:
+                accepted_margin_retries.setdefault(margin_retry, rid)
             _move_file_best_effort(req_path, _processed_marker_path(p, rid))
 
         except TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS as exc:

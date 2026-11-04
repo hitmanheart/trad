@@ -2,7 +2,7 @@
 """
 文件路径：tools/diagnostics/trading_plan_cost_sensitivity.py
 文件名：trading_plan_cost_sensitivity.py
-文件职责：只读汇总正式交易计划订单的日线流动性事实，并复用正式 offline_eval 的 no-write 路径输出成本压力敏感性。
+文件职责：只读汇总 canonical 交易计划订单的日线流动性事实，并复用正式 offline_eval 的 no-write 路径输出成本压力敏感性。
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import TextIO
+
+from zservices.trading.trading_plan_generation_shared import resolve_replay_team_plan_path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -133,8 +135,16 @@ def _list_plan_days(plan_root: Path) -> list[date]:
     )
 
 
-def _read_plan_orders(plan_root: Path, plan_day: date) -> list[Mapping[str, object]]:
-    path = plan_root / plan_day.isoformat() / "trading_plan_final.json"
+def _read_plan_orders(
+    plan_root: Path,
+    plan_day: date,
+    trader_type: str,
+) -> list[Mapping[str, object]]:
+    day_root = plan_root / plan_day.isoformat()
+    if str(trader_type).strip() == "default":
+        path = resolve_replay_team_plan_path(day_root) or (day_root / "trading_plan_final.json")
+    else:
+        path = day_root / f"trading_plan_{str(trader_type).strip()}.json"
     if not path.exists():
         return []
     try:
@@ -150,6 +160,7 @@ def _build_order_facts(
     plan_root: Path,
     calendar_path: Path,
     daily_root: Path,
+    trader_types: Sequence[str],
 ) -> tuple[JsonRows, JsonDict]:
     open_days = _read_open_days(calendar_path)
     daily_cache: dict[str, dict[str, Mapping[str, object]]] = {}
@@ -160,63 +171,65 @@ def _build_order_facts(
 
     for plan_day in plan_days:
         execution_day = _next_open_day(plan_day, open_days)
-        for order in _read_plan_orders(plan_root, plan_day):
-            orders_total += 1
-            symbol = str(order.get("symbol") or "").strip()
-            quantity = _float_or_none(order.get("quantity"))
-            value = _float_or_none(order.get("value"))
-            price = _float_or_none(order.get("price"))
-            row: JsonDict = {
-                "plan_day": plan_day.isoformat(),
-                "execution_day": execution_day.isoformat() if execution_day is not None else None,
-                "symbol": symbol,
-                "action": str(order.get("action") or order.get("action_type") or "").strip(),
-                "quantity": quantity,
-                "price": price,
-                "order_value": value,
-            }
-            if execution_day is None:
-                orders_with_missing_execution_day += 1
-                row["market_data_status"] = "execution_day_unavailable"
-                rows.append(row)
-                continue
-            if not symbol:
-                row["market_data_status"] = "symbol_missing"
-                rows.append(row)
-                continue
-            by_day = daily_cache.setdefault(
-                symbol,
-                _load_daily_rows(daily_root / f"{symbol}_stock_daily.csv"),
-            )
-            market = _as_mapping(by_day.get(execution_day.isoformat()))
-            if not market:
-                row["market_data_status"] = "t_plus_1_daily_bar_missing"
-                rows.append(row)
-                continue
-            volume_lots = _float_or_none(market.get("volume"))
-            amount = _float_or_none(market.get("amount"))
-            open_price = _float_or_none(market.get("open"))
-            high = _float_or_none(market.get("high"))
-            low = _float_or_none(market.get("low"))
-            pct_chg = _float_or_none(market.get("pct_chg"))
-            participation_rate = None
-            if quantity is not None and volume_lots is not None and volume_lots > 0:
-                participation_rate = quantity / (volume_lots * 100.0)
-            intraday_range = None
-            if open_price is not None and open_price > 0 and high is not None and low is not None:
-                intraday_range = (high - low) / open_price
-            row.update(
-                {
-                    "market_data_status": "ok" if participation_rate is not None else "daily_liquidity_invalid",
-                    "volume_lots": volume_lots,
-                    "amount": amount,
-                    "participation_rate": participation_rate,
-                    "intraday_range": intraday_range,
-                    "one_price_day": high is not None and low is not None and high == low,
-                    "price_limit_move_proxy": pct_chg is not None and abs(pct_chg) >= 9.8,
+        for trader_type in trader_types:
+            for order in _read_plan_orders(plan_root, plan_day, str(trader_type)):
+                orders_total += 1
+                symbol = str(order.get("symbol") or "").strip()
+                quantity = _float_or_none(order.get("quantity"))
+                value = _float_or_none(order.get("value"))
+                price = _float_or_none(order.get("price"))
+                row: JsonDict = {
+                    "plan_day": plan_day.isoformat(),
+                    "trader_type": str(trader_type),
+                    "execution_day": execution_day.isoformat() if execution_day is not None else None,
+                    "symbol": symbol,
+                    "action": str(order.get("action") or order.get("action_type") or "").strip(),
+                    "quantity": quantity,
+                    "price": price,
+                    "order_value": value,
                 }
-            )
-            rows.append(row)
+                if execution_day is None:
+                    orders_with_missing_execution_day += 1
+                    row["market_data_status"] = "execution_day_unavailable"
+                    rows.append(row)
+                    continue
+                if not symbol:
+                    row["market_data_status"] = "symbol_missing"
+                    rows.append(row)
+                    continue
+                by_day = daily_cache.setdefault(
+                    symbol,
+                    _load_daily_rows(daily_root / f"{symbol}_stock_daily.csv"),
+                )
+                market = _as_mapping(by_day.get(execution_day.isoformat()))
+                if not market:
+                    row["market_data_status"] = "t_plus_1_daily_bar_missing"
+                    rows.append(row)
+                    continue
+                volume_lots = _float_or_none(market.get("volume"))
+                amount = _float_or_none(market.get("amount"))
+                open_price = _float_or_none(market.get("open"))
+                high = _float_or_none(market.get("high"))
+                low = _float_or_none(market.get("low"))
+                pct_chg = _float_or_none(market.get("pct_chg"))
+                participation_rate = None
+                if quantity is not None and volume_lots is not None and volume_lots > 0:
+                    participation_rate = quantity / (volume_lots * 100.0)
+                intraday_range = None
+                if open_price is not None and open_price > 0 and high is not None and low is not None:
+                    intraday_range = (high - low) / open_price
+                row.update(
+                    {
+                        "market_data_status": "ok" if participation_rate is not None else "daily_liquidity_invalid",
+                        "volume_lots": volume_lots,
+                        "amount": amount,
+                        "participation_rate": participation_rate,
+                        "intraday_range": intraday_range,
+                        "one_price_day": high is not None and low is not None and high == low,
+                        "price_limit_move_proxy": pct_chg is not None and abs(pct_chg) >= 9.8,
+                    }
+                )
+                rows.append(row)
 
     return rows, {
         "plan_days": len(plan_days),
@@ -353,6 +366,7 @@ def build_cost_sensitivity_report(
         plan_root=root,
         calendar_path=Path(calendar_path),
         daily_root=Path(daily_root),
+        trader_types=trader_types,
     )
     if evaluator is None:
         from zservices.trading.trading_plan_offline_evaluation_service import (

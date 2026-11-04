@@ -387,6 +387,36 @@ class ResearchJobStore:
         with self._store_lock():
             return self._read(job_id)
 
+    def list_jobs_for_request(self, *, request_id: str) -> list[JsonDict]:
+        """Read all jobs carrying a request identity, including explicit reruns."""
+        rid = str(request_id or "").strip()
+        if not rid:
+            return []
+        matches: list[JsonDict] = []
+        with self._store_lock():
+            try:
+                paths = sorted(self._root.glob("*.json"))
+            except OSError:
+                return []
+            for path in paths:
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                task_payload = _json_dict(payload.get("task"))
+                metadata = _json_dict(task_payload.get("metadata"))
+                if str(metadata.get("request_id") or "").strip() == rid:
+                    matches.append(payload)
+        return sorted(
+            matches,
+            key=lambda payload: (
+                str(payload.get("created_at_utc") or ""),
+                str(payload.get("job_id") or ""),
+            ),
+        )
+
     def _submit_unlocked(self, task: DataUpdateTask) -> JsonDict:
         if not is_research_iofast_task(task.metadata):
             raise ValueError("research_job_requires_research_iofast_lane")

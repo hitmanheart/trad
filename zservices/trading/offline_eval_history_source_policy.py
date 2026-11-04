@@ -6,11 +6,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 
 from share.utils.json_mapping import as_json_dict as _json_dict
 
 JsonDict = dict[str, object]
+OFFLINE_EVAL_SCORECARD_CONTENT_REVISION = "offline_eval_scorecard_v1"
+OFFLINE_EVAL_SCORECARD_CONTENT_IDENTITY_SCOPE = "offline_eval_scorecard_content_sha256_v1"
+REPORT_PROVENANCE_SCHEMA_VERSION = "replay_report_provenance_v1"
 
 _OFFICIAL_RUNTIME_CHANNEL = "official"
 _ARTIFACT_IDENTITIES = frozenset(
@@ -102,6 +107,7 @@ def stamp_offline_eval_artifact_identity(
     evaluation_target_source: str,
     runtime_channel: str,
     alignment_mode: str,
+    provenance_context: Mapping[str, object] | None = None,
 ) -> JsonDict:
     """Attach the resolved identity to newly written replay scorecards."""
     payload = dict(report)
@@ -111,7 +117,295 @@ def stamp_offline_eval_artifact_identity(
     inputs["alignment_mode"] = str(alignment_mode or "").strip().lower()
     inputs["artifact_identity"] = _identity_for_new_report(inputs)
     payload["inputs"] = inputs
+    artifacts = _json_dict(payload.get("artifacts"))
+    artifacts.pop("report_content_identity", None)
+    identity_payload = dict(payload)
+    identity_payload["artifacts"] = artifacts
+    encoded = json.dumps(
+        identity_payload,
+        ensure_ascii=True,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    artifacts["report_content_identity"] = {
+        "identity_scope": OFFLINE_EVAL_SCORECARD_CONTENT_IDENTITY_SCOPE,
+        "report_revision": OFFLINE_EVAL_SCORECARD_CONTENT_REVISION,
+        "content_digest": hashlib.sha256(encoded).hexdigest(),
+        "facts_only": True,
+    }
+    payload["artifacts"] = artifacts
+    if provenance_context is not None:
+        payload["report_provenance"] = build_report_provenance(
+            payload,
+            evaluation_target_source=evaluation_target_source,
+            runtime_channel=runtime_channel,
+            alignment_mode=alignment_mode,
+            provenance_context=provenance_context,
+        )
     return payload
+
+
+def build_report_provenance(
+    report: Mapping[str, object],
+    *,
+    evaluation_target_source: str | None = None,
+    runtime_channel: str | None = None,
+    alignment_mode: str | None = None,
+    provenance_context: Mapping[str, object] | None = None,
+) -> JsonDict:
+    """Project existing report/request identities into one read-only view."""
+    context = _json_dict(provenance_context)
+    context_request = _json_dict(context.get("request"))
+    context_results = _json_dict(context.get("results"))
+    request = _json_dict(report.get("request"))
+    inputs = _json_dict(report.get("inputs"))
+    results = _json_dict(report.get("results"))
+
+    def _first_text(*values: object) -> str:
+        for value in values:
+            text = str(value or "").strip()
+            if text:
+                return text
+        return ""
+
+    def _payload_digest(value: object) -> str:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    target_source = _first_text(
+        evaluation_target_source,
+        report.get("evaluation_target_source"),
+        request.get("evaluation_target_source"),
+        inputs.get("evaluation_target_source"),
+        context_request.get("evaluation_target_source"),
+    ).lower()
+    channel = _first_text(
+        runtime_channel,
+        report.get("runtime_channel"),
+        request.get("runtime_channel"),
+        inputs.get("runtime_channel"),
+        context.get("runtime_channel"),
+    ).lower()
+    window_end = _first_text(
+        report.get("window_end"),
+        request.get("evaluation_window_end"),
+        request.get("end_date"),
+        inputs.get("window_end"),
+    )
+    shared = _json_dict(request.get("shared_execution_condition_identity"))
+    if not shared:
+        shared = _json_dict(context_request.get("shared_execution_condition_identity"))
+    alignment = _json_dict(
+        _json_dict(results.get("lane_comparability_evidence")).get("actual_execution_alignment")
+    )
+    if not alignment:
+        alignment = _json_dict(
+            _json_dict(context_results.get("lane_comparability_evidence")).get(
+                "actual_execution_alignment"
+            )
+        )
+
+    selector_digest = _first_text(
+        request.get("selector_snapshot_content_digest"),
+        inputs.get("selector_snapshot_content_digest"),
+        context_request.get("selector_snapshot_content_digest"),
+    )
+    account_digest = _first_text(
+        request.get("account_seed_content_digest"),
+        inputs.get("account_seed_content_digest"),
+        context_request.get("account_seed_content_digest"),
+    )
+    policy_digest = _first_text(
+        request.get("trader_rl_serving_registry_override_digest"),
+        context_request.get("trader_rl_serving_registry_override_digest"),
+        _json_dict(shared.get("evaluation_policy_config_snapshot")).get("config_sha256"),
+    )
+    model_digest = _first_text(
+        request.get("current_incumbents_snapshot_override_digest"),
+        context_request.get("current_incumbents_snapshot_override_digest"),
+    )
+    if not model_digest:
+        model_snapshot = results.get("current_incumbents_snapshot")
+        if not isinstance(model_snapshot, Mapping):
+            model_snapshot = context_results.get("current_incumbents_snapshot")
+        if isinstance(model_snapshot, Mapping):
+            model_digest = _payload_digest(model_snapshot)
+    cost_profile = {
+        "commission": shared.get("commission"),
+        "slippage": shared.get("slippage"),
+        "cost_model_id": _first_text(shared.get("cost_model_id")),
+    }
+    execution_identity = {
+        "execution_semantics": _first_text(
+            shared.get("execution_semantics"),
+            alignment.get("execution_semantics"),
+        ),
+        "execution_identity_scopes": list(alignment.get("execution_identity_scopes"))
+        if isinstance(alignment.get("execution_identity_scopes"), list)
+        else [],
+    }
+    artifacts = _json_dict(report.get("artifacts"))
+    content_identity = _json_dict(artifacts.get("report_content_identity"))
+    provenance: JsonDict = {
+        "schema_version": REPORT_PROVENANCE_SCHEMA_VERSION,
+        "revision": REPORT_PROVENANCE_SCHEMA_VERSION,
+        "status": "ok",
+        "channel": channel,
+        "lane": target_source,
+        "alignment_mode": _first_text(
+            alignment_mode,
+            report.get("alignment_mode"),
+            request.get("alignment_mode"),
+            inputs.get("alignment_mode"),
+            context.get("alignment_mode"),
+        ).lower(),
+        "window_end": window_end,
+        "generated_at": _first_text(report.get("generated_at")),
+        "run_id": _first_text(report.get("run_id")),
+        "parent_run_id": _first_text(context.get("run_id")),
+        "trace_id": _first_text(report.get("trace_id"), context.get("trace_id")),
+        "request_fingerprint": _first_text(
+            report.get("request_fingerprint"), context.get("request_fingerprint")
+        ),
+        "selector_content_digest": selector_digest,
+        "policy_content_digest": policy_digest,
+        "model_content_digest": model_digest,
+        "account_seed_content_digest": account_digest,
+        "account_seed_contract_version": _first_text(
+            request.get("account_seed_contract_version"),
+            context_request.get("account_seed_contract_version"),
+        ),
+        "cost_profile": cost_profile,
+        "execution_identity": execution_identity,
+        "content_identity": content_identity,
+        "facts_only": True,
+    }
+    required_paths = (
+        "channel",
+        "lane",
+        "window_end",
+        "generated_at",
+        "run_id",
+        "trace_id",
+        "request_fingerprint",
+        "selector_content_digest",
+        "account_seed_content_digest",
+        "policy_content_digest",
+        "model_content_digest",
+    )
+    unavailable = [key for key in required_paths if not str(provenance.get(key) or "").strip()]
+    if not content_identity.get("content_digest"):
+        unavailable.append("content_identity")
+    if not execution_identity["execution_semantics"]:
+        unavailable.append("execution_identity.execution_semantics")
+    if not execution_identity["execution_identity_scopes"]:
+        unavailable.append("execution_identity.execution_identity_scopes")
+    if unavailable:
+        provenance["status"] = "incomplete"
+        provenance["unavailable_fields"] = sorted(set(unavailable))
+    return provenance
+
+
+def validate_report_provenance(payload: Mapping[str, object]) -> JsonDict:
+    """Validate the non-authoritative projection without rewriting history."""
+    raw = payload.get("report_provenance")
+    if raw is None:
+        return {"status": "legacy", "facts_only": True}
+    if not isinstance(raw, Mapping):
+        return {"status": "invalid", "reason": "report_provenance_not_object", "facts_only": True}
+    if str(raw.get("schema_version") or "") != REPORT_PROVENANCE_SCHEMA_VERSION:
+        return {"status": "invalid", "reason": "report_provenance_schema_invalid", "facts_only": True}
+    artifacts = _json_dict(payload.get("artifacts"))
+    content_identity = artifacts.get("report_content_identity")
+    projected_identity = raw.get("content_identity")
+    if not isinstance(content_identity, Mapping) or not isinstance(projected_identity, Mapping):
+        return {"status": "invalid", "reason": "report_provenance_content_identity_missing", "facts_only": True}
+    if dict(content_identity) != dict(projected_identity):
+        return {"status": "invalid", "reason": "report_provenance_content_identity_mismatch", "facts_only": True}
+    request = _json_dict(payload.get("request"))
+    results = _json_dict(payload.get("results"))
+    shared = _json_dict(request.get("shared_execution_condition_identity"))
+    alignment = _json_dict(
+        _json_dict(results.get("lane_comparability_evidence")).get("actual_execution_alignment")
+    )
+    expected_projection = {
+        "selector_content_digest": str(request.get("selector_snapshot_content_digest") or "").strip(),
+        "account_seed_content_digest": str(request.get("account_seed_content_digest") or "").strip(),
+        "account_seed_contract_version": str(request.get("account_seed_contract_version") or "").strip(),
+        "policy_content_digest": str(
+            request.get("trader_rl_serving_registry_override_digest")
+            or _json_dict(shared.get("evaluation_policy_config_snapshot")).get("config_sha256")
+            or ""
+        ).strip(),
+    }
+    model_snapshot = results.get("current_incumbents_snapshot")
+    if isinstance(model_snapshot, Mapping):
+        encoded = json.dumps(
+            model_snapshot,
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        expected_projection["model_content_digest"] = hashlib.sha256(encoded).hexdigest()
+    expected_execution = {
+        "execution_semantics": str(
+            shared.get("execution_semantics") or alignment.get("execution_semantics") or ""
+        ).strip(),
+        "execution_identity_scopes": list(alignment.get("execution_identity_scopes"))
+        if isinstance(alignment.get("execution_identity_scopes"), list)
+        else [],
+    }
+    for key, expected in expected_projection.items():
+        if expected and str(raw.get(key) or "") != expected:
+            return {"status": "invalid", "reason": f"report_provenance_{key}_mismatch", "facts_only": True}
+    raw_execution = raw.get("execution_identity")
+    if not isinstance(raw_execution, Mapping):
+        return {"status": "invalid", "reason": "report_provenance_execution_identity_missing", "facts_only": True}
+    if any(
+        raw_execution.get(key) != expected
+        for key, expected in expected_execution.items()
+        if expected
+    ):
+        return {"status": "invalid", "reason": "report_provenance_execution_identity_mismatch", "facts_only": True}
+    raw_cost = raw.get("cost_profile")
+    if not isinstance(raw_cost, Mapping):
+        return {"status": "invalid", "reason": "report_provenance_cost_profile_missing", "facts_only": True}
+    for key in ("commission", "slippage", "cost_model_id"):
+        expected = shared.get(key)
+        if expected not in (None, "") and raw_cost.get(key) != expected:
+            return {"status": "invalid", "reason": f"report_provenance_cost_profile_{key}_mismatch", "facts_only": True}
+    inputs = _json_dict(payload.get("inputs"))
+    direct_expectations = {
+        "lane": str(inputs.get("evaluation_target_source") or "").strip().lower(),
+        "channel": str(inputs.get("runtime_channel") or "").strip().lower(),
+        "alignment_mode": str(inputs.get("alignment_mode") or "").strip().lower(),
+        "window_end": str(payload.get("window_end") or "").strip(),
+        "generated_at": str(payload.get("generated_at") or "").strip(),
+        "run_id": str(payload.get("run_id") or "").strip(),
+    }
+    for key, expected in direct_expectations.items():
+        if expected and str(raw.get(key) or "") != expected:
+            return {
+                "status": "invalid",
+                "reason": f"report_provenance_{key}_mismatch",
+                "facts_only": True,
+            }
+    if str(raw.get("status") or "") != "ok":
+        return {
+            "status": "invalid",
+            "reason": "report_provenance_incomplete",
+            "unavailable_fields": list(raw.get("unavailable_fields") or []),
+            "facts_only": True,
+        }
+    return {"status": "ok", "facts_only": True}
 
 
 
@@ -182,10 +476,15 @@ def filter_formal_artifact_reports(
 
 __all__ = [
     "FORMAL_ARTIFACT_IDENTITIES",
+    "REPORT_PROVENANCE_SCHEMA_VERSION",
+    "OFFLINE_EVAL_SCORECARD_CONTENT_IDENTITY_SCOPE",
+    "OFFLINE_EVAL_SCORECARD_CONTENT_REVISION",
+    "build_report_provenance",
     "filter_formal_artifact_reports",
     "get_offline_eval_plan_root",
     "is_formal_artifact_identity",
     "resolve_offline_eval_artifact_identity",
     "stamp_offline_eval_artifact_identity",
     "summarize_offline_eval_history_sources",
+    "validate_report_provenance",
 ]

@@ -495,22 +495,37 @@ class DataUpdateSchedulerHandlersMixin:
                 "schedule_strategy": retry_plan.get("strategy"),
                 "schedule_timezone": retry_plan.get("timezone"),
             }
-        req = submit_task_request(
-            request_type="data_download",
-            payload={
-                "download_mode": "daily",
-                "data_types": [DataType.MARGIN.value],
-                "extra_metadata": {
-                    "date": str(trade_date),
-                    "margin_retry_attempt": int(next_attempt),
-                    "margin_retry_reason": str(reason),
-                    "margin_retry_parent_task_id": str(task.task_id),
-                    "margin_retry_parent_trace_id": str(trace_id) if trace_id else None,
+        request_id = f"margin-retry-{str(trade_date).replace('-', '')}-attempt-{int(next_attempt)}"
+        try:
+            req = submit_task_request(
+                request_type="data_download",
+                payload={
+                    "download_mode": "daily",
+                    "data_types": [DataType.MARGIN.value],
+                    "extra_metadata": {
+                        "date": str(trade_date),
+                        "margin_retry_attempt": int(next_attempt),
+                        "margin_retry_reason": str(reason),
+                        "margin_retry_parent_task_id": str(task.task_id),
+                        "margin_retry_parent_trace_id": str(trace_id) if trace_id else None,
+                    },
                 },
-            },
-            source="scheduler:margin_retry",
-            not_before=not_before,
-        )
+                source="scheduler:margin_retry",
+                request_id=request_id,
+                not_before=not_before,
+            )
+        except FileExistsError:
+            return {
+                "scheduled": True,
+                "next_attempt": int(next_attempt),
+                "reason": str(reason),
+                "request_id": request_id,
+                "not_before": not_before,
+                "status": "already_pending",
+                "schedule_strategy": retry_plan.get("strategy"),
+                "schedule_timezone": retry_plan.get("timezone"),
+                "publish_ready_local_time": retry_plan.get("publish_ready_local_time"),
+            }
         return {
             "scheduled": True,
             "next_attempt": int(next_attempt),

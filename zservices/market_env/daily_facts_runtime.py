@@ -784,6 +784,17 @@ def build_market_env_daily_facts_frame_for_shadow_manifest(
         return pd.DataFrame(), {"status": "shadow_model_digest_mismatch"}
     if source_index_sha256 != str(expected_index_sha256).lower():
         return pd.DataFrame(), {"status": "shadow_index_input_digest_mismatch"}
+    manifest_as_of_date = str(manifest.get("as_of_date") or "")
+    manifest_data_end_date = str(manifest.get("data_end_date") or "")
+    try:
+        manifest_as_of_day = date.fromisoformat(manifest_as_of_date)
+        manifest_data_end_day = date.fromisoformat(manifest_data_end_date)
+        pit_cutoff_day = date.fromisoformat(str(pit_cutoff_date))
+    except ValueError:
+        return pd.DataFrame(), {"status": "shadow_manifest_date_invalid"}
+    # A PIT model may have been fit earlier than the first OOS train cutoff.
+    # Keep the manifest's own dates internally consistent and reject only
+    # future fit data; exact date equality would reject valid stale-but-PIT input.
     if (
         manifest.get("status") != "completed"
         or manifest.get("shadow_training") is not True
@@ -798,8 +809,8 @@ def build_market_env_daily_facts_frame_for_shadow_manifest(
         or contract.get("active_pointer_updated") is not False
         or contract.get("daily_facts_written") is not False
         or str(manifest.get("primary_index") or "") != str(index_symbol)
-        or str(manifest.get("as_of_date") or "") != str(pit_cutoff_date)
-        or str(manifest.get("data_end_date") or "") != str(pit_cutoff_date)
+        or manifest_as_of_day != manifest_data_end_day
+        or manifest_data_end_day > pit_cutoff_day
         or not str(manifest.get("model_version_id") or "").startswith("shadow_kmeans_transformer_")
     ):
         return pd.DataFrame(), {"status": "shadow_manifest_contract_invalid"}
@@ -837,7 +848,8 @@ def build_market_env_daily_facts_frame_for_shadow_manifest(
         "status": "ready",
         "model_source_scope": "research_only_shadow",
         "model_version_id": model_version_id,
-        "model_fit_end_date": str(manifest.get("data_end_date") or ""),
+        "model_fit_end_date": manifest_data_end_date,
+        "pit_cutoff_date": str(pit_cutoff_date),
         "model_feature_profile": feature_profile,
         "shadow_manifest_sha256": manifest_sha256,
         "shadow_model_sha256": model_sha256,

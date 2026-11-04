@@ -83,6 +83,79 @@ def test_frozen_incumbent_file_identity_rechecks_actual_content(
         assert json.dumps(snapshot, sort_keys=True) == frozen
 
 
+def test_challenger_snapshot_keeps_model_bytes_strict_and_allows_run_summary_updates(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    paths = {name: tmp_path / name for name in ("manifest", "model", "metadata", "selector")}
+    paths["model"].write_bytes(b"frozen model")
+    paths["selector"].write_text("{}", encoding="utf-8")
+    paths["manifest"].write_text(
+        json.dumps({
+            "run_id": "candidate-run",
+            "trader_type": "stable",
+            "as_of_date": "2026-10-26",
+            "stages": {"artifact": {"artifact_id": "candidate"}},
+        }),
+        encoding="utf-8",
+    )
+    paths["metadata"].write_text(
+        json.dumps({
+            "model_id": "candidate",
+            "run_id": "candidate-run",
+            "trader_type": "stable",
+            "as_of_date": "2026-10-26",
+        }),
+        encoding="utf-8",
+    )
+    snapshot = {
+        "paired_lane": "challenger",
+        "challenger_trader_type": "stable",
+        "stock_selector": {
+            "status": "ok",
+            "model_paths": {},
+            "manifest_path": str(paths["selector"]),
+            "manifest_content_identity": svc._file_content_identity(paths["selector"]),
+        },
+        "rl_incumbents": {
+            "status": "ok",
+            "by_trader": {
+                "stable": {
+                    "artifact_id": "candidate",
+                    "trader_type": "stable",
+                    "run_id": "candidate-run",
+                    "as_of_date": "2026-10-26",
+                    "manifest_path": str(paths["manifest"]),
+                    "signature_digest": "signature",
+                    "manifest_content_identity": svc._file_content_identity(paths["manifest"]),
+                    "model_content_identity": svc._file_content_identity(paths["model"]),
+                    "metadata_content_identity": svc._file_content_identity(paths["metadata"]),
+                }
+            },
+        },
+    }
+
+    manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    manifest["policy_raw_compare"] = {"status": "completed"}
+    paths["manifest"].write_text(json.dumps(manifest), encoding="utf-8")
+    metadata = json.loads(paths["metadata"].read_text(encoding="utf-8"))
+    metadata["policy_raw_compare"] = {"status": "completed"}
+    paths["metadata"].write_text(json.dumps(metadata), encoding="utf-8")
+    assert svc._validate_current_incumbents(snapshot) == []
+
+    manifest["stages"]["artifact"]["artifact_id"] = "different-candidate"
+    paths["manifest"].write_text(json.dumps(manifest), encoding="utf-8")
+    assert "rl_incumbent_manifest_identity:stable:mismatch" in svc._validate_current_incumbents(snapshot)
+    manifest["stages"]["artifact"]["artifact_id"] = "candidate"
+    paths["manifest"].write_text(json.dumps(manifest), encoding="utf-8")
+
+    paths["model"].write_bytes(b"changed model bytes")
+    assert "rl_incumbent_content_identity:stable:model_content_identity:content_changed" in (
+        svc._validate_current_incumbents(snapshot)
+    )
+
+
 @pytest.mark.parametrize("use_resume", [False, True])
 @pytest.mark.parametrize("mode", ["dry_run", "prepare_only", "evaluation"])
 @pytest.mark.parametrize("when", ["unchanged", "before", "during", "redirect_before", "registry_during", "signature_before", "run_before"])
@@ -1422,11 +1495,11 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
                             "seat_state_snapshot": {
                                 "seats": {
                             "trend": {
-                                        "status": "limited",
-                                        "constraints_applied": ["no_owned_signals_today"],
+                                        "status": "frozen",
+                                        "constraints_applied": ["global_risk_blocked", "no_owned_signals_today"],
                                         "positions_summary": {"symbol_count": 1},
                                         "deployable_cash": 45000.0,
-                                        "approved_buying_power": 45000.0,
+                                        "approved_buying_power": 0.0,
                                     }
                                 }
                             }
@@ -1489,6 +1562,8 @@ def test_replace_generated_plan_orders_with_policy_raw_excludes_downstream_layer
     assert raw_trend_seat["status"] == "active"
     assert raw_trend_seat["constraints_applied"] == []
     assert raw_trend_seat["deployable_cash"] == 45000.0
+    assert raw_trend_seat["approved_buying_power"] == 45000.0
+    assert raw_trend_seat["override_reason"] == "policy_raw_equal_seat_research_budget"
     raw_cfg = captured["cfg"]
     assert isinstance(raw_cfg, svc.TradingPlanGenerationConfig)
     assert raw_cfg.max_position_size == 1.0
@@ -2852,6 +2927,25 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         "try_build_trading_plan_generation_config_from_ssot",
         lambda: svc.TradingPlanGenerationConfig(),
     )
+    from zservices.training import rl_serving_runtime_observation as serving_inputs
+
+    frozen_policy_config = {"schema_version": 1, "policy_version": "test_policy_v1"}
+    frozen_policy_snapshot = {
+        "schema_version": 1,
+        "status": "ready",
+        "config": frozen_policy_config,
+        "config_sha256": svc._canonical_payload_digest(frozen_policy_config),
+        "source": "config/system/trading_policy_config.json",
+        "load_status": "success",
+        "load_reason": "",
+        "policy_version": "test_policy_v1",
+        "policy_schema_version": 1,
+    }
+    monkeypatch.setattr(
+        serving_inputs,
+        "capture_initial_policy_config_snapshot",
+        lambda: (dict(frozen_policy_config), dict(frozen_policy_snapshot)),
+    )
     generate_calls: list[dict[str, Any]] = []
 
     def _fake_generate_plan(**kwargs):
@@ -2871,10 +2965,13 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
 
     monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
     eval_calls: list[dict] = []
+    scorecards: list[dict[str, object]] = []
 
     def _fake_eval(**kwargs):
         eval_calls.append(dict(kwargs))
-        return {"status": "ok", "summary": "ok", "artifacts": {}}
+        report = {"status": "ok", "summary": "ok", "artifacts": {}}
+        scorecards.append(report)
+        return report
 
     monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
     monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
@@ -2909,6 +3006,15 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert request_payload["selector_snapshot_content_digest"]
     assert request_payload["account_seed_content_digest"]
     assert report["request_fingerprint"]
+    shared_identity = _require_json_dict(results["shared_execution_condition_identity"])
+    if target == "formal_current":
+        assert shared_identity["evaluation_policy_config_snapshot"] == frozen_policy_snapshot
+        assert generate_calls[0]["policy_config_override"] == frozen_policy_config
+        assert generate_calls[0]["policy_config_override_source"] == "config/system/trading_policy_config.json"
+    else:
+        assert shared_identity["evaluation_policy_config_snapshot"]["config_sha256"] == frozen_policy_snapshot[
+            "config_sha256"
+        ]
     backfill = _require_json_dict(results["backfill"])
     effective_plan_root = str(results["effective_plan_root"])
     assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
@@ -2923,6 +3029,34 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert not hasattr(cfg, "arbitration_weights_last_path_override")
     assert not hasattr(cfg, "arbitration_weights_history_dir_override")
     assert len(eval_calls) == 1
+    replay_items = _require_json_list(
+        _require_json_dict(results["offline_eval_replay"])["items"]
+    )
+    scorecard_artifacts = _require_json_dict(replay_items[0])["artifacts"]
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+    stamped_scorecard = stamp_offline_eval_artifact_identity(
+        scorecards[0],
+        evaluation_target_source=target,
+        runtime_channel="research",
+        alignment_mode="formal-current",
+    )
+    assert weights._validate_parent_scorecard_content_identity(
+        parent_artifacts=scorecard_artifacts,
+        scorecard_payload=stamped_scorecard,
+    ) == {
+        "status": "ok",
+        "identity_scope": "offline_eval_scorecard_content_sha256_v1",
+        "report_revision": "offline_eval_scorecard_v1",
+        "content_digest": _require_json_dict(
+            _require_json_dict(stamped_scorecard["artifacts"])["report_content_identity"]
+        )["content_digest"],
+        "facts_only": True,
+    }
     assert eval_calls[0]["plan_root"] == effective_plan_root
     frozen_for_score = eval_calls[0]["frozen_execution_market_snapshots"]
     if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
@@ -4035,6 +4169,7 @@ def _execution_alignment_fixture(
     drift_field: str | None = None,
     drift_value: object = None,
     hash_full_snapshot: bool = False,
+    identity_scope: str | None = None,
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
     from zservices.trading.named_seat_order_execution import (
         _build_execution_input_identity,
@@ -4088,6 +4223,7 @@ def _execution_alignment_fixture(
         execution_date="2026-01-06",
         commission=_require_json_number(shared_identity["commission"]),
         slippage=_require_json_number(shared_identity["slippage"]),
+        **({"identity_scope": identity_scope} if identity_scope is not None else {}),
     )
     identity_body.pop("digest")
     if drift_field is not None:
@@ -4196,6 +4332,74 @@ def test_policy_raw_lane_comparability_ignores_unordered_frozen_symbol_changes(
     assert _require_json_list(alignment["reasons"]) == []
 
 
+@pytest.mark.parametrize("hash_full_snapshot", [False, True])
+def test_lane_comparability_accepts_v1_order_or_full_snapshot_digest(
+    tmp_path: Path,
+    hash_full_snapshot: bool,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(
+        svc,
+        hash_full_snapshot=hash_full_snapshot,
+        identity_scope="named_seat_execution_input_sha256_v1",
+    )
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "ok"
+    assert _require_json_list(alignment["reasons"]) == []
+
+
+def test_lane_comparability_rejects_unrelated_v1_daily_digest(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(
+        svc, identity_scope="named_seat_execution_input_sha256_v1",
+    )
+    rolling = _require_json_path(backfill, "rolling_research_account")
+    rows = _require_json_list(rolling["execution_days"])
+    execution_row = _require_json_dict(rows[0])
+    identity = _require_json_dict(execution_row["execution_input_identity"])
+    identity["daily_digest"] = svc._canonical_payload_digest({"000099.SZ": {"close": 99.0}})
+    identity_body = dict(identity)
+    identity_body.pop("digest", None)
+    identity["digest"] = svc._canonical_payload_digest(identity_body)
+    execution_row["execution_input_identity"] = identity
+    rows[0] = execution_row
+    rolling["execution_days"] = rows
+    backfill["rolling_research_account"] = rolling
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "incomplete"
+    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
+        alignment["reasons"]
+    )
+
+
 @pytest.mark.parametrize("remove_order_symbol", [False, True])
 def test_lane_comparability_rejects_frozen_symbol_drift(
     tmp_path: Path, remove_order_symbol: bool,
@@ -4212,7 +4416,7 @@ def test_lane_comparability_rejects_frozen_symbol_drift(
         context = _require_json_dict(daily["000001.SZ"])
         context["close"] = 19.0
         daily["000001.SZ"] = context
-        reason = "shared_execution_condition_changed:2026-01-06:daily_digest"
+        reason = "shared_execution_condition_changed:2026-01-06:order_daily_digest"
     market_snapshot["daily_by_symbol"] = daily
 
     evidence = svc._build_lane_comparability_evidence(
@@ -4273,6 +4477,7 @@ def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbo
     )
 
     assert identity["status"] == "ok"
+    assert identity["cost_model_id"] == "cn_a_stock_v0"
     assert captured == [
         ["000001.SZ", "000002.SZ"],
         ["000001.SZ", "000002.SZ", "000003.SZ"],
@@ -4376,7 +4581,6 @@ def test_dry_run_skips_market_snapshot_freeze(
 @pytest.mark.parametrize(
     ("drift_field", "drift_value"),
     [
-        ("daily_digest", "changed"),
         ("limit_digest", "changed"),
         ("suspend_digest", "changed"),
         ("calendar_digest", "changed"),

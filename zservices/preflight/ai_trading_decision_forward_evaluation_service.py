@@ -584,8 +584,13 @@ def _bound_execution_market(
         market_snapshot=frozen, parsed_orders=[], plan_date=plan_day,
         execution_date=day, commission=commission, slippage=slippage,
         buy_quantity_contract_version=str(identity.get("buy_quantity_contract_version", "")),
+        identity_scope=str(identity.get("identity_scope") or ""),
     )
-    if any(observed.get(key) != value for key, value in expected.items() if key not in {"digest", "plan_set_digest"}):
+    if any(
+        observed.get(key) != value
+        for key, value in expected.items()
+        if key not in {"digest", "plan_set_digest", "order_daily_digest"}
+    ):
         raise ValueError("market_identity_binding_invalid")
     current = _read_json(account / "account_snapshot_history" / f"{day}_account_snapshot.json") or {}
     prices = _dict_or_empty(_dict_or_empty(current.get("evidence")).get("prices_used"))
@@ -670,6 +675,7 @@ def _f_a_market_evidence_error(
                 market_snapshot=frozen, parsed_orders=orders, plan_date=plan_day,
                 execution_date=day, commission=f_cost[1], slippage=f_cost[2],
                 buy_quantity_contract_version=f_quantity_version,
+                identity_scope=str(identity.get("identity_scope") or ""),
             )
             if identity != expected or receipt.get("fill_count") != len(fills) or any(
                 fill.get("execution_input_digest") != identity.get("digest") for fill in fills

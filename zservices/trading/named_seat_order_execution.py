@@ -24,7 +24,17 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 NAMED_SEAT_EXECUTION_SEMANTICS = "named_seat_t1_open_paper_venue_v1"
 NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION = "named_seat_execution_market_snapshot_v1"
-NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE = "named_seat_execution_input_sha256_v1"
+NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1 = "named_seat_execution_input_sha256_v1"
+NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2 = "named_seat_execution_input_sha256_v2"
+# New executions use the order-scoped projection.  V1 remains a read-only
+# compatibility scope for historical receipts and replay artifacts.
+NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE = NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2
+SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES = frozenset(
+    {
+        NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
+        NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+    }
+)
 # Tushare uses this pair for instruments without a statutory price limit on
 # their first trading day (for example, a newly listed Beijing exchange stock).
 # It is distinct from a missing/invalid lower limit: ordinary limits remain
@@ -336,11 +346,14 @@ def _build_execution_input_identity(
     commission: float,
     slippage: float,
     buy_quantity_contract_version: str = BUY_QUANTITY_CONTRACT_VERSION,
+    identity_scope: str = NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE,
 ) -> JsonDict:
     # An explicit empty version reconstructs the historical identity shape for
     # receipt validation only; execution always uses the current default.
     if buy_quantity_contract_version not in {"", BUY_QUANTITY_CONTRACT_VERSION}:
         raise ValueError("named_seat_buy_quantity_contract_version_invalid")
+    if identity_scope not in SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES:
+        raise ValueError("named_seat_execution_input_identity_scope_invalid")
     daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
     limits = _dict_or_empty(market_snapshot.get("limits"))
     suspended_symbols = _list_of_strings(market_snapshot.get("suspended_symbols"))
@@ -357,8 +370,20 @@ def _build_execution_input_identity(
         }
         for row in parsed_orders
     ]
+    ordered_symbols = sorted(
+        {
+            str(row.get("symbol") or "").strip()
+            for row in execution_orders
+            if str(row.get("symbol") or "").strip()
+        }
+    )
+    ordered_daily_by_symbol = {
+        symbol: daily_by_symbol[symbol]
+        for symbol in ordered_symbols
+        if symbol in daily_by_symbol
+    }
     identity: JsonDict = {
-        "identity_scope": NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE,
+        "identity_scope": identity_scope,
         "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS,
         "market_snapshot_schema_version": str(market_snapshot.get("schema_version") or ""),
         "plan_date": str(plan_date),
@@ -372,6 +397,8 @@ def _build_execution_input_identity(
         "market_snapshot_digest": _canonical_sha256(market_snapshot),
         "plan_set_digest": _canonical_sha256(execution_orders),
     }
+    if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
+        identity["order_daily_digest"] = _canonical_sha256(ordered_daily_by_symbol)
     if buy_quantity_contract_version:
         identity["buy_quantity_contract_version"] = buy_quantity_contract_version
     identity["digest"] = _canonical_sha256(identity)
@@ -707,8 +734,11 @@ def execute_named_seat_orders_at_open(
 
 __all__ = [
     "NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE",
+    "NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1",
+    "NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2",
     "NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION",
     "NAMED_SEAT_EXECUTION_SEMANTICS",
+    "SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES",
     "NamedSeatExecutionMarketSnapshotProvider",
     "build_named_seat_execution_market_snapshot",
     "execute_named_seat_orders_at_open",

@@ -1871,14 +1871,47 @@ def _build_stock_selection_quality_quickcheck(
             "warning_traders": [],
         }
 
-    lane_order = [str(x).strip() for x in (payload.get("lane_order") or []) if str(x).strip()]
-    if not lane_order:
-        lane_order = ["real_weekly", "replay_weekly"]
-    rows = [dict(item) for item in (payload.get("window_summaries") or []) if isinstance(item, dict)]
     try:
         cutoff_day = date.fromisoformat(str(as_of_date or "")) if as_of_date else None
     except ValueError:
         cutoff_day = None
+
+    # An empty rollup is not evidence that every trader lacks quality data.
+    # During the daily refresh there can be a deliberate gap while the newest
+    # history is still ineligible (for example, an immature explorer horizon).
+    # Do not let an older empty rollup masquerade as a current insufficiency.
+    if not (payload.get("window_summaries") or payload.get("weekly_rows")):
+        generated_day: date | None = None
+        for candidate in (
+            str(payload.get("as_of_date") or "").strip(),
+            str(payload.get("generated_at") or "").strip()[:10],
+        ):
+            try:
+                generated_day = date.fromisoformat(candidate)
+            except ValueError:
+                continue
+            if generated_day is not None:
+                break
+        if cutoff_day is not None and generated_day is not None and generated_day < cutoff_day:
+            return {
+                "status": "stale",
+                "source_path": str(weekly_rollup_path.as_posix()),
+                "generated_at": str(payload.get("generated_at") or ""),
+                "as_of_date": str(payload.get("as_of_date") or ""),
+                "requested_as_of_date": str(as_of_date or ""),
+                "summary_line": "selector 周度质量总表早于本次训练截止日且没有可用行；当前不把旧读板当作质量结论。",
+                "stop_training_recommended": False,
+                "recommended_action": "continue_without_selector_quickcheck",
+                "by_trader": {},
+                "severe_traders": [],
+                "warning_traders": [],
+                "insufficient_traders": [],
+            }
+
+    lane_order = [str(x).strip() for x in (payload.get("lane_order") or []) if str(x).strip()]
+    if not lane_order:
+        lane_order = ["real_weekly", "replay_weekly"]
+    rows = [dict(item) for item in (payload.get("window_summaries") or []) if isinstance(item, dict)]
     future_rows: list[dict[str, Any]] = []
     if cutoff_day is not None:
         eligible_rows: list[dict[str, Any]] = []

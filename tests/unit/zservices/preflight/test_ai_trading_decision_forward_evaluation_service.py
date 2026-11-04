@@ -19,6 +19,8 @@ from zservices.preflight.ai_trading_decision_forward_evaluation_service import (
     build_ai_trading_decision_forward_evaluation,
 )
 from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     _build_execution_input_identity,
     _normalise_execution_market_snapshot,
 )
@@ -194,7 +196,8 @@ def _bind_a_market_receipt(
     events.append({
         "event_id": receipt_id, "event_time": f"{outcome_day}T09:30:00+08:00", "type": "execution_receipt",
         "payload": {**source, "execution_semantics": "named_seat_t1_open_paper_venue_v1",
-                    "execution_input_identity": identity, "order_count": len(orders), "fill_count": len(fills),
+                    "execution_market_snapshot": market, "execution_input_identity": identity,
+                    "order_count": len(orders), "fill_count": len(fills),
                     "rejected_count": rejected, "blocked_buy_count": rejected, "skipped_sell_count": 0,
                     "partial_fill_count": 0},
     })
@@ -532,6 +535,47 @@ def _bind_f_market_receipt(
                     "fill_count": 0, "rejected_count": 1, "execution_market_snapshot": market,
                     "execution_input_identity": identity})
     ledger_path.write_text("".join(json.dumps(event) + "\n" for event in events))
+
+
+@pytest.mark.parametrize(
+    "identity_scope",
+    [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1, NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2],
+)
+def test_forward_market_binding_preserves_identity_scope(
+    tmp_path: Path, identity_scope: str,
+) -> None:
+    plan_day = "2026-01-05"
+    outcome_day = "2026-01-06"
+    symbol = "000001.SZ"
+    market = _frozen_market(plan_day, outcome_day, (symbol,))
+    account = tmp_path / "account"
+    _write_json(
+        account / "account_snapshot_history" / f"{outcome_day}_account_snapshot.json",
+        {"status": "ok", "as_of_date": outcome_day, "positions": {}},
+    )
+    order = {"symbol": symbol, "side": "buy", "quantity": 100.0, "source_index": 0}
+    identity = _build_execution_input_identity(
+        market_snapshot=market,
+        parsed_orders=[order],
+        plan_date=plan_day,
+        execution_date=outcome_day,
+        commission=float(FROZEN_COST["commission"]),
+        slippage=float(FROZEN_COST["slippage"]),
+        identity_scope=identity_scope,
+    )
+
+    bound = svc._bound_execution_market(
+        market=market,
+        identity=identity,
+        symbols={symbol},
+        plan_day=plan_day,
+        day=outcome_day,
+        commission=float(FROZEN_COST["commission"]),
+        slippage=float(FROZEN_COST["slippage"]),
+        account=account,
+    )
+
+    assert bound == market
 
 
 @pytest.mark.parametrize("market_case", [

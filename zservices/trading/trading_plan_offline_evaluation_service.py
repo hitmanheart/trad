@@ -266,6 +266,7 @@ def _get_ssot_default_cost_model() -> ResolvedCostModel:
     return ResolvedCostModel(
         commission=float(bt.commission),
         slippage=float(bt.slippage),
+        model_id="cn_a_stock_v0",
         source="ssot(config.backtest)",
     )
 
@@ -843,7 +844,13 @@ def _build_trader_plan_export_history_diagnostics(
 class ResolvedCostModel:
     commission: float
     slippage: float
+    model_id: str
     source: str
+
+
+def _normalise_cost_model_id(value: object) -> str:
+    model_id = str(value or "").strip()
+    return model_id or "unavailable"
 
 
 def _extract_cost_model_from_plan_payload(plan_payload: Mapping[str, object]) -> ResolvedCostModel | None:
@@ -862,10 +869,16 @@ def _extract_cost_model_from_plan_payload(plan_payload: Mapping[str, object]) ->
         slippage = _float_or_none(cm.get("slippage"))
         if commission is None or slippage is None:
             return None
+        model_id = _normalise_cost_model_id(cm.get("model_id") or cm.get("cost_model_id"))
         return ResolvedCostModel(
             commission=float(commission),
             slippage=float(slippage),
-            source="plan_metadata.cost_model",
+            model_id=model_id,
+            source=(
+                "plan_metadata.cost_model"
+                if model_id != "unavailable"
+                else "plan_metadata.cost_model_without_id"
+            ),
         )
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
@@ -889,6 +902,7 @@ def _resolve_cost_model_for_report(
         return ResolvedCostModel(
             commission=float(commission),
             slippage=float(slippage),
+            model_id="unavailable",
             source="explicit_args",
         )
 
@@ -904,12 +918,14 @@ def _resolve_cost_model_for_report(
                     return ResolvedCostModel(
                         commission=float(commission),
                         slippage=float(cm.slippage),
+                        model_id="unavailable",
                         source="mixed(explicit_commission + plan_metadata.cost_model)",
                     )
                 if commission is None and slippage is not None:
                     return ResolvedCostModel(
                         commission=float(cm.commission),
                         slippage=float(slippage),
+                        model_id="unavailable",
                         source="mixed(plan_metadata.cost_model + explicit_slippage)",
                     )
                 return cm
@@ -921,12 +937,14 @@ def _resolve_cost_model_for_report(
         return ResolvedCostModel(
             commission=float(commission),
             slippage=float(ssot.slippage),
+            model_id="unavailable",
             source="mixed(explicit_commission + ssot(config.backtest))",
         )
     if commission is None and slippage is not None:
         return ResolvedCostModel(
             commission=float(ssot.commission),
             slippage=float(slippage),
+            model_id="unavailable",
             source="mixed(ssot(config.backtest) + explicit_slippage)",
         )
     return ssot

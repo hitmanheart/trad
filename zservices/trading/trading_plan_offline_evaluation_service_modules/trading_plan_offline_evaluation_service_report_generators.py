@@ -134,6 +134,9 @@ class _ResolvedCostModelLike(Protocol):
     def slippage(self) -> float: ...
 
     @property
+    def model_id(self) -> str: ...
+
+    @property
     def source(self) -> str: ...
 
 
@@ -741,6 +744,7 @@ def generate_paper_trading_last_report(
         "market_data_min_bars": normalized_market_data_min_bars,
         "commission": float(cost.commission),
         "slippage": float(cost.slippage),
+        "cost_model_id": str(cost.model_id),
         "cost_model_source": str(cost.source),
     }
     reasons: list[str] = []
@@ -1597,6 +1601,7 @@ def generate_trading_plan_offline_evaluation_report(
         "initial_capital": float(initial_capital),
         "commission": float(cost.commission),
         "slippage": float(cost.slippage),
+        "cost_model_id": str(cost.model_id),
         "cost_model_source": str(cost.source),
         "execution_snapshot": _svc_helper("_build_execution_snapshot")(
             commission=float(cost.commission),
@@ -2176,7 +2181,11 @@ def generate_trading_plan_offline_evaluation_report(
                     "plan_root": str(plan_root_path).replace("\\", "/"),
                     "initial_capital": float(trajectory_initial_capital),
                     "capital_scope": str(capital_scope),
-                    "cost_model": {"commission": float(cost.commission), "slippage": float(cost.slippage)},
+                    "cost_model": {
+                        "model_id": str(cost.model_id),
+                        "commission": float(cost.commission),
+                        "slippage": float(cost.slippage),
+                    },
                     "raw": {"daily_returns": daily_returns if isinstance(daily_returns, list) else []},
                     "metrics": dict(metrics),
                     "portfolio_history": list(portfolio_history),

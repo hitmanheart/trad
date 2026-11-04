@@ -1312,13 +1312,14 @@ def test_evaluate_registry_write_gate_does_not_require_formal_profitability_for_
         },
         challenger_summary={
             "status": "ready",
-            "promotion_metric_scope": "post_training_oos",
+            "promotion_metric_scope": "recent_fair25d",
+            "promotion_metric_scope_facts": policy_raw_compare["promotion_metric_scope_facts"],
             "policy_raw_compare": {
                 **policy_raw_compare,
                 "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
-                "promotion_metric_scope": "post_training_oos",
+                "promotion_metric_scope": "recent_fair25d",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",
@@ -1395,11 +1396,11 @@ def test_evaluate_registry_write_gate_requires_explicit_top_level_metric_scope()
     )
 
     assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "formal_challenger_requires_post_training_oos"
+    assert str(out.get("reason") or "") == "formal_challenger_requires_recent_fair25d"
     assert str(out.get("promotion_metric_scope") or "") == "unavailable"
 
 
-def test_evaluate_registry_write_gate_rejects_diagnostic_only_oos_status() -> None:
+def test_evaluate_registry_write_gate_rejects_post_training_oos_as_first_promotion_scope() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -1428,7 +1429,7 @@ def test_evaluate_registry_write_gate_rejects_diagnostic_only_oos_status() -> No
     )
 
     assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "formal_challenger_temporal_oos_evidence_missing"
+    assert str(out.get("reason") or "") == "formal_challenger_requires_recent_fair25d"
 
 
 def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_formal_challenger() -> None:
@@ -1459,13 +1460,14 @@ def test_evaluate_registry_write_gate_allows_formal_challenger_with_paired_forma
         },
         challenger_summary={
             "status": "ready",
-            "promotion_metric_scope": "post_training_oos",
+            "promotion_metric_scope": "recent_fair25d",
+            "promotion_metric_scope_facts": policy_raw_compare["promotion_metric_scope_facts"],
             "policy_raw_compare": {
                 **policy_raw_compare,
                 "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
-                "promotion_metric_scope": "post_training_oos",
+                "promotion_metric_scope": "recent_fair25d",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",
@@ -1558,7 +1560,7 @@ def test_evaluate_registry_write_gate_rejects_metric_scope_mismatch_even_when_te
     )
 
     assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "formal_challenger_requires_post_training_oos"
+    assert str(out.get("reason") or "") == "formal_challenger_requires_recent_fair25d"
     assert str(out.get("promotion_metric_scope") or "") == "overlap_diagnostic"
 
 
@@ -1620,7 +1622,7 @@ def test_evaluate_registry_write_gate_rejects_overlap_even_when_valid_oos_is_als
         },
     )
     assert bool(out.get("allowed")) is False
-    assert str(out.get("reason") or "") == "formal_challenger_requires_post_training_oos"
+    assert str(out.get("reason") or "") == "formal_challenger_requires_recent_fair25d"
     assert str(out.get("temporal_oos_status") or "") == "research_current_overlap"
 
 
@@ -2215,6 +2217,8 @@ def test_training_repeat_plan_builds_mode_specific_seed_offsets() -> None:
         metadata={
             "formal_repeat_runs": 2,
             "formal_repeat_selection_mode": "same_pool",
+            "promotion_metric_scope": "recent_fair25d",
+            "promotion_candidate_selection_policy": "pre_registered_single_candidate",
             "smoke_repeat_runs": 1,
             "repeat_seed_stride": 3,
             "schedule_goal_summary": "补最小重复训练证据",
@@ -2237,6 +2241,10 @@ def test_training_repeat_plan_builds_mode_specific_seed_offsets() -> None:
     assert int(second_meta.get("repeat_index") or 0) == 2
     assert str(first_meta.get("schedule_execution_context") or "") == "formal_repeat_1_of_2"
     assert str(second_meta.get("schedule_execution_context") or "") == "formal_repeat_2_of_2"
+    assert first_meta.get("promotion_metric_scope") == "recent_fair25d"
+    assert second_meta.get("promotion_metric_scope") == "recent_fair25d"
+    assert first_meta.get("promotion_candidate_selection_policy") == "pre_registered_single_candidate"
+    assert second_meta.get("promotion_candidate_selection_policy") == "pre_registered_single_candidate"
     assert str(first_plan.get("repeat_selection_mode") or "") == "new_pool"
     assert str(second_plan.get("repeat_selection_mode") or "") == "same_pool"
     assert "训练安排=formal×2轮" in str(first_meta.get("training_schedule_arrangement_summary") or "")

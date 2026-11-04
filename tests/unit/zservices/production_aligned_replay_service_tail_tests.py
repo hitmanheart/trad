@@ -749,7 +749,12 @@ def test_production_aligned_replay_report_writes_content_identity(tmp_path: Path
     assert identity["identity_scope"] == "production_aligned_replay_report_content_sha256_v1"
     assert identity["report_revision"] == svc.PRODUCTION_ALIGNED_REPLAY_REPORT_REVISION
     assert identity["facts_only"] is True
+    provenance = report["report_provenance"]
+    assert provenance["schema_version"] == "replay_report_provenance_v1"
+    assert provenance["content_identity"] == identity
+    assert provenance["status"] == "incomplete"
     digest_payload = dict(report)
+    digest_payload.pop("report_provenance")
     digest_artifacts = dict(report["artifacts"])
     digest_artifacts.pop("report_content_identity")
     digest_payload["artifacts"] = digest_artifacts

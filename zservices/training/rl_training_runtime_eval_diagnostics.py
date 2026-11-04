@@ -794,7 +794,7 @@ def _build_reward_decomposition_report_payload(
             },
             "fee_proxy": {
                 "enabled": fee_reward_enabled,
-                "model": "rate_only_min0" if fee_reward_enabled else "disabled",
+                "model": "broker_min5_v1" if fee_reward_enabled else "disabled",
             },
             "invalid_action": {
                 "blocked_total": _int_or_default(buy_execution.get("blocked"))

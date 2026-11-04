@@ -22,6 +22,7 @@ from zservices.accounting.account_snapshot_service import (
 )
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE,
     NAMED_SEAT_EXECUTION_SEMANTICS,
     _build_execution_input_identity,
     _normalise_execution_market_snapshot,
@@ -434,6 +435,11 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         plan_date=plan_date, execution_date=str(execution_date),
         commission=commission, slippage=slippage,
         buy_quantity_contract_version=quantity_version,
+        identity_scope=(
+            str(prior_execution_identity.get("identity_scope") or "")
+            if receipt is not None
+            else NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE
+        ),
     )
     if receipt is not None:
         if (receipt.get("execution_input_identity") != input_identity

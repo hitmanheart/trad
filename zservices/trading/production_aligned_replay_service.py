@@ -37,10 +37,13 @@ from zservices.accounting.account_snapshot_service import (
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import (
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
+    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
     build_named_seat_execution_market_snapshot,
 )
 from zservices.trading.offline_eval_history_source_policy import (
+    build_report_provenance,
     stamp_offline_eval_artifact_identity,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -60,9 +63,9 @@ from zservices.trading.trading_plan_backfill_service import (
 )
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
+    build_cost_model_snapshot,
     build_executable_orders_from_signals,
     generate_trading_plan_for_date,
-    resolve_cost_model,
     try_build_trading_plan_generation_config_from_ssot,
 )
 from zservices.trading.trading_plan_generation_shared import (
@@ -524,6 +527,24 @@ def _build_policy_raw_execution_seat_snapshot(
         for value in constraints
         if str(value) != "no_owned_signals_today"
     ] if isinstance(constraints, list) else []
+    # Policy-RAW is an equal-seat research execution view.  The generated
+    # formal plan may carry a zero approved_buying_power from its drawdown or
+    # re-entry gate; carrying that value would silently suppress the frozen RL
+    # target before the shared cash/lot/T+1 executor sees it.  Rebuild this
+    # research budget from the isolated seat's actual cash instead.
+    deployable_cash = _float_or_none(seat.get("deployable_cash"))
+    if deployable_cash is None:
+        deployable_cash = _float_or_none(seat.get("cash"))
+    if deployable_cash is None or not math.isfinite(deployable_cash) or deployable_cash < 0.0:
+        raise ValueError("policy_raw_seat_deployable_cash_invalid")
+    seat["approved_buying_power"] = float(deployable_cash)
+    seat["constraints_applied"] = []
+    seat["override_reason"] = "policy_raw_equal_seat_research_budget"
+    seat["evidence_source_summary"] = {
+        "account_snapshot_status": "ok",
+        "deployable_cash_source": "policy_raw_isolated_seat_deployable_cash",
+        "formal_risk_budget_ignored": True,
+    }
     seat["policy_raw_execution_semantic"] = "equal_seat_pre_downstream_status_v1"
     seats[str(trader_type)] = seat
     snapshot["seats"] = seats
@@ -615,15 +636,15 @@ def _replace_generated_plan_orders_with_policy_raw(
         trader_type=str(trader_type),
     )
     seat_state_snapshot = _extract_policy_raw_seat_snapshot(payload)
+    position_coverage = _validate_policy_raw_position_coverage(
+        account_config=account_config,
+        seat_state_snapshot=seat_state_snapshot,
+        trader_type=str(trader_type),
+        shares_by_symbol=shares_by_symbol,
+    )
     raw_execution_seat_snapshot = _build_policy_raw_execution_seat_snapshot(
         seat_state_snapshot=seat_state_snapshot,
         trader_type=str(trader_type),
-    )
-    position_coverage = _validate_policy_raw_position_coverage(
-        account_config=account_config,
-        seat_state_snapshot=raw_execution_seat_snapshot,
-        trader_type=str(trader_type),
-        shares_by_symbol=shares_by_symbol,
     )
     raw_order_config = replace(
         generation_config,
@@ -927,16 +948,38 @@ def _unavailable_shared_execution_condition_identity(
     }
 
 
+def _build_policy_config_snapshot(
+    config: Mapping[str, object],
+    *,
+    source: str,
+) -> JsonDict:
+    if not config:
+        raise ValueError("formal_current_policy_config_empty")
+    frozen_config = {str(key): value for key, value in config.items()}
+    return {
+        "schema_version": 1,
+        "config": frozen_config,
+        "config_sha256": _canonical_payload_digest(frozen_config),
+        "source": str(source),
+    }
+
+
 def _freeze_shared_execution_conditions(
     *,
     snapshot_root: Path,
     trading_days: Sequence[str],
     base_config: TradingPlanGenerationConfig,
     bind_serving_risk: bool = False,
+    evaluation_policy_config_snapshot: Mapping[str, object] | None = None,
 ) -> tuple[JsonDict, dict[str, JsonDict]]:
     """Freeze execution facts before plan generation without binding lane decisions or accounts."""
     normalised_days = [str(day).strip() for day in trading_days if str(day).strip()]
-    commission, slippage, cost_model_id = resolve_cost_model(base_config)
+    cost_model_snapshot = build_cost_model_snapshot(base_config)
+    commission = _float_or_none(cost_model_snapshot.get("commission"))
+    slippage = _float_or_none(cost_model_snapshot.get("slippage"))
+    if commission is None or slippage is None:
+        raise ValueError("shared_execution_cost_model_invalid")
+    cost_model_id = str(cost_model_snapshot["model_id"])
     reasons: list[str] = []
     universe_by_plan_date: dict[str, list[str]] = {}
     transition_market_identities: JsonRows = []
@@ -1031,6 +1074,8 @@ def _freeze_shared_execution_conditions(
             if snapshot is None:
                 raise ValueError(f"policy_raw_serving_{kind}_snapshot_not_bound")
             body[f"evaluation_{kind}_config_snapshot"] = snapshot
+    elif evaluation_policy_config_snapshot is not None:
+        body["evaluation_policy_config_snapshot"] = dict(evaluation_policy_config_snapshot)
     return (
         {
             **body,
@@ -1968,7 +2013,13 @@ def _resolve_trader_rl_serving_registry_path(
 def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     issues: list[str] = []
 
-    def _check_content(identity: Mapping[str, object], *, location: str, expected_path: str = "") -> None:
+    def _check_content(
+        identity: Mapping[str, object],
+        *,
+        location: str,
+        expected_path: str = "",
+        allow_content_change: bool = False,
+    ) -> None:
         if str(identity.get("status") or "") != "ok" or not str(identity.get("content_digest") or ""):
             return  # The existing contract checks below report missing evidence.
         path_text = str(identity.get("path") or "").strip()
@@ -1981,8 +2032,10 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
         actual = _file_content_identity(Path(path_text))
         if actual.get("status") != "ok":
             issues.append(f"{location}:file_unavailable")
-        elif (actual.get("content_digest") != identity.get("content_digest")
-              or actual.get("size_bytes") != identity.get("size_bytes")):
+        elif not allow_content_change and (
+            actual.get("content_digest") != identity.get("content_digest")
+            or actual.get("size_bytes") != identity.get("size_bytes")
+        ):
             issues.append(f"{location}:content_changed")
 
     stock_selector = _dict_value_or_empty(snapshot, "stock_selector")
@@ -2027,6 +2080,10 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     ).items():
         trader_type = str(raw_trader_type)
         identity_row = _dict_or_empty(identity)
+        mutable_challenger_summary = (
+            str(snapshot.get("paired_lane") or "") == "challenger"
+            and trader_type == str(snapshot.get("challenger_trader_type") or "")
+        )
         for field in ("artifact_id", "run_id", "manifest_path", "signature_digest"):
             if not str(identity_row.get(field) or "").strip():
                 issues.append(f"rl_incumbent_identity_missing:{trader_type}:{field}")
@@ -2043,7 +2100,40 @@ def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
                     f"rl_incumbent_content_identity_missing:{trader_type}:{field}"
                 )
             _check_content(content_identity, location=f"rl_incumbent_content_identity:{trader_type}:{field}",
-                           expected_path=str(identity_row.get("manifest_path") or "") if field == "manifest_content_identity" else "")
+                           expected_path=str(identity_row.get("manifest_path") or "") if field == "manifest_content_identity" else "",
+                           allow_content_change=(
+                               mutable_challenger_summary
+                               and field in {"manifest_content_identity", "metadata_content_identity"}
+                           ))
+        if mutable_challenger_summary:
+            manifest_identity = _dict_or_empty(identity_row.get("manifest_content_identity"))
+            metadata_identity = _dict_or_empty(identity_row.get("metadata_content_identity"))
+            manifest = _read_json_dict(Path(str(manifest_identity.get("path") or "")))
+            stages = _dict_or_empty(manifest.get("stages"))
+            artifact_stage = _dict_or_empty(stages.get("artifact"))
+            expected_identity = {
+                "run_id": str(identity_row.get("run_id") or ""),
+                "trader_type": trader_type,
+                "as_of_date": str(identity_row.get("as_of_date") or ""),
+                "artifact_id": str(identity_row.get("artifact_id") or ""),
+            }
+            observed_manifest_identity = {
+                "run_id": str(manifest.get("run_id") or ""),
+                "trader_type": str(manifest.get("trader_type") or ""),
+                "as_of_date": str(manifest.get("as_of_date") or ""),
+                "artifact_id": str(artifact_stage.get("artifact_id") or ""),
+            }
+            metadata = _read_json_dict(Path(str(metadata_identity.get("path") or "")))
+            observed_metadata_identity = {
+                "run_id": str(metadata.get("run_id") or ""),
+                "trader_type": str(metadata.get("trader_type") or ""),
+                "as_of_date": str(metadata.get("as_of_date") or ""),
+                "artifact_id": str(metadata.get("model_id") or ""),
+            }
+            if observed_manifest_identity != expected_identity:
+                issues.append(f"rl_incumbent_manifest_identity:{trader_type}:mismatch")
+            if observed_metadata_identity != expected_identity:
+                issues.append(f"rl_incumbent_metadata_identity:{trader_type}:mismatch")
     return issues
 
 
@@ -2395,6 +2485,7 @@ def _build_lane_comparability_evidence(
     expected_execution_days = [str(day) for day in trading_days[1:]]
     rolling_account = _dict_or_empty(backfill_summary.get("rolling_research_account"))
     alignment_reasons: list[str] = []
+    execution_identity_scopes: set[str] = set()
     actual_rows: dict[str, JsonDict] = {}
     for item in _list_or_empty(rolling_account.get("execution_days")):
         row = _dict_or_empty(item)
@@ -2422,9 +2513,18 @@ def _build_lane_comparability_evidence(
             alignment_reasons.append(f"execution_identity_missing:{execution_date}")
             continue
         actual_identity = _dict_or_empty(execution_row.get("execution_input_identity"))
+        identity_scope = str(actual_identity.get("identity_scope") or "")
+        if identity_scope:
+            execution_identity_scopes.add(identity_scope)
+        if identity_scope not in {
+            NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
+            NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+        }:
+            alignment_reasons.append(f"execution_identity_scope_invalid:{execution_date}")
+            continue
         if actual_identity.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION:
             alignment_reasons.append(f"shared_execution_condition_changed:{execution_date}:buy_quantity_contract_version")
-        required_identity_fields = (
+        required_identity_fields: tuple[str, ...] = (
             "digest",
             "daily_digest",
             "limit_digest",
@@ -2432,6 +2532,8 @@ def _build_lane_comparability_evidence(
             "calendar_digest",
             "plan_set_digest",
         )
+        if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
+            required_identity_fields = (*required_identity_fields, "order_daily_digest")
         missing_fields = [
             field for field in required_identity_fields if not str(actual_identity.get(field) or "")
         ]
@@ -2466,16 +2568,14 @@ def _build_lane_comparability_evidence(
                 + ",".join(missing_order_symbols)
             )
             continue
-        # The frozen snapshot may retain the cumulative selector universe so
-        # carried positions remain executable, but comparability is defined on
-        # the symbols actually ordered on this execution day for every lane.
-        # This keeps the reader aligned with the shared execution contract and
-        # avoids treating an unreferenced carried symbol as execution drift.
+        # V2 records an explicit digest for the symbols actually ordered.
+        # V1's daily digest can cover either the injected shared snapshot or
+        # the order-only snapshot, so compare it against the same order scope
+        # projected from the already-frozen market facts.
         identity_daily_by_symbol = {
             symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)
         }
         expected_components = {
-            "daily_digest": _canonical_payload_digest(identity_daily_by_symbol),
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
             ),
@@ -2486,6 +2586,18 @@ def _build_lane_comparability_evidence(
                 _dict_or_empty(frozen_snapshot.get("calendar"))
             ),
         }
+        if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
+            expected_components["order_daily_digest"] = _canonical_payload_digest(identity_daily_by_symbol)
+        else:
+            actual_daily_digest = str(actual_identity.get("daily_digest") or "")
+            valid_v1_daily_digests = {
+                _canonical_payload_digest(identity_daily_by_symbol),
+                _canonical_payload_digest(daily_by_symbol),
+            }
+            if actual_daily_digest not in valid_v1_daily_digests:
+                alignment_reasons.append(
+                    f"shared_execution_condition_changed:{execution_date}:daily_digest"
+                )
         for field, expected_digest in expected_components.items():
             if str(actual_identity.get(field) or "") != expected_digest:
                 alignment_reasons.append(f"shared_execution_condition_changed:{execution_date}:{field}")
@@ -2531,6 +2643,7 @@ def _build_lane_comparability_evidence(
             "status": "ok" if not unique_reasons else "incomplete",
             "reasons": unique_reasons,
             "checked_execution_day_count": int(len(plan_set_rows)),
+            "execution_identity_scopes": sorted(execution_identity_scopes),
         },
         "lane_plan_set_identity": lane_plan_set_identity,
         "facts_only": True,
@@ -2898,11 +3011,26 @@ def _write_research_offline_eval_snapshot(
     run_id: str,
 ) -> str:
     """Persist a research-only scorecard without writing official eval history."""
-    path = history_dir / "offline_eval_reports" / (
-        f"{window_end}_{request_fingerprint}_{run_id}_trading_plan_offline_eval.json"
+    path = _research_offline_eval_snapshot_path(
+        history_dir=history_dir,
+        window_end=window_end,
+        request_fingerprint=request_fingerprint,
+        run_id=run_id,
     )
     _safe_write_json(path, report)
     return str(path).replace("\\", "/")
+
+
+def _research_offline_eval_snapshot_path(
+    *,
+    history_dir: Path,
+    window_end: str,
+    request_fingerprint: str,
+    run_id: str,
+) -> Path:
+    return history_dir / "offline_eval_reports" / (
+        f"{window_end}_{request_fingerprint}_{run_id}_trading_plan_offline_eval.json"
+    )
 
 
 def _write_runtime_state(payload: Mapping[str, object]) -> None:
@@ -3311,6 +3439,7 @@ def _write_report_artifacts(*, report: MutableMapping[str, object], request: Pro
         "facts_only": True,
     }
     report["artifacts"] = artifacts
+    report["report_provenance"] = build_report_provenance(report)
     _safe_write_json(out_last, report)
     _safe_write_json(hist_path, report)
 
@@ -3422,6 +3551,38 @@ def _run_production_aligned_replay_impl(
             override_name="trading_policy",
             summary_fields=("policy_version", "schema_version"),
         )
+        plan_trading_policy_config = (
+            dict(trading_policy_override) if isinstance(trading_policy_override, Mapping) else None
+        )
+        plan_trading_policy_config_source = (
+            str(trading_policy_override_diag.get("path") or "")
+            if plan_trading_policy_config is not None
+            else None
+        )
+        formal_trading_policy_config_snapshot: JsonDict | None = None
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and alignment_mode == "formal-current"
+            and evaluation_target_source == "formal_current"
+            and not bool(request.dry_run)
+        ):
+            if plan_trading_policy_config is not None:
+                formal_trading_policy_config_snapshot = _build_policy_config_snapshot(
+                    plan_trading_policy_config,
+                    source=plan_trading_policy_config_source or "request_override",
+                )
+            else:
+                from zservices.training.rl_serving_runtime_observation import (
+                    capture_initial_policy_config_snapshot,
+                )
+
+                plan_trading_policy_config, formal_trading_policy_config_snapshot = (
+                    capture_initial_policy_config_snapshot()
+                )
+                plan_trading_policy_config = dict(plan_trading_policy_config)
+                plan_trading_policy_config_source = str(
+                    formal_trading_policy_config_snapshot.get("source") or ""
+                )
         offline_eval_report_override, offline_eval_report_override_diag = _load_research_override(
             override_path=request.offline_eval_report_override_path,
             runtime_channel=runtime_channel,
@@ -3734,6 +3895,7 @@ def _run_production_aligned_replay_impl(
                 trading_days=trading_days,
                 base_config=replay_generation_base_config,
                 bind_serving_risk=_is_policy_raw_evaluation_target_source(evaluation_target_source),
+                evaluation_policy_config_snapshot=formal_trading_policy_config_snapshot,
             )
     request_payload["shared_execution_condition_identity"] = dict(
         shared_execution_condition_identity
@@ -4011,7 +4173,7 @@ def _run_production_aligned_replay_impl(
                     generated_plan_root=effective_plan_root,
                     offline_eval_horizon_override=request.offline_eval_horizon_override,
                     trader_rl_serving_registry_path=trader_rl_serving_registry_path,
-                    trading_policy_override=trading_policy_override,
+                    trading_policy_override=plan_trading_policy_config,
                     evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
                     evaluation_target_source=evaluation_target_source,
                     base_config=replay_generation_base_config,
@@ -4064,12 +4226,12 @@ def _run_production_aligned_replay_impl(
                         else None
                     ),
                     trading_policy_override=(
-                        dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
+                        dict(plan_trading_policy_config)
+                        if isinstance(plan_trading_policy_config, dict)
+                        else None
                     ),
                     trading_policy_override_source=(
-                        str(trading_policy_override_diag.get("path") or "")
-                        if trading_policy_override is not None
-                        else None
+                        plan_trading_policy_config_source
                     ),
                     trader_rl_serving_registry_path=trader_rl_serving_registry_path,
                     offline_eval_report_override=(
@@ -4298,18 +4460,30 @@ def _run_production_aligned_replay_impl(
                             and _is_policy_raw_evaluation_target_source(evaluation_target_source)
                             else None),
                     )
+                    report_artifacts = _dict_or_empty(report.get("artifacts"))
+                    research_snapshot_path: Path | None = None
+                    if (
+                        request.write_reports
+                        and runtime_channel != DEFAULT_RUNTIME_CHANNEL
+                    ):
+                        research_snapshot_path = _research_offline_eval_snapshot_path(
+                            history_dir=out_hist_dir,
+                            window_end=str(window_end),
+                            request_fingerprint=request_fingerprint,
+                            run_id=run_id,
+                        )
+                        report_artifacts["research_snapshot"] = str(research_snapshot_path).replace("\\", "/")
+                        report["artifacts"] = report_artifacts
                     report = stamp_offline_eval_artifact_identity(
                         report,
                         evaluation_target_source=str(evaluation_target_source),
                         runtime_channel=str(runtime_channel),
                         alignment_mode=str(alignment_mode),
+                        provenance_context=out,
                     )
                     report_artifacts = _dict_or_empty(report.get("artifacts"))
-                    if (
-                        request.write_reports
-                        and runtime_channel != DEFAULT_RUNTIME_CHANNEL
-                    ):
-                        report_artifacts["research_snapshot"] = _write_research_offline_eval_snapshot(
+                    if research_snapshot_path is not None:
+                        _write_research_offline_eval_snapshot(
                             report=report,
                             history_dir=out_hist_dir,
                             window_end=str(window_end),

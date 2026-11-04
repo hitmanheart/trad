@@ -37,6 +37,41 @@ def test_current_fair25d_candidate_requires_current_quantity_contract(target, ve
     ) is (version == BUY_QUANTITY_CONTRACT_VERSION)
 
 
+@pytest.mark.parametrize(
+    ("scopes", "expected_status", "expected_reason"),
+    [
+        (["named_seat_execution_input_sha256_v2"], "ok", ""),
+        (["named_seat_execution_input_sha256_v1"], "rejected", "current_execution_identity_v2_required"),
+        (["named_seat_execution_input_sha256_v1", "named_seat_execution_input_sha256_v2"], "rejected", "current_execution_identity_v2_required"),
+        (None, "rejected", "current_execution_identity_v2_required"),
+    ],
+)
+def test_current_fair25d_requires_all_execution_days_to_use_v2_identity(
+    scopes: list[str] | None,
+    expected_status: str,
+    expected_reason: str,
+) -> None:
+    alignment: dict[str, object] = {
+        "status": "ok",
+        "checked_execution_day_count": 25,
+    }
+    if scopes is not None:
+        alignment["execution_identity_scopes"] = scopes
+    result = weights_service._validate_current_v2_execution_identity(
+        replay_results={
+            "lane_comparability_evidence": {
+                "lane_id": "F",
+                "actual_execution_alignment": alignment,
+            },
+        },
+        lane_id="F",
+        expected_days=25,
+    )
+    assert result["status"] == expected_status
+    if expected_reason:
+        assert result["reason"] == expected_reason
+
+
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

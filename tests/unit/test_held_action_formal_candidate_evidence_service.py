@@ -251,7 +251,15 @@ def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vett
         json.dumps(
             {
                 "request": {"account_snapshot_root": "runtime_data/held_action_replay_sandboxes/demo/accounting/account_snapshot_history"},
-                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run"},
+                "results": {
+                    "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run",
+                    "lane_comparability_evidence": {
+                        "actual_execution_alignment": {
+                            "status": "ok",
+                            "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+                        }
+                    },
+                },
             }
         ),
         encoding="utf-8",
@@ -260,7 +268,15 @@ def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vett
         json.dumps(
             {
                 "request": {"account_snapshot_root": "runtime_data/held_action_replay_sandboxes/research/accounting/account_snapshot_history"},
-                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/research_run"},
+                "results": {
+                    "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/research_run",
+                    "lane_comparability_evidence": {
+                        "actual_execution_alignment": {
+                            "status": "ok",
+                            "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+                        }
+                    },
+                },
             }
         ),
         encoding="utf-8",

@@ -1093,7 +1093,8 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     execution_snapshot = _require_json_dict(config["execution_snapshot"])
     assert config["commission"] == pytest.approx(0.001)
     assert config["slippage"] == pytest.approx(0.002)
-    assert config["cost_model_source"] == "plan_metadata.cost_model"
+    assert config["cost_model_id"] == "unavailable"
+    assert config["cost_model_source"] == "plan_metadata.cost_model_without_id"
     assert execution_snapshot["engine"] == "real_daily_backtest"
     assert _require_json_path(execution_snapshot, "venue", "config", "fee", "params")["fee_rate"] == pytest.approx(
         0.001

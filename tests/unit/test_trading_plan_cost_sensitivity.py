@@ -93,6 +93,58 @@ def test_cost_sensitivity_uses_lot_adjusted_participation_and_no_write_evaluator
     assert metrics["volatility"] == 0.1
 
 
+def test_cost_sensitivity_reads_trader_scoped_replay_plan(tmp_path: Path) -> None:
+    module = _load_module()
+    plan_root = tmp_path / "plans"
+    plan_dir = plan_root / "2026-01-02"
+    plan_dir.mkdir(parents=True)
+    (plan_dir / "trading_plan_stable.json").write_text(
+        json.dumps(
+            {
+                "trading_plan": {
+                    "orders": [
+                        {"symbol": "000001.SZ", "action": "buy", "quantity": 1000, "price": 10, "value": 10000}
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    calendar = tmp_path / "calendar.csv"
+    calendar.write_text("cal_date,is_open\n20260102,1\n20260105,1\n", encoding="utf-8")
+    daily_root = tmp_path / "daily"
+    daily_root.mkdir()
+    (daily_root / "000001.SZ_stock_daily.csv").write_text(
+        "trade_date,symbol,open,high,low,close,pct_chg,volume,amount\n"
+        "2026-01-05,000001.SZ,10,10.5,9.5,10.2,2,100,1000\n",
+        encoding="utf-8",
+    )
+
+    def evaluator(**_: object) -> Mapping[str, object]:
+        return {
+            "results": {
+                "stable__1": {
+                    "trader_type": "stable",
+                    "horizon": 1,
+                    "candidate": {"metrics": {"success": True, "total_return": 0.01, "max_drawdown": -0.02}},
+                }
+            }
+        }
+
+    payload = module.build_cost_sensitivity_report(
+        plan_root=plan_root,
+        calendar_path=calendar,
+        daily_root=daily_root,
+        trader_types=["stable"],
+        horizons=[1],
+        evaluator=evaluator,
+    )
+
+    inventory = payload["liquidity_facts"]["inventory"]
+    assert inventory["orders_total"] == 1
+    assert payload["liquidity_facts"]["coverage"]["orders_with_t_plus_1_daily_bar"] == 1
+
+
 @pytest.mark.parametrize(
     ("case", "expected_status", "sensitivity_supported"),
     [

@@ -162,6 +162,30 @@ def _payload_has_replay_account_context(payload: Mapping[str, object]) -> bool:
     return considered_days > 0 and missing_snapshot_days < considered_days
 
 
+def _production_replay_has_v2_execution_alignment(
+    *, candidate_path: Path, payload: Mapping[str, object]
+) -> bool:
+    """Keep legacy production replay out of held-action research inputs.
+
+    Sandboxed held-action replays have their own isolated contract and are
+    intentionally handled separately.  Production-aligned replay roots may be
+    used as training/diagnostic samples only when their persisted report proves
+    the order-scoped V2 execution identity.
+    """
+    candidate_text = candidate_path.as_posix()
+    if "held_action_replay_sandboxes/" in candidate_text:
+        return True
+    if "production_aligned_replay" not in candidate_text:
+        return True
+    results = _safe_dict(payload.get("results"))
+    alignment = _safe_dict(_safe_dict(results.get("lane_comparability_evidence")).get("actual_execution_alignment"))
+    return (
+        str(alignment.get("status") or "") == "ok"
+        and alignment.get("execution_identity_scopes")
+        == ["named_seat_execution_input_sha256_v2"]
+    )
+
+
 def _discover_replay_payload_files(runtime_dir: Path) -> list[Path]:
     candidates: list[Path] = []
 
@@ -231,6 +255,11 @@ def discover_formal_candidate_reports_roots(
             if not isinstance(payload, dict):
                 continue
             if not _payload_has_replay_account_context(payload):
+                continue
+            if not _production_replay_has_v2_execution_alignment(
+                candidate_path=candidate,
+                payload=payload,
+            ):
                 continue
             resolved_root = _resolve_effective_plan_root(repo_root=repo_root, payload=payload)
             if resolved_root is not None:

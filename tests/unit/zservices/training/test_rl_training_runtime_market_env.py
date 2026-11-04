@@ -351,6 +351,265 @@ def test_bound_market_env_frame_does_not_fallback_to_runtime_recompute(
     assert str(diag.get("reason") or "") == "bound_range_not_covered_end"
 
 
+def test_missing_bound_market_env_facts_rebuilds_run_local_and_records_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    version = "market_env_v_frozen_run_local"
+    dates = pd.bdate_range("2024-01-01", "2026-01-12")
+    source = pd.DataFrame(
+        {
+            "market_env_model_version_id": [version] * len(dates),
+            "market_env_confidence": [0.7] * len(dates),
+            "market_trend_direction": ["upward"] * len(dates),
+            "market_volatility_state": ["medium"] * len(dates),
+            "market_env_probability_distribution_json": ["{}"] * len(dates),
+        },
+        index=dates,
+    )
+    rebuild_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        mod,
+        "load_bound_market_env_daily_facts_frame",
+        lambda **kwargs: (pd.DataFrame(), {"status": "bound_data_file_missing", "path": "missing.csv", **kwargs}),
+    )
+
+    def _rebuild(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        rebuild_calls.append(dict(kwargs))
+        return source.copy(deep=True), {
+            "status": "ready",
+            "source": "research_run_local_facts",
+            "model_version_id": version,
+            "index_symbol": "000001.SH",
+            "actual_end_date": "2026-01-12",
+            "pointer_updated": False,
+        }
+
+    monkeypatch.setattr(
+        mod,
+        "resolve_market_env_model_context",
+        lambda version_id: {
+            "status": "ready",
+            "model_version_id": version_id,
+            "model_training_sample_end_date": "2025-04-30",
+        },
+    )
+    monkeypatch.setattr(mod, "build_market_env_daily_facts_frame_for_model_version", _rebuild)
+    symbol_map = {
+        "000001": pd.DataFrame(
+            {"close": [10.0]},
+            index=pd.to_datetime(["2026-01-12"]),
+        )
+    }
+
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map=symbol_map,
+        data_manager=_NoLoadDataManager({"count": 0}),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id=version,
+    )
+
+    assert not frame.empty
+    assert len(rebuild_calls) == 1
+    assert rebuild_calls[0]["model_version_id"] == version
+    assert rebuild_calls[0]["as_of_date"] == "2026-01-12"
+    assert diag["run_local_rebuild"] is True
+    assert diag["formal_global_facts_unchanged"] is True
+    digest = diag["frame_content_digest"]
+    assert isinstance(digest, dict)
+    assert len(str(digest.get("sha256") or "")) == 64
+    assert diag["feature_trade_date_max"] == "2026-01-12"
+    assert diag["feature_trade_date_min"] == "2025-05-19"
+    assert diag["pit_cutoff_date"] == "2026-01-12"
+    assert diag["model_training_sample_end_date"] == "2025-04-30"
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        _build_symbol_frame_map_content_digest,
+    )
+
+    assert diag["frame_content_digest"] == _build_symbol_frame_map_content_digest(
+        {"000001.SH": frame}, stage="bound_market_env_source"
+    )
+    effective = mod._reconcile_market_env_preflight_effective_state(
+        preflight={
+            "ready": False,
+            "status": "bound_data_file_missing",
+            "reason": "bound_data_file_missing",
+            "model_version_id": version,
+            "required_range_start": "2025-05-17",
+            "required_range_end": "2026-01-12",
+        },
+        frame_diag=diag,
+    )
+    assert effective["effective_ready"] is True
+    assert effective["effective_source"] == "bound_market_env_run_local_rebuild"
+
+
+@pytest.mark.parametrize(
+    ("cache_status", "fit_end", "rebuild_expected"),
+    [
+        ("bound_data_file_missing", "2025-04-30", True),
+        ("bound_data_file_missing", "not-a-date", False),
+        ("bound_data_file_invalid", "2025-04-30", False),
+        ("bound_data_file_empty", "2025-04-30", False),
+        ("bound_data_model_version_mismatch", "2025-04-30", False),
+        ("bound_range_not_covered_start", "2025-04-30", False),
+        ("bound_range_not_covered_end", "2025-04-30", False),
+    ],
+)
+def test_bound_market_env_rebuild_is_limited_to_missing_file(
+    monkeypatch: pytest.MonkeyPatch,
+    cache_status: str,
+    fit_end: str,
+    rebuild_expected: bool,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    rebuild_calls: list[dict[str, object]] = []
+    version = "market_env_v_frozen_run_local"
+    dates = pd.date_range("2025-05-17", "2026-01-12", freq="D")
+    source = pd.DataFrame(
+        {
+            "market_env_model_version_id": [version] * len(dates),
+            "market_env_confidence": [0.7] * len(dates),
+            "market_trend_direction": ["upward"] * len(dates),
+            "market_volatility_state": ["medium"] * len(dates),
+            "market_env_probability_distribution_json": ["{}"] * len(dates),
+        },
+        index=dates,
+    )
+
+    def _rebuild(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        rebuild_calls.append(dict(kwargs))
+        return source.copy(deep=True), {
+            "status": "ready",
+            "model_version_id": version,
+            "index_symbol": "000001.SH",
+            "actual_end_date": "2026-01-12",
+        }
+
+    monkeypatch.setattr(
+        mod,
+        "load_bound_market_env_daily_facts_frame",
+        lambda **kwargs: (pd.DataFrame(), {"status": cache_status}),
+    )
+    monkeypatch.setattr(
+        mod,
+        "resolve_market_env_model_context",
+        lambda version_id: {
+            "status": "ready",
+            "model_version_id": version_id,
+            "model_training_sample_end_date": fit_end,
+        },
+    )
+    monkeypatch.setattr(mod, "build_market_env_daily_facts_frame_for_model_version", _rebuild)
+    symbol_map = {
+        "000001": pd.DataFrame(
+            {"close": [10.0]},
+            index=pd.to_datetime(["2026-01-12"]),
+        )
+    }
+
+    frame, _diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map=symbol_map,
+        data_manager=_NoLoadDataManager({"count": 0}),
+        market_env_service=_StubMarketEnvService(),
+        index_symbol="000001.SH",
+        lookback_days=120,
+        market_env_model_version_id=version,
+    )
+
+    assert bool(rebuild_calls) is rebuild_expected
+    assert bool(frame.empty) is not rebuild_expected
+
+
+def test_prepared_training_identity_binds_market_env_source_identity() -> None:
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        _validate_formal_repeat_prepared_data_identity,
+    )
+
+    digest = {
+        "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "stage": "bound_market_env_source",
+        "sha256": "a" * 64,
+        "symbol_count": 1,
+        "row_count": 20,
+        "column_count_min": 4,
+        "column_count_max": 4,
+        "pandas_version": pd.__version__,
+    }
+    market_env_identity = {
+        "model_version_id": "market_env_v_frozen",
+        "index_symbol": "000001.SH",
+        "range_start": "2025-05-17",
+        "range_end": "2026-01-12",
+        "pit_cutoff_date": "2026-01-12",
+        "model_training_sample_end_date": "2025-04-30",
+        "frame_content_digest": digest,
+    }
+    identity = {
+        "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+        "execution_facts": {
+            "contract_version": "training_tradability_snapshots_v1",
+            "sha256": "d" * 64,
+            "date_count": 1,
+            "date_start": "20260112",
+            "date_end": "20260112",
+        },
+        "stage1_broad": {
+            "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+            "stage": "stage1_broad",
+            "sha256": "b" * 64,
+            "symbol_count": 1,
+            "row_count": 1,
+            "pandas_version": pd.__version__,
+        },
+        "stage2_fine": {
+            "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
+            "stage": "stage2_fine",
+            "sha256": "c" * 64,
+            "symbol_count": 1,
+            "row_count": 1,
+            "pandas_version": pd.__version__,
+        },
+        "market_env_bound_input": market_env_identity,
+    }
+    prior_identity = {
+        **identity,
+        "market_env_bound_input": {**market_env_identity},
+    }
+    meta = {
+        "enable_market_env_features": True,
+        "schedule_mode": "formal",
+        "repeat_index": 2,
+        "formal_repeat_confirmation_required": True,
+        "prepared_training_data_identity": identity,
+        "relative_cross_seed_prior": {
+            "identity": {"selection_identity": {"prepared_training_data_identity": prior_identity}}
+        },
+    }
+    _validate_formal_repeat_prepared_data_identity(meta=meta)
+    changed = {**identity, "market_env_bound_input": {**market_env_identity, "model_version_id": "other_version"}}
+    with pytest.raises(ValueError, match="identity_mismatch"):
+        _validate_formal_repeat_prepared_data_identity(
+            meta={**meta, "prepared_training_data_identity": changed}
+        )
+    non_pit_identity = {
+        **identity,
+        "market_env_bound_input": {
+            **market_env_identity,
+            "model_training_sample_end_date": "2026-02-01",
+        },
+    }
+    with pytest.raises(ValueError, match="not_point_in_time"):
+        _validate_formal_repeat_prepared_data_identity(
+            meta={**meta, "prepared_training_data_identity": non_pit_identity}
+        )
+
+
 def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

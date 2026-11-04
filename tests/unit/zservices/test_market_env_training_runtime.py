@@ -208,6 +208,41 @@ def test_market_env_shadow_training_manifest_feeds_run_scoped_oos_facts(
     assert facts_meta["model_source_scope"] == "research_only_shadow"
     assert not frame.empty
 
+    later_pit_cutoff = (
+        pd.Timestamp(manifest["data_end_date"]) + pd.Timedelta(days=7)
+    ).date().isoformat()
+    later_frame, later_facts_meta = build_market_env_daily_facts_frame_for_shadow_manifest(
+        evidence_id=evidence_id,
+        manifest_path=manifest_path,
+        expected_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        expected_model_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest(),
+        expected_index_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+        pit_cutoff_date=later_pit_cutoff,
+        index_symbol="000300.SH",
+        as_of_date=str(manifest["data_end_date"]),
+        lookback_days=120,
+    )
+    assert later_facts_meta["status"] == "ready"
+    assert later_facts_meta["pit_cutoff_date"] == later_pit_cutoff
+    assert not later_frame.empty
+
+    earlier_pit_cutoff = (
+        pd.Timestamp(manifest["data_end_date"]) - pd.Timedelta(days=1)
+    ).date().isoformat()
+    rejected_frame, rejected_facts_meta = build_market_env_daily_facts_frame_for_shadow_manifest(
+        evidence_id=evidence_id,
+        manifest_path=manifest_path,
+        expected_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        expected_model_sha256=hashlib.sha256(model_path.read_bytes()).hexdigest(),
+        expected_index_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),
+        pit_cutoff_date=earlier_pit_cutoff,
+        index_symbol="000300.SH",
+        as_of_date=str(manifest["data_end_date"]),
+        lookback_days=120,
+    )
+    assert rejected_facts_meta["status"] == "shadow_manifest_contract_invalid"
+    assert rejected_frame.empty
+
 
 def test_shadow_index_identity_is_scoped_to_frozen_cutoff(tmp_path: Path) -> None:
     from zservices.market_env.daily_facts_runtime import _index_daily_prefix_sha256

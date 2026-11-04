@@ -20,6 +20,7 @@ from tools.rl_training_schedule_audit_helpers import (
 )
 from zservices.training.rl_training_runtime_registry import freeze_training_incumbent_registry
 from zservices.training.rl_training_runtime_schedule import (
+    _resolve_recent_fair25d_freshness_status,
     build_relative_cross_seed_prior,
     build_skipped_training_repeat_result_entry,
     build_training_repeat_plan as _build_training_repeat_plan,
@@ -165,16 +166,23 @@ def _load_formal_repeat_resume_context(
         raise ValueError("formal_repeat_resume_artifact_identity_mismatch")
     training_date = str(manifest.get("as_of_date") or "")
     evaluation_end = str(request.get("evaluation_end_date") or "")
+    promotion_scope = str(
+        request.get("promotion_metric_scope") or result.get("promotion_metric_scope") or ""
+    ).strip().lower()
     evaluation_days = request.get("evaluation_trading_days")
     canonical_days = _resolve_formal_reference_trading_days(
         as_of_date=evaluation_end, horizon_days=25,
     ) if evaluation_end else []
     try:
+        window_is_valid_for_scope = (
+            promotion_scope == "recent_fair25d"
+            and date.fromisoformat(canonical_days[0]) > date.fromisoformat(training_date)
+        )
         dates_valid = bool(
             len(canonical_days) == 25
             and evaluation_days == canonical_days
             and canonical_days[-1] == evaluation_end
-            and date.fromisoformat(canonical_days[0]) > date.fromisoformat(training_date)
+            and window_is_valid_for_scope
         )
     except ValueError:
         dates_valid = False
@@ -187,10 +195,27 @@ def _load_formal_repeat_resume_context(
         or str(request.get("evaluation_window_end") or "") != evaluation_end
         or str(result.get("compare_window_start") or "") != canonical_days[0]
         or str(result.get("compare_window_end") or "") != evaluation_end
-        or str(request.get("promotion_metric_scope") or "") != "post_training_oos"
-        or str(result.get("promotion_metric_scope") or "") != "post_training_oos"
+        or str(result.get("promotion_metric_scope") or "") != promotion_scope
     ):
-        raise ValueError("formal_repeat_resume_oos_dates_invalid")
+        raise ValueError("formal_repeat_resume_evaluation_dates_invalid")
+    if promotion_scope == "recent_fair25d":
+        request_facts = request.get("promotion_metric_scope_facts")
+        result_facts = result.get("promotion_metric_scope_facts")
+        request_facts = request_facts if isinstance(request_facts, dict) else {}
+        result_facts = result_facts if isinstance(result_facts, dict) else {}
+        if (
+            request_facts != result_facts
+            or _resolve_recent_fair25d_freshness_status(
+                {
+                    "window_start": str(request.get("evaluation_window_start") or ""),
+                    "window_end": evaluation_end,
+                    "promotion_metric_scope_facts": result_facts,
+                }
+            )[0] != "ok"
+        ):
+            raise ValueError("formal_repeat_resume_recent_fair25d_freshness_invalid")
+    else:
+        raise ValueError("formal_repeat_resume_evaluation_scope_invalid")
     rolling = result.get("rolling_research_account_evidence")
     rolling = dict(rolling) if isinstance(rolling, dict) else {}
     if (
@@ -849,6 +874,17 @@ def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> d
     }
     if dry_run:
         extra_fields["planned_result_path"] = result_path
+        raw_preflight = results.get("training_preflight")
+        preflight = raw_preflight if isinstance(raw_preflight, dict) else {}
+        raw_summary = preflight.get("summary")
+        extra_fields["execution_status"] = "not_started"
+        extra_fields["training_preflight_summary"] = (
+            dict(raw_summary) if isinstance(raw_summary, dict) else {}
+        )
+        extra_fields["interpretation"] = (
+            "dry_run 只表示计划与前置检查已构造；未启动训练、未写模型或 registry，"
+            "不能据此判断正式训练或晋级就绪。"
+        )
     return _build_batch_status_payload(
         status="success",
         reason="",

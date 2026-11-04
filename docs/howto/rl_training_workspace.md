@@ -157,7 +157,7 @@
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
     - 当前允许留痕：`promotion_decision.challenger_profitability_metric_used`
     - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
-  - 正式期望值：`promotion_decision.policy_raw_compare` 指向训练截止日之后的 paired policy RAW OOS；主指标为 `profitability_after_fee`。冻结同窗 paired policy RAW fair25d 只作为 current/适应性诊断，不得替代 OOS 晋级证据。
+  - 正式期望值：`promotion_decision.policy_raw_compare` 指向带运行前冻结 freshness facts 的 paired policy RAW `recent_fair25d`；主指标为 `profitability_after_fee`，首次晋级还必须满足双 seed、同一冻结 incumbent/selector/账户/费用与执行身份及 PIT 条件。训练后 `post_training_oos` 仅用于晋级后的持续监测与回退，不能替代或阻断合格 recent F25D 的首次晋级。
   - 缺失 RAW 轨迹、身份或费后收益时直接视为缺证，不得回退 formal、训练均值或旧窗口指标。
 
 - 观察点 3：无订单根因拆分

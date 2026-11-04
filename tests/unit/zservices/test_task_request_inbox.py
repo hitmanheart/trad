@@ -552,6 +552,57 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
     assert receipt3 and receipt3.get('status') == 'accepted'
 
 
+def test_task_request_inbox_dedupes_margin_retry_by_date_and_attempt(
+    tmp_path: Path,
+) -> None:
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    scheduler = _FakeScheduler()
+    requests = []
+    for request_id, parent in (
+        ("margin_retry_parent_a", "daily_workflow_a"),
+        ("margin_retry_parent_b", "daily_workflow_b"),
+    ):
+        requests.append(
+            submit_task_request(
+                request_type="data_download",
+                payload={
+                    "download_mode": "daily",
+                    "data_types": ["margin"],
+                    "extra_metadata": {
+                        "date": "2026-10-30",
+                        "margin_retry_attempt": 1,
+                        "margin_retry_parent_task_id": parent,
+                    },
+                },
+                source="scheduler:margin_retry",
+                request_id=request_id,
+                paths=paths,
+            )
+        )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert summary["skipped"] == 1
+    assert len(scheduler.created) == 1
+    receipts = [
+        try_read_task_request_receipt(request_id=str(request["request_id"]), paths=paths)
+        for request in requests
+    ]
+    assert sorted(str(receipt.get("status")) for receipt in receipts if receipt) == [
+        "accepted",
+        "skipped",
+    ]
+    skipped = next(receipt for receipt in receipts if receipt and receipt.get("status") == "skipped")
+    assert skipped.get("reasons") == ["duplicate_margin_retry_attempt"]
+    assert _require_object(skipped.get("resolved")).get("margin_retry_attempt") == 1
+
+
 def test_task_request_inbox_force_rerun_bypasses_recent_payload_dedupe(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -738,12 +789,18 @@ def test_task_request_execution_status_joins_receipt_task_and_artifact_paths(
     )
     scheduler = _FakeScheduler()
     _ = process_task_request_inbox(scheduler=scheduler, paths=paths, dedupe_ttl_seconds=0)
+    receipt = try_read_task_request_receipt(
+        request_id=str(req["request_id"]),
+        paths=paths,
+    )
+    assert receipt is not None
+    task_id = str(receipt["created_task_ids"][0])
     history_dir = tmp_path / "history"
     history_dir.mkdir()
-    (history_dir / "task_1.json").write_text(
+    (history_dir / f"{task_id}.json").write_text(
         json.dumps(
             {
-                "task_id": "task_1",
+                "task_id": task_id,
                 "status": "completed",
                 "metadata": {"output_path": "reports/governance/review.json"},
             }
@@ -765,6 +822,142 @@ def test_task_request_execution_status_joins_receipt_task_and_artifact_paths(
     assert status["terminal"] is True
     assert status["tasks"] == [{"task_id": "task_1", "status": "completed", "error_message": ""}]
     assert status["artifact_paths"] == ["reports/governance/review.json"]
+
+
+def test_task_request_execution_status_prefers_research_runner_terminal_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_governance_review",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    scheduler = _FakeScheduler()
+    _ = process_task_request_inbox(scheduler=scheduler, paths=paths, dedupe_ttl_seconds=0)
+    receipt = try_read_task_request_receipt(
+        request_id=str(req["request_id"]),
+        paths=paths,
+    )
+    assert receipt is not None
+    task_id = str(receipt["created_task_ids"][0])
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / f"{task_id}.json").write_text(
+        json.dumps(
+            {
+                "task_id": task_id,
+                "status": "pending",
+                "metadata": {"output_path": "runtime_data/research/run/result.json"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox._resolve_task_history_dir",
+        lambda: history_dir,
+    )
+
+    class _FailedResearchJobStore:
+        def get_job(self, *, job_id: str) -> dict[str, object] | None:
+            if job_id != task_id:
+                return None
+            return {
+                "status": "failed",
+                "task": {
+                    "status": "failed",
+                    "error_message": "research_worker_hard_timeout:7200s",
+                    "metadata": {"evidence_path": "runtime_data/research/run/evidence.json"},
+                },
+            }
+
+    from zservices.jobs.data_update_scheduler import research_iofast_runner
+
+    monkeypatch.setattr(research_iofast_runner, "ResearchJobStore", _FailedResearchJobStore)
+    status = get_task_request_execution_status(request_id=str(req["request_id"]), paths=paths)
+
+    assert status is not None
+    assert status["terminal"] is True
+    assert status["tasks"] == [
+        {
+            "task_id": task_id,
+            "status": "failed",
+            "error_message": "research_worker_hard_timeout:7200s",
+        }
+    ]
+    assert status["artifact_paths"] == [
+        "runtime_data/research/run/evidence.json",
+        "runtime_data/research/run/result.json",
+    ]
+
+
+def test_task_request_execution_status_includes_successful_rerun_for_same_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="research_only_lgbm_oos",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    request_id = str(req["request_id"])
+    receipt = {
+        "request_id": request_id,
+        "status": "accepted",
+        "created_task_ids": ["initial-job"],
+    }
+    paths.receipts_dir.mkdir(parents=True, exist_ok=True)
+    (paths.receipts_dir / f"{request_id}.json").write_text(
+        json.dumps(receipt), encoding="utf-8"
+    )
+
+    class _RerunAwareStore:
+        def get_job(self, *, job_id: str) -> dict[str, object] | None:
+            if job_id == "initial-job":
+                return {
+                    "status": "failed",
+                    "task": {
+                        "status": "failed",
+                        "error_message": "worker_stopped",
+                        "metadata": {"evidence_path": "run/failed.json"},
+                    },
+                }
+            if job_id == "rerun-job":
+                return {
+                    "status": "succeeded",
+                    "task": {
+                        "status": "completed",
+                        "error_message": "",
+                        "metadata": {"evidence_path": "run/success.json"},
+                    },
+                }
+            return None
+
+        def list_jobs_for_request(self, *, request_id: str) -> list[dict[str, object]]:
+            assert request_id == expected_request_id
+            return [{"job_id": "rerun-job"}]
+
+    expected_request_id = request_id
+
+    from zservices.jobs.data_update_scheduler import research_iofast_runner
+
+    monkeypatch.setattr(research_iofast_runner, "ResearchJobStore", _RerunAwareStore)
+    status = get_task_request_execution_status(request_id=request_id, paths=paths)
+
+    assert status is not None
+    assert status["created_task_ids"] == ["initial-job", "rerun-job"]
+    assert status["tasks"] == [
+        {"task_id": "initial-job", "status": "failed", "error_message": "worker_stopped"},
+        {"task_id": "rerun-job", "status": "completed", "error_message": ""},
+    ]
+    assert status["terminal"] is True
+    assert status["artifact_paths"] == ["run/failed.json", "run/success.json"]
 
 
 def test_task_request_inbox_merges_extra_metadata_into_data_download_task(

@@ -2135,7 +2135,10 @@ def run_scheduled_trader_rl_training_job(
     if enable_sector_features or enable_cyq_features:
         preflight_started = time.perf_counter()
         try:
-            from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+            from zservices.preflight.d1_observation_preflight_service import (
+                resolve_latest_date_based_complete_trade_date,
+                run_d1_observation_preflight,
+            )
 
             obs_symbols = sorted(set([str(s) for s in list(broad_symbols) + list(fine_symbols) if str(s).strip()]))
             observation_preflight = run_d1_observation_preflight(
@@ -2151,6 +2154,51 @@ def run_scheduled_trader_rl_training_job(
             if str(observation_preflight.get("status") or "").strip().lower() != "success":
                 raise RuntimeError(f"d1_observation_preflight_blocked:{observation_preflight.get('reason') or 'unknown'}")
             meta["latest_complete_trade_date"] = str(observation_preflight.get("latest_complete_trade_date") or "")
+            try:
+                latest_data_source_date = resolve_latest_date_based_complete_trade_date()
+                if latest_data_source_date:
+                    from zservices.trading.calendar_service import get_calendar_service
+
+                    calendar_end = pd.Timestamp(latest_data_source_date)
+                    calendar_start = calendar_end - pd.Timedelta(days=90)
+                    recent_dates = get_calendar_service().get_trading_dates(
+                        start_date=calendar_start.strftime("%Y-%m-%d"),
+                        end_date=calendar_end.strftime("%Y-%m-%d"),
+                    )[-25:]
+                    if len(recent_dates) != 25:
+                        raise RuntimeError("recent_fair25d_calendar_window_unavailable")
+                    recent_preflight = run_d1_observation_preflight(
+                        symbols=obs_symbols,
+                        as_of_date=latest_data_source_date,
+                        required_trade_dates=recent_dates,
+                        write_report=False,
+                    )
+                    meta["recent_fair25d_preflight"] = dict(recent_preflight)
+                    latest_complete = str(recent_preflight.get("latest_complete_trade_date") or "")
+                    meta["recent_latest_complete_trade_date"] = (
+                        latest_complete if latest_complete == latest_data_source_date else ""
+                    )
+                    if latest_complete != latest_data_source_date:
+                        meta["recent_fair25d_preflight"] = {
+                            **dict(recent_preflight),
+                            "status": "blocked",
+                            "reason": "latest_date_based_and_symbol_complete_dates_mismatch",
+                            "facts_only": True,
+                        }
+                else:
+                    meta["recent_fair25d_preflight"] = {
+                        "status": "blocked",
+                        "reason": "no_latest_date_based_complete_trade_date",
+                        "facts_only": True,
+                    }
+                    meta["recent_latest_complete_trade_date"] = ""
+            except Exception as exc:
+                meta["recent_fair25d_preflight"] = {
+                    "status": "blocked",
+                    "reason": f"recent_fair25d_preflight_error:{exc}",
+                    "facts_only": True,
+                }
+                meta["recent_latest_complete_trade_date"] = ""
         except Exception as exc:
             if not isinstance(meta.get("observation_preflight"), dict):
                 meta["observation_preflight"] = {
@@ -2158,6 +2206,14 @@ def run_scheduled_trader_rl_training_job(
                     "reason": f"preflight_error:{exc}",
                     "facts_only": True,
                 }
+            if not isinstance(meta.get("recent_fair25d_preflight"), dict):
+                meta["recent_fair25d_preflight"] = {
+                    "status": "blocked",
+                    "reason": f"recent_fair25d_preflight_error:{exc}",
+                    "facts_only": True,
+                }
+            if not isinstance(meta.get("recent_latest_complete_trade_date"), str):
+                meta["recent_latest_complete_trade_date"] = ""
             raise
         finally:
             _record_timing("observation_preflight", preflight_started, selection_mode=str(selection_mode))

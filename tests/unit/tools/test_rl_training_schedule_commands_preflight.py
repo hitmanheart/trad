@@ -1996,6 +1996,35 @@ def test_build_stock_selection_quality_quickcheck_marks_partial_positive_evidenc
     assert trend["windows"]["4w"]["20d"]["sufficient"] is False
 
 
+def test_build_stock_selection_quality_quickcheck_marks_empty_old_rollup_stale(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-10-09T02:07:07+00:00",
+                "as_of_date": "",
+                "weekly_rows": [],
+                "window_summaries": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-10-26",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    assert out["status"] == "stale"
+    assert out["recommended_action"] == "continue_without_selector_quickcheck"
+    assert out["stop_training_recommended"] is False
+    assert out["insufficient_traders"] == []
+
+
 def test_build_prewarm_trader_symbol_inputs_calls_candidate_pool_with_keywords(tmp_path: Path) -> None:
     captured: dict[str, object] = {}
 

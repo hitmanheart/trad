@@ -89,6 +89,42 @@ def test_effective_generation_config_uses_ssot_when_policy_override_missing() ->
     assert int(cfg_out.max_orders_per_trader) >= int(cfg.max_orders_per_trader)
 
 
+def test_frozen_ssot_snapshot_keeps_ssot_source_and_effective_limits() -> None:
+    from zservices.trading.trading_policy_service import load_policy_config_snapshot
+
+    cfg = TradingPlanGenerationConfig(
+        max_position_size=0.10,
+        target_gross_exposure=1.0,
+        exposure_cap=0.90,
+        max_orders_per_trader=3,
+        max_orders_per_trader_cap=15,
+    )
+    policy_config, provenance = load_policy_config_snapshot()
+    source = str(provenance.get("source") or "")
+    ordinary_cfg, ordinary_diag = compute_effective_generation_config_for_day(
+        cfg=cfg,
+        as_of_date="2025-01-02",
+        market_env_evidence={"status": "success", "risk_level": "low"},
+        market_env_cap_factor=1.0,
+        policy_config_override=None,
+        policy_config_override_source=None,
+    )
+    frozen_cfg, frozen_diag = compute_effective_generation_config_for_day(
+        cfg=cfg,
+        as_of_date="2025-01-02",
+        market_env_evidence={"status": "success", "risk_level": "low"},
+        market_env_cap_factor=1.0,
+        policy_config_override=policy_config,
+        policy_config_override_source=source,
+    )
+
+    assert frozen_cfg.target_gross_exposure == ordinary_cfg.target_gross_exposure
+    assert frozen_cfg.max_orders_per_trader == ordinary_cfg.max_orders_per_trader
+    assert frozen_diag["inputs"]["policy_source"] == "ssot"
+    assert frozen_diag["inputs"]["policy_override_source"] == ""
+    assert frozen_diag["derived"]["policy_version"] == ordinary_diag["derived"]["policy_version"]
+
+
 def test_low_confidence_market_env_does_not_reduce_effective_generation_limits() -> None:
     from zservices.trading.trading_plan_generation_service import suggest_cap_factor_from_market_env_evidence
 

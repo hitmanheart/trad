@@ -6,6 +6,71 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+
+def test_resolver_prefers_replay_scorecard_snapshot_over_history_directory(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    history_dir = tmp_path / "offline_eval_reports"
+    history_dir.mkdir()
+    scorecard_path = tmp_path / "research_snapshot.json"
+    scorecard_path.write_text("{}", encoding="utf-8")
+
+    resolved = weights._resolve_research_scorecard_path(
+        {
+            "history": str(history_dir),
+            "research_snapshot": str(scorecard_path),
+        }
+    )
+
+    assert resolved == scorecard_path
+
+
+def test_research_snapshot_path_is_included_before_scorecard_digest(tmp_path: Path) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+    )
+    from zservices.trading.production_aligned_replay_service import (
+        _research_offline_eval_snapshot_path,
+        _write_research_offline_eval_snapshot,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    path = _research_offline_eval_snapshot_path(
+        history_dir=tmp_path,
+        window_end="2026-10-30",
+        request_fingerprint="fingerprint",
+        run_id="run",
+    )
+    report = {
+        "inputs": {"plan_root": "reports/trader_plans"},
+        "results": {"stable__25": {"net_return": 0.1}},
+        "artifacts": {"research_snapshot": str(path).replace("\\", "/")},
+    }
+    stamped = stamp_offline_eval_artifact_identity(
+        report,
+        evaluation_target_source="policy_raw_seat_local",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        alignment_mode="formal-current",
+    )
+
+    _write_research_offline_eval_snapshot(
+        report=stamped,
+        history_dir=tmp_path,
+        window_end="2026-10-30",
+        request_fingerprint="fingerprint",
+        run_id="run",
+    )
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+
+    assert weights._validate_optional_report_content_identity(persisted)["status"] == "ok"
+
 
 def test_writer_stamps_policy_raw_over_reused_formal_plan_root() -> None:
     from zservices.trading.offline_eval_history_source_policy import (
@@ -158,3 +223,212 @@ def test_new_official_scorecard_persists_formal_identity() -> None:
     inputs = result["inputs"]
     assert isinstance(inputs, dict)
     assert inputs["artifact_identity"] == "formal_official_historical"
+
+
+def test_new_scorecard_content_identity_round_trip_and_tamper_detection() -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    report = stamp_offline_eval_artifact_identity(
+        {"inputs": {"plan_root": "reports/trader_plans"}, "results": {"stable__25": {"net_return": 0.1}}},
+        evaluation_target_source="policy_raw_seat_local",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        alignment_mode="formal-current",
+    )
+    assert weights._validate_optional_report_content_identity(report)["status"] == "ok"
+
+    tampered = {**report, "results": {"stable__25": {"net_return": 0.2}}}
+    assert (
+        weights._validate_optional_report_content_identity(tampered)["reason"]
+        == "report_content_identity_digest_mismatch"
+    )
+
+
+def test_replay_scorecard_provenance_projects_parent_identity() -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+        validate_report_provenance,
+    )
+
+    parent = {
+        "run_id": "parent-run",
+        "trace_id": "parent-trace",
+        "request_fingerprint": "parent-fingerprint",
+        "runtime_channel": "research_current_incumbents_policy_raw_fair25d",
+        "alignment_mode": "formal-current",
+        "request": {
+            "evaluation_target_source": "policy_raw_seat_local",
+            "runtime_channel": "research_current_incumbents_policy_raw_fair25d",
+            "evaluation_window_end": "2026-10-30",
+            "selector_snapshot_content_digest": "selector-digest",
+            "account_seed_content_digest": "account-digest",
+            "account_seed_contract_version": "seed-v2",
+            "trader_rl_serving_registry_override_digest": "policy-digest",
+            "current_incumbents_snapshot_override_digest": "model-digest",
+            "shared_execution_condition_identity": {
+                "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                "commission": 0.0003,
+                "slippage": 0.001,
+                "cost_model_id": "cost-v1",
+                "evaluation_policy_config_snapshot": {"config_sha256": "policy-digest"},
+            },
+        },
+        "results": {
+            "current_incumbents_snapshot": {"rl_incumbents": {"stable": {"run_id": "model"}}},
+            "lane_comparability_evidence": {
+                "actual_execution_alignment": {
+                    "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+                    "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+                }
+            }
+        },
+    }
+    scorecard = stamp_offline_eval_artifact_identity(
+        {
+            "run_id": "scorecard-run",
+            "trace_id": "scorecard-trace",
+            "generated_at": "2026-11-03T23:12:35Z",
+            "window_end": "2026-10-30",
+            "inputs": {"plan_root": "runtime_data/replay"},
+            "results": {},
+            "artifacts": {},
+        },
+        evaluation_target_source="policy_raw_seat_local",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        alignment_mode="formal-current",
+        provenance_context=parent,
+    )
+
+    provenance = scorecard["report_provenance"]
+    assert isinstance(provenance, dict)
+    assert provenance["status"] == "ok"
+    assert provenance["lane"] == "policy_raw_seat_local"
+    assert provenance["request_fingerprint"] == "parent-fingerprint"
+    assert provenance["execution_identity"]["execution_identity_scopes"] == [
+        "named_seat_execution_input_sha256_v2"
+    ]
+    assert validate_report_provenance(scorecard)["status"] == "ok"
+
+    tampered = {**scorecard, "report_provenance": {**provenance, "lane": "formal_current"}}
+    assert validate_report_provenance(tampered)["reason"] == "report_provenance_lane_mismatch"
+
+
+def test_parent_replay_binds_new_scorecard_identity_and_keeps_legacy_pair(monkeypatch) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    legacy = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={},
+        scorecard_payload={"results": {}},
+    )
+    assert legacy["status"] == "legacy"
+
+    scorecard = stamp_offline_eval_artifact_identity(
+        {"inputs": {"plan_root": "reports/trader_plans"}, "results": {}},
+        evaluation_target_source="policy_raw_seat_local",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        alignment_mode="formal-current",
+    )
+    scorecard_artifacts = scorecard["artifacts"]
+    assert isinstance(scorecard_artifacts, dict)
+    identity = scorecard_artifacts["report_content_identity"]
+    assert isinstance(identity, dict)
+    monkeypatch.setattr(
+        weights,
+        "_validate_optional_report_content_identity",
+        lambda _payload: {
+            "status": "ok",
+            "identity_scope": identity["identity_scope"],
+            "report_revision": identity["report_revision"],
+            "content_digest": identity["content_digest"],
+        },
+    )
+    parent = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={"report_content_identity": identity},
+        scorecard_payload=scorecard,
+    )
+    assert parent["status"] == "ok"
+
+    provenance = {
+        "schema_version": "replay_report_provenance_v1",
+        "status": "ok",
+        "channel": "research_current_incumbents_policy_raw_fair25d",
+        "lane": "policy_raw_seat_local",
+        "window_end": "2026-11-03",
+        "request_fingerprint": "request-fingerprint",
+        "selector_content_digest": "selector-digest",
+        "policy_content_digest": "policy-digest",
+        "model_content_digest": "model-digest",
+        "account_seed_content_digest": "account-digest",
+        "account_seed_contract_version": "seed-v2",
+        "cost_profile": {"commission": 0.0003, "slippage": 0.001, "cost_model_id": "cost-v1"},
+        "execution_identity": {
+            "execution_semantics": "named_seat_t1_open_paper_venue_v1",
+            "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+        },
+        "run_id": "scorecard-run",
+        "parent_run_id": "parent-run",
+    }
+    child_with_provenance = {**scorecard, "report_provenance": provenance}
+    parent_report = {
+        "report_provenance": {**provenance, "run_id": "parent-run", "parent_run_id": ""}
+    }
+    parent = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={
+            "report_content_identity": identity,
+            "report_provenance": parent_report["report_provenance"],
+        },
+        scorecard_payload=child_with_provenance,
+        parent_report=parent_report,
+    )
+    assert parent["status"] == "ok"
+
+    provenance_missing_on_child = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={
+            "report_content_identity": identity,
+            "report_provenance": parent_report["report_provenance"],
+        },
+        scorecard_payload=scorecard,
+        parent_report=parent_report,
+    )
+    assert provenance_missing_on_child["reason"] == "research_fair25d_scorecard_provenance_mismatch"
+
+    mismatched_window = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={
+            "report_content_identity": identity,
+            "report_provenance": parent_report["report_provenance"],
+        },
+        scorecard_payload={
+            **child_with_provenance,
+            "report_provenance": {**provenance, "window_end": "2026-11-04"},
+        },
+        parent_report=parent_report,
+    )
+    assert mismatched_window["reason"] == "research_fair25d_scorecard_provenance_mismatch"
+
+    mismatched_parent_run = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={
+            "report_content_identity": identity,
+            "report_provenance": parent_report["report_provenance"],
+        },
+        scorecard_payload={
+            **child_with_provenance,
+            "report_provenance": {**provenance, "parent_run_id": "other-parent"},
+        },
+        parent_report=parent_report,
+    )
+    assert mismatched_parent_run["reason"] == "research_fair25d_scorecard_parent_run_mismatch"
+
+    mismatched = weights._validate_parent_scorecard_content_identity(
+        parent_artifacts={"report_content_identity": {**identity, "content_digest": "0" * 64}},
+        scorecard_payload=scorecard,
+    )
+    assert mismatched["reason"] == "research_fair25d_scorecard_parent_identity_mismatch"

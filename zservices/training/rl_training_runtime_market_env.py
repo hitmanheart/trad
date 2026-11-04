@@ -25,6 +25,7 @@ import pandas as pd
 from share.contracts.model_version_contracts import RL_TRAINING_CALENDAR_VERSION
 from zservices.market_env.daily_facts_runtime import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    build_market_env_daily_facts_frame_for_model_version,
     load_bound_market_env_daily_facts_frame,
     load_market_env_daily_facts_frame,
     resolve_active_market_env_model_context,
@@ -337,6 +338,26 @@ def _reconcile_market_env_preflight_effective_state(
             <= effective_trade_date_min
             <= effective_trade_date_max
             <= required_range_end
+        )
+    elif effective_source == "bound_market_env_run_local_rebuild":
+        model_version_id = str(out.get("model_version_id") or "").strip()
+        source_min = str(diag.get("source_trade_date_min") or "").strip()
+        source_max = str(diag.get("source_trade_date_max") or "").strip()
+        effective_ready = bool(
+            diag.get("status") == "ready"
+            and model_version_id
+            and diag.get("model_version_id") == model_version_id
+            and diag.get("requested_start_date") == required_range_start
+            and diag.get("requested_end_date") == required_range_end
+            and source_min
+            and source_max
+            and source_min <= required_range_start
+            and source_max >= required_range_end
+            and _int_or_default(diag.get("feature_rows_built")) > 0
+            and effective_trade_date_min
+            and effective_trade_date_max
+            and required_range_start <= effective_trade_date_min
+            and effective_trade_date_min <= effective_trade_date_max <= required_range_end
         )
     else:
         effective_ready = bool(
@@ -1116,6 +1137,24 @@ def _build_market_env_feature_frame_for_symbol_map(
                     market_env_frame=cached_frame,
                     raw_market_frame=raw_market_frame,
                 )
+            try:
+                from zservices.training.rl_training_runtime_training_setup_helpers import (
+                    _build_symbol_frame_map_content_digest,
+                )
+
+                cached_digest = _build_symbol_frame_map_content_digest(
+                    {str(index_symbol): cached_frame}, stage="bound_market_env_source"
+                )
+            except (ImportError, TypeError, ValueError, KeyError) as exc:
+                if bound_version_id:
+                    return pd.DataFrame(), {
+                        "reason": f"bound_market_env_digest_failed:{type(exc).__name__}",
+                        "model_version_id": str(resolved_version_id),
+                        "index_symbol": str(index_symbol),
+                        "range_start": str(start_date),
+                        "range_end": str(end_date),
+                    }
+                cached_digest = {}
             return cached_frame, {
                 "cache_source": (
                     "bound_market_env_daily_facts" if bound_version_id else "market_env_daily_facts"
@@ -1141,11 +1180,124 @@ def _build_market_env_feature_frame_for_symbol_map(
                 "range_start": str(start_date),
                 "range_end": str(end_date),
                 "feature_rows_built": int(len(cached_frame)),
+                "frame_content_digest": dict(cached_digest),
                 "feature_trade_date_min": str(cached_frame.index.min().date()) if len(cached_frame.index) else "",
                 "feature_trade_date_max": str(cached_frame.index.max().date()) if len(cached_frame.index) else "",
                 **dict(cache_diag),
             }
         if bound_version_id:
+            # A missing bound file is recoverable in-process from the same
+            # canonical builder.  Empty, corrupt, mismatched, or incomplete
+            # bound data remains fail-closed and must not fall back to active.
+            if str(cache_diag.get("status") or "") == "bound_data_file_missing":
+                try:
+                    bound_context = resolve_market_env_model_context(str(resolved_version_id))
+                    fit_end = str(bound_context.get("model_training_sample_end_date") or "")
+                    fit_end_day = pd.Timestamp(fit_end).normalize()
+                    if (
+                        str(bound_context.get("status") or "") != "ready"
+                        or str(bound_context.get("model_version_id") or "") != str(resolved_version_id)
+                        or not fit_end
+                        or pd.isna(fit_end_day)
+                        or fit_end_day > pd.Timestamp(end_date).normalize()
+                    ):
+                        raise ValueError("bound_market_env_model_not_point_in_time")
+                    rebuilt_frame, rebuilt_diag = build_market_env_daily_facts_frame_for_model_version(
+                        model_version_id=str(resolved_version_id),
+                        index_symbol=str(index_symbol),
+                        as_of_date=str(end_date),
+                        lookback_days=int(lookback_days),
+                    )
+                except READONLY_MARKET_ENV_EXCEPTIONS:
+                    rebuilt_frame, rebuilt_diag = pd.DataFrame(), {
+                        "status": "bound_run_local_rebuild_failed",
+                    }
+                rebuilt_status = str(rebuilt_diag.get("status") or "")
+                if (
+                    rebuilt_status == "ready"
+                    and str(rebuilt_diag.get("model_version_id") or "") == str(resolved_version_id)
+                    and str(rebuilt_diag.get("index_symbol") or "") == str(index_symbol)
+                    and not rebuilt_frame.empty
+                ):
+                    rebuilt_frame = rebuilt_frame.copy(deep=True)
+                    rebuilt_frame = _ensure_market_env_probability_feature_columns(rebuilt_frame)
+                    rebuilt_min = pd.Timestamp(rebuilt_frame.index.min()).normalize()
+                    rebuilt_max = pd.Timestamp(rebuilt_frame.index.max()).normalize()
+                    source_trade_date_min = str(rebuilt_min.date())
+                    source_trade_date_max = str(rebuilt_max.date())
+                    required_min = pd.Timestamp(start_date).normalize()
+                    required_max = pd.Timestamp(end_date).normalize()
+                    version_column = rebuilt_frame.get("market_env_model_version_id")
+                    version_matches = bool(
+                        isinstance(version_column, pd.Series)
+                        and version_column.astype(str).eq(str(resolved_version_id)).all()
+                    )
+                    if rebuilt_min <= required_min and rebuilt_max == required_max and version_matches:
+                        rebuilt_frame = rebuilt_frame.loc[
+                            (rebuilt_frame.index >= required_min)
+                            & (rebuilt_frame.index <= required_max)
+                        ].copy(deep=True)
+                        if rebuilt_frame.empty:
+                            return pd.DataFrame(), {
+                                "reason": "bound_run_local_rebuild_required_range_empty",
+                                "model_version_id": str(resolved_version_id),
+                                "index_symbol": str(index_symbol),
+                                "range_start": str(start_date),
+                                "range_end": str(end_date),
+                            }
+                        if bool(raw_fact_mode):
+                            rebuilt_frame = _attach_raw_market_features(
+                                market_env_frame=rebuilt_frame,
+                                raw_market_frame=raw_market_frame,
+                            )
+                        try:
+                            from zservices.training.rl_training_runtime_training_setup_helpers import (
+                                _build_symbol_frame_map_content_digest,
+                            )
+
+                            rebuilt_digest = _build_symbol_frame_map_content_digest(
+                                {str(index_symbol): rebuilt_frame},
+                                stage="bound_market_env_source",
+                            )
+                        except (ImportError, TypeError, ValueError, KeyError) as exc:
+                            return pd.DataFrame(), {
+                                "reason": f"bound_run_local_rebuild_digest_failed:{type(exc).__name__}",
+                                "model_version_id": str(resolved_version_id),
+                                "index_symbol": str(index_symbol),
+                                "range_start": str(start_date),
+                                "range_end": str(end_date),
+                            }
+                        digest_sha256 = str(rebuilt_digest.get("sha256") or "")
+                        if len(digest_sha256) != 64 or any(char not in "0123456789abcdef" for char in digest_sha256):
+                            return pd.DataFrame(), {
+                                "reason": "bound_run_local_rebuild_digest_invalid",
+                                "model_version_id": str(resolved_version_id),
+                                "index_symbol": str(index_symbol),
+                                "range_start": str(start_date),
+                                "range_end": str(end_date),
+                            }
+                        return rebuilt_frame, {
+                            "cache_source": "bound_market_env_run_local_rebuild",
+                            "cache_source_semantics": "immutable_training_model_version_run_local_rebuild",
+                            "cache_source_human_read": "绑定 facts 文件缺失，沿 canonical builder 在本次运行内存重建；不写全局 facts 或 pointer。",
+                            "run_local_rebuild": True,
+                            "formal_global_facts_unchanged": True,
+                            "model_version_id": str(resolved_version_id),
+                            "index_symbol": str(index_symbol),
+                            "range_start": str(start_date),
+                            "range_end": str(end_date),
+                            "requested_start_date": str(start_date),
+                            "requested_end_date": str(end_date),
+                            "source_trade_date_min": source_trade_date_min,
+                            "source_trade_date_max": source_trade_date_max,
+                            "pit_cutoff_date": str(end_date),
+                            "model_training_sample_end_date": str(fit_end_day.date()),
+                            "feature_rows_built": int(len(rebuilt_frame)),
+                            "feature_trade_date_min": str(pd.Timestamp(rebuilt_frame.index.min()).date()),
+                            "feature_trade_date_max": str(pd.Timestamp(rebuilt_frame.index.max()).date()),
+                            "frame_content_digest": dict(rebuilt_digest),
+                            **dict(rebuilt_diag),
+                        }
             return pd.DataFrame(), {
                 "reason": str(cache_diag.get("status") or "bound_market_env_facts_not_ready"),
                 "cache_source": "bound_market_env_daily_facts",

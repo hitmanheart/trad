@@ -22,6 +22,7 @@ from typing import Protocol, TypedDict
 import pandas as pd
 
 from config.path_manager import get_path_manager
+from share.contracts.cost_assumptions_contract import build_a_share_reward_fee_assumptions
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
     RL_REWARD_CONTRACT_VERSION,
@@ -813,6 +814,7 @@ def _initialize_reward_and_state_effective_metadata(
 
     meta["reward_mode_effective"] = str(reward_mode_eff)
     meta["reward_contract_version"] = str(RL_REWARD_CONTRACT_VERSION)
+    reward_fee_assumptions = build_a_share_reward_fee_assumptions()
     meta["reward_params_effective"] = {
         "reward_contract_version": str(RL_REWARD_CONTRACT_VERSION),
         "turnover_penalty_coef": float(turnover_penalty_coef_eff),
@@ -825,6 +827,15 @@ def _initialize_reward_and_state_effective_metadata(
         "fee_reward_model": (
             "broker_min5_v1" if reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff) else "disabled"
         ),
+        "fee_assumptions": {
+            "model_name": str(reward_fee_assumptions["model_name"]),
+            "commission": float(reward_fee_assumptions["commission"]),
+            "stamp_duty_rate": float(reward_fee_assumptions["stamp_duty_rate"]),
+            "transfer_fee_rate": float(reward_fee_assumptions["transfer_fee_rate"]),
+            "min_commission": float(reward_fee_assumptions["min_commission"]),
+        },
+        "slippage_model": "none",
+        "slippage_model_enabled": False,
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
     }
     meta["state_standardization_mode_effective"] = str(state_std_eff)

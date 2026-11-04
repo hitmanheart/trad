@@ -257,7 +257,7 @@
 
 - 本节退役对象：原路径为 `tools/pytest/test_web_performance.ps1`、`tools/dev/dev_start.sh`、`tools/dev/prod_start.sh`、`tools/pytest/testing/analyze_contracts.sh`；归档副本见下文。
 - 事实：四个文件原先被 Git 跟踪，但 `trad` 仓内源码、测试、文档、CI/Makefile、scheduler、UI 和 Windows Task Scheduler 均未发现消费者；对唯一需检查的项目 `G:\\gp\\trading_system` 的只读检索也未发现这四个脚本的调用。该项目仍有对 trad 行情和交易日历的只读数据引用，但不构成这些脚本的消费者。用户已确认仓库外没有人工引用。
-- 状态：已先复制到 `backups/retired_tool_scripts_20261026/`，并记录 `manifest.json` 中的路径、字节数和 SHA-256；随后从原路径删除。它们不再是当前入口，不接入正式调度或交易链。`trading_system\\dingpan\\scripts\\etf_flow.ps1` 属于另一项目，本专题仍不处理。
+- 状态：已先复制到 `backups/retired_tool_scripts_20261026/`，并记录 `manifest.json` 中的路径、字节数和 SHA-256；随后从原路径删除。它们不再是当前入口，不接入正式调度或交易链。`G:\\gp\\trading_system\\dingpan\\scripts\\etf_flow.ps1` 经只读核验没有计划任务消费者，独立项目由活动中的 `daily_review.ps1` 与 Tushare 抓取任务供给复盘；`config/etf_flow.json` 仍被活动生产者/消费者读取，不可随脚本退役。该脚本属于另一项目，本仓不作修改或删除。
 - 验收与回滚：删除后必须复核仓内、`G:\\gp\\trading_system`、Windows Task Scheduler 和治理测试无残留引用；需要恢复时按 manifest 校验归档副本后恢复原路径。若发现消费者，先恢复对应文件，再重新评估，不改造为第二入口。
 - 本次只影响四个无消费者工具脚本及其治理记录，不改变业务代码、数据、模型、registry/latest/history/manifest、账户、订单或调度行为。
 

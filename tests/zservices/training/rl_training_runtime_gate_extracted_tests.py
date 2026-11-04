@@ -25,6 +25,7 @@ from zservices.trading.named_seat_order_execution import NAMED_SEAT_EXECUTION_SE
 from zservices.training.rl_training_runtime_promotion import (
     _evaluate_registry_write_gate,
     _resolve_model_gate_profile,
+    _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
 )
 from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_identity
@@ -44,6 +45,226 @@ def _require_mapping(value: object) -> dict[str, object]:
 def _require_float(value: object) -> float:
     assert isinstance(value, int | float)
     return float(value)
+
+
+def test_recent_fair25d_freshness_requires_explicit_three_day_facts() -> None:
+    status, reason = _resolve_recent_fair25d_freshness_status(
+        {
+            "window_end": "2026-10-29",
+            "window_start": "2026-09-24",
+            "promotion_metric_scope_facts": {
+                "freshness_status": "ok",
+                "preflight_status": "success",
+                "latest_mature_trading_day": "2026-10-30",
+                "evaluation_end": "2026-10-29",
+                "evaluation_window_start": "2026-09-24",
+                "training_as_of_date": "2026-09-23",
+                "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+                "trading_day_lag": 1,
+                "max_trading_day_lag": 3,
+                "calendar_trading_days": ["2026-10-29", "2026-10-30"],
+                "selection_policy": "pre_registered_single_candidate",
+            }
+        }
+    )
+    assert (status, reason) == ("ok", "recent_fair25d_fresh_and_pre_registered")
+
+    stale_status, stale_reason = _resolve_recent_fair25d_freshness_status(
+        {
+            "window_end": "2026-10-24",
+            "window_start": "2026-09-18",
+            "promotion_metric_scope_facts": {
+                "freshness_status": "ok",
+                "preflight_status": "success",
+                "latest_mature_trading_day": "2026-10-30",
+                "evaluation_end": "2026-10-24",
+                "evaluation_window_start": "2026-09-18",
+                "training_as_of_date": "2026-09-17",
+                "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+                "trading_day_lag": 4,
+                "max_trading_day_lag": 3,
+                "calendar_trading_days": ["2026-10-24", "2026-10-25", "2026-10-26", "2026-10-27", "2026-10-30"],
+                "selection_policy": "pre_registered_single_candidate",
+            }
+        }
+    )
+    assert (stale_status, stale_reason) == (
+        "stale",
+        "recent_fair25d_window_older_than_three_trading_days",
+    )
+
+    nested_status, nested_reason = _resolve_recent_fair25d_freshness_status(
+        {
+            "compare_summary": {
+                "window_start": "2026-09-24",
+                "window_end": "2026-10-29",
+                "promotion_metric_scope_facts": {
+                    "freshness_status": "ok",
+                    "preflight_status": "success",
+                    "latest_mature_trading_day": "2026-10-30",
+                    "evaluation_end": "2026-10-29",
+                    "evaluation_window_start": "2026-09-24",
+                    "training_as_of_date": "2026-09-23",
+                    "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+                    "trading_day_lag": 1,
+                    "max_trading_day_lag": 3,
+                    "calendar_trading_days": ["2026-10-29", "2026-10-30"],
+                    "selection_policy": "pre_registered_single_candidate",
+                }
+            }
+        }
+    )
+    assert (nested_status, nested_reason) == (
+        "ok",
+        "recent_fair25d_fresh_and_pre_registered",
+    )
+
+    mismatched_status, mismatched_reason = _resolve_recent_fair25d_freshness_status(
+        {
+            "window_end": "2026-10-28",
+            "window_start": "2026-09-24",
+            "promotion_metric_scope_facts": {
+                "freshness_status": "ok",
+                "preflight_status": "success",
+                "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+                "latest_mature_trading_day": "2026-10-30",
+                "evaluation_end": "2026-10-29",
+                "evaluation_window_start": "2026-09-24",
+                "training_as_of_date": "2026-09-23",
+                "trading_day_lag": 1,
+                "max_trading_day_lag": 3,
+                "calendar_trading_days": ["2026-10-29", "2026-10-30"],
+                "selection_policy": "pre_registered_single_candidate",
+            },
+        }
+    )
+    assert (mismatched_status, mismatched_reason) == (
+        "unavailable",
+        "recent_fair25d_freshness_dates_invalid",
+    )
+
+    overlapping = _resolve_recent_fair25d_freshness_status(
+        {
+            "window_start": "2026-09-24",
+            "window_end": "2026-10-29",
+            "promotion_metric_scope_facts": {
+                "freshness_status": "ok",
+                "preflight_status": "success",
+                "latest_mature_trading_day": "2026-10-30",
+                "evaluation_end": "2026-10-29",
+                "evaluation_window_start": "2026-09-24",
+                "training_as_of_date": "2026-09-24",
+                "temporal_status": "research_current_overlap",
+                "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+                "trading_day_lag": 1,
+                "max_trading_day_lag": 3,
+                "calendar_trading_days": ["2026-10-29", "2026-10-30"],
+                "selection_policy": "pre_registered_single_candidate",
+            },
+        }
+    )
+    assert overlapping == ("ok", "recent_fair25d_fresh_and_pre_registered")
+    missing_overlap_label = {
+        "window_start": "2026-09-24",
+        "window_end": "2026-10-29",
+        "promotion_metric_scope_facts": {
+            "freshness_status": "ok",
+            "preflight_status": "success",
+            "latest_mature_trading_day": "2026-10-30",
+            "evaluation_end": "2026-10-29",
+            "evaluation_window_start": "2026-09-24",
+            "training_as_of_date": "2026-09-24",
+            "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+            "trading_day_lag": 1,
+            "max_trading_day_lag": 3,
+            "calendar_trading_days": ["2026-10-29", "2026-10-30"],
+            "selection_policy": "pre_registered_single_candidate",
+        },
+    }
+    assert _resolve_recent_fair25d_freshness_status(missing_overlap_label) == (
+        "unavailable",
+        "recent_fair25d_temporal_status_missing",
+    )
+
+
+def test_registry_gate_allows_fresh_pre_registered_recent_fair25d_after_two_seeds() -> None:
+    context = _relative_consensus_context()
+    facts = {
+        "freshness_status": "ok",
+        "preflight_status": "success",
+        "latest_mature_trading_day": "2026-07-16",
+        "evaluation_end": "2026-07-16",
+        "evaluation_window_start": "2026-06-12",
+        "training_as_of_date": "2026-06-10",
+        "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+        "trading_day_lag": 0,
+        "max_trading_day_lag": 3,
+        "calendar_trading_days": ["2026-07-16"],
+        "selection_policy": "pre_registered_single_candidate",
+    }
+    current = _relative_consensus_summary(total_return=0.02, rolling20=0.01, max_drawdown=-0.08)
+    current_compare = _require_mapping(current["policy_raw_compare"])
+    prior_compare = _require_mapping(context["prior"]["policy_raw_compare"])
+    for compare in (current_compare, prior_compare):
+        compare["promotion_metric_scope"] = "recent_fair25d"
+        compare["promotion_metric_scope_facts"] = dict(facts)
+        compare["compare_window_start"] = "2026-06-12"
+        compare["compare_window_end"] = "2026-07-16"
+        compare["compare_summary"]["window_start"] = "2026-06-12"
+        compare["compare_summary"]["window_end"] = "2026-07-16"
+        qualification = compare["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
+        qualification["compare_window_start"] = "2026-06-12"
+    current["policy_raw_compare"] = current_compare
+    current["window_end"] = "2026-07-16"
+    current["window_start"] = "2026-06-12"
+    context["prior"]["policy_raw_compare"] = prior_compare
+    context["prior"]["challenger_compare_summary"]["window_end"] = "2026-07-16"
+    current["promotion_metric_scope"] = "recent_fair25d"
+    current["promotion_metric_scope_facts"] = dict(facts)
+    context["prior"]["challenger_compare_summary"]["promotion_metric_scope"] = "recent_fair25d"
+    context["prior"]["challenger_compare_summary"]["promotion_metric_scope_facts"] = dict(facts)
+    result = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "reason": "policy_raw_challenger_wins",
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "prior-run",
+        },
+        challenger_summary=current,
+        runtime_metadata={
+            **context["current"]["selection_identity"],
+            "training_release_lane": "formal_challenger",
+            "as_of_date": "2026-06-10",
+            "relative_cross_seed_prior": context["prior"],
+        },
+    )
+    assert result["allowed"] is True, result
+    assert result["reason"] == "promotion_and_compare_summary_ready"
+
+
+def test_registry_gate_rejects_post_training_oos_as_first_promotion_scope() -> None:
+    context = _relative_consensus_context()
+    current = _relative_consensus_summary(total_return=0.02, rolling20=0.01, max_drawdown=-0.08)
+    current["promotion_metric_scope"] = "post_training_oos"
+    current["policy_raw_compare"]["promotion_metric_scope"] = "post_training_oos"
+    result = _evaluate_registry_write_gate(
+        promotion_decision={
+            "promoted": True,
+            "cross_seed_confirmation_required": True,
+            "cross_seed_promotion_final": True,
+            "cross_seed_prior_run_id": "prior-run",
+        },
+        challenger_summary=current,
+        runtime_metadata={
+            **context["current"]["selection_identity"],
+            "training_release_lane": "formal_challenger",
+            "as_of_date": "2026-06-10",
+            "relative_cross_seed_prior": context["prior"],
+        },
+    )
+    assert result["allowed"] is False
+    assert result["reason"] == "formal_challenger_requires_recent_fair25d"
 
 
 def _training_policy_snapshot():
@@ -176,8 +397,10 @@ def test_registry_gate_rechecks_sector_calibration_fit_despite_claimed_oos(case,
             metadata["observation_contract"] = {"enable_sector_features": True}
     assert _resolve_sector_calibration_temporal_status(metadata=metadata, training_as_of_date="2026-07-24") == expected_status
     summary = {
-        "status": "ready", "promotion_metric_scope": "post_training_oos",
-        "policy_raw_compare": compare,
+        "status": "ready", "promotion_metric_scope": "recent_fair25d",
+        "promotion_metric_scope_facts": compare["promotion_metric_scope_facts"],
+        "window_start": compare["compare_window_start"],
+        "window_end": compare["compare_window_end"], "policy_raw_compare": compare,
     }
     decision = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
@@ -203,6 +426,19 @@ def _policy_raw_compare(
     compare_window_start: str = "2026-06-11",
     compare_window_end: str = "2026-07-16",
 ) -> dict[str, object]:
+    recent_fair25d_facts = {
+        "freshness_status": "ok",
+        "preflight_status": "success",
+        "latest_mature_trading_day": compare_window_end,
+        "evaluation_end": compare_window_end,
+        "evaluation_window_start": compare_window_start,
+        "training_as_of_date": training_as_of_date,
+        "freshness_source": "recent_fair25d_preflight.latest_complete_trade_date",
+        "trading_day_lag": 0,
+        "max_trading_day_lag": 3,
+        "calendar_trading_days": [compare_window_end],
+        "selection_policy": "pre_registered_single_candidate",
+    }
     return {
         "status": "ready",
         "winner": "challenger",
@@ -215,19 +451,29 @@ def _policy_raw_compare(
         },
         "evaluation_snapshot_input_receipt": _snapshot_input_receipt(start=training_as_of_date, end=compare_window_end),
         "rl_serving_date_semantics": RL_SERVING_DATE_SEMANTICS,
-        "promotion_metric_scope": "post_training_oos",
+        "promotion_metric_scope": "recent_fair25d",
+        "promotion_metric_scope_facts": recent_fair25d_facts,
         "evaluation_target_source": "policy_raw_seat_local",
         "incumbent_artifact_id": "incumbent-artifact",
         "compare_window_start": compare_window_start,
         "compare_window_end": compare_window_end,
         "compare_summary": {
-            "policy_raw_execution_evidence": {"fairness_window_qualification": {
-                "status": "ok", "required_for_replace_decision": True, "can_be_used_for_replace_decision": True,
-                "temporal_oos_qualification": {
-                "status": "ok", "can_be_used_for_replace_decision": True,
-                "challenger_training_as_of_date": training_as_of_date,
-                "compare_window_start": compare_window_start, "compare_window_end": compare_window_end,
-            }}},
+            "window_start": compare_window_start,
+            "window_end": compare_window_end,
+            "promotion_metric_scope_facts": recent_fair25d_facts,
+            "policy_raw_execution_evidence": {
+                "actual_execution_alignment": {
+                    "status": "ok",
+                    "checked_execution_day_count": 25,
+                    "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+                },
+                "fairness_window_qualification": {"status": "ok", "required_for_replace_decision": True, "can_be_used_for_replace_decision": True,
+                    "temporal_oos_qualification": {
+                    "status": "ok", "can_be_used_for_replace_decision": True,
+                    "challenger_training_as_of_date": training_as_of_date,
+                    "compare_window_start": compare_window_start, "compare_window_end": compare_window_end,
+                }},
+            },
         },
         "account_seed_content_digest": account_seed_content_digest,
         "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
@@ -331,7 +577,10 @@ def test_registry_write_gate_independently_rechecks_execution_conditions(change)
                             "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
                             "cross_seed_prior_run_id": "seed-1"},
         challenger_summary={
-            "status": "ready", "promotion_metric_scope": "post_training_oos", "policy_raw_compare": current,
+            "status": "ready", "promotion_metric_scope": "recent_fair25d",
+            "promotion_metric_scope_facts": current["promotion_metric_scope_facts"],
+            "window_start": current["compare_window_start"], "window_end": current["compare_window_end"],
+            "policy_raw_compare": current,
             "formal_reference_eval": {"temporal_oos_qualification": {
                 "status": "ok", "can_be_used_for_replace_decision": True,
                 "challenger_training_as_of_date": "2026-06-10",
@@ -359,6 +608,64 @@ def test_registry_write_gate_independently_rechecks_execution_conditions(change)
             else "formal_challenger_execution_condition_identity_invalid"
         )
         assert result["reason"] == expected
+
+
+@pytest.mark.parametrize(
+    ("target", "scopes", "expected_reason"),
+    [
+        ("current", ["named_seat_execution_input_sha256_v1"],
+         "formal_challenger_current_policy_raw_execution_identity_v2_required"),
+        ("current", ["named_seat_execution_input_sha256_v1", "named_seat_execution_input_sha256_v2"],
+         "formal_challenger_current_policy_raw_execution_identity_v2_required"),
+        ("current", None,
+         "formal_challenger_current_policy_raw_execution_identity_v2_required"),
+        ("prior", ["named_seat_execution_input_sha256_v1"],
+         "formal_challenger_prior_policy_raw_execution_identity_v2_required"),
+        ("prior", ["named_seat_execution_input_sha256_v1", "named_seat_execution_input_sha256_v2"],
+         "formal_challenger_prior_policy_raw_execution_identity_v2_required"),
+        ("prior", None,
+         "formal_challenger_prior_policy_raw_execution_identity_v2_required"),
+    ],
+)
+def test_registry_write_gate_rejects_legacy_or_mixed_execution_identity_scopes(
+    target, scopes, expected_reason
+):
+    current = _policy_raw_compare()
+    prior = _policy_raw_compare()
+    compare = current if target == "current" else prior
+    evidence = compare["compare_summary"]["policy_raw_execution_evidence"]
+    alignment = evidence["actual_execution_alignment"]
+    if scopes is None:
+        alignment.pop("execution_identity_scopes")
+    else:
+        alignment["execution_identity_scopes"] = scopes
+    result = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
+                            "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
+                            "cross_seed_prior_run_id": "seed-1"},
+        challenger_summary={
+            "status": "ready", "promotion_metric_scope": "recent_fair25d",
+            "promotion_metric_scope_facts": current["promotion_metric_scope_facts"],
+            "window_start": current["compare_window_start"], "window_end": current["compare_window_end"],
+            "policy_raw_compare": current,
+        },
+        runtime_metadata={
+            "training_release_lane": "formal_challenger", "as_of_date": "2026-06-10",
+            "training_policy_config_snapshot": _training_policy_snapshot(),
+            "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+            "prepared_training_data_identity": _prepared_training_data_identity(),
+            "relative_cross_seed_prior": {
+                "policy_raw_compare": prior,
+                "identity": {"as_of_date": "2026-06-10", "selection_identity": {
+                    "training_policy_config_snapshot": _training_policy_snapshot(),
+                    "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
+                    "prepared_training_data_identity": _prepared_training_data_identity(),
+                }},
+            },
+        },
+    )
+    assert result["allowed"] is False
+    assert result["reason"] == expected_reason
 
 
 @pytest.mark.parametrize("change", ["same", "current_missing", "prior_missing", "bad_hash", "resigned_generation", "wrong_window"])
@@ -403,7 +710,9 @@ def test_registry_gate_independently_checks_evaluation_snapshot(change):
     result = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "cross_seed_confirmation_required": True,
                             "cross_seed_promotion_final": True, "cross_seed_prior_run_id": "seed1"},
-        challenger_summary={"status": "ready", "promotion_metric_scope": "post_training_oos",
+        challenger_summary={"status": "ready", "promotion_metric_scope": "recent_fair25d",
+                            "promotion_metric_scope_facts": current["promotion_metric_scope_facts"],
+                            "window_start": current["compare_window_start"], "window_end": current["compare_window_end"],
                             "policy_raw_compare": current, "formal_reference_eval": {"temporal_oos_qualification": {
                                 "status": "ok", "can_be_used_for_replace_decision": True,
                                 "challenger_training_as_of_date": "2026-06-10",
@@ -427,6 +736,7 @@ def test_registry_gate_independently_checks_evaluation_snapshot(change):
 
 
 def _relative_consensus_summary(*, total_return: float, rolling20: float, max_drawdown: float) -> dict[str, object]:
+    compare = _policy_raw_compare()
     return {
         "trader_type": "trend",
         "status": "ready",
@@ -441,7 +751,11 @@ def _relative_consensus_summary(*, total_return: float, rolling20: float, max_dr
         "risk_adjusted_return_mean": -0.5,
         "win_rate_mean": 0.45,
         "turnover_cost_ratio": 0.001,
-        "policy_raw_compare": _policy_raw_compare(),
+        "promotion_metric_scope": "recent_fair25d",
+        "promotion_metric_scope_facts": compare["promotion_metric_scope_facts"],
+        "window_start": compare["compare_window_start"],
+        "window_end": compare["compare_window_end"],
+        "policy_raw_compare": compare,
         "formal_reference_eval": {
             "status": "executed",
             "execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
@@ -541,7 +855,9 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
     prior = context["prior"]["policy_raw_compare"]
     current_qualification = current["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
     prior_qualification = prior["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
-    summary = {"status": "ready", "promotion_metric_scope": "post_training_oos",
+    summary = {"status": "ready", "promotion_metric_scope": "recent_fair25d",
+               "promotion_metric_scope_facts": current["promotion_metric_scope_facts"],
+               "window_start": current["compare_window_start"], "window_end": current["compare_window_end"],
                "evaluation_target_source": "policy_raw_seat_local", "policy_raw_compare": current}
     metadata = {**context["current"]["selection_identity"], "training_release_lane": "formal_challenger",
                 "as_of_date": "2026-06-10", "relative_cross_seed_prior": context["prior"]}
@@ -612,10 +928,13 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
     expected_allowed = change == "same" or change.endswith("_allowed")
     assert result["allowed"] is expected_allowed, result
     if not expected_allowed:
-        expected = (
-            "formal_challenger_prior_temporal_oos_binding_invalid" if change.startswith("prior_")
-            else "formal_challenger_temporal_oos_evidence_missing"
-        )
+        if change in {"current_training_missing", "current_training_changed", "current_window_missing"}:
+            expected = "formal_challenger_recent_fair25d_freshness_invalid"
+        else:
+            expected = (
+                "formal_challenger_prior_temporal_oos_binding_invalid" if change.startswith("prior_")
+                else "formal_challenger_temporal_oos_evidence_missing"
+            )
         assert result["reason"] == expected
 
 
@@ -680,7 +999,7 @@ def test_sector_calibration_identity_reaches_consensus_and_registry_gate(consume
             if change == "both_missing":
                 assert "current_policy_raw_sector_calibration_identity_invalid" in result["reasons"]
     else:
-        challenger["promotion_metric_scope"] = "post_training_oos"
+        challenger["promotion_metric_scope"] = "recent_fair25d"
         challenger["formal_reference_eval"] = {"temporal_oos_qualification": {
             "status": "ok", "can_be_used_for_replace_decision": True,
             "challenger_training_as_of_date": "2026-06-10",
@@ -740,7 +1059,7 @@ def test_training_execution_facts_reach_consensus_and_registry_gate(consumer, ch
         )
         assert result["passed"] is (change == "normal")
     else:
-        challenger["promotion_metric_scope"] = "post_training_oos"
+        challenger["promotion_metric_scope"] = "recent_fair25d"
         challenger["formal_reference_eval"] = {"temporal_oos_qualification": {
             "status": "ok", "can_be_used_for_replace_decision": True,
             "challenger_training_as_of_date": "2026-06-10",

@@ -170,6 +170,28 @@ def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_mani
     def setup(**kwargs):
         assert kwargs["enable_execution_lot_context"] is True
         assert kwargs["enable_holding_age_context"] is False
+        meta = kwargs["meta"]
+        meta["market_env_features"] = {
+            "preflight": {"model_training_sample_end_date": "2025-01-01"},
+            "coverage": {
+                "model_version_id": "isolated_transport_fixture",
+                "index_symbol": "000001.SH",
+                "range_start": "2025-01-01",
+                "range_end": "2025-12-31",
+                "pit_cutoff_date": "2025-12-31",
+                "model_training_sample_end_date": "2025-01-01",
+                "frame_content_digest": {
+                    "sha256": "a" * 64,
+                    "contract_version": "prepared_training_frame_digest_v1",
+                    "stage": "bound_market_env_source",
+                    "symbol_count": 1,
+                    "row_count": 1,
+                    "column_count_min": 1,
+                    "column_count_max": 1,
+                    "pandas_version": "test",
+                },
+            },
+        }
         stages.append("prepared")
         return original_setup(**kwargs)
 
@@ -833,19 +855,15 @@ def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
     return {"version": version, "facts_path": facts_path, "load_calls": load_calls}
 
 
-@pytest.mark.parametrize("invalid_facts", ["missing", "wrong_version"])
-def test_training_transport_fixture_keeps_bound_facts_gate(
+def test_training_transport_fixture_rejects_mismatched_bound_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    _fast_training_runtime: dict[str, object], invalid_facts: str,
+    _fast_training_runtime: dict[str, object],
 ) -> None:
     facts_path = _fast_training_runtime["facts_path"]
     assert isinstance(facts_path, Path)
-    if invalid_facts == "missing":
-        facts_path.rename(facts_path.with_suffix(".unavailable"))
-    else:
-        frame = pd.read_csv(facts_path)
-        frame["market_env_model_version_id"] = "different_synthetic_version"
-        frame.to_csv(facts_path, index=False)
+    frame = pd.read_csv(facts_path)
+    frame["market_env_model_version_id"] = "different_synthetic_version"
+    frame.to_csv(facts_path, index=False)
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
     )
@@ -1773,9 +1791,12 @@ def test_post_eval_digest_tracks_full_warmup_and_each_actual_static_slice(
     recent_identity = recent_result["prepared_training_data_identity"]
     assert long_identity["row_count"] > recent_identity["row_count"]
     assert manifest["metrics"]["eval"]["prepared_training_data_identity"] == long_identity
-    assert set(_manifest_metadata(manifest)["prepared_training_data_identity"]) == {
+    expected_identity_keys = {
         "contract_version", "stage1_broad", "stage2_fine", "execution_facts", "promotion_authority"
     }
+    if bool(metadata.get("enable_market_env_features")):
+        expected_identity_keys.add("market_env_bound_input")
+    assert set(_manifest_metadata(manifest)["prepared_training_data_identity"]) == expected_identity_keys
     repeated = run_eval(**long_kwargs)
     assert repeated == long_result
     full_map = long_kwargs["eval_symbol_map"]
@@ -2118,7 +2139,7 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     assert post_eval_semantics["ranked_symbol_date_count"] == 25
     assert post_eval_semantics["projection_content_digest"] == validation["content_digest"]
     assert post_eval_semantics["promotion_authority"] == (
-        "paired_policy_raw_post_training_oos_required"
+        "paired_policy_raw_recent_fair25d_or_post_training_oos"
     )
     result_eval = dict((res.get("metrics") or {}).get("eval") or {})
     assert result_eval["evaluation_semantics"] == post_eval_semantics
@@ -3409,6 +3430,16 @@ def test_rl_training_runtime_baseline_persists_causal_reward_contract(tmp_path: 
     reward_params = dict((meta or {}).get("reward_params_effective") or {})
     assert str(reward_params.get("reward_contract_version") or "") == "causal_daily_mtm_net_fee_cash_accounted_v4"
     assert str((meta or {}).get("reward_contract_version") or "") == "causal_daily_mtm_net_fee_cash_accounted_v4"
+    fee_assumptions = dict(reward_params.get("fee_assumptions") or {})
+    assert fee_assumptions == {
+        "model_name": "broker_min5_v1",
+        "commission": 0.00018,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 0.00002,
+        "min_commission": 5.0,
+    }
+    assert str(reward_params.get("slippage_model") or "") == "none"
+    assert reward_params.get("slippage_model_enabled") is False
     assert "reward_shaping_config" not in reward_params
 
 

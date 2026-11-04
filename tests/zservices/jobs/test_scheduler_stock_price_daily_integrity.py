@@ -702,6 +702,7 @@ def test_daily_stock_price_margin_retry_is_independent_of_other_failures(
 
     assert [c["date"] for c in calls] == [today]
     assert submitted and submitted[0]["payload"]["data_types"] == [DataType.MARGIN.value]
+    assert submitted[0]["request_id"] == f"margin-retry-{today.replace('-', '')}-attempt-1"
     extra_metadata = submitted[0]["payload"]["extra_metadata"]
     assert extra_metadata["date"] == today
     assert extra_metadata["margin_retry_attempt"] == 1
@@ -910,6 +911,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
         [DataType.MARGIN] + ([DataType.ADJ_FACTOR] if additional_failure else [])
     )
     assert submitted and submitted[0]["payload"]["extra_metadata"]["margin_retry_attempt"] == 2
+    assert submitted[0]["request_id"] == f"margin-retry-{today.replace('-', '')}-attempt-2"
 
     dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
@@ -997,6 +999,35 @@ def test_margin_retry_does_not_guess_natural_day_when_calendar_has_no_next_sessi
     assert delayed.get("scheduled") is False
     assert delayed.get("reason") == "trading_calendar_unavailable"
     assert delayed.get("schedule_strategy") == "trading_calendar_unavailable"
+
+
+def test_margin_retry_duplicate_request_is_reported_as_already_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    today = date.today().isoformat()
+    next_day = (date.today() + timedelta(days=1)).isoformat()
+    svc = _StubWebService(calendar=_StubCalendar(trading_days={today, next_day}), calls=[])
+
+    def _already_submitted(**kwargs: Any) -> dict[str, str]:
+        assert kwargs["request_id"] == f"margin-retry-{today.replace('-', '')}-attempt-1"
+        raise FileExistsError("request already exists")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        _already_submitted,
+    )
+    result = _Handlers()._schedule_margin_retry_request(
+        task=_make_task(mode="daily", date=today),
+        svc=svc,
+        trade_date=today,
+        next_attempt=1,
+        reason="empty_provider_result_initial",
+        trace_id="trace-1",
+    )
+
+    assert result["scheduled"] is True
+    assert result["status"] == "already_pending"
+    assert result["request_id"] == f"margin-retry-{today.replace('-', '')}-attempt-1"
 
 
 @pytest.mark.parametrize(

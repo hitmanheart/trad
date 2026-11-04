@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_quality_gate_payload,
+    _build_reward_decomposition_report_payload,
     _build_reward_knob_influence_audit_payload,
 )
 
@@ -66,3 +67,21 @@ def test_reward_knob_audit_normalizes_aggregate_proxy_to_episode_mean() -> None:
     ratios = audit["relative_ratio_vs_profitability_abs"]
     assert isinstance(ratios, dict)
     assert abs(float(ratios["turnover_proxy_estimate_vs_profitability_abs"]) - 0.036) < 1e-12
+
+
+def test_reward_decomposition_labels_the_effective_fee_model() -> None:
+    report = _build_reward_decomposition_report_payload(
+        eval_metrics={"action_diagnostics": {}, "cost_diagnostics": {}},
+        reward_mode_effective="log_return_net_fee",
+        state_standardization_mode_effective="window",
+        turnover_penalty_coef=0.0006,
+        invalid_action_penalty=0.001,
+        utc_now_iso_fn=lambda: "2026-11-01T00:00:00Z",
+        reward_mode_uses_rate_only_fee_reward_fn=lambda mode: mode == "log_return_net_fee",
+    )
+
+    cost_proxy = report["cost_proxy"]
+    assert isinstance(cost_proxy, dict)
+    fee_proxy = cost_proxy["fee_proxy"]
+    assert isinstance(fee_proxy, dict)
+    assert fee_proxy == {"enabled": True, "model": "broker_min5_v1"}

@@ -167,6 +167,22 @@ def _scan_date_based_dates(*, raw_root: Path, rel_dir: str, filename_regex: str,
     return sorted(set(out))
 
 
+def resolve_latest_date_based_complete_trade_date() -> str | None:
+    """Return the latest date present in every required date-based source."""
+    raw_root = PathManager().get_data_dir("raw")
+    common_dates: set[str] | None = None
+    for rel_dir, filename_regex in _DATE_BASED_SOURCES.values():
+        dates = _scan_date_based_dates(
+            raw_root=raw_root,
+            rel_dir=rel_dir,
+            filename_regex=filename_regex,
+            as_of_yyyymmdd="99991231",
+        )
+        date_set = set(dates)
+        common_dates = date_set if common_dates is None else common_dates & date_set
+    return max(common_dates) if common_dates else None
+
+
 def _normalize_sector_code(value: object) -> str | None:
     if value is None:
         return None
@@ -457,6 +473,7 @@ def run_d1_observation_preflight(
     cyq_missing_trade_dates_by_symbol: dict[str, list[str]] = {}
     earliest_common = common_dates_sorted[0]
     latest_common = latest_date_based_complete
+    cyq_start_date = required_window_dates[0] if required_window_dates else earliest_common
     cyq_dates_by_symbol: dict[str, set[str]] = {}
     stock_trade_dates_by_symbol: dict[str, set[str]] = {}
     latest_complete_suspend_exempt_symbols: list[str] = []
@@ -464,10 +481,10 @@ def run_d1_observation_preflight(
         stock_trade_dates_by_symbol[sym] = _load_stock_trade_dates(
             raw_root=raw_root,
             symbol=sym,
-            start_date=earliest_common,
+            start_date=cyq_start_date,
             end_date=latest_common,
         )
-        df = udm.load_cyq_perf(symbol=sym, start_date=earliest_common, end_date=latest_common)
+        df = udm.load_cyq_perf(symbol=sym, start_date=cyq_start_date, end_date=latest_common)
         if df is None or getattr(df, "empty", True):
             cyq_missing_symbols.append(sym)
             continue
