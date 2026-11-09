@@ -567,8 +567,11 @@ def build_formal_training_candidate_binding(
         "expected_as_of_date": as_of_date,
         "expected_stock_selector_version_id": selector_version,
     }
-    if source_snapshot_root:
-        binding["source_snapshot_root"] = source_snapshot_root
+    binding_source_root = str(source_snapshot_root or "").strip()
+    if not binding_source_root and candidate_snapshot_path is None:
+        binding_source_root = "runtime_data/stock_selection_history"
+    if binding_source_root:
+        binding["source_snapshot_root"] = binding_source_root
     result: JsonDict = {
         "candidate_snapshot_path": path.as_posix(),
         "candidate_snapshot_as_of_date": as_of_date,

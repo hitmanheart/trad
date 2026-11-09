@@ -689,6 +689,6 @@ def test_replay_manifest_blocks_negative_after_fee_with_recent_cliff(tmp_path: P
 
     assert row["new"]["model_gate_passed"] is False
     assert row["new"]["promoted"] is False
-    assert row["new"]["reason"] == "profitability_after_fee_negative_with_recent_cliff"
+    assert row["new"]["reason"] == "profitability_after_fee_delta_negative"
     hard_failures = list((row.get("new_model_gate_breakdown") or {}).get("hard_failures") or [])
     assert "profitability_after_fee_negative_with_recent_cliff" in hard_failures

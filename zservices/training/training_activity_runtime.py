@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from time import sleep
@@ -16,6 +17,7 @@ from time import sleep
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import try_acquire_process_lock
+from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _ACTIVE_TASKS_PATH = Path("runtime_data/tmp/active_training_tasks.json")
@@ -343,9 +345,131 @@ def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> JsonRows:
     return rows
 
 
+def reconcile_orphan_training_run_manifests(
+    *,
+    training_runs_root: Path = Path("runtime_data/training_runs"),
+    training_runs_roots: Sequence[Path] | None = None,
+    active_tasks_path: Path = _ACTIVE_TASKS_PATH,
+    registry_path: Path = Path("runtime_data/trader_rl_incumbent_registry.json"),
+    progress_root: Path = Path("runtime_data/tmp/rl_training_progress"),
+    stale_running_grace_seconds: int = _STALE_RUNNING_GRACE_SECONDS,
+    now: datetime | None = None,
+) -> JsonDict:
+    """Close orphaned RL manifests without changing business state.
+
+    A manifest is recoverable only when it is old enough, absent from active
+    task facts, not referenced by the current registry, and its trader lock is
+    free. Ambiguous cases stay untouched for a later audit.
+    """
+    roots = tuple(training_runs_roots or (training_runs_root,))
+    manifest_paths: list[Path] = []
+    seen_paths: set[Path] = set()
+    for root in roots:
+        if root.is_file() and root.name == "manifest.json":
+            manifest_paths.append(root)
+        elif root.is_dir():
+            for manifest_path in root.rglob("manifest.json"):
+                resolved = manifest_path.resolve()
+                if resolved in seen_paths:
+                    continue
+                seen_paths.add(resolved)
+                manifest_paths.append(manifest_path)
+    if not manifest_paths:
+        return {"status": "ok", "recovered_count": 0, "skipped_count": 0, "recovered": [], "skipped": []}
+
+    current = now or datetime.now(tz=timezone.utc)
+    active_rows = list_active_training_tasks(path=active_tasks_path)
+    active_text = json.dumps(active_rows, ensure_ascii=False, sort_keys=True)
+    registry = _read_json_dict(registry_path)
+    current_manifest_paths: set[str] = set()
+    incumbents = registry.get("incumbents")
+    if isinstance(incumbents, dict):
+        for node in incumbents.values():
+            if not isinstance(node, dict):
+                continue
+            raw = str(node.get("manifest_path") or "").strip().replace("\\", "/")
+            if raw.startswith("/app/"):
+                raw = raw[5:]
+            if raw:
+                current_manifest_paths.add(raw.lstrip("./"))
+
+    recovered: JsonRows = []
+    skipped: JsonRows = []
+    for manifest_path in sorted(manifest_paths):
+        payload = _read_json_dict(manifest_path)
+        if str(payload.get("status") or "").strip().lower() != "running":
+            continue
+        run_id = str(payload.get("run_id") or manifest_path.parent.name).strip()
+        trader_type = str(payload.get("trader_type") or "").strip()
+        rel_manifest = manifest_path.as_posix().lstrip("./")
+        created_at = _parse_utc_timestamp(payload.get("created_at_utc"))
+        if created_at is None:
+            try:
+                created_at = datetime.fromtimestamp(manifest_path.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                skipped.append({"run_id": run_id, "reason": "manifest_stat_failed"})
+                continue
+        age_seconds = (current - created_at).total_seconds()
+        if age_seconds < float(max(0, int(stale_running_grace_seconds))):
+            skipped.append({"run_id": run_id, "reason": "within_running_grace"})
+            continue
+        if run_id and run_id in active_text:
+            skipped.append({"run_id": run_id, "reason": "active_task_reference"})
+            continue
+        if rel_manifest in current_manifest_paths:
+            skipped.append({"run_id": run_id, "reason": "current_registry_reference"})
+            continue
+        if trader_type and not _are_all_rl_batch_locks_free([trader_type]):
+            skipped.append({"run_id": run_id, "reason": "training_lock_held"})
+            continue
+
+        recovered_at = current.isoformat().replace("+00:00", "Z")
+        reason = "training_interrupted:orphaned_runtime_manifest"
+        metadata = payload.get("metadata")
+        metadata_dict = dict(metadata) if isinstance(metadata, dict) else {}
+        metadata_dict["runtime_recovery"] = {
+            "status": "interrupted",
+            "reason": reason,
+            "recovered_at_utc": recovered_at,
+            "active_task_reference": False,
+            "training_lock_free": True,
+        }
+        payload["metadata"] = metadata_dict
+        payload["status"] = "failed"
+        payload["finished_at_utc"] = recovered_at
+        payload["error"] = reason
+        _write_json_dict(manifest_path, payload)
+        if str(_read_json_dict(manifest_path).get("status") or "").strip().lower() != "failed":
+            skipped.append({"run_id": run_id, "reason": "manifest_write_unverified"})
+            continue
+
+        progress_path = progress_root / f"{run_id}.json"
+        progress = _read_json_dict(progress_path)
+        if str(progress.get("status") or "").strip().lower() == "running":
+            progress.update({"status": "failed", "stage": "interrupted", "error": reason, "finished_at_utc": recovered_at})
+            _write_json_dict(progress_path, progress)
+        receipt_path = best_effort_write_run_receipt(
+            tool="training_activity_runtime",
+            kind="rl_training_run",
+            stage="exception",
+            receipt_id=f"orphaned_{run_id}",
+            payload={"run_id": run_id, "trader_type": trader_type, "reason": reason, "recovered_at_utc": recovered_at},
+        )
+        recovered.append({"run_id": run_id, "manifest_path": rel_manifest, "receipt_path": receipt_path})
+
+    return {
+        "status": "ok",
+        "recovered_count": len(recovered),
+        "skipped_count": len(skipped),
+        "recovered": recovered,
+        "skipped": skipped,
+    }
+
+
 __all__ = [
     "list_active_training_tasks",
     "prune_stale_active_training_tasks",
+    "reconcile_orphan_training_run_manifests",
     "remove_active_training_task",
     "upsert_active_training_task",
 ]

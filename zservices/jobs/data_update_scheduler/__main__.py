@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
+from zservices.training.training_activity_runtime import reconcile_orphan_training_run_manifests
 
 from . import DataUpdateSchedulerConfig
 from .defaults import resolve_history_dir
@@ -53,6 +54,13 @@ SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeE
 # package itself is unchanged.
 _SCHEDULER_SOURCE_ROOT = Path("/opt/trad_release")
 _SCHEDULER_WORKSPACE_SOURCE_ROOT = Path("/app")
+_ORPHAN_RL_MANIFEST_RECONCILIATION_INTERVAL_SECONDS = 300.0
+_RL_TRAINING_MANIFEST_ROOTS = (
+    Path("runtime_data/training_runs"),
+    Path("runtime_data/research/rl_training_batches"),
+    Path("runtime_data/research/optuna"),
+    Path("runtime_data/model_snapshots/rl_trader"),
+)
 
 _SCHEDULER_IMPORT_CONTRACT: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -146,6 +154,39 @@ def _has_active_workflow_tasks(*, scheduler: object, workflow_id: str) -> bool:
         if isinstance(metadata, dict) and str(metadata.get("workflow_id") or "").strip() == target:
             return True
     return False
+
+
+def _reconcile_orphan_training_manifests_if_due(
+    *,
+    last_run_monotonic: float,
+    now_monotonic: float,
+) -> float:
+    """Periodically close safe RL runtime remnants without touching business state."""
+
+    if now_monotonic - last_run_monotonic < _ORPHAN_RL_MANIFEST_RECONCILIATION_INTERVAL_SECONDS:
+        return last_run_monotonic
+    try:
+        orphan_recovery = reconcile_orphan_training_run_manifests(
+            training_runs_roots=_RL_TRAINING_MANIFEST_ROOTS
+        )
+        raw_recovered_count = orphan_recovery.get("recovered_count", 0)
+        recovered_count = (
+            int(raw_recovered_count)
+            if isinstance(raw_recovered_count, (int, float, str))
+            else 0
+        )
+        if recovered_count > 0:
+            logger.warning(
+                "scheduler heartbeat recovered orphaned RL manifests: count=%d",
+                recovered_count,
+            )
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS as exc:
+        logger.error(
+            "scheduler heartbeat RL manifest recovery failed: %s",
+            exc,
+            exc_info=True,
+        )
+    return now_monotonic
 
 
 def _read_calendar_latest_day(*, calendar_path: Path) -> str | None:
@@ -511,6 +552,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if recovered:
         logger.warning("scheduler restart recovered interrupted task histories: count=%d", recovered)
+    try:
+        orphan_recovery = reconcile_orphan_training_run_manifests(
+            training_runs_roots=_RL_TRAINING_MANIFEST_ROOTS
+        )
+        raw_recovered_count = orphan_recovery.get("recovered_count", 0)
+        recovered_count = (
+            int(raw_recovered_count)
+            if isinstance(raw_recovered_count, (int, float, str))
+            else 0
+        )
+        if recovered_count > 0:
+            logger.warning(
+                "scheduler startup recovered orphaned RL manifests: count=%d",
+                recovered_count,
+            )
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS as exc:
+        logger.error("scheduler startup RL manifest recovery failed: %s", exc, exc_info=True)
     scheduler = cast(
         DataUpdateScheduler,
         build_data_update_scheduler(config=config),
@@ -536,6 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         started = _iso_utc_now()
         last_purge_day: str | None = None
+        last_orphan_reconciliation_monotonic = time.monotonic()
         while True:
             # 心跳用于 UI "后台服务状态"页面；不代表任务执行成功，仅代表进程存活。
             try:
@@ -547,6 +606,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             except SCHEDULER_HEARTBEAT_EXCEPTIONS:
                 # 只影响可观测性，不影响调度器主语义
                 pass
+            last_orphan_reconciliation_monotonic = _reconcile_orphan_training_manifests_if_due(
+                last_run_monotonic=last_orphan_reconciliation_monotonic,
+                now_monotonic=time.monotonic(),
+            )
             # Plan B: emit probe alerts + purge old alert SSOT (best-effort; must not block).
             try:
                   day = _iso_utc_now()[:10]

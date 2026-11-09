@@ -7,6 +7,7 @@ import pytest
 from zservices.training.rl_training_runtime_schedule import (
     _resolve_formal_temporal_oos_status,
     build_continue_overrides_from_candidate_reports,
+    build_policy_raw_qualification_facts,
     build_relative_cross_seed_prior,
     build_repeat_candidate_report_from_training_result,
     build_repeat_search_reuse_diagnostics,
@@ -18,10 +19,45 @@ from zservices.training.rl_training_runtime_schedule import (
     primary_policy_raw_repeat_preliminary_passed,
     resolve_canonical_repeat_result,
     resolve_policy_raw_bound_market_env_digest,
+    resolve_policy_raw_qualification_facts,
     resolve_policy_raw_sector_calibration_digest,
     resolve_training_repeat_selection_mode,
     summarize_training_repeat_results,
 )
+
+
+def test_policy_raw_qualification_is_produced_once_and_read_from_canonical_node() -> None:
+    canonical = build_policy_raw_qualification_facts(
+        challenger_fairness={
+            "can_be_used_for_replace_decision": True,
+            "temporal_oos_qualification": {
+                "status": "ok",
+                "challenger_training_as_of_date": "2026-07-24",
+                "compare_window_start": "2026-07-27",
+                "compare_window_end": "2026-08-28",
+                "can_be_used_for_replace_decision": True,
+            },
+        },
+        incumbent_fairness={"can_be_used_for_replace_decision": True},
+        promotion_metric_scope="recent_fair25d",
+        recent_fair25d_status="ok",
+        recent_fair25d_reason="recent_fair25d_fresh_and_pre_registered",
+    )
+    compare = {
+        "policy_raw_fairness_qualification": canonical,
+        "compare_summary": {
+            "policy_raw_execution_evidence": {
+                "fairness_window_qualification": {
+                    "status": "conflicting_legacy_copy",
+                    "can_be_used_for_replace_decision": False,
+                }
+            }
+        },
+    }
+    resolved = resolve_policy_raw_qualification_facts(compare)
+    assert resolved["qualification_source"] == "policy_raw_compare"
+    assert resolved["can_be_used_for_model_promotion"] is True
+    assert resolved["temporal_oos_qualification"]["status"] == "ok"
 
 
 def _bound_market_env_identity() -> dict[str, object]:

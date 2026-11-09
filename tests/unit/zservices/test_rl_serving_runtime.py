@@ -75,6 +75,25 @@ def _build_price_df(close_values: list[float]) -> pd.DataFrame:
     )
 
 
+def test_serving_cyq_validation_rejects_missing_real_bar_features() -> None:
+    from zservices.training.rl_serving_runtime_observation import _validate_serving_cyq_features
+
+    frame = _build_price_df([10.0, 10.2])
+    with pytest.raises(ValueError, match="serving_cyq_features_missing:000001.SZ"):
+        _validate_serving_cyq_features({"000001.SZ": frame}, window_size=2)
+
+
+def test_serving_cyq_validation_allows_non_trading_rows_without_features() -> None:
+    from zservices.training.rl_serving_runtime_observation import _validate_serving_cyq_features
+
+    frame = _build_price_df([10.0, float("nan")])
+    frame["cyq_winner_rate"] = [0.5, float("nan")]
+    frame["cyq_cost_50pct"] = [10.0, float("nan")]
+    frame["cyq_cost_band_width"] = [2.0, float("nan")]
+    frame["cyq_price_to_cost50"] = [0.0, float("nan")]
+    _validate_serving_cyq_features({"000001.SZ": frame}, window_size=2)
+
+
 @pytest.fixture
 def serving_date_contract(monkeypatch):
     """Exercise public prediction with the real environment and a captured model input."""

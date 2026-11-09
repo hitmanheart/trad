@@ -2,10 +2,11 @@
 #
 # 文件路径：docs/howto/evaluation_entrypoints.md
 # 文件名：evaluation_entrypoints.md
-# 文件职责：评估/回测/治理"入口索引（SSOT）"，用于防止新人或其他 AI 再造一套评估体系（脑裂）。
+# 文件职责：评估/回测/治理入口索引；RL 晋级资格以
+# `docs/architecture/RL_TRAINING_GOVERNANCE.md` 为唯一 SSOT，用于防止新人或其他 AI 再造一套评估体系（脑裂）。
 #
 # 约束：
-# - 这里只记录"稳定入口 + 产物路径 + 口径边界"，不引入新概念/新框架。
+# - 这里只记录"稳定入口 + 产物路径 + 口径边界"，不复制 RL 晋级门禁，不引入新概念/新框架。
 # - 任何新增评估产物，必须在这里加一条索引（或复用现有条目），否则视为脑裂风险。
 
 > 2026-07-27 退役声明：`runtime_data/trading_plan_offline_eval_last.json`、
@@ -14,8 +15,11 @@
 > 迁移前背景。current-incumbents policy RAW fair25d / formal-current downstream fair25d
 > 分别回答近期模型适应性与正式下游兑现，不能互相替代。
 > 当前 incumbents 的 policy RAW fair25d 只回答近期适应性，formal-current fair25d
-> 只回答下游兑现；正式 RL 晋级另须读取训练截止日之后、明确标记为 `post_training_oos` 的
-> paired policy RAW 证据并通过现行双 seed 门禁。
+> 只回答下游兑现。当前首次 RL 晋级口径以
+> `docs/architecture/RL_TRAINING_GOVERNANCE.md` 的“当前资格决策表”为唯一来源：
+> 合格的 `recent_fair25d` paired policy RAW 加双 seed 可作为首次晋级依据；
+> `post_training_oos` 只用于晋级后的监测与回退，不是首次晋级前置条件。
+> 本文中的较早 OOS-only 文字仅保留作历史迁移记录，不得作为当前规则。
 
 ## 0. 评估口径总约束（先看）
 
@@ -343,7 +347,7 @@
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
   - **赚钱链条诊断**：若你已经知道"最近不够赚钱"，但还分不清是 team、仓位、执行还是 seat 挤占在吃利润，先跑 `tools/diagnostics/build_profit_path_diagnostics.py`；它只汇总正式事实，不重算第二套收益。
-  - **RL 职责迁移阶段卡**：已退役，不再生成或作为评估输入；需要判断近期适应性和模型训练方向时，查看 paired policy RAW fair25d、selector quality 与 RL promotion evidence；需要判断正式晋级时必须查看训练截止日之后的 paired policy RAW OOS；需要判断下游损耗时再独立查看 formal fair25d 与 profit-path。
+  - **RL 职责迁移阶段卡**：已退役，不再生成或作为评估输入；需要判断近期适应性和模型训练方向时，查看 paired policy RAW fair25d、selector quality 与 RL promotion evidence；正式晋级资格只按 `RL_TRAINING_GOVERNANCE.md` 的当前资格决策表判断（合格 recent F25D + 双 seed）；`post_training_oos` 只用于晋级后的监测与回退；需要判断下游损耗时再独立查看 formal fair25d 与 profit-path。
   - **S5 板块内部广度 dry-run**：若你只想用最近 1-2 个交易日观察"板块上涨是不是多数成分股一起涨"，先跑 `tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py --dates <YYYYMMDD,YYYYMMDD> --output runtime_data/tmp/s5_sector_breadth_ind_dry_run_sample.json`；它只读 `ths_member / ths_index / ths_daily / stock_daily`，只输出 research-only 样例，不写正式 latest/history，不接 selector、RL、cap_factor、订单或仓位。人话：这是看板块内部是不是真有合力的小体检，不是新的正式选股因子。
   - **资料总目录**：若后续云端 AI 或人工需要统一收集"训练 / paper / review / 治理 / 账户 / 市场"入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的"先看什么 / 再看什么 / 为什么这样看"走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
@@ -386,7 +390,7 @@
   - 人话：先确认是监督学习版、票也分对人了、真钱层也没变差，才有资格谈晋级。
   - 当前额外边界：即使上述条件满足，`style_fit` 也仍先按影子证据治理，不直接替代 LGBM 收益预测主分。
   - 若要诊断生产冠军、研究挑战者和关闭 style-fit 三臂，只使用 `tools/replay_weekly_stock_selection_history.py` 的 `--alignment-mode research-compare`、四个正式 trader 和三份隔离 snapshot 根；实验臂统一为 `production_current / research_challenger / off`，不再把模型版本号写进角色名称。三臂 selector 都取 registry 当前 4-trader mixed 快照；selector manifest 可不传，传入时只作为与 registry current 严格一致的证明。`production_current` 必须显式传当前生产 style-fit manifest，`research_challenger` 必须显式传隔离研究 style-fit manifest，`off` 只将同一 selector 配置的 style-fit 权重置为 0。冻结 selector manifest 消费 `market_env_*` 但缺历史绑定时，必须通过 `--selector-market-env-model-version-ids-json` 逐席补齐训练时版本；入口会把该绑定与 LGBM/style-fit 四席模型及权重一起写入请求身份和指纹，禁止静默读取当前 MarketEnv active，也禁止覆盖正式 `runtime_data/stock_selection_history`。
-  - 历史研究挑战者必须先用同一 selector manifest、显式 `training_as_of_date` 和隔离 model/artifact 目录重训；评估从训练日后的首个交易日开始。若不足 25 个成熟交易日，只能作为同窗诊断，不得称为 fair25d 或 OOS 晋级证据。
+  - 历史研究挑战者的旧评估入口必须先用同一 selector manifest、显式 `training_as_of_date` 和隔离 model/artifact 目录重训；评估从训练日后的首个交易日开始。若不足 25 个成熟交易日，只能作为同窗诊断，不得称为 fair25d 或 OOS 晋级证据。当前首次晋级不再使用该历史 OOS-only 口径，统一按 `RL_TRAINING_GOVERNANCE.md` 的合格 `recent_fair25d` + 双 seed；`post_training_oos` 仅用于晋级后监测和回退。
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 
@@ -656,10 +660,10 @@
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
-  - current-incumbents policy RAW 模型能力的近期适应性诊断只认同源 policy RAW fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；正式冠军晋级只认训练截止日之后、标记为 `post_training_oos` 的 paired policy RAW 证据；formal-current downstream fair25d 只用于下游兑现归因。缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
+  - current-incumbents policy RAW 模型能力的近期适应性诊断只认同源 policy RAW fair25d report 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；正式冠军首次晋级只认通过 freshness、完整身份和双 seed 的 `recent_fair25d` paired policy RAW；`post_training_oos` 只用于晋级后的监测与回退；formal-current downstream fair25d 只用于下游兑现归因。缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。所有显式等权基线只能按每日计划信号的当日可见股票集合构造目标，禁止使用整个窗口的股票 union。对 `formal-current` / `policy_raw_seat_local` 的 named-seat order replay，还必须复用 candidate 的 `evaluation_initial_capital`（当前四席为每席 5 万）、显式使用 `target_gross_exposure=0.9`，并从窗口前一交易日产生首个 T+1 指令；cash baseline 仍使用调用方的团队本金。席位本金、90% 暴露或 preroll 任一缺失时必须 fail-closed，不能回退到 20 万。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
-  - 自 `2026-08-03` 起，RL 模型冠军正式晋级比较读取训练后 paired policy RAW OOS 的 `profitability_after_fee`；同窗 fair25d 只作适应性诊断。rolling20 已整体退役，不再生产、展示或参与 Optuna、门禁、双种子和晋级；formal/downstream 只作独立执行归因。
+  - 自 `2026-11-03` 起，RL 模型冠军首次晋级比较读取通过冻结 freshness、完整身份和双 seed 的 paired policy RAW `recent_fair25d` `profitability_after_fee`；训练后 `post_training_oos` 只作晋级后监测与回退。更早的 OOS-only 规则属于历史口径。rolling20 已整体退役，不再生产、展示或参与 Optuna、门禁、双种子和晋级；formal/downstream 只作独立执行归因。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为"邻域聚合窗口（approx / band windows）"：
     - `band_5d = 4-6d`
     - `band_10d = 8-12d`
@@ -676,7 +680,7 @@
   - `fixed_window_profitability_after_fee_20d` 已退出现行写链，只保留为旧产物兼容痕迹：
     - 语义：旧版"固定 20 日窗口收益"代理值；
     - 历史 manifest / history / replay 里可能仍能看到，但当前 compare / promotion / UI 主链不再新写出；
-    - 当前 RL 近期适应性诊断与摘要可读取 paired policy RAW fair25d；正式 RL 冠军比较与晋级摘要必须读取训练后 `post_training_oos`：
+    - 当前 RL 近期适应性诊断与摘要可读取 paired policy RAW fair25d；正式 RL 首次冠军比较与晋级摘要必须读取合格 `recent_fair25d`；训练后 `post_training_oos` 只用于晋级后监测与回退：
       - `profitability_after_fee`
       - `max_drawdown`
       - `risk_adjusted_return`

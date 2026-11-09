@@ -607,6 +607,37 @@ def test_formal_reference_selector_snapshot_preflight_blocks_missing_root() -> N
     assert block["missing_fields"] == ["formal_reference_selector_snapshot_root"]
 
 
+def test_formal_reference_selector_snapshot_preflight_derives_canonical_root_for_dated_candidate(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    candidate = tmp_path / "runtime_data" / "candidate_history" / "2026-08-04_candidate_symbols_by_trader.json"
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        "tools.run_rl_training_from_schedule.validate_explicit_formal_reference_selector_snapshot",
+        lambda **kwargs: {"status": "ok", "source_snapshot_root": kwargs["binding"]["source_snapshot_root"]},
+    )
+
+    args = _build_args(
+        mode="formal",
+        formal_candidate_snapshot_path=candidate.as_posix(),
+        formal_candidate_selector_version_id="selector_current_v1",
+        formal_reference_selector_snapshot_root="",
+    )
+    block = _build_formal_reference_selector_snapshot_preflight_block(
+        args=args,
+        traders=["stable"],
+        as_of_date="2026-08-04",
+    )
+
+    assert block == {
+        "status": "ok",
+        "source_snapshot_root": "runtime_data/stock_selection_history",
+    }
+    assert args.formal_reference_selector_snapshot_root == "runtime_data/stock_selection_history"
+
+
 def test_formal_reference_selector_snapshot_preflight_reuses_runtime_validation(
     monkeypatch,
 ) -> None:
@@ -2023,6 +2054,36 @@ def test_build_stock_selection_quality_quickcheck_marks_empty_old_rollup_stale(
     assert out["recommended_action"] == "continue_without_selector_quickcheck"
     assert out["stop_training_recommended"] is False
     assert out["insufficient_traders"] == []
+
+
+def test_build_stock_selection_quality_quickcheck_does_not_turn_current_empty_rollup_into_insufficient(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-11-03T12:00:00+00:00",
+                "as_of_date": "2026-11-03",
+                "weekly_rows": [],
+                "window_summaries": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-11-03",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    assert out["status"] == "unavailable"
+    assert out["recommended_action"] == "continue_without_selector_quickcheck"
+    assert out["stop_training_recommended"] is False
+    assert out["insufficient_traders"] == []
+    assert out["by_trader"] == {}
 
 
 def test_build_prewarm_trader_symbol_inputs_calls_candidate_pool_with_keywords(tmp_path: Path) -> None:

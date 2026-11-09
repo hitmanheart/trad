@@ -1522,6 +1522,67 @@ def test_task_request_inbox_rejects_non_seed1_policy_raw_oos(
     assert not scheduler.created
 
 
+def test_task_request_inbox_routes_post_training_oos_monitor_for_current_promoted_repeat_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_id = "rl_trend_promoted"
+    artifact_id = "trend_promoted_artifact"
+    run_dir = tmp_path / "runtime_data" / "training_runs" / run_id
+    run_dir.mkdir(parents=True)
+    (run_dir / "manifest.json").write_text(
+        json.dumps({
+            "status": "completed",
+            "run_id": run_id,
+            "trader_type": "trend",
+            "stages": {"artifact": {"artifact_id": artifact_id}},
+            "metadata": {
+                "schedule_mode": "formal",
+                "training_release_lane": "formal_challenger",
+                "repeat_index": 2,
+                "repeat_total": 2,
+                "registry_write_applied": True,
+                "formal_repeat_promotion_final": True,
+            },
+        }),
+        encoding="utf-8",
+    )
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True)
+    registry_path.write_text(
+        json.dumps({"incumbents": {"trend": {"artifact_id": artifact_id}}}),
+        encoding="utf-8",
+    )
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="research_only_policy_raw_oos",
+        payload={
+            "run_id": run_id,
+            "evaluation_end_date": "2026-11-06",
+            "research_only": True,
+            "no_promotion": True,
+            "registry_write_enabled": False,
+            "post_training_oos_monitoring": True,
+        },
+        source="test",
+        paths=paths,
+    )
+    scheduler = _FakeScheduler()
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    task_type, _priority, metadata = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.RL_POLICY_RAW_OOS_RECHECK
+    assert metadata["post_training_oos_monitoring"] is True
+    assert metadata["execution_lane"] == "research_iofast"
+    receipt = try_read_task_request_receipt(request_id=str(req["request_id"]), paths=paths)
+    assert receipt and receipt["status"] == "accepted"
+
+
 def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

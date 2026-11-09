@@ -28,6 +28,7 @@ from share.contracts.market_env_contracts import (
     D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES,
 )
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION, get_buy_quantity_rule
+from strategies.ai_traders.trader_stable_observation import D1_CYQ_FEATURE_NAMES
 from zservices.training.rl_training_runtime_market_env import (
     _align_symbol_map_to_market_calendar,
     _build_training_market_calendar_frame,
@@ -711,6 +712,7 @@ def prepare_serving_symbol_frames(
 def align_serving_symbol_frames(
     *, symbol_to_df: dict[str, pd.DataFrame], as_of_date: str, window_size: int,
     observation_switches: Mapping[str, object] | None = None,
+    cyq_features_contract_explicit: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Reuse canonical no-backfill calendar semantics without inventing a future bar."""
     as_of = pd.Timestamp(as_of_date).normalize()
@@ -732,10 +734,36 @@ def align_serving_symbol_frames(
         frame["date"] = frame.index
         if "trade_date" in frame.columns:
             frame["trade_date"] = frame.index
+    if bool((observation_switches or {}).get("enable_cyq_features")) and bool(
+        cyq_features_contract_explicit
+    ):
+        _validate_serving_cyq_features(aligned, window_size=int(window_size))
     return attach_serving_stock_behavior_features(
         symbol_to_df=aligned, supplied_symbol_to_df=symbol_to_df,
         observation_switches=observation_switches or {}, window_size=window_size,
     )
+
+
+def _validate_serving_cyq_features(
+    symbol_to_df: Mapping[str, pd.DataFrame], *, window_size: int,
+) -> None:
+    """Reject real-bar CYQ gaps before the observation builder can map them to zero."""
+    required = tuple(D1_CYQ_FEATURE_NAMES)
+    for symbol, frame in symbol_to_df.items():
+        window = frame.tail(max(1, int(window_size)))
+        if "close" not in window.columns:
+            raise ValueError(f"serving_cyq_close_column_missing:{symbol}")
+        real_bar = pd.to_numeric(window["close"], errors="coerce").notna()
+        if not bool(real_bar.any()):
+            continue
+        missing_columns = [name for name in required if name not in window.columns]
+        if missing_columns:
+            raise ValueError(
+                f"serving_cyq_features_missing:{symbol}:" + ",".join(missing_columns)
+            )
+        values = window.loc[real_bar, list(required)].apply(pd.to_numeric, errors="coerce")
+        if bool(values.isna().any(axis=None)) or not bool(np.isfinite(values.to_numpy(dtype=float)).all()):
+            raise ValueError(f"serving_cyq_features_invalid:{symbol}")
 
 
 def apply_live_state_to_seat_env(

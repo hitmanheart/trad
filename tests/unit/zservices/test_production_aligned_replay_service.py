@@ -411,6 +411,8 @@ def test_day_progress_preserves_branch_field_presence(
             error_type_counts={"RuntimeError": 1} if case == "failure" else {},
         )
     assert progress == [expected]
+    if case in {"missing_selector", "missing_account"}:
+        assert not (tmp_path / "plans" / day).exists()
 
 
 @pytest.mark.parametrize(
@@ -595,6 +597,62 @@ def test_formal_current_replay_without_market_env_evidence_does_not_read_current
         "replay_bound": True,
         "reason": "replay_market_env_evidence_not_supplied",
     }
+
+
+def test_replay_bound_market_env_evidence_reuses_each_seat_frozen_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading import production_aligned_replay_service as svc
+
+    def _load(**_kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        return pd.DataFrame(
+            [{
+                "market_env_model_version_id": "mv1",
+                "market_env_probability_distribution_json": '{"neutral": 0.7, "high_volatility": 0.3}',
+                "market_volatility_state": "medium",
+                "market_trend_direction": "sideways",
+                "market_trend_strength": 0.1,
+            }],
+            index=pd.to_datetime(["2026-01-05"]),
+        ), {"status": "ready", "source": "bound_test"}
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_bound_market_env_daily_facts_frame",
+        _load,
+    )
+    result = svc._build_replay_bound_market_env_evidence_by_date(
+        bound_market_env_identity={
+            "stable": {"status": "ready", "index_symbol": "000001.SH", "model_version_id": "mv1"},
+            "trend": {"status": "ready", "index_symbol": "000001.SH", "model_version_id": "mv2"},
+        },
+        trading_days=["2026-01-05"],
+    )
+
+    assert result["2026-01-05"]["status"] == "success"
+    assert result["2026-01-05"]["replay_bound"] is True
+    assert set(result["2026-01-05"]["bound_by_trader"]) == {"stable", "trend"}
+
+
+def test_replay_bound_market_env_evidence_fails_closed_on_missing_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from zservices.trading import production_aligned_replay_service as svc
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_bound_market_env_daily_facts_frame",
+        lambda **_kwargs: (pd.DataFrame(), {"status": "bound_range_not_covered_end"}),
+    )
+    with pytest.raises(ValueError, match="replay_bound_market_env_evidence_unavailable:stable"):
+        svc._build_replay_bound_market_env_evidence_by_date(
+            bound_market_env_identity={
+                "stable": {"status": "ready", "index_symbol": "000001.SH", "model_version_id": "mv1"},
+            },
+            trading_days=["2026-01-05"],
+        )
 
 
 def test_fair25d_replay_window_adds_one_preroll_day(
@@ -2013,6 +2071,66 @@ def test_frozen_account_digest_includes_account_snapshot_facts(tmp_path: Path) -
         ignored_json_keys=frozenset(),
     )
     assert first_digest["content_digest"] != changed_digest["content_digest"]
+
+
+def test_selector_digest_ignores_nested_run_metadata_but_binds_selection_content(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    first_root = tmp_path / "selector_a"
+    second_root = tmp_path / "selector_b"
+    first_root.mkdir()
+    second_root.mkdir()
+    payload = {
+        "generated_at": "2026-11-06T08:00:00Z",
+        "trace_id": "trace-a",
+        "stock_selection_by_trader": {
+            "stable": {
+                "trace_id": "trace-a:stable",
+                "selected_symbols": ["000001.SZ"],
+            }
+        },
+    }
+    changed_metadata = {
+        **payload,
+        "generated_at": "2026-11-06T10:00:00Z",
+        "trace_id": "trace-b",
+        "stock_selection_by_trader": {
+            "stable": {
+                "trace_id": "trace-b:stable",
+                "selected_symbols": ["000001.SZ"],
+            }
+        },
+    }
+    first_path = first_root / "2026-11-05_stock_selection_by_trader.json"
+    second_path = second_root / first_path.name
+    first_path.write_text(json.dumps(payload), encoding="utf-8")
+    second_path.write_text(json.dumps(changed_metadata), encoding="utf-8")
+
+    first = svc._content_digest_for_file_set(
+        root=first_root,
+        pattern="*_stock_selection_by_trader.json",
+        source_kind="selector_snapshot_root",
+        ignored_json_keys=frozenset({"generated_at", "trace_id"}),
+    )
+    second = svc._content_digest_for_file_set(
+        root=second_root,
+        pattern="*_stock_selection_by_trader.json",
+        source_kind="selector_snapshot_root",
+        ignored_json_keys=frozenset({"generated_at", "trace_id"}),
+    )
+    assert first["content_digest"] == second["content_digest"]
+
+    changed_metadata["stock_selection_by_trader"]["stable"]["selected_symbols"] = ["000002.SZ"]
+    second_path.write_text(json.dumps(changed_metadata), encoding="utf-8")
+    changed = svc._content_digest_for_file_set(
+        root=second_root,
+        pattern="*_stock_selection_by_trader.json",
+        source_kind="selector_snapshot_root",
+        ignored_json_keys=frozenset({"generated_at", "trace_id"}),
+    )
+    assert first["content_digest"] != changed["content_digest"]
 
 
 def test_policy_raw_equal_seat_account_seed_requires_four_full_50k_sleeves(
@@ -5335,6 +5453,44 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_requires_
     assert guard["status"] == "blocked"
     assert guard["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert guard["required_account_snapshot_root"] == "explicit_research_account_snapshot_root"
+
+
+def test_production_aligned_replay_rebuild_all_rejects_empty_account_snapshot_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    account_root = tmp_path / "research_account"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    account_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-01-05_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        alignment_mode="formal-current",
+        snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(account_root),
+        generated_plan_root_base=str(generated_root),
+        write_reports=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "account_snapshot_root_seed_missing"
+    guard = _require_json_path(report["results"], "account_snapshot_root_guard")
+    assert guard["status"] == "blocked"
+    assert guard["inspected_snapshot_count"] == 0
+    assert not generated_root.exists()
 
 
 def test_production_aligned_replay_marks_static_research_seed_for_rolling_reconstruction(

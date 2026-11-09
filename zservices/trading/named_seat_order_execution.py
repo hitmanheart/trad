@@ -405,6 +405,95 @@ def _build_execution_input_identity(
     return identity
 
 
+def interpret_execution_input_identity(
+    identity: Mapping[str, object],
+    *,
+    expected_plan_date: str | None = None,
+    expected_execution_date: str | None = None,
+    market_snapshot: Mapping[str, object] | None = None,
+    ordered_symbols: Sequence[str] = (),
+) -> JsonDict:
+    """Interpret one identity without rewriting its historical representation.
+
+    The adapter centralizes scope, digest, date, and V1/V2 daily-scope checks.
+    V1 remains read-only: an unclassifiable daily digest is reported as unknown
+    so callers can keep their existing fail-closed policy.
+    """
+    raw = dict(identity)
+    scope = str(raw.get("identity_scope") or "").strip()
+    if scope not in SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES:
+        return {"status": "invalid", "reason": "identity_scope_invalid", "scope": scope}
+    required: tuple[str, ...] = (
+        "digest",
+        "daily_digest",
+        "limit_digest",
+        "suspend_digest",
+        "calendar_digest",
+        "plan_set_digest",
+    )
+    if scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
+        required = (*required, "order_daily_digest")
+    for field in required:
+        value = raw.get(field)
+        if not isinstance(value, str) or len(value) != 64 or any(
+            character not in "0123456789abcdef" for character in value
+        ):
+            return {
+                "status": "invalid",
+                "reason": f"identity_field_invalid:{field}",
+                "scope": scope,
+            }
+    optional_digest = raw.get("market_snapshot_digest")
+    if optional_digest is not None and (
+        not isinstance(optional_digest, str)
+        or len(optional_digest) != 64
+        or any(character not in "0123456789abcdef" for character in optional_digest)
+    ):
+        return {
+            "status": "invalid",
+            "reason": "identity_field_invalid:market_snapshot_digest",
+            "scope": scope,
+        }
+    actual_digest = str(raw.pop("digest"))
+    if _canonical_sha256(raw) != actual_digest:
+        return {"status": "invalid", "reason": "identity_digest_mismatch", "scope": scope}
+    if expected_plan_date is not None and str(raw.get("plan_date") or "") != str(expected_plan_date):
+        return {"status": "invalid", "reason": "identity_plan_date_mismatch", "scope": scope}
+    if expected_execution_date is not None and str(raw.get("execution_date") or "") != str(expected_execution_date):
+        return {"status": "invalid", "reason": "identity_execution_date_mismatch", "scope": scope}
+    if raw.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS:
+        return {"status": "invalid", "reason": "identity_execution_semantics_invalid", "scope": scope}
+
+    daily_scope = "unknown"
+    if market_snapshot is not None:
+        daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
+        symbols = sorted({str(symbol).strip() for symbol in ordered_symbols if str(symbol).strip()})
+        if any(symbol not in daily_by_symbol for symbol in symbols):
+            return {"status": "invalid", "reason": "identity_order_symbol_coverage_missing", "scope": scope}
+        order_daily_digest = _canonical_sha256(
+            {symbol: daily_by_symbol[symbol] for symbol in symbols}
+        )
+        if scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
+            if str(identity.get("order_daily_digest") or "") != order_daily_digest:
+                return {"status": "invalid", "reason": "identity_order_daily_digest_mismatch", "scope": scope}
+            daily_scope = "order_projection"
+        else:
+            full_daily_digest = _canonical_sha256(daily_by_symbol)
+            observed_daily_digest = str(identity.get("daily_digest") or "")
+            if observed_daily_digest == full_daily_digest:
+                daily_scope = "full"
+            elif observed_daily_digest == order_daily_digest:
+                daily_scope = "order_projection"
+            else:
+                daily_scope = "unknown"
+    return {
+        "status": "ok",
+        "scope": scope,
+        "daily_scope": daily_scope,
+        "identity": dict(identity),
+    }
+
+
 def _seed_venue_from_snapshot(
     *,
     seat_id: str,
@@ -742,4 +831,5 @@ __all__ = [
     "NamedSeatExecutionMarketSnapshotProvider",
     "build_named_seat_execution_market_snapshot",
     "execute_named_seat_orders_at_open",
+    "interpret_execution_input_identity",
 ]

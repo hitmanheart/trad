@@ -611,6 +611,7 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         _resolve_recent_fair25d_freshness_status(
             {
                 **dict(summary),
+                "compare_window_start": str(identity.get("window_start") or ""),
                 "compare_window_end": str(identity.get("window_end") or ""),
                 "promotion_metric_scope_facts": recent_facts,
             }
@@ -1512,6 +1513,49 @@ def _resolve_formal_temporal_oos_status(
     invalid_seen = False
     strict_recent = bool(strict_recent_identity)
     raw_summary = _schedule_mapping(policy_raw_compare.get("compare_summary"))
+    canonical = resolve_policy_raw_qualification_facts(policy_raw_compare)
+    if str(canonical.get("qualification_source") or "") == "policy_raw_compare":
+        temporal = _schedule_mapping(canonical.get("temporal_oos_qualification"))
+        incumbent = _schedule_mapping(canonical.get("incumbent_fairness_window_qualification"))
+        expected_training = _parse_iso_date(training_as_of_date)
+        expected_start = _parse_iso_date(policy_raw_compare.get("compare_window_start"))
+        expected_end = _parse_iso_date(policy_raw_compare.get("compare_window_end"))
+        status = str(temporal.get("status") or canonical.get("temporal_oos_status") or "").strip().lower()
+        if expected_training is None or expected_start is None or expected_end is None or not status:
+            return ""
+        if status == "research_current_overlap":
+            training_cutoff = _parse_iso_date(temporal.get("challenger_training_as_of_date"))
+            compare_start = _parse_iso_date(temporal.get("compare_window_start"))
+            compare_end = _parse_iso_date(temporal.get("compare_window_end"))
+            if strict_recent and (
+                training_cutoff != expected_training
+                or compare_start != expected_start
+                or compare_end != expected_end
+                or compare_start is None
+                or compare_end is None
+                or compare_start > training_cutoff
+                or compare_end < compare_start
+            ):
+                return ""
+            return "research_current_overlap"
+        if status != "ok":
+            return ""
+        training_cutoff = _parse_iso_date(temporal.get("challenger_training_as_of_date"))
+        compare_start = _parse_iso_date(temporal.get("compare_window_start"))
+        compare_end = _parse_iso_date(temporal.get("compare_window_end"))
+        if not (
+            training_cutoff == expected_training
+            and compare_start == expected_start
+            and compare_end == expected_end
+            and compare_start is not None
+            and compare_end is not None
+            and compare_end >= compare_start > training_cutoff
+            and temporal.get("can_be_used_for_replace_decision") is True
+        ):
+            return ""
+        if incumbent and incumbent.get("can_be_used_for_replace_decision") is not True:
+            return ""
+        return "ok"
     for summary in (challenger_summary, raw_summary):
         formal_reference = _schedule_mapping(summary.get("formal_reference_eval"))
         execution_evidence = _schedule_mapping(summary.get("policy_raw_execution_evidence"))
@@ -1667,6 +1711,87 @@ def _apply_temporal_oos_qualification(
     out["can_be_used_for_replace_decision"] = False
     out["reason"] = str(temporal["reason"])
     return out
+
+
+def build_policy_raw_qualification_facts(
+    *,
+    challenger_fairness: Mapping[str, object] | None,
+    incumbent_fairness: Mapping[str, object] | None,
+    promotion_metric_scope: str,
+    recent_fair25d_status: str,
+    recent_fair25d_reason: str,
+) -> JsonDict:
+    """Produce the single current policy-RAW qualification fact.
+
+    Nested fairness nodes remain in old scorecards for historical reading, but
+    new compare results publish this top-level object once. Promotion readers
+    must use this object rather than selecting among copied nested summaries.
+    """
+    challenger = dict(challenger_fairness or {})
+    incumbent = dict(incumbent_fairness or {})
+    temporal = _dict_at(challenger, "temporal_oos_qualification")
+    scope = str(promotion_metric_scope or "unavailable").strip().lower() or "unavailable"
+    recent_status = str(recent_fair25d_status or "unavailable").strip().lower() or "unavailable"
+    temporal_status = str(
+        temporal.get("status") or challenger.get("temporal_oos_status") or ""
+    ).strip().lower()
+    eligible = bool(
+        scope == "recent_fair25d"
+        and recent_status == "ok"
+        and (
+            challenger.get("can_be_used_for_replace_decision") is True
+            or temporal_status == "research_current_overlap"
+        )
+        and incumbent.get("can_be_used_for_replace_decision") is True
+    )
+    return {
+        "status": "ok" if eligible else "unavailable",
+        "reason": (
+            "policy_raw_recent_fair25d_qualification_ready"
+            if eligible
+            else str(recent_fair25d_reason or challenger.get("reason") or "policy_raw_qualification_not_ready")
+        ),
+        "can_be_used_for_model_promotion": bool(eligible),
+        "can_be_used_for_replace_decision": bool(eligible),
+        "promotion_metric_scope": scope,
+        "recent_fair25d_status": recent_status,
+        "recent_fair25d_reason": str(recent_fair25d_reason or ""),
+        "temporal_oos_status": str(temporal_status or "missing"),
+        "temporal_oos_qualification": dict(temporal),
+        "challenger_fairness_window_qualification": challenger,
+        "incumbent_fairness_window_qualification": incumbent,
+        "facts_only": True,
+    }
+
+
+def resolve_policy_raw_qualification_facts(
+    compare: Mapping[str, object] | None,
+) -> JsonDict:
+    """Read the one current qualification node, with one legacy fallback.
+
+    The fallback is intentionally narrow and read-only. It supports old
+    sidecars while preventing a current gate from merging conflicting copies
+    from formal-reference, summary, and diagnostic branches.
+    """
+    node = dict(compare or {})
+    canonical = node.get("policy_raw_fairness_qualification")
+    if isinstance(canonical, Mapping):
+        return {**dict(canonical), "qualification_source": "policy_raw_compare"}
+    summary = _dict_at(node, "compare_summary")
+    evidence = _dict_at(summary, "policy_raw_execution_evidence")
+    legacy = evidence.get("fairness_window_qualification")
+    if isinstance(legacy, Mapping):
+        return {
+            **dict(legacy),
+            "qualification_source": "legacy_policy_raw_execution_evidence",
+            "legacy_read_only": True,
+        }
+    return {
+        "status": "unavailable",
+        "reason": "policy_raw_qualification_missing",
+        "qualification_source": "missing",
+        "facts_only": True,
+    }
 
 
 def _resolve_sector_calibration_temporal_status(

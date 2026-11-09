@@ -524,6 +524,25 @@ def test_download_single_day_records_status_write_failure_during_interruption(mo
     ]
 
 
+def test_download_single_day_rejects_research_iofast_before_status_write(monkeypatch) -> None:
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    status = _RecordingStatusManager()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.status_manager = status
+
+    with pytest.raises(RuntimeError, match="data_download_write_requires_scheduler_lane"):
+        DataDownloadWebService.download_single_day(
+            svc,
+            date="2026-11-03",
+            data_types=[DataType.CYQ_PERF],
+            force=True,
+            post_process_symbol=False,
+        )
+
+    assert status.progress == []
+    assert status.completed == []
+
+
 def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     _stub_raw_snapshot_coverage_success(monkeypatch)

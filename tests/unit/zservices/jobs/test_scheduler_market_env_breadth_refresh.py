@@ -26,7 +26,6 @@ def _require_mapping(value: object) -> dict[str, object]:
 
 def test_market_env_facts_refresh_also_refreshes_market_breadth(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    import zservices.data.data_download_web_service_helpers as download_helpers
     import zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_market_env_training as scheduler_market_env
     import zservices.market_env.daily_facts_runtime as daily_facts_runtime
     import zservices.market_env.market_breadth_service as market_breadth_service
@@ -109,7 +108,14 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(tmp_path, monkey
         "generate_raw_snapshot_coverage_audit_report",
         _fake_generate_raw_snapshot_coverage_audit_report,
     )
-    monkeypatch.setattr(download_helpers, "load_base_stock_pool_symbols", lambda: [])
+    class _DownloadService:
+        def load_base_stock_pool_symbols(self) -> list[str]:
+            return []
+
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: _DownloadService(),
+    )
 
     task = DataUpdateTask(
         task_id="daily_workflow_test_market_env_daily_facts",
@@ -164,9 +170,13 @@ def test_coverage_refresh_does_not_regress_or_replace_ssot_on_bad_report(
     original = '{"status":"success","inputs":{"end_day":"20261022"}}\n'
     out_path.write_text(original, encoding="utf-8")
     monkeypatch.setattr(mod, "json", json)
+    class _DownloadService:
+        def load_base_stock_pool_symbols(self) -> list[str]:
+            return ["000001.SZ", "600001.SH"]
+
     monkeypatch.setattr(
-        "zservices.data.data_download_web_service_helpers.load_base_stock_pool_symbols",
-        lambda: ["000001.SZ", "600001.SH"],
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: _DownloadService(),
     )
 
     def _report(**kwargs: object) -> dict[str, object]:

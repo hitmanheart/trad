@@ -86,3 +86,28 @@ def test_download_macro_v2_builds_long_fact_table(monkeypatch: pytest.MonkeyPatc
     assert df[df["indicator_name"] == "m2_yoy"].iloc[0]["frequency"] == "monthly"
     assert ("cn_cpi", {"start_m": "202501", "end_m": "202607"}) in calls
     assert ("shibor", {"start_date": "20250101", "end_date": "20260704"}) in calls
+
+
+def test_macro_month_column_matching_is_case_insensitive() -> None:
+    rows = TushareDownloadHandler._macro_monthly_rows(
+        df=pd.DataFrame([{"MONTH": "202610", "PMI010000": 50.1}]),
+        as_of_date="20261108",
+        api_name="cn_pmi",
+        period_col="MONTH",
+        indicator_map={"PMI010000": ("pmi_manufacturing", "index")},
+    )
+
+    assert rows.to_dict(orient="records") == [
+        {
+            "as_of_date": "20261108",
+            "period": "202610",
+            "frequency": "monthly",
+            "indicator_name": "pmi_manufacturing",
+            "value": 50.1,
+            "unit": "index",
+            "source": "tushare",
+            "api_name": "cn_pmi",
+            "schema_version": "macro_v2",
+            "publish_lag_policy": "available_as_reported",
+        }
+    ]

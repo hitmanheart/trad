@@ -70,6 +70,7 @@ from zservices.training.rl_training_runtime_training_setup_helpers import (
 )
 from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_data import (
+    build_formal_training_candidate_binding,
     _load_daily_selector_rankings,
     _load_candidate_pool,
     _load_candidate_snapshot_facts,
@@ -88,6 +89,40 @@ from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _resolve_formal_reference_current_selector_snapshot_root,
 )
 import zservices.training.rl_training_runtime_eval_flow_helpers as eval_flow_helpers
+
+
+def test_formal_candidate_binding_uses_canonical_selector_history_root_only_for_default_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    candidate_path = Path("runtime_data/candidate_history/2026-11-05_candidate_symbols_by_trader.json")
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text(
+        json.dumps({"request": {"stock_selector_version_id": "selector-v1"}}),
+        encoding="utf-8",
+    )
+
+    canonical = build_formal_training_candidate_binding(as_of_date="2026-11-05")
+    canonical_binding = canonical["formal_candidate_snapshot_binding"]
+    assert isinstance(canonical_binding, dict)
+    assert canonical_binding["source_snapshot_root"] == "runtime_data/stock_selection_history"
+    assert canonical_binding["expected_stock_selector_version_id"] == "selector-v1"
+
+    explicit = build_formal_training_candidate_binding(
+        as_of_date="2026-11-05",
+        candidate_snapshot_path=Path("runtime_data/research/frozen_candidate.json"),
+    )
+    explicit_binding = explicit["formal_candidate_snapshot_binding"]
+    assert isinstance(explicit_binding, dict)
+    assert "source_snapshot_root" not in explicit_binding
+
+    overridden = build_formal_training_candidate_binding(
+        as_of_date="2026-11-05",
+        source_snapshot_root="runtime_data/research/frozen_selector_history",
+    )
+    overridden_binding = overridden["formal_candidate_snapshot_binding"]
+    assert isinstance(overridden_binding, dict)
+    assert overridden_binding["source_snapshot_root"] == "runtime_data/research/frozen_selector_history"
 
 
 def test_real_run_binds_initial_risk_config_to_learning_and_eval_envs(
@@ -800,6 +835,49 @@ def test_rl_training_runtime_marks_manifest_failed_before_reraising_keyboard_int
     assert manifest["status"] == "failed"
     assert manifest["finished_at_utc"]
     assert manifest["error"] == "training_interrupted:KeyboardInterrupt"
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
+def test_rl_training_runtime_arms_failure_finalizer_before_initial_manifest_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    import zservices.training.rl_training_runtime as runtime_module
+
+    original_write_manifest = runtime_module._finalization_write_training_run_manifest
+    calls = 0
+
+    def _interrupt_on_initial_write(*, manifest: object, manifest_path: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise KeyboardInterrupt("received_SIGTERM")
+        original_write_manifest(manifest=manifest, manifest_path=manifest_path)
+
+    monkeypatch.setattr(
+        runtime_module,
+        "_finalization_write_training_run_manifest",
+        _interrupt_on_initial_write,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        _run_training_runtime_job(
+            trader_type="stable",
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+        )
+
+    manifests = list((runtime_dir / "training_runs").glob("*/manifest.json"))
+    assert len(manifests) == 1
+    manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    assert manifest["error"] == "training_interrupted:KeyboardInterrupt"
+    assert calls >= 2
     assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
 
 
@@ -4220,12 +4298,15 @@ def test_rl_training_runtime_executes_policy_raw_after_completed_final_before_re
         assert metadata_states[-1] == "final"
         assert "registry" not in events
         events.append("sidecar")
-        return {
-            "status": "error",
-            "reason": "forced_policy_raw_execution_failure",
-            "request_path": str(request_path),
-            "facts_only": True,
-        }
+        return eval_flow_helpers._persist_policy_raw_compare_result(
+            request_path=request_path,
+            outcome={
+                "status": "error",
+                "reason": "forced_policy_raw_execution_failure",
+                "request_path": str(request_path),
+                "facts_only": True,
+            },
+        )
 
     def _capture_publish(**_kwargs: object) -> tuple[dict[str, object], None]:
         events.append("registry")

@@ -342,7 +342,24 @@ def _history_replay_consistency(
         else:
             # Reuse the formal producer's read-only replay path. It may consult
             # local prices, but only cash/quantity/seat facts are compared.
-            replayed = snapshot_service._try_build_snapshot(as_of_date=as_of_date)
+            try:
+                replayed = snapshot_service._try_build_snapshot(as_of_date=as_of_date)
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                # Legacy archived ledgers may not satisfy the current event
+                # schema. Keep the health report read-only and explicit about
+                # the missing recovery evidence instead of aborting the audit.
+                unverifiable.append(
+                    {
+                        "as_of_date": as_of_date,
+                        "snapshot_path": snapshot_path.as_posix(),
+                        "replay_status": "error",
+                        "replay_reasons": [
+                            "legacy_event_schema_unverifiable",
+                            f"{type(exc).__name__}:{exc}",
+                        ],
+                    }
+                )
+                continue
             replay_reasons_raw = replayed.get("reasons")
             replay_reasons = (
                 [str(item) for item in replay_reasons_raw if str(item)]
@@ -486,6 +503,11 @@ def build_accounting_health_report(root: Path) -> JsonObject:
         epoch=epoch,
         events=events,
     )
+    if int(history_consistency.get("unverifiable_date_count") or 0) > 0:
+        warnings.append(
+            "accounting_history_replay_unverifiable:"
+            + str(history_consistency.get("unverifiable_date_count") or 0)
+        )
     snapshot_service = AccountSnapshotService(
         ledger=AccountLedger(paths=AccountLedgerPaths(base_dir=accounting_dir)),
         snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),

@@ -19,6 +19,7 @@ from share.contracts.model_version_contracts import (
 from zservices.training.rl_training_runtime_schedule import (
     _parse_iso_date,
     _resolve_formal_temporal_oos_status,
+    _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
     extract_policy_raw_consensus_identity,
     validate_cross_seed_training_input_identity,
@@ -325,110 +326,6 @@ def _resolve_formal_promotion_metric_scope(
     # from a separate temporal field: legacy/flattened payloads can carry
     # valid-looking dates while their summary metrics came from overlap.
     return "unavailable"
-
-
-def _resolve_recent_fair25d_freshness_status(
-    challenger_summary: Mapping[str, object],
-) -> tuple[str, str]:
-    """Validate explicit freshness facts required by the recent-F25D lane."""
-    facts = _as_dict(challenger_summary.get("promotion_metric_scope_facts"))
-    if not facts:
-        # Sidecar writers historically nested normalized fields under
-        # ``compare_summary``.  Read that existing shape without inferring
-        # freshness from filenames or window dates.
-        facts = _as_dict(
-            _as_dict(challenger_summary.get("compare_summary")).get(
-                "promotion_metric_scope_facts"
-            )
-        )
-    if str(facts.get("freshness_status") or "").strip().lower() != "ok":
-        return "unavailable", "recent_fair25d_freshness_status_missing"
-    if (
-        str(facts.get("preflight_status") or "").strip().lower() != "success"
-        or str(facts.get("freshness_source") or "").strip()
-        != "recent_fair25d_preflight.latest_complete_trade_date"
-    ):
-        return "unavailable", "recent_fair25d_preflight_source_invalid"
-    latest_mature = str(
-        facts.get("latest_mature_trading_day")
-        or facts.get("latest_completed_trading_day")
-        or ""
-    ).strip()
-    window_end = str(facts.get("evaluation_end") or facts.get("compare_window_end") or "").strip()
-    window_start = str(facts.get("evaluation_window_start") or "").strip()
-    training_as_of = str(facts.get("training_as_of_date") or "").strip()
-    summary_window_end = str(
-        challenger_summary.get("window_end")
-        or challenger_summary.get("compare_window_end")
-        or _as_dict(challenger_summary.get("compare_summary")).get("window_end")
-        or _as_dict(challenger_summary.get("compare_summary")).get("compare_window_end")
-        or ""
-    ).strip()
-    summary_window_start = str(
-        challenger_summary.get("window_start")
-        or challenger_summary.get("compare_window_start")
-        or _as_dict(challenger_summary.get("compare_summary")).get("window_start")
-        or _as_dict(challenger_summary.get("compare_summary")).get("compare_window_start")
-        or ""
-    ).strip()
-    raw_lag = facts.get("trading_day_lag")
-    raw_max_lag = facts.get("max_trading_day_lag", 3)
-    if type(raw_lag) is not int or type(raw_max_lag) is not int:
-        return "unavailable", "recent_fair25d_trading_day_lag_missing"
-    lag = raw_lag
-    max_lag = raw_max_lag
-    if not latest_mature or not window_end or not window_start or not training_as_of:
-        return "unavailable", "recent_fair25d_freshness_dates_missing"
-    latest_date = _parse_iso_date(latest_mature)
-    window_end_date = _parse_iso_date(window_end)
-    window_start_date = _parse_iso_date(window_start)
-    training_date = _parse_iso_date(training_as_of)
-    if (
-        latest_date is None
-        or window_end_date is None
-        or window_start_date is None
-        or training_date is None
-        or window_end_date > latest_date
-        or window_start_date >= window_end_date
-        or not summary_window_end
-        or summary_window_end != window_end
-        or not summary_window_start
-        or summary_window_start != window_start
-    ):
-        return "unavailable", "recent_fair25d_freshness_dates_invalid"
-    temporal_status = str(facts.get("temporal_status") or "").strip().lower()
-    expected_temporal_status = (
-        "research_current_overlap"
-        if window_start_date <= training_date
-        else "ok"
-    )
-    if temporal_status and temporal_status != expected_temporal_status:
-        return "unavailable", "recent_fair25d_temporal_status_mismatch"
-    if expected_temporal_status == "research_current_overlap" and not temporal_status:
-        return "unavailable", "recent_fair25d_temporal_status_missing"
-    raw_calendar_days = facts.get("calendar_trading_days")
-    calendar_days: list[str] = []
-    if isinstance(raw_calendar_days, list):
-        for value in raw_calendar_days:
-            parsed = _parse_iso_date(value)
-            if parsed is None or parsed.isoformat() != str(value):
-                return "unavailable", "recent_fair25d_calendar_dates_invalid"
-            calendar_days.append(parsed.isoformat())
-    if (
-        max_lag != 3
-        or lag < 0
-        or lag > max_lag
-        or not calendar_days
-        or calendar_days != sorted(set(calendar_days))
-        or calendar_days[0] != window_end
-        or calendar_days[-1] != latest_mature
-        or len(calendar_days) - 1 != lag
-        or temporal_status not in {"", "ok", "research_current_overlap"}
-    ):
-        return "stale", "recent_fair25d_window_older_than_three_trading_days"
-    if str(facts.get("selection_policy") or "").strip().lower() != "pre_registered_single_candidate":
-        return "unavailable", "recent_fair25d_selection_policy_missing"
-    return "ok", "recent_fair25d_fresh_and_pre_registered"
 
 
 def _resolve_recent_fair25d_compare_binding_status(

@@ -33,6 +33,15 @@ _ARTIFACT_IDENTITIES = frozenset(
 FORMAL_ARTIFACT_IDENTITIES = frozenset(
     identity for identity in _ARTIFACT_IDENTITIES if identity.startswith("formal_")
 )
+ACTIVE_ARTIFACT_IDENTITIES = frozenset(
+    {
+        "research_policy_raw_protected",
+        "research_formal_current_protected",
+    }
+)
+HISTORICAL_ARTIFACT_IDENTITIES = frozenset(
+    identity for identity in _ARTIFACT_IDENTITIES if identity != "unknown_unclassified"
+)
 
 
 def _input_text(inputs: Mapping[str, object], key: str) -> str:
@@ -60,6 +69,90 @@ def resolve_offline_eval_artifact_identity(report: Mapping[str, object]) -> Json
         "artifact_identity": "unknown_unclassified",
         "reason": "missing_artifact_identity",
         "identity_source": "artifact_identity",
+    }
+
+
+def resolve_offline_eval_artifact_view(
+    report: Mapping[str, object],
+    *,
+    view: str,
+) -> JsonDict:
+    """Resolve an artifact for one explicit lifecycle view.
+
+    ``active`` is reserved for protected research artifacts that a current
+    resolver may consume. ``history`` accepts any explicitly identified
+    artifact, including an active snapshot used for audit, but never an
+    unclassified payload. This keeps a history file from silently becoming a
+    current plan or qualification input.
+    """
+    normalized_view = str(view or "").strip().lower()
+    if normalized_view not in {"active", "history"}:
+        return {
+            "status": "invalid",
+            "reason": "offline_eval_artifact_view_invalid",
+            "view": normalized_view,
+            "facts_only": True,
+        }
+    identity = resolve_offline_eval_artifact_identity(report)
+    artifact_identity = str(identity.get("artifact_identity") or "unknown_unclassified")
+    allowed = (
+        artifact_identity in ACTIVE_ARTIFACT_IDENTITIES
+        if normalized_view == "active"
+        else artifact_identity in HISTORICAL_ARTIFACT_IDENTITIES
+    )
+    return {
+        **identity,
+        "status": "ok" if allowed else "unavailable",
+        "reason": (
+            "active_artifact_identity_allowed"
+            if normalized_view == "active" and allowed
+            else "historical_artifact_identity_allowed"
+            if normalized_view == "history" and allowed
+            else "artifact_identity_not_allowed_for_view"
+        ),
+        "view": normalized_view,
+        "facts_only": True,
+    }
+
+
+def resolve_offline_eval_artifact_path(
+    artifacts: Mapping[str, object],
+    *,
+    view: str,
+) -> tuple[str, JsonDict, JsonDict]:
+    """Read one scorecard path through the active/history boundary.
+
+    The writer may expose both a run-scoped research snapshot and a history
+    path. A current consumer must use the run-scoped snapshot; a history
+    consumer may use either explicitly identified path. No mtime or filename
+    fallback is allowed.
+    """
+    normalized_view = str(view or "").strip().lower()
+    keys = ("research_snapshot", "history") if normalized_view == "active" else ("history", "research_snapshot")
+    for key in keys:
+        path_text = str(artifacts.get(key) or "").strip()
+        if not path_text:
+            continue
+        try:
+            from pathlib import Path
+
+            path = Path(path_text)
+            if not path.is_file():
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, Mapping):
+            continue
+        view_result = resolve_offline_eval_artifact_view(payload, view=normalized_view)
+        if str(view_result.get("status") or "") != "ok":
+            continue
+        return str(path), dict(payload), view_result
+    return "", {}, {
+        "status": "unavailable",
+        "reason": "offline_eval_artifact_for_view_missing",
+        "view": normalized_view,
+        "facts_only": True,
     }
 
 
@@ -120,6 +213,10 @@ def stamp_offline_eval_artifact_identity(
     artifacts = _json_dict(payload.get("artifacts"))
     artifacts.pop("report_content_identity", None)
     identity_payload = dict(payload)
+    # Provenance is derived metadata and is excluded by the reader when
+    # validating the content identity. Exclude an older copy as well so
+    # repeated stamping remains idempotent.
+    identity_payload.pop("report_provenance", None)
     identity_payload["artifacts"] = artifacts
     encoded = json.dumps(
         identity_payload,
@@ -475,7 +572,9 @@ def filter_formal_artifact_reports(
 
 
 __all__ = [
+    "ACTIVE_ARTIFACT_IDENTITIES",
     "FORMAL_ARTIFACT_IDENTITIES",
+    "HISTORICAL_ARTIFACT_IDENTITIES",
     "REPORT_PROVENANCE_SCHEMA_VERSION",
     "OFFLINE_EVAL_SCORECARD_CONTENT_IDENTITY_SCOPE",
     "OFFLINE_EVAL_SCORECARD_CONTENT_REVISION",
@@ -484,6 +583,8 @@ __all__ = [
     "get_offline_eval_plan_root",
     "is_formal_artifact_identity",
     "resolve_offline_eval_artifact_identity",
+    "resolve_offline_eval_artifact_path",
+    "resolve_offline_eval_artifact_view",
     "stamp_offline_eval_artifact_identity",
     "summarize_offline_eval_history_sources",
     "validate_report_provenance",

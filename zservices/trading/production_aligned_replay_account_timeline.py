@@ -19,15 +19,15 @@ from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSI
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
 from zservices.trading.named_seat_order_execution import (
-    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
-    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION,
     NAMED_SEAT_EXECUTION_SEMANTICS,
+    SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES,
     NamedSeatExecutionMarketSnapshotProvider,
     _build_execution_input_identity,
     _normalise_execution_market_snapshot,
     build_named_seat_execution_market_snapshot,
     execute_named_seat_orders_at_open,
+    interpret_execution_input_identity,
 )
 
 JsonDict = dict[str, object]
@@ -880,46 +880,47 @@ def _unified_a_execution_receipt_from_events(
             or counts["blocked_buy_count"] + counts["skipped_sell_count"] != counts["rejected_count"]
             or counts["partial_fill_count"] > counts["fill_count"]):
         raise ValueError("unified_a_execution_receipt_counts_invalid")
-    execution_identity = _dict_or_empty(payload.get("execution_input_identity"))
+    raw_execution_identity = _dict_or_empty(payload.get("execution_input_identity"))
+    market_snapshot_raw = payload.get("execution_market_snapshot")
+    market_snapshot_context = (
+        dict(market_snapshot_raw)
+        if isinstance(market_snapshot_raw, Mapping) and market_snapshot_raw
+        else None
+    )
+    identity_interpretation = interpret_execution_input_identity(
+        raw_execution_identity,
+        expected_plan_date=plan_date,
+        expected_execution_date=execution_date,
+        market_snapshot=market_snapshot_context,
+        ordered_symbols=[
+            str(_dict_or_empty(row).get("symbol") or _dict_or_empty(row).get("asset_id") or "").strip()
+            for row in orders
+            if str(_dict_or_empty(row).get("symbol") or _dict_or_empty(row).get("asset_id") or "").strip()
+        ],
+    )
+    if identity_interpretation.get("status") != "ok":
+        if identity_interpretation.get("reason") == "identity_order_daily_digest_mismatch":
+            raise ValueError("unified_a_execution_receipt_order_daily_digest_invalid")
+        raise ValueError("unified_a_execution_receipt_input_invalid")
+    execution_identity = dict(raw_execution_identity)
     quantity_version = execution_identity.get("buy_quantity_contract_version", "")
     if not isinstance(quantity_version, str) or quantity_version not in {"", BUY_QUANTITY_CONTRACT_VERSION}:
         raise ValueError("unified_a_execution_receipt_buy_quantity_contract_invalid")
     digest = execution_identity.pop("digest", None)
     commission, slippage = _resolve_plan_cost_model([plan])
+    identity_scope = execution_identity.get("identity_scope")
     required_digests: tuple[str, ...] = (
         "daily_digest", "limit_digest", "suspend_digest", "calendar_digest",
         "market_snapshot_digest", "plan_set_digest",
     )
-    identity_scope = execution_identity.get("identity_scope")
-    if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
-        required_digests = (*required_digests, "order_daily_digest")
     if any(
         not isinstance(execution_identity.get(key), str)
         or not re.fullmatch(r"[0-9a-f]{64}", str(execution_identity.get(key)))
         for key in required_digests
     ):
         raise ValueError("unified_a_execution_receipt_input_invalid")
-    if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
-        market_snapshot = _dict_or_empty(payload.get("execution_market_snapshot"))
-        daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
-        ordered_symbols = sorted(
-            {
-                str(_dict_or_empty(row).get("symbol") or _dict_or_empty(row).get("asset_id") or "").strip()
-                for row in orders
-                if str(_dict_or_empty(row).get("symbol") or _dict_or_empty(row).get("asset_id") or "").strip()
-            }
-        )
-        ordered_daily = {symbol: daily_by_symbol[symbol] for symbol in ordered_symbols if symbol in daily_by_symbol}
-        if (
-            len(ordered_daily) != len(ordered_symbols)
-            or execution_identity.get("order_daily_digest") != _digest_payload(ordered_daily)
-        ):
-            raise ValueError("unified_a_execution_receipt_order_daily_digest_invalid")
     if (not isinstance(digest, str) or _digest_payload(execution_identity) != digest
-            or identity_scope not in {
-                NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
-                NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
-            }
+            or identity_scope not in SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES
             or execution_identity.get("execution_semantics") != NAMED_SEAT_EXECUTION_SEMANTICS
             or execution_identity.get("plan_date") != plan_date
             or execution_identity.get("execution_date") != execution_date
@@ -997,6 +998,16 @@ def inspect_static_research_seed_account_root(*, account_root: Path) -> JsonDict
         if is_known_static_source and static_marker_ok and bool(evidence.get("not_governed_safe")):
             static_seed_count += 1
     static_seed_only = inspected > 0 and static_seed_count == inspected
+    if inspected == 0:
+        return {
+            "status": "blocked",
+            "reason": "account_snapshot_root_seed_missing",
+            "account_snapshot_root": str(account_root).replace("\\", "/"),
+            "snapshot_history_dir": str(history_dir).replace("\\", "/"),
+            "inspected_snapshot_count": 0,
+            "static_research_seed_snapshot_count": 0,
+            "facts_only": True,
+        }
     return {
         "status": "requires_rolling_reconstruction" if static_seed_only else "ok",
         "reason": "static_research_initial_cash_snapshots" if static_seed_only else "ok",

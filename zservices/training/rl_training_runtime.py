@@ -2407,8 +2407,6 @@ def run_scheduled_trader_rl_training_job(
             "disabled_reason": "not_evaluated_yet",
         },
     )
-    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
-
     history_path = runtime_dir / "training_history.json"
     env1: object | None = None
     env2: object | None = None
@@ -2417,6 +2415,9 @@ def run_scheduled_trader_rl_training_job(
     final_artifact_metadata: JsonDict = {}
 
     try:
+        # Persist the initial manifest only after the unified failure finalizer is armed.
+        # A termination during preflight must not leave an unfinalizable ``running`` file.
+        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
         _validate_formal_repeat_prepared_data_identity(meta=meta)
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)
         compare_cfg = _resolve_compare_config(meta)

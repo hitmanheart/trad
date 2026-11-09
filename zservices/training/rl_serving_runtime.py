@@ -1251,6 +1251,13 @@ def predict_trader_rl_target_rows(
             symbol_to_df={sym: safe_symbol_to_df[sym] for sym in active_symbols},
             as_of_date=as_of_date, window_size=max(1, _safe_int_or_default(bundle_meta.get("window_size"), 20)),
             observation_switches=observation_switches,
+            cyq_features_contract_explicit=bool(
+                "enable_cyq_features" in bundle_observation_contract
+                or _safe_int_or_default(
+                    _as_dict(bundle_observation_contract.get("feature_group_counts")).get("cyq"),
+                    0,
+                ) > 0
+            ),
         )
     except ValueError as exc:
         raise TraderRlServingRuntimeError(str(exc)) from exc

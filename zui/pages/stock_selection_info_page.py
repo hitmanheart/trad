@@ -207,11 +207,17 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
         st.caption(f"期望来源：`{str(readout.get('manifest_path') or '-')}`")
         return
 
-    decision = _as_json_dict(auto_promotion.get("decision"))
-    current_after = _as_json_dict(auto_promotion.get("current_after"))
     current_version = str(readout.get("current_version_id") or "")
-    receipt_version = str(decision.get("version_id_after") or current_after.get("version_id") or "")
-    replaced_by_latest_receipt = bool(decision.get("auto_adopted")) and receipt_version == current_version
+    available_traders = {
+        str(_as_json_dict(raw_row).get("Trader") or "").strip().lower()
+        for raw_row in _as_list(readout.get("rows"))
+        if str(_as_json_dict(raw_row).get("Trader") or "").strip()
+    }
+    promoted_traders = _promoted_traders_from_receipt(
+        auto_promotion=auto_promotion,
+        current_version_id=current_version,
+        available_traders=available_traders,
+    )
     cols = st.columns(3)
     cols[0].metric("最后训练时间", _safe_metric_text(readout.get("training_timestamp")))
     cols[1].metric(
@@ -231,7 +237,11 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
             {
                 "Trader": row.get("Trader"),
                 "模型产物": row.get("模型产物"),
-                "最后训练后晋级新模型": _yes_no_text(replaced_by_latest_receipt),
+                "最后训练后晋级新模型": (
+                    "是"
+                    if str(row.get("Trader") or "").strip().lower() in promoted_traders
+                    else "否（保留现任）"
+                ),
                 "模型目标持有期（未来）": row.get("模型目标持有期（未来）"),
                 "实际评估窗口": row.get("实际评估窗口"),
                 "可交易候选池（模型评估）": row.get("可交易候选池（模型评估）"),
@@ -373,6 +383,31 @@ def _safe_int(value: object, *, default: int = 0) -> int:
 
 def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
+
+
+def _promoted_traders_from_receipt(
+    *,
+    auto_promotion: JsonDict,
+    current_version_id: str,
+    available_traders: set[str],
+) -> set[str]:
+    """Return only the trader seats adopted by the current promotion receipt."""
+    decision = _as_json_dict(auto_promotion.get("decision"))
+    current_after = _as_json_dict(auto_promotion.get("current_after"))
+    receipt_version = str(
+        decision.get("version_id_after") or current_after.get("version_id") or ""
+    ).strip()
+    if not bool(decision.get("auto_adopted")) or receipt_version != str(current_version_id):
+        return set()
+    raw_targets = decision.get("target_trader_types")
+    if isinstance(raw_targets, list):
+        return {
+            str(item).strip().lower()
+            for item in raw_targets
+            if str(item).strip().lower() in available_traders
+        }
+    # Older whole-manifest receipts have no target list; preserve their meaning.
+    return set(available_traders)
 
 
 _SELECTOR_CONFIG_LABELS = {

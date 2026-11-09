@@ -9,7 +9,6 @@ import hashlib
 import json
 import time
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -174,15 +173,10 @@ def _load_formal_repeat_resume_context(
         as_of_date=evaluation_end, horizon_days=25,
     ) if evaluation_end else []
     try:
-        window_is_valid_for_scope = (
-            promotion_scope == "recent_fair25d"
-            and date.fromisoformat(canonical_days[0]) > date.fromisoformat(training_date)
-        )
         dates_valid = bool(
             len(canonical_days) == 25
             and evaluation_days == canonical_days
             and canonical_days[-1] == evaluation_end
-            and window_is_valid_for_scope
         )
     except ValueError:
         dates_valid = False
@@ -203,8 +197,22 @@ def _load_formal_repeat_resume_context(
         result_facts = result.get("promotion_metric_scope_facts")
         request_facts = request_facts if isinstance(request_facts, dict) else {}
         result_facts = result_facts if isinstance(result_facts, dict) else {}
+        freshness_fact_keys = (
+            "freshness_status",
+            "preflight_status",
+            "freshness_source",
+            "latest_mature_trading_day",
+            "evaluation_end",
+            "evaluation_window_start",
+            "training_as_of_date",
+            "trading_day_lag",
+            "max_trading_day_lag",
+            "calendar_trading_days",
+            "temporal_status",
+            "selection_policy",
+        )
         if (
-            request_facts != result_facts
+            any(request_facts.get(key) != result_facts.get(key) for key in freshness_fact_keys)
             or _resolve_recent_fair25d_freshness_status(
                 {
                     "window_start": str(request.get("evaluation_window_start") or ""),
@@ -1759,13 +1767,37 @@ def _merge_parallel_child_batch_results(
             child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
             child_record["child_result_path"] = str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
             raw_batch_node = batch_nodes.get(str(tt))
-            results_by_trader[str(tt)] = (
+            merged_node = (
                 raw_batch_node
                 if isinstance(raw_batch_node, dict)
                 else results_by_trader.get(str(tt), {})
             )
+            if not isinstance(merged_node, dict):
+                merged_node = {}
+            else:
+                merged_node = dict(merged_node)
+            if int(child_record["returncode"]) != 0:
+                failure_reason = f"child_process_returncode_{int(child_record['returncode'])}"
+                stderr = str(child_node.get("stderr") or "").strip()
+                merged_node["status"] = "failed"
+                merged_node["failure_reason"] = failure_reason
+                if stderr:
+                    merged_node["error"] = stderr
+                child_record["failure_reason"] = failure_reason
+            results_by_trader[str(tt)] = merged_node
         except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS as exc:
             child_record["extract_error"] = str(exc)
+            if int(child_record["returncode"]) != 0:
+                failure_reason = f"child_process_returncode_{int(child_record['returncode'])}"
+                stderr = str(child_node.get("stderr") or "").strip()
+                failed_node = results_by_trader.get(str(tt), {})
+                failed_node = dict(failed_node) if isinstance(failed_node, dict) else {}
+                failed_node["status"] = "failed"
+                failed_node["failure_reason"] = failure_reason
+                if stderr:
+                    failed_node["error"] = stderr
+                results_by_trader[str(tt)] = failed_node
+                child_record["failure_reason"] = failure_reason
         child_batches.append(child_record)
         write_results()
     results["results_by_trader_type"] = results_by_trader

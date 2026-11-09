@@ -1,4 +1,6 @@
 import ast
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -6,6 +8,7 @@ import pytest
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
     prune_stale_active_training_tasks,
+    reconcile_orphan_training_run_manifests,
     upsert_active_training_task,
 )
 
@@ -20,6 +23,7 @@ def test_training_activity_runtime_import_surface_stays_allowlisted() -> None:
         Path("tools/run_rl_manual_compat_training.py"),
         Path("tools/run_rl_training_from_schedule.py"),
         Path("tools/show_rl_training_progress.py"),
+        Path("zservices/jobs/data_update_scheduler/__main__.py"),
         Path("zui/services/rl_training_data_service.py"),
         Path("zui/services/system_overview_operations.py"),
     }
@@ -52,10 +56,112 @@ def test_training_activity_runtime_import_surface_stays_allowlisted() -> None:
                     violations.append(f"{relative_path.as_posix()}: from {runtime_module} import ...")
 
     assert not violations, (
-        "training_activity_runtime 只允许训练 CLI/progress helper 与 UI/readout 消费；"
+        "training_activity_runtime 只允许训练 CLI/progress helper、启动恢复与 UI/readout 消费；"
         "不得把 active_training_tasks facts-only 状态接入正式调度裁决、模型发布或交易链路。\n"
         + "\n".join(violations)
     )
+
+
+def test_reconcile_orphan_training_run_manifest_closes_failed_runtime_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "rl_stable_orphan"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "manifest.json").write_text(
+        '{"run_id":"rl_stable_orphan","created_at_utc":"2026-03-23T00:00:00Z",'
+        '"status":"running","trader_type":"stable","metadata":{}}\n',
+        encoding="utf-8",
+    )
+    progress_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_progress"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    (progress_dir / "rl_stable_orphan.json").write_text('{"status":"running"}\n', encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: True,
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime.best_effort_write_run_receipt",
+        lambda **kwargs: "runtime_data/tmp/run_receipts/orphan.json",
+    )
+
+    result = reconcile_orphan_training_run_manifests(
+        now=datetime(2026, 3, 23, 1, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["recovered_count"] == 1
+    manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    assert manifest["error"] == "training_interrupted:orphaned_runtime_manifest"
+    progress = json.loads((progress_dir / "rl_stable_orphan.json").read_text(encoding="utf-8"))
+    assert progress["status"] == "failed"
+
+
+def test_reconcile_orphan_training_run_manifest_preserves_current_registry_reference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "rl_stable_current"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        '{"run_id":"rl_stable_current","created_at_utc":"2026-03-23T00:00:00Z",'
+        '"status":"running","trader_type":"stable"}\n',
+        encoding="utf-8",
+    )
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        '{"incumbents":{"stable":{"manifest_path":"/app/'
+        + str(manifest_path.relative_to(tmp_path)).replace("\\", "/")
+        + '"}}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: True,
+    )
+
+    result = reconcile_orphan_training_run_manifests(
+        registry_path=registry_path,
+        now=datetime(2026, 3, 23, 1, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["recovered_count"] == 0
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["status"] == "running"
+
+
+def test_reconcile_orphan_training_run_manifests_scans_explicit_legacy_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = tmp_path / "runtime_data" / "research" / "optuna" / "study" / "trial" / "training_runs" / "rl_trend_orphan"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        '{"run_id":"rl_trend_orphan","created_at_utc":"2026-03-23T00:00:00Z",'
+        '"status":"running","trader_type":"trend"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: True,
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime.best_effort_write_run_receipt",
+        lambda **kwargs: "runtime_data/tmp/run_receipts/orphan.json",
+    )
+
+    result = reconcile_orphan_training_run_manifests(
+        training_runs_roots=(tmp_path / "runtime_data" / "research" / "optuna",),
+        now=datetime(2026, 3, 23, 1, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["recovered_count"] == 1
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["status"] == "failed"
 
 
 def test_prune_stale_active_training_tasks_removes_finished_batch(

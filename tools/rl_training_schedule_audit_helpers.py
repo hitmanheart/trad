@@ -1907,6 +1907,20 @@ def _build_stock_selection_quality_quickcheck(
                 "warning_traders": [],
                 "insufficient_traders": [],
             }
+        return {
+            "status": "unavailable",
+            "source_path": str(weekly_rollup_path.as_posix()),
+            "generated_at": str(payload.get("generated_at") or ""),
+            "as_of_date": str(payload.get("as_of_date") or ""),
+            "requested_as_of_date": str(as_of_date or ""),
+            "summary_line": "selector 周度质量总表当前没有可用窗口；不把该缺口误判为所有 trader 质量不足。",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_without_selector_quickcheck",
+            "by_trader": {},
+            "severe_traders": [],
+            "warning_traders": [],
+            "insufficient_traders": [],
+        }
 
     lane_order = [str(x).strip() for x in (payload.get("lane_order") or []) if str(x).strip()]
     if not lane_order:

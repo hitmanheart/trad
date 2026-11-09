@@ -497,6 +497,8 @@ def _execute_rl_policy_raw_oos_recheck(
         evaluation_end_date,
         "--execute-oos-recheck",
     ]
+    if task.metadata.get("post_training_oos_monitoring") is True:
+        command.append("--post-training-oos-monitor")
     try:
         proc = subprocess.run(command, capture_output=True, text=True, check=False)
         stdout_raw = str(proc.stdout or "").strip()

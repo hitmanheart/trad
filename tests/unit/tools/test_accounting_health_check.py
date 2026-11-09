@@ -244,6 +244,67 @@ def test_build_accounting_health_report_accepts_history_matching_ledger_replay(
     assert report["history_replay_consistency"]["mismatches"] == []
 
 
+def test_build_accounting_health_report_marks_legacy_history_unverifiable(
+    tmp_path: Path,
+) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    as_of_date = "2026-06-26"
+    snapshot = _base_snapshot(as_of_date=as_of_date, stable_cash=50000.0)
+    snapshot.update(
+        {
+            "cash": 200000.0,
+            "current_portfolio_value": 200000.0,
+            "seat_cash_by_id": {
+                "stable": 50000.0,
+                "trend": 50000.0,
+                "opportunistic": 50000.0,
+                "explorer": 50000.0,
+            },
+            "evidence": {
+                "account_epoch_initial_capital_seed": {"initial_capital": 200000.0}
+            },
+        }
+    )
+    _write_json(accounting_dir / "account_snapshot_last.json", snapshot)
+    _write_json(
+        accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json",
+        snapshot,
+    )
+    _write_json(
+        accounting_dir / "account_epoch.json",
+        {"reset_at": "2026-06-18", "initial_capital": 200000.0, "epoch_id": "epoch_test"},
+    )
+    (accounting_dir / "account_events.jsonl").write_text(
+        json.dumps(
+            {
+                "event_id": "legacy_fill",
+                "event_time": f"{as_of_date}T09:30:00+08:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": "AAA",
+                    "side": "buy",
+                    "quantity": 100.0,
+                    "price": 10.0,
+                    "source_scope": "official_team_plan",
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "ok"
+    assert report["summary"]["history_replay_unverifiable_date_count"] == 1
+    assert report["warnings"] == ["accounting_history_replay_unverifiable:1"]
+    assert report["history_replay_consistency"]["unverifiable"][0]["replay_reasons"][0] == (
+        "legacy_event_schema_unverifiable"
+    )
+
+
 def test_build_accounting_health_report_fails_when_history_drifted_from_ledger_replay(
     tmp_path: Path,
 ) -> None:

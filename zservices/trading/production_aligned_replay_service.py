@@ -40,10 +40,13 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
+    SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES,
     build_named_seat_execution_market_snapshot,
+    interpret_execution_input_identity,
 )
 from zservices.trading.offline_eval_history_source_policy import (
     build_report_provenance,
+    resolve_offline_eval_artifact_path,
     stamp_offline_eval_artifact_identity,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
@@ -201,6 +204,154 @@ def _dict_or_empty(value: object) -> JsonDict:
 def _dict_value_or_empty(mapping: Mapping[str, object], key: str) -> JsonDict:
     value = mapping.get(key)
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _build_replay_bound_market_env_evidence_by_date(
+    *,
+    bound_market_env_identity: Mapping[str, object],
+    trading_days: Sequence[str],
+    registry_path: str | None = None,
+) -> dict[str, JsonDict]:
+    """Project frozen per-seat MarketEnv facts into plan diagnostics.
+
+    RL serving already consumes the bound CSV frames through its context
+    manager.  Plan generation needs the same facts for diagnostics, but must
+    not read the mutable active pointer.  The stable seat is the existing
+    plan-level display representative; all enabled seats are still loaded and
+    validated before any day's evidence is returned.
+    """
+    from share.contracts.market_env_contracts import build_market_env_axis_probability_read
+    from zservices.market_env.daily_facts_runtime import load_bound_market_env_daily_facts_frame
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        _load_replay_serving_input_profile,
+    )
+
+    enabled: dict[str, JsonDict] = {
+        str(trader): dict(payload)
+        for trader, payload in bound_market_env_identity.items()
+        if isinstance(payload, Mapping) and str(payload.get("status") or "") != "disabled"
+    }
+    if not enabled:
+        return {}
+
+    def _as_float(value: object, default: float = 0.0) -> float:
+        try:
+            return float(str(value))
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+
+    def _probabilities(row: Mapping[str, object]) -> dict[str, float]:
+        raw = row.get("market_env_probability_distribution_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raw = {}
+        if not isinstance(raw, Mapping):
+            return {}
+        return {
+            str(key): max(0.0, min(1.0, _as_float(value)))
+            for key, value in raw.items()
+            if str(key).strip()
+        }
+
+    evidence_by_date: dict[str, JsonDict] = {}
+    feature_profile_by_trader: dict[str, str] = {}
+    if registry_path:
+        for trader in enabled:
+            meta, _ = _load_replay_serving_input_profile(
+                registry_path=str(registry_path), trader=str(trader)
+            )
+            market_features = _dict_or_empty(meta.get("market_env_features"))
+            preflight = _dict_or_empty(market_features.get("preflight"))
+            feature_profile = str(
+                preflight.get("feature_profile")
+                or _dict_or_empty(market_features.get("coverage")).get("feature_profile")
+                or ""
+            ).strip()
+            feature_profile_by_trader[trader] = feature_profile
+    for trading_day in trading_days:
+        day = str(trading_day)
+        rows_by_trader: dict[str, JsonDict] = {}
+        raw_rows_by_trader: dict[str, JsonDict] = {}
+        for trader, identity in enabled.items():
+            index_symbol = str(identity.get("index_symbol") or "").strip()
+            model_version_id = str(identity.get("model_version_id") or "").strip()
+            if not index_symbol or not model_version_id:
+                raise ValueError(f"replay_bound_market_env_identity_invalid:{trader}")
+            frame, diag = load_bound_market_env_daily_facts_frame(
+                index_symbol=index_symbol,
+                model_version_id=model_version_id,
+                required_start_date=day,
+                required_end_date=day,
+            )
+            if frame.empty:
+                raise ValueError(
+                    f"replay_bound_market_env_evidence_unavailable:{trader}:{diag.get('status')}"
+                )
+            raw_row = frame.iloc[-1].to_dict()
+            rows_by_trader[trader] = {
+                "status": "ready",
+                "model_version_id": model_version_id,
+                "index_symbol": index_symbol,
+                "trade_date": day,
+                "source": "replay_bound_market_env_daily_facts",
+                "binding_semantics": "immutable_consumer_model_version",
+                "loader_diag": dict(diag),
+            }
+            raw_rows_by_trader[trader] = {
+                str(key): value.item() if hasattr(value, "item") else value
+                for key, value in raw_row.items()
+            }
+
+        representative_trader = "stable" if "stable" in rows_by_trader else sorted(rows_by_trader)[0]
+        representative = rows_by_trader[representative_trader]
+        representative_row = raw_rows_by_trader[representative_trader]
+        feature_profile = feature_profile_by_trader.get(representative_trader, "")
+        probabilities = _probabilities(representative_row)
+        axis = build_market_env_axis_probability_read(probabilities)
+        evidence_by_date[day] = {
+            "status": "success",
+            "as_of_date": day,
+            "start_date": day,
+            "end_date": day,
+            "index_symbol": str(representative.get("index_symbol") or ""),
+            "model_version": str(representative.get("model_version_id") or ""),
+            "feature_profile": feature_profile,
+            "probability_distribution": probabilities,
+            "probability_market_top1": str(axis.get("probability_market_top1") or ""),
+            "probability_market_top1_probability": _as_float(axis.get("probability_market_top1_probability")),
+            "probability_market_top2_margin": _as_float(axis.get("probability_market_top2_margin")),
+            "probability_market_top2_margin_scope": str(axis.get("probability_market_top2_margin_scope") or ""),
+            "probability_direction_top1": str(axis.get("probability_direction_top1") or ""),
+            "probability_direction_top1_probability": _as_float(axis.get("probability_direction_top1_probability")),
+            "probability_direction_confidence": _as_float(axis.get("probability_direction_confidence")),
+            "probability_direction_top2_margin": _as_float(axis.get("probability_direction_top2_margin")),
+            "probability_volatility_top1": str(axis.get("probability_volatility_top1") or ""),
+            "probability_volatility_top1_probability": _as_float(axis.get("probability_volatility_top1_probability")),
+            "probability_volatility_confidence": _as_float(axis.get("probability_volatility_confidence")),
+            "probability_volatility_top2_margin": _as_float(axis.get("probability_volatility_top2_margin")),
+            "probability_combined_state": str(axis.get("probability_combined_state") or ""),
+            "probability_combined_confidence": _as_float(axis.get("probability_combined_confidence")),
+            "probability_combined_margin": _as_float(axis.get("probability_combined_margin")),
+            "probability_axis_uncertain": bool(axis.get("probability_axis_uncertain")),
+            "confidence": _as_float(axis.get("probability_combined_confidence")),
+            "confidence_semantics": "direction_volatility_axis_combined",
+            "legacy_cross_axis_confidence": _as_float(representative_row.get("market_env_legacy_cross_axis_confidence")),
+            "volatility_state": str(representative_row.get("market_volatility_state") or ""),
+            "trend_direction": str(representative_row.get("market_trend_direction") or ""),
+            "trend_strength": _as_float(representative_row.get("market_trend_strength")),
+            "source": "replay_bound_market_env_daily_facts",
+            "replay_bound": True,
+            "binding_scope": "replay_bound_evidence",
+            "cache_diag": {
+                "feature_profile": feature_profile,
+                "model_version_id": str(representative.get("model_version_id") or ""),
+                "source": "replay_bound_market_env_daily_facts",
+            },
+            "bound_by_trader": rows_by_trader,
+        }
+    return evidence_by_date
 
 
 def _list_or_empty(value: object) -> list[object]:
@@ -1878,16 +2029,12 @@ def _load_effective_25d_evidence_from_replay_item(
     if _dict_value_or_empty(existing, "by_trader"):
         return existing
     artifacts = _dict_value_or_empty(replay_item, "artifacts")
-    for key in ("research_snapshot", "history"):
-        path_text = str(artifacts.get(key) or "").strip()
-        if not path_text:
-            continue
-        report = _read_json_dict(Path(path_text))
-        if report:
-            return _summarize_effective_25d_evidence(
-                offline_eval_report=report,
-                trader_types=trader_types,
-            )
+    _, report, _ = resolve_offline_eval_artifact_path(artifacts, view="history")
+    if report:
+        return _summarize_effective_25d_evidence(
+            offline_eval_report=report,
+            trader_types=trader_types,
+        )
     return _summarize_effective_25d_evidence(
         offline_eval_report={},
         trader_types=trader_types,
@@ -2337,11 +2484,18 @@ def _content_digest_for_file_set(
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(payload, dict):
                     raise ValueError("digest_json_root_not_mapping")
-                normalized = {
-                    str(key): value
-                    for key, value in payload.items()
-                    if str(key) not in ignored_json_keys
-                }
+                def _normalize(value: object) -> object:
+                    if isinstance(value, dict):
+                        return {
+                            str(key): _normalize(item)
+                            for key, item in value.items()
+                            if str(key) not in ignored_json_keys
+                        }
+                    if isinstance(value, list):
+                        return [_normalize(item) for item in value]
+                    return value
+
+                normalized = _normalize(payload)
                 digest.update(
                     json.dumps(
                         normalized,
@@ -2400,6 +2554,7 @@ def _freeze_replay_selector_snapshots(
         root=frozen_root,
         pattern="*_stock_selection_by_trader.json",
         source_kind="selector_snapshot_root",
+        ignored_json_keys=frozenset({"generated_at", "trace_id"}),
         relative_paths=relative_paths,
     )
     if identity.get("status") != "ok" or identity.get("content_digest") != expected_content_digest:
@@ -2422,6 +2577,7 @@ def _build_frozen_replay_input_digests(
         root=snapshot_root,
         pattern="*_stock_selection_by_trader.json",
         source_kind="selector_snapshot_root",
+        ignored_json_keys=frozenset({"generated_at", "trace_id"}),
         relative_paths=(
             [f"{day}_stock_selection_by_trader.json" for day in trading_days]
             if trading_days is not None
@@ -2516,10 +2672,7 @@ def _build_lane_comparability_evidence(
         identity_scope = str(actual_identity.get("identity_scope") or "")
         if identity_scope:
             execution_identity_scopes.add(identity_scope)
-        if identity_scope not in {
-            NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
-            NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
-        }:
+        if identity_scope not in SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES:
             alignment_reasons.append(f"execution_identity_scope_invalid:{execution_date}")
             continue
         if actual_identity.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION:
@@ -2572,9 +2725,28 @@ def _build_lane_comparability_evidence(
         # V1's daily digest can cover either the injected shared snapshot or
         # the order-only snapshot, so compare it against the same order scope
         # projected from the already-frozen market facts.
-        identity_daily_by_symbol = {
-            symbol: daily_by_symbol[symbol] for symbol in sorted(order_symbols)
-        }
+        identity_interpretation = interpret_execution_input_identity(
+            actual_identity,
+            expected_plan_date=plan_date,
+            expected_execution_date=execution_date,
+            market_snapshot=frozen_snapshot,
+            ordered_symbols=sorted(order_symbols),
+        )
+        if identity_interpretation.get("status") != "ok":
+            reason = str(identity_interpretation.get("reason") or "identity_invalid")
+            if reason == "identity_order_daily_digest_mismatch":
+                alignment_reasons.append(
+                    f"shared_execution_condition_changed:{execution_date}:order_daily_digest"
+                )
+            else:
+                alignment_reasons.append(f"execution_identity_invalid:{execution_date}:{reason}")
+        elif (
+            identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1
+            and identity_interpretation.get("daily_scope") == "unknown"
+        ):
+            alignment_reasons.append(
+                f"shared_execution_condition_changed:{execution_date}:daily_digest"
+            )
         expected_components = {
             "limit_digest": _canonical_payload_digest(
                 _dict_or_empty(frozen_snapshot.get("limits"))
@@ -2586,18 +2758,6 @@ def _build_lane_comparability_evidence(
                 _dict_or_empty(frozen_snapshot.get("calendar"))
             ),
         }
-        if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
-            expected_components["order_daily_digest"] = _canonical_payload_digest(identity_daily_by_symbol)
-        else:
-            actual_daily_digest = str(actual_identity.get("daily_digest") or "")
-            valid_v1_daily_digests = {
-                _canonical_payload_digest(identity_daily_by_symbol),
-                _canonical_payload_digest(daily_by_symbol),
-            }
-            if actual_daily_digest not in valid_v1_daily_digests:
-                alignment_reasons.append(
-                    f"shared_execution_condition_changed:{execution_date}:daily_digest"
-                )
         for field, expected_digest in expected_components.items():
             if str(actual_identity.get(field) or "") != expected_digest:
                 alignment_reasons.append(f"shared_execution_condition_changed:{execution_date}:{field}")
@@ -3161,6 +3321,7 @@ def _rebuild_all_plans_with_current_incumbents(
     resume_execution_days: Sequence[Mapping[str, object]] | None = None,
     replay_generation_base_config: TradingPlanGenerationConfig | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
+    replay_market_env_evidence_by_date: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
     research_lane_id = (
         "R" if _is_policy_raw_evaluation_target_source(evaluation_target_source) else "F"
@@ -3238,7 +3399,19 @@ def _rebuild_all_plans_with_current_incumbents(
     for index, trading_day in enumerate(trading_days, start=1):
         day = date.fromisoformat(str(trading_day))
         day_dir = plan_root / day.isoformat()
-        day_dir.mkdir(parents=True, exist_ok=True)
+        day_market_env_evidence = (
+            dict(replay_market_env_evidence_by_date.get(str(trading_day)) or {})
+            if isinstance(replay_market_env_evidence_by_date, Mapping)
+            else {}
+        )
+        day_replay_plan_generation_config = replace(
+            replay_plan_generation_config,
+            market_env_evidence_override=(
+                day_market_env_evidence
+                if day_market_env_evidence
+                else replay_plan_generation_config.market_env_evidence_override
+            ),
+        )
 
         if use_resume and _plan_exists_for_all_traders(
             plan_root=plan_root,
@@ -3307,6 +3480,10 @@ def _rebuild_all_plans_with_current_incumbents(
                     days_with_missing_account_snapshot=int(days_with_missing_account_snapshot), errors=int(errors),
                 )
                 continue
+            # Create the isolated day directory only after all required local
+            # inputs are present.  Missing snapshots/accounts must not leave an
+            # empty directory that looks like a generated research day.
+            day_dir.mkdir(parents=True, exist_ok=True)
             generate_trading_plan_for_date(
                 as_of_date=day.isoformat(),
                 trader_types=list(trader_types),
@@ -3324,7 +3501,7 @@ def _rebuild_all_plans_with_current_incumbents(
                         "evaluation_target_source": str(evaluation_target_source),
                     },
                 ),
-                config=replay_plan_generation_config,
+                config=day_replay_plan_generation_config,
                 prefer_governed_output=False,
                 policy_config_override=(
                     dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
@@ -3349,7 +3526,7 @@ def _rebuild_all_plans_with_current_incumbents(
                             trader_type=str(trader_type),
                             as_of_date=day.isoformat(),
                             account_config=account_config,
-                            generation_config=replay_plan_generation_config,
+                            generation_config=day_replay_plan_generation_config,
                             evaluation_target_source=evaluation_target_source,
                         )
                     )
@@ -3429,6 +3606,10 @@ def _write_report_artifacts(*, report: MutableMapping[str, object], request: Pro
     artifacts["last"] = str(out_last).replace("\\", "/")
     artifacts["history"] = str(hist_path).replace("\\", "/")
     identity_payload = dict(report)
+    # Provenance is derived metadata and is excluded by the reader when
+    # validating the content identity. Exclude an older copy before hashing
+    # so the second write cannot invalidate the report identity.
+    identity_payload.pop("report_provenance", None)
     identity_artifacts = dict(artifacts)
     identity_artifacts.pop("report_content_identity", None)
     identity_payload["artifacts"] = identity_artifacts
@@ -3797,6 +3978,20 @@ def _run_production_aligned_replay_impl(
             account_root=Path(account_snapshot_root_raw)
         )
         results_payload["account_snapshot_temporal_integrity_guard"] = account_snapshot_guard
+        if str(account_snapshot_guard.get("status") or "").strip().lower() == "blocked":
+            out["status"] = "error"
+            out["reason"] = str(
+                account_snapshot_guard.get("reason")
+                or "account_snapshot_root_seed_invalid"
+            )
+            results_payload["account_snapshot_root_guard"] = {
+                **account_snapshot_guard,
+                "replay_mode": replay_mode,
+                "alignment_mode": alignment_mode,
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
         if str(account_snapshot_guard.get("status") or "").strip().lower() == "requires_rolling_reconstruction":
             rolling_research_seed_account_root = Path(account_snapshot_root_raw)
         current_incumbents_snapshot = (
@@ -3859,6 +4054,7 @@ def _run_production_aligned_replay_impl(
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
     replay_generation_base_config: TradingPlanGenerationConfig | None = None
     frozen_execution_market_snapshots: dict[str, JsonDict] = {}
+    replay_market_env_evidence_by_date: dict[str, JsonDict] = {}
     # The selector identity is only validated for formal-current rebuilds, but
     # fairness qualification is assembled for every replay mode below. Keep an
     # explicit facts-only sentinel so historical/off-lane replays cannot reach
@@ -3963,6 +4159,18 @@ def _run_production_aligned_replay_impl(
         request_payload["selection_identity"] = {
             **_dict_value_or_empty(request_payload, "selection_identity"), "bound_market_env": bound_market_env_identity,
         }
+        try:
+            replay_market_env_evidence_by_date = _build_replay_bound_market_env_evidence_by_date(
+                bound_market_env_identity=bound_market_env_identity,
+                trading_days=trading_days,
+                registry_path=str(serving_registry_path),
+            )
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
+            out["status"] = "error"
+            out["reason"] = "policy_raw_bound_market_env_evidence_unavailable"
+            out["error"] = str(exc)
+            _write_report_artifacts(report=out, request=request)
+            return out
 
     request_fingerprint = build_request_fingerprint(
         request_payload={
@@ -4249,6 +4457,7 @@ def _run_production_aligned_replay_impl(
                         if alignment_mode == "formal-current"
                         and _is_policy_raw_evaluation_target_source(evaluation_target_source)
                         else None),
+                    replay_market_env_evidence_by_date=replay_market_env_evidence_by_date,
                 )
         else:
             backfill_summary = _summarize_backfill_result(

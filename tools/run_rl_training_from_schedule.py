@@ -28,6 +28,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -91,6 +92,7 @@ from tools.rl_training_schedule_batch_helpers import (
 )
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.rl_training_runtime import (
     run_scheduled_trader_rl_training_job as run_scheduled_trader_rl_training_job_runtime,
@@ -1438,18 +1440,21 @@ def _build_parallel_child_command(
             resolved = 0
         if resolved > 0:
             command.extend([option, str(resolved)])
-    command.extend(
-        [
-            "--smoke-eval-episodes",
-            str(int(args.smoke_eval_episodes)),
-            "--smoke-stage1-timesteps",
-            str(int(args.smoke_stage1_timesteps)),
-            "--smoke-stage2-timesteps",
-            str(int(args.smoke_stage2_timesteps)),
-        ]
-    )
-    if args.smoke_invalid_action_penalty is not None:
-        command.extend(["--smoke-invalid-action-penalty", str(float(args.smoke_invalid_action_penalty))])
+    if str(mode).strip().lower() == "smoke":
+        command.extend(
+            [
+                "--smoke-eval-episodes",
+                str(int(args.smoke_eval_episodes)),
+                "--smoke-stage1-timesteps",
+                str(int(args.smoke_stage1_timesteps)),
+                "--smoke-stage2-timesteps",
+                str(int(args.smoke_stage2_timesteps)),
+            ]
+        )
+        if args.smoke_invalid_action_penalty is not None:
+            command.extend(
+                ["--smoke-invalid-action-penalty", str(float(args.smoke_invalid_action_penalty))]
+            )
     if bool(getattr(args, "allow_diagnostic_schedule", False)):
         command.append("--allow-diagnostic-schedule")
     if bool(getattr(args, "new_standard_precheck", False)):
@@ -1948,6 +1953,11 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--oos-run-dir", default="", help="已完成 run 的 OOS 补评；不启动训练，默认只读预检")
     ap.add_argument("--oos-evaluation-end-date", default="", help="OOS 评价结束日 YYYY-MM-DD，须与 --oos-run-dir 成对")
     ap.add_argument("--execute-oos-recheck", action="store_true", help="显式准备并执行隔离 OOS；不晋级、不改正式账户")
+    ap.add_argument(
+        "--post-training-oos-monitor",
+        action="store_true",
+        help="对已晋级且当前 registry 仍指向的 repeat=2 run 做只读 OOS 监测；不晋级、不自动回退",
+    )
     return ap
 
 
@@ -2038,16 +2048,29 @@ def _build_formal_reference_selector_snapshot_preflight_block(
     if str(getattr(args, "mode", "") or "").strip().lower() != "formal":
         return None
 
+    reference_root_text = str(
+        getattr(args, "formal_reference_selector_snapshot_root", "") or ""
+    ).strip()
+    candidate_path_text = str(
+        getattr(args, "formal_candidate_snapshot_path", "") or ""
+    ).strip()
+    selector_version_text = str(
+        getattr(args, "formal_candidate_selector_version_id", "") or ""
+    ).strip()
+    candidate_path = Path(candidate_path_text) if candidate_path_text else None
+    canonical_candidate_name = f"{str(as_of_date).strip()}_candidate_symbols_by_trader.json"
+    is_canonical_candidate = bool(
+        candidate_path is not None
+        and candidate_path.name == canonical_candidate_name
+        and "candidate_history" in candidate_path.parts
+    )
+    if is_canonical_candidate and selector_version_text and not reference_root_text:
+        reference_root_text = "runtime_data/stock_selection_history"
+        args.formal_reference_selector_snapshot_root = reference_root_text
     binding_fields = {
-        "formal_candidate_snapshot_path": str(
-            getattr(args, "formal_candidate_snapshot_path", "") or ""
-        ).strip(),
-        "formal_candidate_selector_version_id": str(
-            getattr(args, "formal_candidate_selector_version_id", "") or ""
-        ).strip(),
-        "formal_reference_selector_snapshot_root": str(
-            getattr(args, "formal_reference_selector_snapshot_root", "") or ""
-        ).strip(),
+        "formal_candidate_snapshot_path": candidate_path_text,
+        "formal_candidate_selector_version_id": selector_version_text,
+        "formal_reference_selector_snapshot_root": reference_root_text,
     }
     if not any(binding_fields.values()):
         return None
@@ -2430,12 +2453,20 @@ def _run_regression_mode(
 
 
 def _run_completed_run_oos_recheck(args: argparse.Namespace) -> int:
-    if not args.oos_run_dir or not args.oos_evaluation_end_date or (args.execute_oos_recheck and args.dry_run):
+    if (
+        not args.oos_run_dir
+        or not args.oos_evaluation_end_date
+        or (args.execute_oos_recheck and args.dry_run)
+        or (args.post_training_oos_monitor and not args.execute_oos_recheck)
+    ):
         _print_json_payload({"status": "blocked", "reason": "oos_requires_run_and_end_date_without_execute_dry_run_conflict"})
         return 2
     run_dir = Path(str(args.oos_run_dir)).resolve()
     preflight = build_policy_raw_oos_recheck_request(
-        run_dir=run_dir, evaluation_end_date=str(args.oos_evaluation_end_date), dry_run=True,
+        run_dir=run_dir,
+        evaluation_end_date=str(args.oos_evaluation_end_date),
+        dry_run=True,
+        monitoring_only=bool(args.post_training_oos_monitor),
     )
     if str(preflight.get("status") or "") not in {"preflight_ready", "existing"} or not args.execute_oos_recheck:
         _print_json_payload(preflight)
@@ -2447,7 +2478,10 @@ def _run_completed_run_oos_recheck(args: argparse.Namespace) -> int:
         return 2
     try:
         prepared = build_policy_raw_oos_recheck_request(
-            run_dir=run_dir, evaluation_end_date=str(args.oos_evaluation_end_date), dry_run=False,
+            run_dir=run_dir,
+            evaluation_end_date=str(args.oos_evaluation_end_date),
+            dry_run=False,
+            monitoring_only=bool(args.post_training_oos_monitor),
         )
         if str(prepared.get("status") or "") not in {"planned", "existing"}:
             _print_json_payload(prepared)
@@ -2464,7 +2498,12 @@ def _run_completed_run_oos_recheck(args: argparse.Namespace) -> int:
 
 def main() -> int:
     args = _build_parser().parse_args()
-    if args.oos_run_dir or args.oos_evaluation_end_date or args.execute_oos_recheck:
+    if (
+        args.oos_run_dir
+        or args.oos_evaluation_end_date
+        or args.execute_oos_recheck
+        or args.post_training_oos_monitor
+    ):
         return _run_completed_run_oos_recheck(args)
 
     sched_path, sched, traders, diagnostic_schedule_block = _load_schedule_and_selected_traders(args)
@@ -2761,14 +2800,24 @@ def main() -> int:
                             write_results=_write_results,
                         )
                 else:
-                    _run_serial_trader_training_batches(
-                        traders=traders,
-                        trader_plan_contexts=trader_plan_contexts,
-                        args=args,
-                        results=results,
-                        write_results=_write_results,
-                        publish_active_training_task_update=_publish_active_training_task,
+                    # A formal repeat inherits seed 1's frozen snapshot receipt.
+                    # Keep one reader lease across the complete serial batch so
+                    # refresh cannot change the generation between seeds.
+                    batch_lease = (
+                        hold_unified_snapshot_read_lease(purpose="rl_training_batch")
+                        if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast"
+                        and not bool(args.dry_run)
+                        else nullcontext()
                     )
+                    with batch_lease:
+                        _run_serial_trader_training_batches(
+                            traders=traders,
+                            trader_plan_contexts=trader_plan_contexts,
+                            args=args,
+                            results=results,
+                            write_results=_write_results,
+                            publish_active_training_task_update=_publish_active_training_task,
+                        )
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────
                 if not bool(args.dry_run):

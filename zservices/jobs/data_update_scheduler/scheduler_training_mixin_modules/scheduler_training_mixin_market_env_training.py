@@ -283,7 +283,7 @@ def _refresh_raw_snapshot_coverage_after_facts_refresh(*, as_of_date: object) ->
 
     try:
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
-        from zservices.data.data_download_web_service_helpers import load_base_stock_pool_symbols
+        from zservices.data.data_download_web_service import get_web_service
         from zservices.preflight.raw_snapshot_coverage_audit_service import (
             OUT_LAST_DEFAULT,
             generate_raw_snapshot_coverage_audit_report,
@@ -298,7 +298,7 @@ def _refresh_raw_snapshot_coverage_after_facts_refresh(*, as_of_date: object) ->
                 "facts_only": True,
                 "transaction_behavior_unchanged": True,
             }
-        expected_symbols = load_base_stock_pool_symbols()
+        expected_symbols = get_web_service().load_base_stock_pool_symbols()
         report = generate_raw_snapshot_coverage_audit_report(
             end_day=requested_day,
             lookback_years=0.2,

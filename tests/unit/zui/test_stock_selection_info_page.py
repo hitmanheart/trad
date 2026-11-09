@@ -35,6 +35,39 @@ def test_stock_selection_info_page_does_not_import_system_overview_private_loade
     assert "zui.pages.system_overview_page" not in imported_modules
 
 
+def test_promoted_traders_from_partial_receipt_only_marks_target_seats() -> None:
+    promoted = page._promoted_traders_from_receipt(
+        auto_promotion={
+            "decision": {
+                "auto_adopted": True,
+                "version_id_after": "selector-new",
+                "target_trader_types": ["stable", "explorer"],
+            },
+            "current_after": {"version_id": "selector-new"},
+        },
+        current_version_id="selector-new",
+        available_traders={"stable", "trend", "opportunistic", "explorer"},
+    )
+
+    assert promoted == {"stable", "explorer"}
+
+
+def test_promoted_traders_from_legacy_whole_manifest_receipt_marks_all_available() -> None:
+    promoted = page._promoted_traders_from_receipt(
+        auto_promotion={
+            "decision": {
+                "auto_adopted": True,
+                "version_id_after": "selector-new",
+            },
+            "current_after": {"version_id": "selector-new"},
+        },
+        current_version_id="selector-new",
+        available_traders={"stable", "trend"},
+    )
+
+    assert promoted == {"stable", "trend"}
+
+
 class _FakeStreamlit:
     def __init__(self) -> None:
         self.metric_calls: list[tuple[str, str]] = []

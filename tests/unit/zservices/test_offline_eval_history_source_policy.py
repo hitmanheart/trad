@@ -106,6 +106,38 @@ def test_writer_stamps_non_official_channel_as_research_with_formal_target() -> 
     assert inputs["artifact_identity"] == "research_formal_current_protected"
 
 
+def test_repeated_stamping_ignores_derived_provenance() -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        stamp_offline_eval_artifact_identity,
+    )
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_arbitration_weights as weights,
+    )
+
+    report = {"inputs": {"plan_root": "runtime_data/research"}, "results": {}}
+    stamped = stamp_offline_eval_artifact_identity(
+        report,
+        evaluation_target_source="policy_raw_seat_local",
+        alignment_mode="formal-current",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        provenance_context={"run_id": "run-1"},
+    )
+    restamped = stamp_offline_eval_artifact_identity(
+        stamped,
+        evaluation_target_source="policy_raw_seat_local",
+        alignment_mode="formal-current",
+        runtime_channel="research_current_incumbents_policy_raw_fair25d",
+        provenance_context={"run_id": "run-1"},
+    )
+
+    first_digest = stamped["artifacts"]["report_content_identity"]["content_digest"]
+    second_digest = restamped["artifacts"]["report_content_identity"]["content_digest"]
+    assert second_digest == first_digest
+    without_derived_provenance = dict(restamped)
+    without_derived_provenance.pop("report_provenance", None)
+    assert weights._validate_optional_report_content_identity(without_derived_provenance)["status"] == "ok"
+
+
 def test_resolver_does_not_assume_formal_history_without_identity() -> None:
     from zservices.trading.offline_eval_history_source_policy import (
         resolve_offline_eval_artifact_identity,
@@ -129,6 +161,52 @@ def test_missing_identity_is_not_assumed_formal() -> None:
 
     assert result["artifact_identity"] == "unknown_unclassified"
     assert is_formal_artifact_identity(result["artifact_identity"]) is False
+
+
+def test_active_and_history_views_are_explicit_and_disjoint_for_unknown_payload() -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        resolve_offline_eval_artifact_view,
+    )
+
+    active = resolve_offline_eval_artifact_view(
+        {"inputs": {"artifact_identity": "research_policy_raw_protected"}},
+        view="active",
+    )
+    history = resolve_offline_eval_artifact_view(
+        {"inputs": {"artifact_identity": "formal_official_historical"}},
+        view="active",
+    )
+    unknown = resolve_offline_eval_artifact_view(
+        {"inputs": {}},
+        view="history",
+    )
+    assert active["status"] == "ok"
+    assert history["status"] == "unavailable"
+    assert unknown["status"] == "unavailable"
+
+
+def test_scorecard_path_reader_prefers_active_snapshot_and_history_view(tmp_path: Path) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        resolve_offline_eval_artifact_path,
+    )
+
+    snapshot = tmp_path / "research_snapshot.json"
+    history = tmp_path / "history.json"
+    snapshot.write_text(
+        json.dumps({"inputs": {"artifact_identity": "research_policy_raw_protected"}}),
+        encoding="utf-8",
+    )
+    history.write_text(
+        json.dumps({"inputs": {"artifact_identity": "formal_official_historical"}}),
+        encoding="utf-8",
+    )
+    artifacts = {"research_snapshot": str(snapshot), "history": str(history)}
+    active_path, _, active_view = resolve_offline_eval_artifact_path(artifacts, view="active")
+    history_path, _, history_view = resolve_offline_eval_artifact_path(artifacts, view="history")
+    assert active_path == str(snapshot)
+    assert history_path == str(history)
+    assert active_view["status"] == "ok"
+    assert history_view["status"] == "ok"
 
 
 def test_formal_plan_root_without_identity_is_not_formal_history() -> None:

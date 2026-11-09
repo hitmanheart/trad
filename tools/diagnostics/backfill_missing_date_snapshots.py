@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import warnings
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
@@ -74,6 +75,18 @@ def _load_open_days(*, calendar_path: Path, start_day: str, end_day: str) -> lis
             if is_open == "1":
                 open_days.append(day)
     return open_days
+
+
+def _ensure_writable_download_lane() -> None:
+    """Reject write backfills in the read-only research runner."""
+
+    lane = str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip().lower()
+    if lane == "research_iofast":
+        raise RuntimeError(
+            "backfill_write_requires_scheduler_lane: "
+            "research_iofast uses a read-only unified snapshot; run the existing "
+            "data_download entry through scheduler/app"
+        )
 
 
 def main() -> int:
@@ -156,6 +169,8 @@ def main() -> int:
             )
         )
         return 0
+
+    _ensure_writable_download_lane()
 
     # Heavy import: only needed when actually performing downloads.
     from zservices.data.data_download_web_service import DataDownloadWebService

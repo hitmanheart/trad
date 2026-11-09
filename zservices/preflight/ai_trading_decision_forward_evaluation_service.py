@@ -31,6 +31,7 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_SEMANTICS,
     _build_execution_input_identity,
     _normalise_execution_market_snapshot,
+    interpret_execution_input_identity,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
     load_unified_a_execution_receipt,
@@ -576,10 +577,17 @@ def _bound_execution_market(
     frozen = _normalise_execution_market_snapshot(
         market, required_symbols=sorted(symbols), plan_date=plan_day, execution_date=day,
     )
+    interpretation = interpret_execution_input_identity(
+        identity,
+        expected_plan_date=plan_day,
+        expected_execution_date=day,
+    )
+    if interpretation.get("status") != "ok":
+        if interpretation.get("reason") == "identity_digest_mismatch":
+            raise ValueError("market_identity_digest_invalid")
+        raise ValueError("market_identity_binding_invalid")
     observed = dict(identity)
-    digest = observed.pop("digest", None)
-    if digest != _content_digest(observed):
-        raise ValueError("market_identity_digest_invalid")
+    observed.pop("digest", None)
     expected = _build_execution_input_identity(
         market_snapshot=frozen, parsed_orders=[], plan_date=plan_day,
         execution_date=day, commission=commission, slippage=slippage,

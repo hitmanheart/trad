@@ -1375,19 +1375,40 @@ def process_task_request_inbox(
                 repeat_index = _int_or_none(metadata.get("repeat_index")) or 0
                 repeat_total = _int_or_none(metadata.get("repeat_total")) or 0
                 trader_type = str(manifest.get("trader_type") or "").strip().lower() if manifest else ""
-                if (
-                    not manifest
-                    or str(manifest.get("status") or "").strip().lower() != "completed"
-                    or str(manifest.get("run_id") or "").strip() != run_id
-                    or trader_type not in {"stable", "trend", "opportunistic", "explorer"}
-                    or str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower() != "formal"
-                    or str(metadata.get("training_release_lane") or "").strip().lower() != "formal_challenger"
-                    or repeat_index != 1
-                    or repeat_total != 2
-                    or bool(metadata.get("research_only"))
-                    or bool(metadata.get("diagnostic_only"))
-                    or bool(metadata.get("registry_write_applied"))
-                ):
+                artifact_id = str(
+                    _dict_or_empty(_dict_or_empty(manifest.get("stages")).get("artifact")).get("artifact_id")
+                    or metadata.get("artifact_id")
+                    or ""
+                ).strip()
+                monitoring_only = payload.get("post_training_oos_monitoring") is True
+                current_registry = _safe_read_json_dict(Path("runtime_data") / "trader_rl_incumbent_registry.json") or {}
+                current_artifact_id = str(
+                    _dict_or_empty(
+                        _dict_or_empty(current_registry.get("incumbents")).get(trader_type)
+                    ).get("artifact_id")
+                    or ""
+                ).strip()
+                common_valid = (
+                    bool(manifest)
+                    and str(manifest.get("status") or "").strip().lower() == "completed"
+                    and str(manifest.get("run_id") or "").strip() == run_id
+                    and trader_type in {"stable", "trend", "opportunistic", "explorer"}
+                    and str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower() == "formal"
+                    and str(metadata.get("training_release_lane") or "").strip().lower() == "formal_challenger"
+                    and not bool(metadata.get("research_only"))
+                    and not bool(metadata.get("diagnostic_only"))
+                )
+                valid_seed1 = common_valid and repeat_index == 1 and repeat_total == 2 and not bool(metadata.get("registry_write_applied"))
+                valid_monitor = (
+                    common_valid
+                    and bool(artifact_id)
+                    and repeat_index == 2
+                    and repeat_total == 2
+                    and bool(metadata.get("registry_write_applied"))
+                    and bool(metadata.get("formal_repeat_promotion_final"))
+                    and current_artifact_id == artifact_id
+                )
+                if not (valid_monitor if monitoring_only else valid_seed1):
                     raise RuntimeError("policy_raw_oos_requires_completed_formal_seed1")
 
                 stable_research_id = f"{run_id}__policy_raw_oos__{evaluation_end_date.replace('-', '')}"
@@ -1409,6 +1430,7 @@ def process_task_request_inbox(
                             "research_only": True,
                             "no_promotion": True,
                             "registry_write_enabled": False,
+                            "post_training_oos_monitoring": monitoring_only,
                             "task_timeout_seconds": 7200,
                             "training_chain_source": "research_only_policy_raw_oos_request",
                         },

@@ -109,6 +109,18 @@ def _normalize_day_token(value: object) -> str:
     return digits[:8] if len(digits) >= 8 else ""
 
 
+def _ensure_formal_write_lane() -> None:
+    """Reject direct formal-data writes from the immutable research runner."""
+
+    lane = str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "formal").strip().lower()
+    if lane == "research_iofast":
+        raise RuntimeError(
+            "data_download_write_requires_scheduler_lane: "
+            "research_iofast uses a read-only unified snapshot; submit the existing "
+            "data_download request to scheduler"
+        )
+
+
 def _display_day_token(day: str) -> str:
     token = _normalize_day_token(day)
     if len(token) != 8:
@@ -278,6 +290,11 @@ class DataDownloadWebService:
             snapshot_first_types=snapshot_first_types,
             record_fallback=_record_fallback,
         )
+
+    def load_base_stock_pool_symbols(self) -> list[str]:
+        """Return the formal base stock-pool universe through this facade."""
+
+        return self._load_base_stock_pool_symbols()
 
     @staticmethod
     def _load_base_stock_pool_symbols() -> list[str]:
@@ -1366,6 +1383,7 @@ class DataDownloadWebService:
         Returns:
             下载结果
         """
+        _ensure_formal_write_lane()
         requested_data_types = data_types
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES

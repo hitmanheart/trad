@@ -14,6 +14,7 @@ import pytest
 
 import zservices.jobs.data_update_scheduler.__main__ as scheduler_main
 from zservices.jobs.data_update_scheduler.__main__ import (
+    _reconcile_orphan_training_manifests_if_due,
     _recover_interrupted_task_histories,
     _recover_missed_daily_workflow,
     _recover_missed_trading_calendar_update,
@@ -58,6 +59,31 @@ class _CalendarRecoverySchedulerStub:
 
 def _write_history(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_orphan_training_reconciliation_runs_only_at_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+    monkeypatch.setattr(
+        scheduler_main,
+        "reconcile_orphan_training_run_manifests",
+        lambda **kwargs: calls.append(1) or {"recovered_count": 0},
+    )
+
+    last = _reconcile_orphan_training_manifests_if_due(
+        last_run_monotonic=100.0,
+        now_monotonic=399.0,
+    )
+    assert last == 100.0
+    assert calls == []
+
+    last = _reconcile_orphan_training_manifests_if_due(
+        last_run_monotonic=100.0,
+        now_monotonic=400.0,
+    )
+    assert last == 400.0
+    assert calls == [1]
 
 
 @pytest.mark.parametrize(

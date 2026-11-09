@@ -9,6 +9,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+from tools.diagnostics import backfill_missing_date_snapshots as backfill
+
 
 def test_backfill_missing_date_snapshots_share_types_import_stays_top_level() -> None:
     path = Path("tools/diagnostics/backfill_missing_date_snapshots.py")
@@ -34,3 +38,16 @@ def test_backfill_missing_date_snapshots_share_types_import_stays_top_level() ->
             parent = parents.get(parent)
 
     assert violations == []
+
+
+def test_backfill_write_rejects_research_iofast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+
+    with pytest.raises(RuntimeError, match="backfill_write_requires_scheduler_lane"):
+        backfill._ensure_writable_download_lane()
+
+
+def test_backfill_write_allows_scheduler_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "scheduler")
+
+    backfill._ensure_writable_download_lane()

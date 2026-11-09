@@ -883,12 +883,16 @@ class TushareDownloadHandler:
     ) -> pd.DataFrame:
         if df is None or getattr(df, "empty", True):
             return pd.DataFrame()
-        if period_col not in df.columns:
+        period_column = next(
+            (column for column in df.columns if str(column).strip().lower() == period_col.lower()),
+            None,
+        )
+        if period_column is None:
             raise ValueError(f"{api_name} returned unexpected schema: missing column {period_col!r}")
 
         rows: list[dict[str, object]] = []
         for _, row in df.copy().iterrows():
-            period = str(row.get(period_col) or "").strip()
+            period = str(row.get(period_column) or "").strip()
             if not period:
                 continue
             for source_col, (indicator_name, unit) in indicator_map.items():

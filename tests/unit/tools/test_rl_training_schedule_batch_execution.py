@@ -230,6 +230,14 @@ def test_seed1_preliminary_accepts_only_valid_recent_fair25d_for_formal_repeat(
         {**summary, "promotion_metric_scope_facts": summary["promotion_metric_scope_facts"]}
     )[0] == "ok"
     assert primary_policy_raw_repeat_preliminary_passed(result=valid) is True
+    # Production reports keep the window in report identity and may append
+    # derived freshness aliases without changing the frozen facts.
+    summary.pop("compare_window_start", None)
+    summary.pop("compare_window_end", None)
+    summary["promotion_metric_scope_facts"]["evaluation_start"] = compare["compare_window_start"]
+    summary["promotion_metric_scope_facts"]["training_cutoff"] = "2026-06-10"
+    compare["promotion_metric_scope_facts"] = dict(summary["promotion_metric_scope_facts"])
+    assert primary_policy_raw_repeat_preliminary_passed(result=result) is True
     if bad_facts is None:
         return
     facts = summary["promotion_metric_scope_facts"]
@@ -492,6 +500,28 @@ def test_build_parallel_child_command_forces_single_trader_inner_run() -> None:
     idx = out.index("--max-parallel-traders")
     assert out[idx + 1] == "1"
     assert "--compare-baseline-run-id" in out
+    assert not any(option.startswith("--smoke-") for option in out)
+
+
+def test_build_parallel_smoke_child_command_forwards_smoke_overrides() -> None:
+    args = _build_args(
+        smoke_eval_episodes=3,
+        smoke_stage1_timesteps=640,
+        smoke_stage2_timesteps=320,
+        smoke_invalid_action_penalty=0.005,
+    )
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("config/training_schedule.json"),
+        as_of_date="2026-03-22",
+        mode="smoke",
+    )
+
+    assert out[out.index("--smoke-eval-episodes") + 1] == "3"
+    assert out[out.index("--smoke-stage1-timesteps") + 1] == "640"
+    assert out[out.index("--smoke-stage2-timesteps") + 1] == "320"
+    assert out[out.index("--smoke-invalid-action-penalty") + 1] == "0.005"
 
 
 def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, tmp_path: Path) -> None:
@@ -1665,7 +1695,9 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     assert payload["reason"] == "child_batch_failed"
     assert "cloud_review_training_post_eval" not in payload
     assert payload["results_by_trader_type"]["stable"]["status"] == "done"
-    assert payload["results_by_trader_type"]["trend"]["status"] == "planned"
+    assert payload["results_by_trader_type"]["trend"]["status"] == "failed"
+    assert payload["results_by_trader_type"]["trend"]["failure_reason"] == "child_process_returncode_7"
+    assert payload["results_by_trader_type"]["trend"]["error"] == "training child failed"
 
     child_batches = payload["execution"]["child_batches"]
     assert child_batches[0]["trader"] == "stable"
@@ -1673,6 +1705,7 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     assert child_batches[1]["trader"] == "trend"
     assert child_batches[1]["returncode"] == 7
     assert child_batches[1]["stderr"] == "training child failed"
+    assert child_batches[1]["failure_reason"] == "child_process_returncode_7"
 
     last_payload = json.loads(
         (tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json").read_text(encoding="utf-8")

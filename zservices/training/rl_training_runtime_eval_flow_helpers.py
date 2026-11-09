@@ -32,6 +32,9 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
 )
+from zservices.trading.offline_eval_history_source_policy import (
+    resolve_offline_eval_artifact_path,
+)
 from zservices.trading.production_aligned_replay_account_timeline import (
     ROLLING_RESEARCH_SEED_SOURCE,
 )
@@ -95,6 +98,7 @@ from zservices.training.rl_training_runtime_schedule import (
     _apply_temporal_oos_qualification,
     _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
+    build_policy_raw_qualification_facts,
     build_training_selection_identity as _build_selection_identity,
     extract_policy_raw_consensus_identity,
     validate_cross_seed_training_input_identity,
@@ -667,9 +671,17 @@ def _validate_policy_raw_candidate_manifest_ready(
     )
 
 
+def _normalize_calendar_date_text(value: object) -> str:
+    text = str(value or "").strip()
+    if len(text) == 8 and text.isdigit():
+        text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    return text
+
+
 def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int = 25) -> list[str]:
     try:
-        end_day = date.fromisoformat(str(as_of_date))
+        raw_date = _normalize_calendar_date_text(as_of_date)
+        end_day = date.fromisoformat(raw_date)
     except ValueError:
         return []
     from zservices.trading.calendar_service import get_calendar_service
@@ -678,7 +690,7 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
     try:
         trading_days = get_calendar_service().get_trading_dates(
             start_date=str(calendar_start),
-            end_date=str(as_of_date),
+            end_date=raw_date,
         )
     except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
         trading_days = []
@@ -691,7 +703,7 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
             continue
     normalized = sorted(set(normalized))
     selected = normalized[-int(horizon_days) :]
-    if len(selected) == int(horizon_days) and selected[-1] == str(as_of_date):
+    if len(selected) == int(horizon_days) and selected[-1] == raw_date:
         return selected
 
     # The scheduled training CLI intentionally does not construct DI services.
@@ -722,7 +734,7 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
         if "is_open" in calendar_frame.columns:
             calendar_frame = calendar_frame[calendar_frame["is_open"].astype(str).str.strip() == "1"]
         start_ymd = str(calendar_start).replace("-", "")
-        end_ymd = str(as_of_date).replace("-", "")
+        end_ymd = raw_date.replace("-", "")
         trading_days = [item for item in calendar_frame[date_column].dropna().astype(str).tolist() if start_ymd <= str(item).replace("-", "")[:8] <= end_ymd]
     except (OSError, ValueError, KeyError, TypeError):
         return []
@@ -735,7 +747,7 @@ def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int
             continue
     normalized = sorted(set(normalized))
     selected = normalized[-int(horizon_days) :]
-    if len(selected) != int(horizon_days) or selected[-1] != str(as_of_date):
+    if len(selected) != int(horizon_days) or selected[-1] != raw_date:
         return []
     return selected
 
@@ -778,10 +790,10 @@ def _build_recent_fair25d_scope_facts(
     selection_policy: str,
 ) -> JsonDict:
     """Bind F25D freshness to the run's successful data preflight and calendar."""
-    end_text = str(evaluation_end_date or "").strip()
+    end_text = _normalize_calendar_date_text(evaluation_end_date)
     preflight = _dict_value(metadata, "recent_fair25d_preflight")
-    latest_text = str(metadata.get("recent_latest_complete_trade_date") or "").strip()
-    training_as_of_date = str(metadata.get("as_of_date") or "").strip()
+    latest_text = _normalize_calendar_date_text(metadata.get("recent_latest_complete_trade_date"))
+    training_as_of_date = _normalize_calendar_date_text(metadata.get("as_of_date"))
     facts: JsonDict = {
         "freshness_status": "unavailable",
         "preflight_status": str(preflight.get("status") or "").strip().lower(),
@@ -811,7 +823,37 @@ def _build_recent_fair25d_scope_facts(
         dates = get_calendar_service().get_trading_dates(start_date=end_text, end_date=latest_text)
         normalized = sorted({pd.Timestamp(str(item)).date().isoformat() for item in dates})
     except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
-        return facts
+        normalized = []
+        for calendar_path in (
+            Path("trad_data") / "unified" / "trading_calendar.csv",
+            Path(__file__).resolve().parents[2] / "trad_data" / "unified" / "trading_calendar.csv",
+        ):
+            try:
+                frame = pd.read_csv(calendar_path, dtype=str)
+                date_column = next(
+                    (column for column in ("trade_date", "date", "cal_date") if column in frame.columns),
+                    "",
+                )
+                if not date_column:
+                    continue
+                if "is_open" in frame.columns:
+                    frame = frame[frame["is_open"].astype(str).str.strip() == "1"]
+                start_ymd = end_text.replace("-", "")
+                end_ymd = latest_text.replace("-", "")
+                values = frame[date_column].dropna().astype(str).str.replace("-", "", regex=False)
+                normalized = sorted(
+                    {
+                        pd.Timestamp(value).date().isoformat()
+                        for value in values
+                        if start_ymd <= value[:8] <= end_ymd
+                    }
+                )
+                if normalized:
+                    break
+            except (OSError, TypeError, ValueError, KeyError):
+                continue
+        if not normalized:
+            return facts
     if not normalized or normalized[0] != end_text or normalized[-1] != latest_text:
         return facts
     lag = len(normalized) - 1
@@ -1100,6 +1142,7 @@ def _resolve_formal_reference_current_selector_snapshot_root(
     isolated_snapshot_root: Path | None = None,
     trader_type: str = "",
     selector_replay_identity: Mapping[str, object] | None = None,
+    relative_cross_seed_prior: Mapping[str, object] | None = None,
 ) -> JsonDict:
     binding = dict(formal_candidate_snapshot_binding or {})
     candidate_snapshot_path = str(binding.get("candidate_snapshot_path") or "").strip()
@@ -1187,6 +1230,114 @@ def _resolve_formal_reference_current_selector_snapshot_root(
             expected_selector_model_path=expected_selector_model_path,
             expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
         )
+    prior_context: Mapping[str, object] = (
+        relative_cross_seed_prior if isinstance(relative_cross_seed_prior, Mapping) else {}
+    )
+    prior_policy_raw_compare = _dict_value(prior_context, "policy_raw_compare")
+    prior_replay_report = _dict_value(prior_policy_raw_compare, "replay_report")
+    prior_request = _dict_value(prior_replay_report, "request")
+    prior_snapshot_root_text = str(prior_request.get("snapshot_root") or "").strip()
+    if prior_replay_report and not prior_snapshot_root_text:
+        return {
+            "status": "blocked",
+            "reason": "formal_cross_seed_selector_snapshot_root_missing",
+        }
+    if prior_snapshot_root_text:
+        prior_manifest_path = _resolve_existing_path(
+            str(prior_context.get("manifest_path") or "")
+        )
+        if not isinstance(prior_manifest_path, Path):
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_prior_manifest_missing",
+            }
+        prior_policy_root = (prior_manifest_path.parent / "policy_raw_compare").resolve()
+        prior_snapshot_root = Path(prior_snapshot_root_text)
+        if not prior_snapshot_root.is_absolute() and not prior_snapshot_root.exists():
+            prior_snapshot_root = runtime_dir.parent / prior_snapshot_root
+        try:
+            prior_snapshot_root = prior_snapshot_root.resolve()
+            prior_snapshot_root.relative_to(prior_policy_root)
+        except (OSError, ValueError):
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_root_outside_prior_run",
+                "snapshot_root": str(prior_snapshot_root),
+            }
+        if not prior_snapshot_root.is_dir():
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_root_missing",
+                "snapshot_root": str(prior_snapshot_root),
+            }
+        prior_frozen_inputs = _dict_value(
+            _dict_value(prior_replay_report, "results"),
+            "frozen_replay_input_digests",
+        )
+        prior_selector_digest = _dict_value(prior_frozen_inputs, "selector_snapshot")
+        prior_digest = str(prior_selector_digest.get("content_digest") or "").strip()
+        if not prior_digest:
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_digest_missing",
+                "snapshot_root": str(prior_snapshot_root),
+            }
+        try:
+            from zservices.trading.production_aligned_replay_service import _content_digest_for_file_set
+
+            actual_digest = _content_digest_for_file_set(
+                root=prior_snapshot_root,
+                pattern="*_stock_selection_by_trader.json",
+                source_kind="selector_snapshot_root",
+                ignored_json_keys=frozenset({"generated_at", "trace_id"}),
+                relative_paths=[
+                    f"{str(day).strip()}_stock_selection_by_trader.json"
+                    for day in trading_days
+                ],
+            )
+        except (ImportError, OSError, TypeError, ValueError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_digest_check_failed",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
+        if (
+            str(actual_digest.get("status") or "") != "ok"
+            or str(actual_digest.get("content_digest") or "") != prior_digest
+        ):
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_digest_mismatch",
+                "snapshot_root": str(prior_snapshot_root),
+                "expected_content_digest": prior_digest,
+                "actual_content_digest": str(actual_digest.get("content_digest") or ""),
+            }
+        reused_validation = _validate_formal_reference_selector_snapshot_root(
+            snapshot_root=prior_snapshot_root,
+            trading_days=trading_days,
+            expected_selector_version=expected_selector_version,
+            trader_type=trader_type,
+            expected_selector_model_path=expected_selector_model_path,
+            expected_selector_model_path_by_trader=expected_selector_model_path_by_trader,
+        )
+        if str(reused_validation.get("status") or "") != "ok":
+            return {
+                "status": "blocked",
+                "reason": "formal_cross_seed_selector_snapshot_validation_failed",
+                "snapshot_root": str(prior_snapshot_root),
+                "validation": dict(reused_validation),
+            }
+        return {
+            **reused_validation,
+            "source": "cross_seed_prior_selector_snapshot_reuse",
+            "snapshot_root": str(prior_snapshot_root),
+            "candidate_snapshot_path": str(candidate_path.as_posix()),
+            "source_snapshot_path": str(
+                prior_snapshot_root / f"{str(trading_days[-1]).strip()}_stock_selection_by_trader.json"
+            ),
+            "content_digest": prior_digest,
+        }
+
     if isolated_snapshot_root is not None:
         rebuilt = _build_isolated_formal_reference_selector_snapshots(
             snapshot_root=isolated_snapshot_root,
@@ -1301,14 +1452,20 @@ def _resolve_formal_reference_account_snapshot_root(
         runtime_dirs.append(Path("runtime_data"))
 
     candidate_paths: list[Path] = []
+    canonical_pattern = (
+        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json"
+    )
     for candidate_runtime_dir in runtime_dirs:
-        exact_path = candidate_runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{target_suffix}.json"
+        exact_path = candidate_runtime_dir / (
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_"
+            f"{target_suffix}_200kacct.json"
+        )
         if exact_path.exists():
             candidate_paths.append(exact_path)
     for candidate_runtime_dir in runtime_dirs:
         candidate_paths.extend(
             sorted(
-                candidate_runtime_dir.glob("production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json"),
+                candidate_runtime_dir.glob(canonical_pattern),
                 reverse=True,
             )
         )
@@ -1643,6 +1800,7 @@ def _build_formal_reference_eval_sidecar_contract(
     evaluation_risk_config_snapshot: Mapping[str, object] | None = None,
     evaluation_policy_config_snapshot: Mapping[str, object] | None = None,
     evaluation_lane_identities: Mapping[str, object] | None = None,
+    relative_cross_seed_prior: Mapping[str, object] | None = None,
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -1763,6 +1921,7 @@ def _build_formal_reference_eval_sidecar_contract(
             _dict_value(challenger_manifest, "metadata"),
             "selector_replay_identity",
         ),
+        relative_cross_seed_prior=relative_cross_seed_prior,
     )
     selector_snapshot_status = str(selector_snapshot.get("status") or "")
     if selector_snapshot_status not in {"ok", "canonical_history"}:
@@ -2048,6 +2207,7 @@ def _build_policy_raw_compare_sidecar_contract(
     promotion_metric_scope_facts: Mapping[str, object] | None = None,
 ) -> JsonDict:
     training_as_of_date = str(as_of_date)
+    evaluation_end_date = _normalize_calendar_date_text(evaluation_end_date)
     if evaluation_end_date:
         evaluation_days = _resolve_formal_reference_trading_days(as_of_date=evaluation_end_date, horizon_days=25)
         if (
@@ -2109,6 +2269,7 @@ def _build_policy_raw_compare_sidecar_contract(
             evaluation_risk_config_snapshot=risk_snapshot,
             evaluation_policy_config_snapshot=policy_snapshot,
             evaluation_lane_identities={"bound_market_env": bound_market_env, "sector_calibration": sector_calibration},
+            relative_cross_seed_prior=relative_cross_seed_prior,
         )
         request_path = _resolve_existing_path(str(result.get("request_path") or ""))
         if not isinstance(request_path, Path):
@@ -2162,6 +2323,7 @@ def build_policy_raw_oos_recheck_request(
     fair25d_trading_days: Sequence[str] | None = None,
     sidecar_dir_override: Path | None = None,
     dry_run: bool = False,
+    monitoring_only: bool = False,
 ) -> JsonDict:
     """Preflight without writes, or prepare an isolated OOS sidecar; never publish."""
     resolved_run_dir = Path(run_dir).resolve()
@@ -2210,6 +2372,56 @@ def build_policy_raw_oos_recheck_request(
     context.update({"evaluation_window_start": evaluation_days[0], "evaluation_window_end": evaluation_end})
     if date.fromisoformat(evaluation_days[0]) <= training_day:
         return _blocked("policy_raw_oos_evaluation_window_overlaps_training")
+    schedule_mode = str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower()
+    training_release_lane = str(metadata.get("training_release_lane") or "").strip().lower()
+    try:
+        repeat_index = int(metadata.get("repeat_index") or 0)
+    except (TypeError, ValueError):
+        repeat_index = 0
+    try:
+        repeat_total = int(metadata.get("repeat_total") or 0)
+    except (TypeError, ValueError):
+        repeat_total = 0
+    is_formal_challenger = (
+        schedule_mode == "formal" and training_release_lane == "formal_challenger"
+    )
+    is_seed1_oos = (
+        is_formal_challenger
+        and repeat_index == 1
+        and repeat_total == 2
+        and not bool(metadata.get("research_only"))
+        and not bool(metadata.get("diagnostic_only"))
+        and not bool(metadata.get("registry_write_applied"))
+    )
+    current_registry_path = resolved_run_dir.parent.parent / "trader_rl_incumbent_registry.json"
+    current_registry = _read_json_dict(current_registry_path)
+    current_incumbent = _dict_value(
+        _dict_value(current_registry, "incumbents"), trader_type
+    )
+    is_promoted_monitor = (
+        bool(monitoring_only)
+        and is_formal_challenger
+        and repeat_index == 2
+        and repeat_total == 2
+        and not bool(metadata.get("research_only"))
+        and not bool(metadata.get("diagnostic_only"))
+        and bool(metadata.get("registry_write_applied"))
+        and bool(metadata.get("formal_repeat_promotion_final"))
+        and str(current_incumbent.get("artifact_id") or "").strip() == artifact_id
+    )
+    if not (is_seed1_oos or is_promoted_monitor):
+        return _blocked(
+            "policy_raw_oos_requires_completed_formal_seed1"
+            if not monitoring_only
+            else "policy_raw_oos_monitor_requires_current_promoted_repeat2",
+            schedule_mode=schedule_mode,
+            training_release_lane=training_release_lane,
+            repeat_index=repeat_index,
+            repeat_total=repeat_total,
+            registry_write_applied=bool(metadata.get("registry_write_applied")),
+            monitoring_only=bool(monitoring_only),
+            current_registry_artifact_id=str(current_incumbent.get("artifact_id") or ""),
+        )
     compare_root = resolved_run_dir / "policy_raw_compare"
     if sidecar_dir_override is None:
         suffix = hashlib.sha256(f"{run_id}:{artifact_id}:{evaluation_end}".encode()).hexdigest()[:10]
@@ -2291,6 +2503,7 @@ def build_policy_raw_oos_recheck_request(
             "evaluation_window_end": evaluation_end, "evaluation_trading_days": evaluation_days,
             "replay_trading_days": _resolve_formal_reference_replay_trading_days(evaluation_trading_days=evaluation_days),
             "promotion_metric_scope": "post_training_oos", "evaluation_target_source": "policy_raw_seat_local",
+            "monitoring_only": bool(monitoring_only),
             "evaluation_seat_allocation_mode": "equal_seat", "alignment_mode": "formal-current",
             "replay_mode": "rebuild_all_with_current_incumbents", "horizons": [25],
             "trader_types": ["stable", "trend", "opportunistic", "explorer"],
@@ -2340,12 +2553,19 @@ def build_policy_raw_oos_recheck_request(
     request_payload.update({
         "training_as_of_date": training_as_of_date, "evaluation_end_date": evaluation_end,
         "promotion_metric_scope": "post_training_oos", "oos_qualification": "strict_post_training_window",
-        "request_kind": "research_only_policy_raw_post_training_oos",
+        "monitoring_only": bool(monitoring_only),
+        "request_kind": (
+            "research_only_policy_raw_post_training_oos_monitor"
+            if monitoring_only
+            else "research_only_policy_raw_post_training_oos"
+        ),
         "request_source": "completed_training_run_oos_recheck_adapter", "facts_only": True,
     })
     notes = [str(item) for item in _list_value(request_payload, "notes") if str(item)]
     notes.extend(["strict_post_training_oos_only", "fresh_isolated_research_account_required",
                   "never_write_formal_registry_or_accounting"])
+    if monitoring_only:
+        notes.append("post_promotion_monitoring_only_no_auto_rollback")
     request_payload["notes"] = list(dict.fromkeys(notes))
     _write_json(built_request_path, request_payload)
     return {
@@ -2651,16 +2871,21 @@ def _build_formal_reference_compare_candidate(
             continue
         offline_eval_replay = _dict_value(candidate_results, "offline_eval_replay")
         replay_items = _list_value(offline_eval_replay, "items")
-        offline_eval_history_path = ""
+        candidate_offline_eval: JsonDict = {}
         if isinstance(replay_items, list):
             for item in reversed(replay_items):
                 if not isinstance(item, dict):
                     continue
                 artifacts = _dict_value(item, "artifacts")
-                offline_eval_history_path = str(artifacts.get("history") or artifacts.get("research_snapshot") or "").strip()
-                if offline_eval_history_path:
+                _, candidate_report, _ = resolve_offline_eval_artifact_path(
+                    artifacts,
+                    view="active",
+                )
+                if candidate_report:
+                    candidate_offline_eval = candidate_report
                     break
-        candidate_offline_eval = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
+        if not candidate_offline_eval:
+            candidate_offline_eval = {}
         if not candidate_offline_eval:
             continue
         result_payloads = _dict_value(candidate_offline_eval, "results")
@@ -2713,11 +2938,18 @@ def _extract_replay_offline_eval(
         if not isinstance(item, dict):
             continue
         artifacts = _dict_value(item, "artifacts")
-        offline_eval_history_path = str(artifacts.get("history") or artifacts.get("research_snapshot") or "").strip()
+        path_text, report, _ = resolve_offline_eval_artifact_path(artifacts, view="active")
+        offline_eval_history_path = str(path_text or "").strip()
+        if report:
+            return (
+                report,
+                offline_eval_history_path,
+                _dict_value(replay_results, "fairness_window_qualification"),
+            )
         if offline_eval_history_path:
             break
     return (
-        _read_json_dict(_resolve_existing_path(offline_eval_history_path)),
+        {},
         str(offline_eval_history_path),
         _dict_value(replay_results, "fairness_window_qualification"),
     )
@@ -2829,6 +3061,75 @@ def _validate_paired_rolling_account_evidence(
         "semantics_version": str(challenger.get("semantics_version") or ""),
         "effective_execution_day_count": _int_or_default(challenger.get("effective_execution_day_count"), 0),
         "facts_only": True,
+    }
+
+
+@hold_training_snapshot_read_lease()
+def _build_formal_reference_eval_identity(
+    *,
+    reason: str,
+    source: str,
+    request_path: str,
+    offline_eval_history_path: str,
+    effective_plan_root: str,
+    fairness_window_qualification: Mapping[str, object],
+    account_snapshot_root: str,
+    selector_snapshot_content_digest: str,
+    account_seed_content_digest: str,
+    account_seed_contract_version: str,
+    shared_execution_condition_identity: Mapping[str, object],
+    actual_execution_alignment: Mapping[str, object],
+    evaluation_snapshot_input_receipt: Mapping[str, object],
+    bound_market_env: Mapping[str, object],
+    sector_calibration: Mapping[str, object],
+    runtime_channel: str,
+    evaluation_target_source: str,
+    replay_mode: str,
+    execution_semantics: str,
+    trajectory_artifact: Mapping[str, object],
+    replay_preroll_date: str,
+    compare_window_start: str,
+    compare_window_end: str,
+    rolling_research_account_evidence: Mapping[str, object],
+    promotion_metric_scope: str,
+    promotion_metric_scope_facts: Mapping[str, object],
+) -> JsonDict:
+    """Build the shared identity portion of a paired formal reference result.
+
+    Challenger and incumbent entries intentionally retain their caller-owned
+    source/reason and window-end insertion order. This helper only removes the
+    duplicate field assembly; it does not merge their distinct evidence roles.
+    """
+    return {
+        "status": "executed",
+        "reason": str(reason),
+        "engine_family": "unified_training_evaluator_real_daily_backtest",
+        "source": str(source),
+        "facts_only": True,
+        "request_path": str(request_path),
+        "offline_eval_history_path": str(offline_eval_history_path),
+        "effective_plan_root": str(effective_plan_root),
+        "fairness_window_qualification": dict(fairness_window_qualification),
+        "account_snapshot_root": str(account_snapshot_root),
+        "selector_snapshot_content_digest": str(selector_snapshot_content_digest),
+        "account_seed_content_digest": str(account_seed_content_digest),
+        "account_seed_contract_version": str(account_seed_contract_version),
+        "shared_execution_condition_identity": dict(shared_execution_condition_identity),
+        "actual_execution_alignment": dict(actual_execution_alignment),
+        "evaluation_snapshot_input_receipt": dict(evaluation_snapshot_input_receipt),
+        "bound_market_env": dict(bound_market_env),
+        "sector_calibration": dict(sector_calibration),
+        "runtime_channel": str(runtime_channel),
+        "evaluation_target_source": str(evaluation_target_source),
+        "replay_mode": str(replay_mode),
+        "execution_semantics": str(execution_semantics),
+        "trajectory_artifact": dict(trajectory_artifact),
+        "replay_preroll_date": str(replay_preroll_date),
+        "compare_window_start": str(compare_window_start),
+        **({"compare_window_end": str(compare_window_end)} if compare_window_end else {}),
+        "rolling_research_account_evidence": dict(rolling_research_account_evidence),
+        "promotion_metric_scope": str(promotion_metric_scope),
+        "promotion_metric_scope_facts": dict(promotion_metric_scope_facts),
     }
 
 
@@ -3074,39 +3375,37 @@ def _execute_formal_reference_eval_sidecar_impl(
     account_seed_contract = _dict_value(replay_results, "policy_raw_equal_seat_account_contract")
     selector_snapshot_digest = _dict_value(frozen_replay_inputs, "selector_snapshot")
     account_seed_digest = _dict_value(frozen_replay_inputs, "account_seed")
-    formal_reference_eval: JsonDict = {
-        "status": "executed",
-        "reason": "formal_reference_replay_completed",
-        "engine_family": "unified_training_evaluator_real_daily_backtest",
-        "source": "research_only_formal_reference_sidecar",
-        "facts_only": True,
-        "request_path": str(request_path.as_posix()),
-        "offline_eval_history_path": str(offline_eval_history_path),
-        "effective_plan_root": str(_dict_value(replay_report, "results").get("effective_plan_root") or ""),
-        "fairness_window_qualification": dict(fairness_window_qualification or {}),
-        "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
-        "selector_snapshot_content_digest": str(selector_snapshot_digest.get("content_digest") or ""),
-        "account_seed_content_digest": str(account_seed_digest.get("content_digest") or ""),
-        "account_seed_contract_version": str(account_seed_contract.get("contract_version") or ""),
-        "shared_execution_condition_identity": _dict_value(replay_results, "shared_execution_condition_identity"),
-        "actual_execution_alignment": _dict_value(
+    formal_reference_eval = _build_formal_reference_eval_identity(
+        reason="formal_reference_replay_completed",
+        source="research_only_formal_reference_sidecar",
+        request_path=str(request_path.as_posix()),
+        offline_eval_history_path=str(offline_eval_history_path),
+        effective_plan_root=str(_dict_value(replay_report, "results").get("effective_plan_root") or ""),
+        fairness_window_qualification=dict(fairness_window_qualification or {}),
+        account_snapshot_root=str(request_payload.get("account_snapshot_root") or ""),
+        selector_snapshot_content_digest=str(selector_snapshot_digest.get("content_digest") or ""),
+        account_seed_content_digest=str(account_seed_digest.get("content_digest") or ""),
+        account_seed_contract_version=str(account_seed_contract.get("contract_version") or ""),
+        shared_execution_condition_identity=_dict_value(replay_results, "shared_execution_condition_identity"),
+        actual_execution_alignment=_dict_value(
             _dict_value(replay_results, "lane_comparability_evidence"),
             "actual_execution_alignment",
         ),
-        "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
-        "bound_market_env": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "bound_market_env"),
-        "sector_calibration": _dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "sector_calibration"),
-        "runtime_channel": str(request_payload.get("runtime_channel") or ""),
-        "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "formal_current"),
-        "replay_mode": str(candidate_result_payload.get("replay_mode") or ""),
-        "execution_semantics": str(candidate_result_payload.get("execution_semantics") or ""),
-        "trajectory_artifact": dict(candidate_trajectory),
-        "replay_preroll_date": str(replay_trading_days[0]),
-        "compare_window_start": str(compare_window_start),
-        "rolling_research_account_evidence": dict(rolling_account_evidence),
-        "promotion_metric_scope": str(request_payload.get("promotion_metric_scope") or ""),
-        "promotion_metric_scope_facts": _dict_value(request_payload, "promotion_metric_scope_facts"),
-    }
+        evaluation_snapshot_input_receipt=_dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
+        bound_market_env=_dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "bound_market_env"),
+        sector_calibration=_dict_value(_dict_value(_dict_value(replay_report, "request"), "selection_identity"), "sector_calibration"),
+        runtime_channel=str(request_payload.get("runtime_channel") or ""),
+        evaluation_target_source=str(request_payload.get("evaluation_target_source") or "formal_current"),
+        replay_mode=str(candidate_result_payload.get("replay_mode") or ""),
+        execution_semantics=str(candidate_result_payload.get("execution_semantics") or ""),
+        trajectory_artifact=dict(candidate_trajectory),
+        replay_preroll_date=str(replay_trading_days[0]),
+        compare_window_start=str(compare_window_start),
+        compare_window_end="",
+        rolling_research_account_evidence=dict(rolling_account_evidence),
+        promotion_metric_scope=str(request_payload.get("promotion_metric_scope") or ""),
+        promotion_metric_scope_facts=_dict_value(request_payload, "promotion_metric_scope_facts"),
+    )
     compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
         trader_type=str(trader_type),
@@ -3214,40 +3513,37 @@ def _execute_formal_reference_eval_sidecar_impl(
         }
     incumbent_selector_snapshot_digest = _dict_value(incumbent_frozen_replay_inputs, "selector_snapshot")
     incumbent_account_seed_digest = _dict_value(incumbent_frozen_replay_inputs, "account_seed")
-    incumbent_formal_reference_eval: JsonDict = {
-        "status": "executed",
-        "reason": "formal_reference_incumbent_replay_completed",
-        "engine_family": "unified_training_evaluator_real_daily_backtest",
-        "source": "research_only_formal_reference_sidecar_paired_incumbent",
-        "facts_only": True,
-        "request_path": str(request_path.as_posix()),
-        "offline_eval_history_path": str(incumbent_offline_eval_history_path),
-        "effective_plan_root": str(_dict_value(incumbent_replay_report, "results").get("effective_plan_root") or ""),
-        "fairness_window_qualification": dict(incumbent_fairness_window_qualification or {}),
-        "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
-        "selector_snapshot_content_digest": str(incumbent_selector_snapshot_digest.get("content_digest") or ""),
-        "account_seed_content_digest": str(incumbent_account_seed_digest.get("content_digest") or ""),
-        "account_seed_contract_version": str(incumbent_account_seed_contract.get("contract_version") or ""),
-        "shared_execution_condition_identity": _dict_value(incumbent_replay_results, "shared_execution_condition_identity"),
-        "actual_execution_alignment": _dict_value(
+    incumbent_formal_reference_eval = _build_formal_reference_eval_identity(
+        reason="formal_reference_incumbent_replay_completed",
+        source="research_only_formal_reference_sidecar_paired_incumbent",
+        request_path=str(request_path.as_posix()),
+        offline_eval_history_path=str(incumbent_offline_eval_history_path),
+        effective_plan_root=str(_dict_value(incumbent_replay_report, "results").get("effective_plan_root") or ""),
+        fairness_window_qualification=dict(incumbent_fairness_window_qualification or {}),
+        account_snapshot_root=str(request_payload.get("account_snapshot_root") or ""),
+        selector_snapshot_content_digest=str(incumbent_selector_snapshot_digest.get("content_digest") or ""),
+        account_seed_content_digest=str(incumbent_account_seed_digest.get("content_digest") or ""),
+        account_seed_contract_version=str(incumbent_account_seed_contract.get("contract_version") or ""),
+        shared_execution_condition_identity=_dict_value(incumbent_replay_results, "shared_execution_condition_identity"),
+        actual_execution_alignment=_dict_value(
             _dict_value(incumbent_replay_results, "lane_comparability_evidence"),
             "actual_execution_alignment",
         ),
-        "evaluation_snapshot_input_receipt": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
-        "bound_market_env": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "bound_market_env"),
-        "sector_calibration": _dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "sector_calibration"),
-        "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
-        "evaluation_target_source": str(request_payload.get("evaluation_target_source") or "formal_current"),
-        "replay_mode": str(incumbent_candidate_payload.get("replay_mode") or ""),
-        "execution_semantics": str(incumbent_candidate_payload.get("execution_semantics") or ""),
-        "trajectory_artifact": dict(incumbent_trajectory),
-        "replay_preroll_date": str(replay_trading_days[0]),
-        "compare_window_start": str(incumbent_window_start),
-        "compare_window_end": str(incumbent_window_end),
-        "rolling_research_account_evidence": dict(incumbent_rolling_account_evidence),
-        "promotion_metric_scope": str(request_payload.get("promotion_metric_scope") or ""),
-        "promotion_metric_scope_facts": _dict_value(request_payload, "promotion_metric_scope_facts"),
-    }
+        evaluation_snapshot_input_receipt=_dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "evaluation_snapshot_input_receipt"),
+        bound_market_env=_dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "bound_market_env"),
+        sector_calibration=_dict_value(_dict_value(_dict_value(incumbent_replay_report, "request"), "selection_identity"), "sector_calibration"),
+        runtime_channel=str(request_payload.get("incumbent_runtime_channel") or ""),
+        evaluation_target_source=str(request_payload.get("evaluation_target_source") or "formal_current"),
+        replay_mode=str(incumbent_candidate_payload.get("replay_mode") or ""),
+        execution_semantics=str(incumbent_candidate_payload.get("execution_semantics") or ""),
+        trajectory_artifact=dict(incumbent_trajectory),
+        replay_preroll_date=str(replay_trading_days[0]),
+        compare_window_start=str(incumbent_window_start),
+        compare_window_end=str(incumbent_window_end),
+        rolling_research_account_evidence=dict(incumbent_rolling_account_evidence),
+        promotion_metric_scope=str(request_payload.get("promotion_metric_scope") or ""),
+        promotion_metric_scope_facts=_dict_value(request_payload, "promotion_metric_scope_facts"),
+    )
     incumbent_compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=incumbent_offline_eval_payload,
         trader_type=str(trader_type),
@@ -3612,6 +3908,18 @@ def _execute_policy_raw_compare_sidecar(
     incumbent_summary["quality_gate_passed"] = True
     incumbent_summary["evidence_gate_passed"] = True
     incumbent_candidate["summary"] = dict(incumbent_summary)
+    # The replay producer keeps the evaluation window on the sidecar outcome,
+    # while the nested compare summary carries the freshness facts. Bind both
+    # before validating recent-F25D eligibility so a valid overlap is not
+    # rejected merely because the nested summary omits the window fields.
+    freshness_summary = {
+        **dict(challenger_summary),
+        "compare_window_start": str(outcome.get("compare_window_start") or ""),
+        "compare_window_end": str(outcome.get("compare_window_end") or ""),
+    }
+    recent_fair25d_status, _ = _resolve_recent_fair25d_freshness_status(
+        freshness_summary
+    )
     result: JsonDict = {
         **dict(outcome),
         "status": "ready",
@@ -3636,20 +3944,24 @@ def _execute_policy_raw_compare_sidecar(
         "primary_metric": "profitability_after_fee",
         "promotion_minimum_profitability_delta": float(minimum_profitability_delta),
         "policy_raw_fairness_qualification": {
-            "status": "ok",
-            "can_be_used_for_model_promotion": bool(
-                (
-                    str(challenger_summary.get("promotion_metric_scope") or "")
-                    == "recent_fair25d"
-                    and _resolve_recent_fair25d_freshness_status(challenger_summary)[0]
-                    == "ok"
-                )
-                and _dict_value(incumbent_execution_evidence, "fairness_window_qualification").get(
-                    "can_be_used_for_replace_decision"
-                ) is True
-            ),
-            "promotion_metric_scope": str(
-                challenger_summary.get("promotion_metric_scope") or "unavailable"
+            **build_policy_raw_qualification_facts(
+                challenger_fairness=_dict_value(
+                    challenger_execution_evidence,
+                    "fairness_window_qualification",
+                ),
+                incumbent_fairness=_dict_value(
+                    incumbent_execution_evidence,
+                    "fairness_window_qualification",
+                ),
+                promotion_metric_scope=str(
+                    challenger_summary.get("promotion_metric_scope") or "unavailable"
+                ),
+                recent_fair25d_status=recent_fair25d_status,
+                recent_fair25d_reason=(
+                    "recent_fair25d_fresh_and_pre_registered"
+                    if recent_fair25d_status == "ok"
+                    else "recent_fair25d_freshness_not_ready"
+                ),
             ),
             "required_evidence": [
                 "paired_same_window",
@@ -3663,7 +3975,6 @@ def _execute_policy_raw_compare_sidecar(
             "temporal_overlap_is_diagnostic_only": str(
                 challenger_summary.get("promotion_metric_scope") or ""
             ) != "recent_fair25d",
-            "facts_only": True,
         },
         "challenger_artifact_id": str(artifact_id),
         "incumbent_artifact_id": str(incumbent_candidate.get("artifact_id") or ""),
