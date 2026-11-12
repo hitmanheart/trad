@@ -67,6 +67,12 @@ def _safe_dict(raw: object) -> JsonDict:
     return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
+def _team_arbitration_weight_policy_compare(report: object) -> JsonDict | None:
+    inputs = _safe_dict(_safe_dict(report).get("inputs"))
+    snapshot = inputs.get("team_arbitration_weight_policy_compare")
+    return _safe_dict(snapshot) if isinstance(snapshot, dict) else None
+
+
 def _safe_list(raw: object) -> list[object]:
     return list(raw) if isinstance(raw, list) else []
 
@@ -381,6 +387,8 @@ def generate_weekly_governance_review_report(
     # resolver. Explicit isolated roots keep their local report filename.
     # 目的：让 UI/人无需再造回测工具，就能看到 off vs shadow/apply 的证据与切换指引。
     try:
+        resolved_current_source = False
+        snap: JsonDict | None = None
         if RUNTIME_DIR == Path("runtime_data"):
             from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
@@ -393,6 +401,7 @@ def generate_weekly_governance_review_report(
                 horizon=25,
                 primary_reason="weekly_governance_review",
             )
+            resolved_current_source = True
             candidate = Path(str(source.get("offline_eval_report_path") or ""))
             off_last = (
                 candidate
@@ -402,12 +411,11 @@ def generate_weekly_governance_review_report(
         else:
             off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
         artifacts["current_fair25d_offline_eval"] = str(off_last).replace("\\", "/")
-        snap: JsonDict | None = None
-        if off_last.exists():
+        if resolved_current_source:
+            snap = _team_arbitration_weight_policy_compare(source.get("offline_eval_payload"))
+        elif off_last.exists():
             obj = json.loads(off_last.read_text(encoding="utf-8"))
-            if isinstance(obj, dict):
-                inp = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
-                snap = _safe_dict(inp.get("team_arbitration_weight_policy_compare")) if isinstance(inp, dict) else None
+            snap = _team_arbitration_weight_policy_compare(obj)
         results["team_arbitration_weight_policy_compare"] = (
             snap
             if isinstance(snap, dict)

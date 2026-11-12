@@ -502,10 +502,6 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
                 logger.debug("registry model load skipped: %s", e)
 
-            model_path = self._get_model_path()
-            if model_path.exists():
-                self.load_model(str(model_path))
-                logger.info("MarketEnvJudgeService 初始化完成")
         except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
             logger.warning("加载已有模型失败: %s", e)
 

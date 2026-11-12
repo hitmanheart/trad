@@ -60,6 +60,60 @@ def test_policy_raw_qualification_is_produced_once_and_read_from_canonical_node(
     assert resolved["temporal_oos_qualification"]["status"] == "ok"
 
 
+@pytest.mark.parametrize("case", ["denied", "missing", "null", "empty", "list", "text", "bad_status", "nonbool"])
+def test_current_qualification_is_fail_closed_without_legacy_fallback(case: str) -> None:
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+
+    compare = _policy_raw_compare()
+    canonical = _require_object(compare["policy_raw_fairness_qualification"])
+    if case == "denied":
+        canonical.update(status="unavailable", can_be_used_for_model_promotion=False,
+                         can_be_used_for_replace_decision=False, reason="producer_denied")
+    elif case == "missing":
+        compare.pop("policy_raw_fairness_qualification")
+    elif case == "null":
+        compare["policy_raw_fairness_qualification"] = None
+    elif case == "empty":
+        compare["policy_raw_fairness_qualification"] = {}
+    elif case == "list":
+        compare["policy_raw_fairness_qualification"] = []
+    elif case == "text":
+        compare["policy_raw_fairness_qualification"] = "ok"
+    elif case == "bad_status":
+        canonical["status"] = {}
+    elif case == "nonbool":
+        canonical["can_be_used_for_model_promotion"] = "true"
+    if case in {"denied", "bad_status", "nonbool"}:
+        compare["policy_raw_fairness_qualification"] = canonical
+    original = deepcopy(compare)
+    for _ in range(2):
+        result = resolve_policy_raw_qualification_facts(compare)
+        assert result["can_be_used_for_model_promotion"] is False
+        assert result["qualification_source"] == (
+            "legacy_policy_raw_execution_evidence" if case == "missing" else "policy_raw_compare"
+        )
+        if case != "missing":
+            assert _resolve_formal_temporal_oos_status(
+                {}, training_as_of_date="2026-06-10", policy_raw_compare=compare,
+                strict_recent_identity=True,
+            ) == ""
+    assert compare == original
+
+
+def test_historical_qualification_remains_readable_but_cannot_start_current_seed2() -> None:
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+
+    compare = _policy_raw_compare()
+    compare.pop("policy_raw_fairness_qualification")
+    result = resolve_policy_raw_qualification_facts(compare)
+    assert result["legacy_read_only"] is True
+    assert result["can_be_used_for_replace_decision"] is False
+    assert result["can_be_used_for_model_promotion"] is False
+    assert primary_policy_raw_repeat_preliminary_passed(
+        result={"success": True, "promotion_decision": {"policy_raw_compare": compare}}
+    ) is False
+
+
 def _bound_market_env_identity() -> dict[str, object]:
     def lane(version: str, sha: str) -> dict[str, object]:
         return {"trend": {
@@ -282,7 +336,9 @@ def test_policy_raw_repeat_preliminary_consumes_bound_market_env(
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({"as_of_date": "2026-06-10", "metadata": {"as_of_date": "2026-06-10"}}), encoding="utf-8")
     result["manifest_path"] = str(manifest)
-    assert primary_policy_raw_repeat_preliminary_passed(result=result) is (present and fairness == "qualified")
+    # The canonical qualification owns the current fact; legacy nested
+    # fairness mutations cannot alter the preliminary result.
+    assert primary_policy_raw_repeat_preliminary_passed(result=result) is present
 
 
 def test_policy_raw_market_env_binding_preserves_first_read_and_failed_retry(tmp_path: Path) -> None:
@@ -571,7 +627,7 @@ def test_relative_cross_seed_prior_binds_summary_to_current_policy_raw_report(su
     prior_compare = _require_object(prior["policy_raw_compare"])
     assert _resolve_formal_temporal_oos_status(
         actual_summary, training_as_of_date=cutoff, policy_raw_compare=prior_compare,
-    ) == ("ok" if summary_kind == "oos" else "research_current_overlap")
+    ) == "ok"
     assert result == source_result
     assert manifest == source_manifest
     # Keep the existing shallow-copy boundary: adding prior-only annotations

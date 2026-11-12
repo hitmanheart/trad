@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from contextlib import ExitStack
 from datetime import datetime
+from math import isclose, isfinite
 from pathlib import Path
-from typing import Protocol, TypedDict, runtime_checkable
+from typing import Protocol, TypedDict, cast, runtime_checkable
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
@@ -348,6 +350,7 @@ def _build_per_trader_prequential_oos_evidence(
     market_env_model_version_id: str = "",
     market_env_source_scope: str = "formal_registry",
     market_env_shadow_binding: Mapping[str, object] | None = None,
+    market_env_input_binding: object | None = None,
 ) -> JsonDict:
     """Partition OOS only by label maturity; registry and promotion remain single-path."""
     if not callable(build_evidence):
@@ -366,16 +369,36 @@ def _build_per_trader_prequential_oos_evidence(
         prepare_prequential_oos_market_env_input_binding,
     )
 
-    market_env_binding, market_env_preflight = prepare_prequential_oos_market_env_input_binding(
-        trading_days=trading_days,
-        label_lookahead_trading_days=sorted(grouped),
-        candidate_recipe=candidate_recipe,
-        incumbent_recipe=incumbent_recipe,
-        comparison_mode=comparison_mode,
-        market_env_source_scope=market_env_source_scope,
-        market_env_shadow_binding=market_env_shadow_binding,
-        evidence_id=evidence_id,
-    )
+    if market_env_input_binding is None:
+        market_env_binding, market_env_preflight = prepare_prequential_oos_market_env_input_binding(
+            trading_days=trading_days,
+            label_lookahead_trading_days=sorted(grouped),
+            candidate_recipe=candidate_recipe,
+            incumbent_recipe=incumbent_recipe,
+            comparison_mode=comparison_mode,
+            market_env_source_scope=market_env_source_scope,
+            market_env_shadow_binding=market_env_shadow_binding,
+            evidence_id=evidence_id,
+        )
+    else:
+        from zservices.training.lgbm_training_runtime import PrequentialMarketEnvInputBinding
+
+        if not isinstance(market_env_input_binding, PrequentialMarketEnvInputBinding):
+            return {
+                "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+                "scope": "selector_raw_posterior_only",
+                "comparison_mode": comparison_mode,
+                "status": "blocked",
+                "reason": "prequential_oos_market_env_binding_type_invalid",
+                "evidence_id": evidence_id,
+                "fold_count": 4,
+                "maturity_partitioning": "per_trader_v1",
+                "market_env_model_version_id": "",
+                "promotion_eligible_traders": [],
+                "evidence_by_lookahead": {},
+            }
+        market_env_binding = market_env_input_binding
+        market_env_preflight = {"status": "ready", **market_env_binding.identity}
     if market_env_binding is None:
         return {
             "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
@@ -499,21 +522,24 @@ def _execute_research_only_lgbm_oos(
             registry=registry,
             required_traders=required_traders,
         )
-    try:
-        with hold_unified_snapshot_read_lease(purpose=f"prequential_oos__{trace_id}"):
-            return _execute_research_only_lgbm_oos_locked(
-                task=task,
-                runtime_dir=runtime_dir,
-                model_dir=model_dir,
-                trace_id=trace_id,
-                build_evidence=build_evidence,
-                registry=registry,
-                required_traders=required_traders,
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(
+                hold_unified_snapshot_read_lease(purpose=f"prequential_oos__{trace_id}")
             )
-    except (RuntimeError, OSError, TypeError, ValueError) as exc:
-        task.error_message = f"research_only_oos_snapshot_read_lease_unavailable:{exc}"
-        task.max_retries = 0
-        return False
+        except (RuntimeError, OSError, TypeError, ValueError) as exc:
+            task.error_message = f"research_only_oos_snapshot_read_lease_unavailable:{exc}"
+            task.max_retries = 0
+            return False
+        return _execute_research_only_lgbm_oos_locked(
+            task=task,
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            trace_id=trace_id,
+            build_evidence=build_evidence,
+            registry=registry,
+            required_traders=required_traders,
+        )
 
 
 def _execute_research_only_lgbm_oos_locked(
@@ -571,18 +597,69 @@ def _execute_research_only_lgbm_oos_locked(
         return False
     evidence_id = f"{str(task.metadata.get('research_run_id') or task.task_id).strip()}__prequential_oos"
     current_registry = _as_dict(registry.get_current("global") or {})
-    from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
 
     market_env_source_scope = str(task.metadata.get("market_env_source_scope") or "formal_registry").strip()
     market_env_shadow_binding = _as_dict(task.metadata.get("market_env_shadow_binding"))
+    market_env_input_identity: JsonDict = {}
     if market_env_source_scope == "formal_registry":
-        market_env_context = _as_dict(resolve_active_market_env_model_context())
-        market_env_model_version_id = str(task.metadata.get("market_env_model_version_id") or market_env_context.get("model_version_id") or "").strip()
+        existing_binding = _as_dict(task.metadata.get("research_oos_binding"))
+        existing_status = str(existing_binding.get("status") or "").strip()
+        pinned_model_version_id = str(existing_binding.get("market_env_model_version_id") or "").strip()
+        if existing_status == "bound" and not _as_dict(existing_binding.get("market_env_input_identity")):
+            task.error_message = "research_only_oos_frozen_market_env_identity_missing"
+            task.max_retries = 0
+            return False
+        # Resolve the same PIT facts binding used by the evidence builder before
+        # persisting task identity.  The active MarketEnv pointer may be newer
+        # than the frozen OOS cutoff and is not a valid evidence source.
+        from zservices.training.lgbm_training_runtime import (
+            prepare_prequential_oos_market_env_input_binding,
+        )
+
+        market_env_binding, market_env_preflight = prepare_prequential_oos_market_env_input_binding(
+            trading_days=trading_days,
+            label_lookahead_trading_days=sorted(
+                {
+                    _int_metadata_or_default(lookahead.get(trader), 0)
+                    for trader in trader_types
+                }
+            ),
+            candidate_recipe=candidate_recipe,
+            incumbent_recipe=incumbent_recipe,
+            comparison_mode=str(task.metadata.get("comparison_mode") or "recipe_delta_paired_v1"),
+            market_env_source_scope=market_env_source_scope,
+            market_env_shadow_binding=None,
+            evidence_id=evidence_id,
+            pinned_market_env_model_version_id=pinned_model_version_id,
+        )
+        if market_env_binding is None:
+            task.error_message = (
+                "research_only_oos_pit_market_env_preflight_failed:"
+                f"{str(market_env_preflight.get('reason') or 'unknown')}"
+            )
+            task.max_retries = 0
+            return False
+        market_env_model_version_id = str(
+            market_env_binding.identity.get("market_env_model_version_id") or ""
+        ).strip()
         if not market_env_model_version_id:
             task.error_message = "research_only_oos_market_env_identity_missing"
+            task.max_retries = 0
             return False
+        if market_env_binding is None:
+            task.error_message = "research_only_oos_market_env_binding_missing"
+            task.max_retries = 0
+            return False
+        market_env_input_identity = dict(market_env_binding.identity)
+        if existing_status == "bound":
+            previous_identity = _as_dict(existing_binding.get("market_env_input_identity"))
+            if previous_identity and previous_identity != market_env_binding.identity:
+                task.error_message = "research_only_oos_frozen_market_env_identity_changed"
+                task.max_retries = 0
+                return False
         if market_env_shadow_binding:
             task.error_message = "formal_oos_shadow_binding_forbidden"
+            task.max_retries = 0
             return False
     elif market_env_source_scope == "research_only_shadow":
         market_env_model_version_id = ""
@@ -591,6 +668,37 @@ def _execute_research_only_lgbm_oos_locked(
             return False
     else:
         task.error_message = "research_only_oos_market_env_source_scope_invalid"
+        return False
+    evidence_path = (
+        Path("runtime_data")
+        / "stock_selector_prequential_oos"
+        / evidence_id
+        / "prequential_oos_evidence.json"
+    )
+    binding_metadata: JsonDict = {
+        "schema_version": "research_only_oos_binding_v1",
+        "status": "bound",
+        "research_run_id": str(task.metadata.get("research_run_id") or task.task_id),
+        "evidence_id": evidence_id,
+        "evidence_path": evidence_path.as_posix(),
+        "as_of_date": as_of_date,
+        "trader_types": list(trader_types),
+        "label_lookahead_by_trader": dict(lookahead),
+        "candidate_recipe": dict(candidate_recipe),
+        "incumbent_recipe": dict(incumbent_recipe),
+        "comparison_mode": str(task.metadata.get("comparison_mode") or "recipe_delta_paired_v1"),
+        "market_env_source_scope": market_env_source_scope,
+        "market_env_model_version_id": market_env_model_version_id,
+        "market_env_input_identity": market_env_input_identity,
+        "market_env_shadow_binding": dict(market_env_shadow_binding),
+        "cutoff_snapshot_last": trading_days[-1],
+        "formal_registry_read_identity": str(
+            current_registry.get("version_id") or current_registry.get("artifact_id") or ""
+        ),
+    }
+    if not task.persist_metadata({"research_oos_binding": binding_metadata}):
+        task.error_message = "research_only_oos_binding_persist_failed"
+        task.max_retries = 0
         return False
     evidence = _build_per_trader_prequential_oos_evidence(
         build_evidence=build_evidence,
@@ -607,7 +715,9 @@ def _execute_research_only_lgbm_oos_locked(
         market_env_model_version_id=market_env_model_version_id,
         market_env_source_scope=market_env_source_scope,
         market_env_shadow_binding=market_env_shadow_binding or None,
+        market_env_input_binding=market_env_binding if market_env_source_scope == "formal_registry" else None,
     )
+    evidence_status = str(evidence.get("status") or "blocked").strip().lower()
     resolved_evidence_id = str(evidence.get("evidence_id") or "").strip()
     expected_evidence_id = f"{str(task.metadata.get('research_run_id') or task.task_id).strip()}__prequential_oos"
     if not resolved_evidence_id:
@@ -628,12 +738,26 @@ def _execute_research_only_lgbm_oos_locked(
         backup=False,
     )
     evidence["evidence_path"] = evidence_path.as_posix()
+    completed_negative_evidence = _is_completed_negative_prequential_oos_evidence(
+        evidence,
+        trader_types=trader_types,
+        lookahead_by_trader=lookahead,
+        expected_evidence_id=expected_evidence_id,
+        expected_market_env_model_version_id=market_env_model_version_id,
+    )
     task.metadata["prequential_oos_evidence_path"] = (
         evidence_path.relative_to(runtime_dir).as_posix()
     )
+    research_success = evidence_status in {"passed", "partial_passed"} or completed_negative_evidence
     task.metadata["lgbm_weekly_training"] = {
-        "success": str(evidence.get("status") or "blocked") in {"passed", "partial_passed", "blocked"},
-        "status": "research_only_completed",
+        "success": research_success,
+        "status": (
+            "research_only_completed_no_promotion"
+            if completed_negative_evidence
+            else "research_only_completed"
+            if research_success
+            else "research_only_failed"
+        ),
         "research_only": True,
         "registry_write_enabled": False,
         "no_promotion": True,
@@ -645,7 +769,7 @@ def _execute_research_only_lgbm_oos_locked(
         "trace_id": trace_id,
         "formal_registry_read_identity": str(current_registry.get("version_id") or current_registry.get("artifact_id") or ""),
     }
-    task.error_message = "" if str(evidence.get("status") or "") in {"passed", "partial_passed", "blocked"} else str(evidence.get("reason") or "research_only_oos_failed")
+    task.error_message = "" if research_success else str(evidence.get("reason") or "research_only_oos_failed")
     task.max_retries = 0
     return not task.error_message
 
@@ -656,6 +780,206 @@ def _int_metadata_or_default(value: object, default: int) -> int:
     if isinstance(candidate, (int, float, str, bytes, bytearray)):
         return int(candidate)
     raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
+def _is_completed_negative_prequential_oos_evidence(
+    evidence: Mapping[str, object],
+    *,
+    trader_types: list[str],
+    lookahead_by_trader: Mapping[str, object],
+    expected_evidence_id: str,
+    expected_market_env_model_version_id: str,
+) -> bool:
+    """Accept a negative result only when every canonical lookahead comparison is complete."""
+    if (
+        str(evidence.get("status") or "").strip().lower() != "blocked"
+        or str(evidence.get("schema_version") or "") != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
+        or str(evidence.get("scope") or "") != "selector_raw_posterior_only"
+        or str(evidence.get("evidence_id") or "").strip() != expected_evidence_id
+        or str(evidence.get("market_env_model_version_id") or "").strip()
+        != expected_market_env_model_version_id
+        or _as_list(evidence.get("promotion_eligible_traders"))
+        or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
+    ):
+        return False
+
+    expected_by_lookahead: dict[str, set[str]] = {}
+    for trader in trader_types:
+        lookahead = _int_metadata_or_default(lookahead_by_trader.get(trader), 0)
+        if lookahead <= 0:
+            return False
+        expected_by_lookahead.setdefault(str(lookahead), set()).add(trader)
+    evidence_by_lookahead = _as_dict(evidence.get("evidence_by_lookahead"))
+    if set(evidence_by_lookahead) != set(expected_by_lookahead):
+        return False
+
+    root_identity = _as_dict(evidence.get("market_env_input_identity"))
+    if (
+        str(root_identity.get("market_env_model_version_id") or "").strip()
+        != expected_market_env_model_version_id
+        or not str(root_identity.get("content_sha256") or "").strip()
+    ):
+        return False
+
+    for lookahead_key, expected_traders in expected_by_lookahead.items():
+        node = _as_dict(evidence_by_lookahead.get(lookahead_key))
+        if (
+            set(str(item) for item in _as_list(node.get("trader_types"))) != expected_traders
+            or _int_metadata_or_default(node.get("label_lookahead_trading_days"), 0)
+            != int(lookahead_key)
+        ):
+            return False
+        scoped = _as_dict(node.get("evidence"))
+        folds = _as_list(scoped.get("folds"))
+        if (
+            str(scoped.get("status") or "").strip().lower() != "failed"
+            or str(scoped.get("schema_version") or "") != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
+            or _int_metadata_or_default(scoped.get("fold_count"), 0) != 4
+            or len(folds) != 4
+            or _as_list(scoped.get("promotion_eligible_traders"))
+            or _as_dict(scoped.get("market_env_input_identity")) != root_identity
+        ):
+            return False
+        fold_numbers: list[int] = []
+        fold_metrics_by_trader: dict[str, dict[int, tuple[float, float, float, float]]] = {
+            trader: {} for trader in expected_traders
+        }
+        for raw_fold in folds:
+            fold = _as_dict(raw_fold)
+            fold_number = _int_metadata_or_default(fold.get("fold_number"), 0)
+            fold_numbers.append(fold_number)
+            if fold.get("comparable") is not True:
+                return False
+            if fold.get("candidate_success") is not True or fold.get("incumbent_success") is not True:
+                return False
+            candidate_by_trader = _as_dict(fold.get("candidate_by_trader"))
+            incumbent_by_trader = _as_dict(fold.get("incumbent_by_trader"))
+            for trader in expected_traders:
+                candidate_metric = _as_dict(candidate_by_trader.get(trader))
+                incumbent_metric = _as_dict(incumbent_by_trader.get(trader))
+                expected_horizon = int(STOCK_SELECTION_LGBM_PREQUENTIAL_PROMOTION_HORIZON_DAYS_BY_TRADER[trader])
+                for metric in (candidate_metric, incumbent_metric):
+                    if metric.get("horizon_days") != expected_horizon:
+                        return False
+                    for count_key in ("future_return_count", "valid_group_count"):
+                        count = metric.get(count_key)
+                        if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+                            return False
+                candidate_return = candidate_metric.get("future_return_mean")
+                incumbent_return = incumbent_metric.get("future_return_mean")
+                candidate_excess = candidate_metric.get("future_excess_return_vs_equal_weight_mean")
+                incumbent_excess = incumbent_metric.get("future_excess_return_vs_equal_weight_mean")
+                values = (candidate_return, incumbent_return, candidate_excess, incumbent_excess)
+                if any(
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not isfinite(float(value))
+                    for value in values
+                ):
+                    return False
+                fold_metrics_by_trader[trader][fold_number] = (
+                    float(cast(float, candidate_return)),
+                    float(cast(float, incumbent_return)),
+                    float(cast(float, candidate_excess)),
+                    float(cast(float, incumbent_excess)),
+                )
+        if sorted(fold_numbers) != [1, 2, 3, 4]:
+            return False
+
+        summary_by_trader = _as_dict(scoped.get("summary_by_trader"))
+        if set(summary_by_trader) != expected_traders:
+            return False
+        for trader in expected_traders:
+            summary = _as_dict(summary_by_trader.get(trader))
+            fold_deltas = _as_list(summary.get("fold_deltas"))
+            raw_deltas = fold_metrics_by_trader[trader]
+            raw_return_mean = sum(raw_deltas[index][0] for index in (1, 2, 3, 4)) / 4
+            raw_incumbent_return_mean = sum(raw_deltas[index][1] for index in (1, 2, 3, 4)) / 4
+            raw_excess_mean = sum(raw_deltas[index][2] for index in (1, 2, 3, 4)) / 4
+            raw_incumbent_excess_mean = sum(raw_deltas[index][3] for index in (1, 2, 3, 4)) / 4
+            summary_values = tuple(
+                summary.get(key)
+                for key in (
+                    "candidate_future_return_mean",
+                    "incumbent_future_return_mean",
+                    "future_return_delta",
+                    "candidate_future_excess_return_mean",
+                    "incumbent_future_excess_return_mean",
+                    "future_excess_delta",
+                )
+            )
+            if (
+                str(summary.get("status") or "").strip().lower() != "ready"
+                or _int_metadata_or_default(summary.get("fold_count"), 0) != 4
+                or _int_metadata_or_default(_as_dict(summary.get("latest_fold")).get("fold_number"), 0) != 4
+                or len(fold_deltas) != 4
+                or sorted(
+                    _int_metadata_or_default(_as_dict(item).get("fold_number"), 0)
+                    for item in fold_deltas
+                )
+                != [1, 2, 3, 4]
+                or any(
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not isfinite(float(value))
+                    for value in summary_values
+                )
+            ):
+                return False
+            (
+                candidate_return_mean,
+                incumbent_return_mean,
+                return_delta,
+                candidate_excess_mean,
+                incumbent_excess_mean,
+                excess_delta,
+            ) = cast(tuple[float, float, float, float, float, float], summary_values)
+            if not (
+                isclose(candidate_return_mean, raw_return_mean, rel_tol=1e-9, abs_tol=1e-12)
+                and isclose(incumbent_return_mean, raw_incumbent_return_mean, rel_tol=1e-9, abs_tol=1e-12)
+                and isclose(return_delta, raw_return_mean - raw_incumbent_return_mean, rel_tol=1e-9, abs_tol=1e-12)
+                and isclose(candidate_excess_mean, raw_excess_mean, rel_tol=1e-9, abs_tol=1e-12)
+                and isclose(incumbent_excess_mean, raw_incumbent_excess_mean, rel_tol=1e-9, abs_tol=1e-12)
+                and isclose(excess_delta, raw_excess_mean - raw_incumbent_excess_mean, rel_tol=1e-9, abs_tol=1e-12)
+            ):
+                return False
+            for raw_delta in fold_deltas:
+                delta = _as_dict(raw_delta)
+                fold_number = _int_metadata_or_default(delta.get("fold_number"), 0)
+                fold_return_delta = delta.get("future_return_delta")
+                fold_excess_delta = delta.get("future_excess_delta")
+                candidate_return, incumbent_return, candidate_excess, incumbent_excess = raw_deltas[fold_number]
+                expected_return_delta = candidate_return - incumbent_return
+                expected_excess_delta = candidate_excess - incumbent_excess
+                if (
+                    not isinstance(fold_return_delta, (int, float))
+                    or isinstance(fold_return_delta, bool)
+                    or not isfinite(float(fold_return_delta))
+                    or not isinstance(fold_excess_delta, (int, float))
+                    or isinstance(fold_excess_delta, bool)
+                    or not isfinite(float(fold_excess_delta))
+                    or not isclose(float(fold_return_delta), expected_return_delta, rel_tol=1e-9, abs_tol=1e-12)
+                    or not isclose(float(fold_excess_delta), expected_excess_delta, rel_tol=1e-9, abs_tol=1e-12)
+                    or delta.get("both_not_below_incumbent")
+                    is not (expected_return_delta >= 0.0 and expected_excess_delta >= 0.0)
+                ):
+                    return False
+            latest_fold = _as_dict(summary.get("latest_fold"))
+            latest_candidate_return, latest_incumbent_return, latest_candidate_excess, latest_incumbent_excess = raw_deltas[4]
+            latest_return_delta = latest_candidate_return - latest_incumbent_return
+            latest_excess_delta = latest_candidate_excess - latest_incumbent_excess
+            if (
+                latest_fold.get("both_not_below_incumbent")
+                is not (latest_return_delta >= 0.0 and latest_excess_delta >= 0.0)
+                or (
+                    return_delta >= 0.0
+                    and excess_delta >= 0.0
+                    and latest_return_delta >= 0.0
+                    and latest_excess_delta >= 0.0
+                )
+            ):
+                return False
+    return True
 
 
 def _float_metadata_or_default(value: object, default: float) -> float:

@@ -14,6 +14,7 @@ from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSche
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.jobs.data_update_scheduler.task_request_inbox import (
     TaskRequestPaths,
+    _resolve_research_oos_budget,
     get_task_request_execution_status,
     list_active_data_download_tasks,
     process_task_request_inbox,
@@ -31,6 +32,18 @@ def _require_object(value: object) -> dict[str, object]:
 def _require_object_rows(value: object) -> list[dict[str, object]]:
     assert isinstance(value, list)
     return [_require_object(item) for item in value]
+
+
+def test_research_oos_budget_scales_with_distinct_lookahead_groups() -> None:
+    lookahead = {"stable": 13, "trend": 11, "opportunistic": 6, "explorer": 61}
+
+    assert _resolve_research_oos_budget(label_lookahead_by_trader=lookahead) == (4, 480, 28_800)
+    with pytest.raises(RuntimeError, match="timeout_budget_insufficient"):
+        _resolve_research_oos_budget(
+            label_lookahead_by_trader=lookahead,
+            requested_estimated_minutes=480,
+            requested_timeout_seconds=7_200,
+        )
 
 
 class _FakeScheduler:
@@ -342,6 +355,9 @@ def test_task_request_inbox_freezes_research_only_shadow_binding(tmp_path: Path,
     assert metadata["research_only_oos"] is True
     assert metadata["registry_write_enabled"] is False
     assert metadata["no_promotion"] is True
+    assert metadata["lookahead_group_count"] == 4
+    assert metadata["estimated_duration_minutes"] == 480
+    assert metadata["task_timeout_seconds"] == 28_800
 
 
 def test_task_request_inbox_rejects_shadow_binding_outside_oos_run_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1548,7 +1564,7 @@ def test_task_request_inbox_routes_post_training_oos_monitor_for_current_promote
         encoding="utf-8",
     )
     registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
-    registry_path.parent.mkdir(parents=True)
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
     registry_path.write_text(
         json.dumps({"incumbents": {"trend": {"artifact_id": artifact_id}}}),
         encoding="utf-8",

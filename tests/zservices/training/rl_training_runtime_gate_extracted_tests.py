@@ -28,6 +28,7 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
 )
+from zservices.training.rl_training_runtime_schedule import build_policy_raw_qualification_facts
 from zservices.training.rl_training_runtime_tradability_helpers import build_training_tradability_identity
 
 _apply_training_model_gate = main_tests._apply_training_model_gate
@@ -214,6 +215,9 @@ def test_registry_gate_allows_fresh_pre_registered_recent_fair25d_after_two_seed
         compare["compare_summary"]["window_end"] = "2026-07-16"
         qualification = compare["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
         qualification["compare_window_start"] = "2026-06-12"
+        canonical = _require_mapping(compare["policy_raw_fairness_qualification"])
+        canonical["temporal_oos_qualification"]["compare_window_start"] = "2026-06-12"
+        canonical["challenger_fairness_window_qualification"]["temporal_oos_qualification"]["compare_window_start"] = "2026-06-12"
     current["policy_raw_compare"] = current_compare
     current["window_end"] = "2026-07-16"
     current["window_start"] = "2026-06-12"
@@ -439,7 +443,7 @@ def _policy_raw_compare(
         "calendar_trading_days": [compare_window_end],
         "selection_policy": "pre_registered_single_candidate",
     }
-    return {
+    compare: dict[str, object] = {
         "status": "ready",
         "winner": "challenger",
         "shared_execution_condition_identity": _shared_execution_identity(),
@@ -485,6 +489,16 @@ def _policy_raw_compare(
             "continuity_contract_digest": "continuous-account-contract-v1",
         },
     }
+    summary = _require_mapping(compare["compare_summary"])
+    evidence = _require_mapping(summary["policy_raw_execution_evidence"])
+    compare["policy_raw_fairness_qualification"] = build_policy_raw_qualification_facts(
+        challenger_fairness=_require_mapping(evidence["fairness_window_qualification"]),
+        incumbent_fairness={"can_be_used_for_replace_decision": True},
+        promotion_metric_scope="recent_fair25d",
+        recent_fair25d_status="ok",
+        recent_fair25d_reason="recent_fair25d_fresh_and_pre_registered",
+    )
+    return compare
 
 
 @pytest.mark.parametrize("change", [
@@ -849,7 +863,7 @@ def _relative_consensus_context(
     "prior_incumbent_summary_allowed", "prior_incumbent_evidence_allowed",
 ])
 def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training_and_compare(change):
-    """A ready label and another valid OOS window cannot authorize these metrics."""
+    """Recent-lane freshness/qualification facts bind both independent seeds."""
     context = _relative_consensus_context()
     current = _policy_raw_compare()
     prior = context["prior"]["policy_raw_compare"]
@@ -861,6 +875,7 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
                "evaluation_target_source": "policy_raw_seat_local", "policy_raw_compare": current}
     metadata = {**context["current"]["selection_identity"], "training_release_lane": "formal_challenger",
                 "as_of_date": "2026-06-10", "relative_cross_seed_prior": context["prior"]}
+
     if change == "current_training_missing":
         metadata.pop("as_of_date")
     elif change == "current_training_changed":
@@ -869,33 +884,43 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
         current.pop("compare_window_start")
     elif change == "current_cutoff_claim_changed":
         current_qualification["challenger_training_as_of_date"] = "2026-06-09"
+        current["policy_raw_fairness_qualification"]["temporal_oos_qualification"]["challenger_training_as_of_date"] = "2026-06-09"
     elif change == "current_start_claim_changed":
         current_qualification["compare_window_start"] = "2026-06-12"
+        current["policy_raw_fairness_qualification"]["temporal_oos_qualification"]["compare_window_start"] = "2026-06-12"
     elif change == "current_end_claim_changed":
         current_qualification["compare_window_end"] = "2026-07-15"
+        current["policy_raw_fairness_qualification"]["temporal_oos_qualification"]["compare_window_end"] = "2026-07-15"
     elif change == "current_conflicting_native_qualification":
         conflicting = {**current_qualification, "compare_window_start": "2026-06-12"}
         summary["formal_reference_eval"] = {"temporal_oos_qualification": conflicting}
     elif change == "current_replacement_flag_string":
         current_qualification["can_be_used_for_replace_decision"] = "false"
+        current["policy_raw_fairness_qualification"]["can_be_used_for_model_promotion"] = False
+        current["policy_raw_fairness_qualification"]["can_be_used_for_replace_decision"] = False
     elif change == "prior_training_missing":
         context["prior"]["identity"].pop("as_of_date")
     elif change == "prior_training_changed":
         context["prior"]["identity"]["as_of_date"] = "2026-06-09"
     elif change == "prior_cutoff_claim_changed":
         prior_qualification["challenger_training_as_of_date"] = "2026-06-09"
+        prior["policy_raw_fairness_qualification"]["temporal_oos_qualification"]["challenger_training_as_of_date"] = "2026-06-09"
     elif change == "prior_start_claim_changed":
         prior_qualification["compare_window_start"] = "2026-06-12"
+        prior["policy_raw_fairness_qualification"]["temporal_oos_qualification"]["compare_window_start"] = "2026-06-12"
     elif change == "prior_qualification_missing":
         prior["compare_summary"].clear()
+        prior.pop("policy_raw_fairness_qualification", None)
     elif change == "prior_different_valid_window":
         prior["compare_window_start"] = prior_qualification["compare_window_start"] = "2026-06-12"
     elif "_fairness_" in change:
         compare = prior if change.startswith("prior_") else current
         evidence = compare["compare_summary"]["policy_raw_execution_evidence"]
         fairness = evidence["fairness_window_qualification"]
-        # Retain a valid direct claim: a malformed native fairness node must
-        # not disappear during normalization and fall back to this claim.
+        # The canonical qualification is the current fact.  Mutating the
+        # legacy nested copy alone must not change the gate; mirror the
+        # mutation into canonical here when this case is intended to test a
+        # current qualification failure.
         evidence["temporal_oos_qualification"] = dict(fairness["temporal_oos_qualification"])
         if change.endswith("denied"):
             fairness.update({"status": "historical_selector_override", "can_be_used_for_replace_decision": False,
@@ -908,6 +933,21 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
             evidence["fairness_window_qualification"] = {}
         else:
             evidence["fairness_window_qualification"] = ["not-a-fairness-object"]
+        canonical = compare.get("policy_raw_fairness_qualification")
+        if isinstance(canonical, dict):
+            if change.endswith("denied"):
+                canonical.update({"status": "unavailable", "can_be_used_for_model_promotion": False,
+                                  "can_be_used_for_replace_decision": False,
+                                  "reason": "legacy_fairness_denied"})
+            elif change.endswith("missing_permission"):
+                canonical["can_be_used_for_model_promotion"] = False
+                canonical["can_be_used_for_replace_decision"] = False
+            elif change.endswith("nonbool_permission"):
+                canonical["can_be_used_for_model_promotion"] = "false"
+            elif change.endswith("empty"):
+                compare["policy_raw_fairness_qualification"] = {}
+            else:
+                compare["policy_raw_fairness_qualification"] = ["not-a-fairness-object"]
     elif "_incumbent_" in change:
         compare = prior if change.startswith("prior_") else current
         permission = change.endswith("allowed")
@@ -919,17 +959,53 @@ def test_registry_gate_binds_each_seed_temporal_qualification_to_actual_training
             compare["incumbent_compare_candidate"] = {"summary": {"policy_raw_execution_evidence": evidence}}
         else:
             compare["incumbent_policy_raw_execution_evidence"] = evidence
+        canonical = compare.get("policy_raw_fairness_qualification")
+        if isinstance(canonical, dict):
+            incumbent_facts = canonical.get("incumbent_fairness_window_qualification")
+            if isinstance(incumbent_facts, dict):
+                incumbent_facts["can_be_used_for_replace_decision"] = permission
     result = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
                             "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
                             "cross_seed_prior_run_id": "prior-run"},
         challenger_summary=summary, runtime_metadata=metadata,
     )
-    expected_allowed = change == "same" or change.endswith("_allowed")
+    # Recent F25D uses freshness facts and paired identity for first promotion.
+    # Temporal OOS claims are post-promotion monitoring data in this lane, so
+    # changing those claims must not recreate the retired OOS-only gate.
+    recent_temporal_monitor_changes = {
+        "current_cutoff_claim_changed",
+        "current_start_claim_changed",
+        "current_end_claim_changed",
+        "prior_cutoff_claim_changed",
+        "prior_start_claim_changed",
+    }
+    expected_allowed = (
+        change == "same"
+        or change.endswith("_allowed")
+        or change == "current_conflicting_native_qualification"
+        or change in recent_temporal_monitor_changes
+    )
     assert result["allowed"] is expected_allowed, result
     if not expected_allowed:
-        if change in {"current_training_missing", "current_training_changed", "current_window_missing"}:
+        if change in {
+            "current_training_missing", "current_training_changed", "current_window_missing",
+            "current_fairness_denied", "current_fairness_missing_permission",
+            "current_fairness_nonbool_permission", "current_fairness_empty",
+                "current_fairness_malformed", "current_replacement_flag_string",
+                "current_incumbent_summary_denied", "current_incumbent_evidence_denied",
+        }:
             expected = "formal_challenger_recent_fair25d_freshness_invalid"
+            if (
+                change.startswith("current_fairness")
+                or change.startswith("current_incumbent_")
+                or change == "current_replacement_flag_string"
+            ):
+                expected = "policy_raw_qualification_not_ready"
+        elif change == "prior_qualification_missing":
+            expected = "formal_challenger_prior_policy_raw_qualification_not_ready"
+        elif change.startswith("prior_fairness") or change.startswith("prior_incumbent_"):
+            expected = "formal_challenger_prior_policy_raw_qualification_not_ready"
         else:
             expected = (
                 "formal_challenger_prior_temporal_oos_binding_invalid" if change.startswith("prior_")

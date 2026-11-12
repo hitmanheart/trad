@@ -99,10 +99,19 @@ def generate_trading_policy_chain_evidence_report(
                 "reason": "current_fair25d_resolver_error",
             }
         offline_path = Path(str(fair25d_source.get("offline_eval_report_path") or ""))
+    offline_eval_payload = fair25d_source.get("offline_eval_payload")
     offline = (
         _safe_read_json_dict(offline_path)
-        if str(fair25d_source.get("status") or "") in {"ok", "explicit"}
-        else None
+        if str(fair25d_source.get("status") or "") == "explicit"
+        else (
+            {
+                str(key): value
+                for key, value in offline_eval_payload.items()
+            }
+            if str(fair25d_source.get("status") or "") == "ok"
+            and isinstance(offline_eval_payload, Mapping)
+            else None
+        )
     )
     tuning = _safe_read_json_dict(POLICY_TUNING_LAST)
     evo = _safe_read_json_dict(Path(str(STATE_LAST_PATH)))

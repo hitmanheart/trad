@@ -935,6 +935,7 @@ def generate_candidate_opportunity_boundary_report(
 def generate_current_fair25d_opportunity_boundary_bundle(
     *,
     offline_eval_report_path: Path,
+    offline_eval_payload: Mapping[str, object] | None = None,
     runtime_root: Path = Path("runtime_data"),
     unified_root: Path = Path("trad_data/unified"),
 ) -> JsonDict:
@@ -944,7 +945,11 @@ def generate_current_fair25d_opportunity_boundary_bundle(
     read-only UI/training diagnostic and never becomes a second fair25d resolver.
     """
     report_path = Path(offline_eval_report_path)
-    fair25d = _read_json(report_path)
+    fair25d = (
+        {str(key): value for key, value in offline_eval_payload.items()}
+        if isinstance(offline_eval_payload, Mapping)
+        else _read_json(report_path)
+    )
     inputs = _dict(fair25d.get("inputs"))
     config = _dict(fair25d.get("config"))
     results = _dict(fair25d.get("results"))

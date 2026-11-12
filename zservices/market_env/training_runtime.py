@@ -752,6 +752,11 @@ def run_scheduled_market_env_training_job(
 
         model.save_model(str(model_path))
         size_mb = float(model_path.stat().st_size) / (1024 * 1024)
+        registration_mode = (
+            "historical_pit_model"
+            if bool(meta.get("formal_pit_backfill"))
+            else "single_active_model"
+        )
 
         version = ModelVersion(
             version_id=version_id,
@@ -776,6 +781,7 @@ def run_scheduled_market_env_training_job(
                 "model_family_version": MARKET_ENV_MODEL_FAMILY_VERSION,
                 "feature_profile_version": MARKET_ENV_FEATURE_PROFILE_VERSION,
                 "manifest_schema_version": MARKET_ENV_MANIFEST_SCHEMA_VERSION,
+                "registration_mode": registration_mode,
             },
         )
         registry.register_version(version)
@@ -789,7 +795,7 @@ def run_scheduled_market_env_training_job(
         manifest.metrics = asdict(metrics)
         manifest.metadata["model_version_registration"] = {
             "model_version_id": str(version_id),
-            "mode": "single_active_model",
+            "mode": registration_mode,
         }
         daily_facts_lookback_days = max(20, _int_or_default(meta.get("market_env_lookback_days"), 120))
         pointer_value = meta.get("market_env_daily_facts_pointer_path")
@@ -803,6 +809,7 @@ def run_scheduled_market_env_training_job(
             model_feature_profile=str(feature_profile),
             model_feature_count=int(len(get_market_env_model_feature_names(profile=feature_profile))),
             pointer_path=pointer_path,
+            update_pointer=registration_mode != "historical_pit_model",
         )
         manifest.metadata["daily_facts_cache"] = dict(daily_facts_cache)
         _flush_manifest()

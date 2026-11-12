@@ -12,6 +12,22 @@ import json
 from pathlib import Path
 
 
+def test_weekly_current_fair25d_summary_uses_resolver_payload() -> None:
+    from zservices.preflight.weekly_governance_review_service import (
+        _team_arbitration_weight_policy_compare,
+    )
+
+    validated = {"status": "ok", "identity": "resolver-payload"}
+    source = {
+        "offline_eval_report_path": "runtime_data/trading_plan_offline_eval_history/current.json",
+        "offline_eval_payload": {
+            "inputs": {"team_arbitration_weight_policy_compare": validated},
+        },
+    }
+
+    assert _team_arbitration_weight_policy_compare(source.get("offline_eval_payload")) == validated
+
+
 def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, monkeypatch) -> None:
     # Patch output dirs to tmp (avoid polluting repo runtime_data).
     import zservices.preflight.weekly_governance_review_service as svc

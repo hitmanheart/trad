@@ -29,6 +29,7 @@ import pandas as pd
 from zservices.governance.version_control import get_git_commit_hash
 from zservices.trading.offline_eval_history_source_policy import (
     is_formal_artifact_identity,
+    iter_offline_eval_history_reports,
     resolve_offline_eval_artifact_identity,
 )
 from zservices.trading.trading_plan_generation_shared import (
@@ -73,18 +74,6 @@ def _parse_day_prefix(name: str) -> date | None:
         return date.fromisoformat(d)
     except ValueError:
         return None
-
-
-def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
-    if not history_dir.exists():
-        return []
-    files = sorted(history_dir.glob("*_trading_plan_offline_eval.json"))
-    out: list[Path] = []
-    for p in files:
-        if _parse_day_prefix(p.name) is None:
-            continue
-        out.append(p)
-    return out
 
 
 def _load_json_dict(path: Path) -> JsonDict | None:
@@ -428,7 +417,6 @@ def generate_score_return_calibration_report(
 
         calendar = get_calendar_service()
 
-    files = _list_offline_eval_history_files(hist_dir)
     if inp.as_of_date:
         try:
             today = date.fromisoformat(str(inp.as_of_date))
@@ -445,16 +433,15 @@ def generate_score_return_calibration_report(
     window_end_modes_seen: dict[str, set[str]] = {}
     plan_roots_by_window_governed: dict[str, list[str]] = {}
 
-    for p in files:
+    for raw_payload in iter_offline_eval_history_reports(hist_dir):
+        p = Path(str(raw_payload.get("_path") or ""))
         d = _parse_day_prefix(p.name)
         if d is None or d < keep_after:
             continue
         # as_of replay discipline: never include "future" window_end evidence.
         if d > today:
             continue
-        payload = _load_json_dict(p)
-        if not payload:
-            continue
+        payload = dict(raw_payload)
         we = str(payload.get("window_end") or "").strip()
         if not we:
             continue

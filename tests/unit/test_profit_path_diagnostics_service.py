@@ -77,6 +77,50 @@ def test_profit_path_cost_metrics_contract_is_typed() -> None:
     assert out["avg_sum_target_position"] == 0.73
 
 
+def test_current_fair25d_rejection_does_not_reopen_rejected_report_or_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    input_root = Path("runtime_data")
+    reports_root = Path("reports") / "trader_plans"
+    rejected_report_path = input_root / "research_snapshot" / "rejected.json"
+    rejected_replay_path = input_root / "production_aligned_replay_runtime__rejected.json"
+    _write_json(
+        rejected_report_path,
+        {
+            "window_end": "2026-11-10",
+            "results": {"stable__25": {"candidate": {"metrics": {"total_return": 0.5}}}},
+        },
+    )
+    _write_json(rejected_replay_path, {"results": {"effective_plan_root": "reports/trader_plans/2026-11-10"}})
+
+    from zservices.trading import trading_plan_generation_service
+
+    monkeypatch.setattr(
+        trading_plan_generation_service,
+        "resolve_current_research_fair25d_evidence",
+        lambda **_kwargs: {
+            "status": "rejected",
+            "reason": "execution_identity_mismatch",
+            "offline_eval_report_path": rejected_report_path.as_posix(),
+            "replay_last_path": rejected_replay_path.as_posix(),
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    assert payload["window_end"] == ""
+    assert payload["source_refs"]["scene_ref"] == (
+        input_root / "current_fair25d_unavailable.json"
+    ).as_posix()
+    assert "trading_plan_offline_eval" in payload["diagnostics"]["missing_inputs"]
+
+
 def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -761,7 +805,7 @@ def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_
                     "candidate": {"metrics": {"success": True, "total_return": 0.01}},
                 }
             },
-            "inputs": {},
+            "inputs": {"artifact_identity": "research_scoped"},
         },
     )
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end, "recommendation": {"reason": "ok"}})
@@ -878,7 +922,12 @@ def test_generate_profit_path_diagnostics_replay_scene_keeps_projection_rows_wit
     )
     _write_json(
         input_root / "production_aligned_replay_history" / "demo_projection_only.json",
-        {"as_of_date": window_end, "window_end": window_end, "results": {}, "inputs": {}},
+        {
+            "as_of_date": window_end,
+            "window_end": window_end,
+            "results": {},
+            "inputs": {"artifact_identity": "research_scoped"},
+        },
     )
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
     _write_json(
@@ -953,7 +1002,12 @@ def test_generate_profit_path_diagnostics_replay_scene_reads_nested_trader_rl_pr
     )
     _write_json(
         input_root / "production_aligned_replay_history" / "demo_nested_projection.json",
-        {"as_of_date": window_end, "window_end": window_end, "results": {}, "inputs": {}},
+        {
+            "as_of_date": window_end,
+            "window_end": window_end,
+            "results": {},
+            "inputs": {"artifact_identity": "research_scoped"},
+        },
     )
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
     _write_json(replay_root / window_end / "trading_plan_default.json", {"signals": [], "diagnostics": {}})

@@ -38,7 +38,11 @@ from zservices.trading.offline_eval_history_source_policy import (
 from zservices.trading.production_aligned_replay_account_timeline import (
     ROLLING_RESEARCH_SEED_SOURCE,
 )
-from zservices.trading.replay.index_service import generate_production_aligned_replay_report
+from zservices.trading.replay.index_service import (
+    _content_digest_for_file_set,
+    generate_production_aligned_replay_report,
+    resolve_replay_window_coverage_facts,
+)
 from zservices.training.rl_serving_runtime_observation import (
     use_bound_serving_policy_snapshot,
     use_bound_serving_risk_snapshot,
@@ -1283,8 +1287,6 @@ def _resolve_formal_reference_current_selector_snapshot_root(
                 "snapshot_root": str(prior_snapshot_root),
             }
         try:
-            from zservices.trading.production_aligned_replay_service import _content_digest_for_file_set
-
             actual_digest = _content_digest_for_file_set(
                 root=prior_snapshot_root,
                 pattern="*_stock_selection_by_trader.json",
@@ -2374,14 +2376,8 @@ def build_policy_raw_oos_recheck_request(
         return _blocked("policy_raw_oos_evaluation_window_overlaps_training")
     schedule_mode = str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower()
     training_release_lane = str(metadata.get("training_release_lane") or "").strip().lower()
-    try:
-        repeat_index = int(metadata.get("repeat_index") or 0)
-    except (TypeError, ValueError):
-        repeat_index = 0
-    try:
-        repeat_total = int(metadata.get("repeat_total") or 0)
-    except (TypeError, ValueError):
-        repeat_total = 0
+    repeat_index = _int_or_default(metadata.get("repeat_index"), 0)
+    repeat_total = _int_or_default(metadata.get("repeat_total"), 0)
     is_formal_challenger = (
         schedule_mode == "formal" and training_release_lane == "formal_challenger"
     )
@@ -2781,7 +2777,7 @@ def _build_formal_reference_compare_summary(
             "production_reference_engine_scope": "formal_offline_eval_and_production_aligned_replay",
             "formal_reference_eval_status": str(formal_reference_eval.get("status") or ""),
             "formal_reference_eval_reason": str(formal_reference_eval.get("reason") or ""),
-            "fairness_window_qualification": dict(fairness),
+            "replay_window_coverage_facts": dict(fairness),
             "effective_plan_root": str(replay_results.get("effective_plan_root") or ""),
         },
         "errors": [] if can_replace else ["formal_reference_fairness_not_replace_ready"],
@@ -2793,7 +2789,7 @@ def _build_formal_reference_compare_summary(
         "diagnostics_state": {
             "status": "ready" if can_replace else "degraded",
             "plan_coverage_ratio": plan_coverage_ratio,
-            "fairness_window_qualification": dict(fairness),
+            "replay_window_coverage_facts": dict(fairness),
             "window_start": window_start,
             "window_end": window_end,
             "trade_count": trade_count,
@@ -2866,7 +2862,7 @@ def _build_formal_reference_compare_candidate(
             continue
         if str(_dict_value(candidate_results, "current_incumbents_validation").get("status") or "") == "error":
             continue
-        candidate_fairness = _dict_value(candidate_results, "fairness_window_qualification")
+        candidate_fairness = resolve_replay_window_coverage_facts(candidate_results)
         if not bool(candidate_fairness.get("can_be_used_for_replace_decision")):
             continue
         offline_eval_replay = _dict_value(candidate_results, "offline_eval_replay")
@@ -2944,14 +2940,14 @@ def _extract_replay_offline_eval(
             return (
                 report,
                 offline_eval_history_path,
-                _dict_value(replay_results, "fairness_window_qualification"),
+                resolve_replay_window_coverage_facts(replay_results),
             )
         if offline_eval_history_path:
             break
     return (
         {},
         str(offline_eval_history_path),
-        _dict_value(replay_results, "fairness_window_qualification"),
+        resolve_replay_window_coverage_facts(replay_results),
     )
 
 
@@ -3109,7 +3105,7 @@ def _build_formal_reference_eval_identity(
         "request_path": str(request_path),
         "offline_eval_history_path": str(offline_eval_history_path),
         "effective_plan_root": str(effective_plan_root),
-        "fairness_window_qualification": dict(fairness_window_qualification),
+        "replay_window_coverage_facts": dict(fairness_window_qualification),
         "account_snapshot_root": str(account_snapshot_root),
         "selector_snapshot_content_digest": str(selector_snapshot_content_digest),
         "account_seed_content_digest": str(account_seed_content_digest),
@@ -3798,7 +3794,7 @@ def _execute_policy_raw_compare_sidecar(
     challenger_summary = _dict_value(outcome, "compare_summary")
     challenger_execution_evidence = _dict_value(challenger_summary, "formal_reference_eval")
     challenger_temporal_diagnostic = _dict_value(
-        _dict_value(challenger_execution_evidence, "fairness_window_qualification"),
+        resolve_replay_window_coverage_facts(challenger_execution_evidence),
         "temporal_oos_qualification",
     )
     challenger_summary.pop("formal_reference_eval", None)
@@ -3808,7 +3804,7 @@ def _execute_policy_raw_compare_sidecar(
     incumbent_summary = _dict_value(incumbent_candidate, "summary")
     incumbent_execution_evidence = _dict_value(incumbent_summary, "formal_reference_eval")
     incumbent_temporal_diagnostic = _dict_value(
-        _dict_value(incumbent_execution_evidence, "fairness_window_qualification"),
+        resolve_replay_window_coverage_facts(incumbent_execution_evidence),
         "temporal_oos_qualification",
     )
     incumbent_summary.pop("formal_reference_eval", None)
@@ -3945,13 +3941,11 @@ def _execute_policy_raw_compare_sidecar(
         "promotion_minimum_profitability_delta": float(minimum_profitability_delta),
         "policy_raw_fairness_qualification": {
             **build_policy_raw_qualification_facts(
-                challenger_fairness=_dict_value(
-                    challenger_execution_evidence,
-                    "fairness_window_qualification",
+                challenger_fairness=resolve_replay_window_coverage_facts(
+                    challenger_execution_evidence
                 ),
-                incumbent_fairness=_dict_value(
-                    incumbent_execution_evidence,
-                    "fairness_window_qualification",
+                incumbent_fairness=resolve_replay_window_coverage_facts(
+                    incumbent_execution_evidence
                 ),
                 promotion_metric_scope=str(
                     challenger_summary.get("promotion_metric_scope") or "unavailable"

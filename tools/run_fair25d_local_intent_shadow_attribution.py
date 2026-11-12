@@ -16,6 +16,8 @@ from pathlib import Path
 from tools.diagnostics.build_local_intent_shadow_plan_sandbox import (
     build_local_intent_shadow_plan_sandbox,
 )
+from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
+from zservices.trading.replay.index_service import resolve_replay_window_coverage_facts
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_paper_trading_last_report,
 )
@@ -83,20 +85,17 @@ def _ensure_temp_root(path: Path) -> None:
         raise RuntimeError(f"sandbox_root_must_be_under_temp:{path.as_posix()}") from exc
 
 
-def _extract_offline_eval_path(results: Mapping[str, object]) -> Path:
+def _extract_offline_eval_artifact(results: Mapping[str, object]) -> tuple[Path, dict[str, object]]:
     replay = _dict_or_empty(results.get("offline_eval_replay"))
     items = replay.get("items")
     if not isinstance(items, list) or len(items) != 1:
         raise RuntimeError("fair25d_offline_eval_item_missing_or_ambiguous")
     item = _dict_or_empty(items[0])
     artifacts = _dict_or_empty(item.get("artifacts"))
-    # Research replay persists its isolated offline evaluation as research_snapshot;
-    # legacy formal replay reports used history. Both point to the same frozen input role.
-    for key in ("research_snapshot", "history"):
-        value = artifacts.get(key)
-        if isinstance(value, str) and value.strip():
-            return _repo_path(value)
-    raise RuntimeError("fair25d_offline_eval_artifact_missing")
+    path_text, report, view_result = resolve_offline_eval_artifact_path(artifacts, view="active")
+    if str(view_result.get("status") or "") != "ok" or not path_text:
+        raise RuntimeError("fair25d_offline_eval_artifact_missing")
+    return Path(path_text), report
 
 
 def _extract_plan_identity(
@@ -246,7 +245,7 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
     if str(replay.get("alignment_mode") or "") != "formal-current":
         raise RuntimeError("fair25d_alignment_mode_must_be_formal_current")
     results = _dict_or_empty(replay.get("results"))
-    qualification = _dict_or_empty(results.get("fairness_window_qualification"))
+    qualification = resolve_replay_window_coverage_facts(results)
     if str(qualification.get("status") or "") != "ok":
         raise RuntimeError("fair25d_qualification_not_ok")
     plan_root = _repo_path(results.get("effective_plan_root"))
@@ -258,8 +257,7 @@ def _load_fair25d_reference(replay_path: Path, traders: list[str]) -> dict[str, 
     initial_value = _safe_float(seed.get("current_portfolio_value"))
     if initial_cash != 200000.0 or initial_value != 200000.0:
         raise RuntimeError("fair25d_seed_must_be_200k")
-    offline_path = _extract_offline_eval_path(results)
-    offline = _read_json_dict(offline_path)
+    offline_path, offline = _extract_offline_eval_artifact(results)
     window_start, window_end = _extract_fair25d_window_days(offline=offline, traders=traders)
     all_plan_days = sorted(
         path.name for path in plan_root.iterdir() if path.is_dir() and (path / "trading_plan_stable.json").exists()

@@ -838,6 +838,7 @@ def _build_assets(
 
     for spec in _ASSET_SPECS:
         snapshot_path = input_root / spec["snapshot_path"]
+        resolved_payload: Mapping[str, object] | list[object] | None = None
         history_spec = spec.get("history_dir")
         history_dir = (input_root / history_spec) if isinstance(history_spec, Path) else None
         if (
@@ -863,11 +864,16 @@ def _build_assets(
                     if str(source.get("status") or "") == "ok" and resolved_path.is_file()
                     else input_root / "current_fair25d_unavailable.json"
                 )
+                source_payload = source.get("offline_eval_payload")
+                if isinstance(source_payload, (Mapping, list)):
+                    resolved_payload = source_payload
+                elif str(source.get("status") or "") == "ok":
+                    resolved_payload = {}
                 history_dir = None
             except (ImportError, OSError, RuntimeError, TypeError, ValueError):
                 snapshot_path = input_root / "current_fair25d_unavailable.json"
                 history_dir = None
-        payload = _try_read_json(snapshot_path)
+        payload = resolved_payload if resolved_payload is not None else _try_read_json(snapshot_path)
         exists = isinstance(payload, (dict, list))
         if exists and not is_formal_team_snapshot_payload(
             key=str(spec["key"]), payload=payload, loaded_path=snapshot_path

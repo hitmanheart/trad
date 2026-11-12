@@ -1026,6 +1026,7 @@ def load_team_offline_eval_verify_summary(
     configured_report_path = str(cfg.offline_eval_report_path or "").strip()
     report_path: Path | None = Path(configured_report_path) if configured_report_path else None
     source_meta: JsonDict = {}
+    payload: JsonDict | None = None
     if report_path is None:
         try:
             from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
@@ -1042,12 +1043,16 @@ def load_team_offline_eval_verify_summary(
             if str(source_meta.get("status") or "") == "ok":
                 resolved_path = str(source_meta.get("offline_eval_report_path") or "").strip()
                 report_path = Path(resolved_path) if resolved_path else None
+                candidate_payload = source_meta.get("offline_eval_payload")
+                if isinstance(candidate_payload, dict):
+                    payload = dict(candidate_payload)
         except _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS:
             source_meta = {
                 "status": "missing",
                 "reason": "current_fair25d_resolver_error",
             }
-    payload = _read_json_dict(report_path) if report_path is not None else None
+    if payload is None:
+        payload = _read_json_dict(report_path) if report_path is not None else None
     promotion_evidence_path = _resolve_promotion_evidence_path_from_offline_eval(
         offline_eval_report_path=report_path or Path("runtime_data/research_current_incumbents_fair25d_missing.json")
     )

@@ -11,23 +11,67 @@ from pathlib import Path
 
 
 def test_resolver_prefers_replay_scorecard_snapshot_over_history_directory(tmp_path: Path) -> None:
-    from zservices.trading.trading_plan_generation_service_modules import (
-        trading_plan_generation_service_arbitration_weights as weights,
+    from zservices.trading.offline_eval_history_source_policy import (
+        resolve_offline_eval_artifact_path,
     )
 
     history_dir = tmp_path / "offline_eval_reports"
     history_dir.mkdir()
     scorecard_path = tmp_path / "research_snapshot.json"
-    scorecard_path.write_text("{}", encoding="utf-8")
+    scorecard_path.write_text(
+        json.dumps({"inputs": {"artifact_identity": "research_policy_raw_protected"}}),
+        encoding="utf-8",
+    )
 
-    resolved = weights._resolve_research_scorecard_path(
+    resolved, payload, view = resolve_offline_eval_artifact_path(
         {
             "history": str(history_dir),
             "research_snapshot": str(scorecard_path),
-        }
+        },
+        view="active",
     )
 
-    assert resolved == scorecard_path
+    assert resolved == str(scorecard_path)
+    assert payload["inputs"] == {"artifact_identity": "research_policy_raw_protected"}
+    assert view["status"] == "ok"
+
+
+def test_bulk_history_reader_is_explicit_and_preserves_source_path(tmp_path: Path) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        iter_offline_eval_history_reports,
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "2026-10-30_a_trading_plan_offline_eval.json").write_text(
+        json.dumps({"inputs": {"artifact_identity": "formal_official_historical"}, "results": {}}),
+        encoding="utf-8",
+    )
+    (history_dir / "ignored.txt").write_text("not json", encoding="utf-8")
+
+    reports = iter_offline_eval_history_reports(history_dir)
+
+    assert len(reports) == 1
+    assert reports[0]["results"] == {}
+    assert reports[0]["_path"].endswith("2026-10-30_a_trading_plan_offline_eval.json")
+
+
+def test_bulk_history_reader_does_not_infer_identity_from_filename(tmp_path: Path) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        iter_offline_eval_history_reports,
+        resolve_offline_eval_artifact_identity,
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "2026-10-30_formal_trading_plan_offline_eval.json").write_text(
+        json.dumps({"results": {}}),
+        encoding="utf-8",
+    )
+
+    report = iter_offline_eval_history_reports(history_dir)[0]
+
+    assert resolve_offline_eval_artifact_identity(report)["artifact_identity"] == "unknown_unclassified"
 
 
 def test_research_snapshot_path_is_included_before_scorecard_digest(tmp_path: Path) -> None:
@@ -207,6 +251,40 @@ def test_scorecard_path_reader_prefers_active_snapshot_and_history_view(tmp_path
     assert history_path == str(history)
     assert active_view["status"] == "ok"
     assert history_view["status"] == "ok"
+
+
+def test_active_view_does_not_promote_history_path(tmp_path: Path) -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        resolve_offline_eval_artifact_path,
+    )
+
+    history = tmp_path / "history.json"
+    history.write_text(
+        json.dumps({"inputs": {"artifact_identity": "research_policy_raw_protected"}}),
+        encoding="utf-8",
+    )
+
+    path, report, result = resolve_offline_eval_artifact_path(
+        {"history": str(history)},
+        view="active",
+    )
+
+    assert path == ""
+    assert report == {}
+    assert result["reason"] == "offline_eval_artifact_for_view_missing"
+
+
+def test_invalid_view_fails_closed() -> None:
+    from zservices.trading.offline_eval_history_source_policy import (
+        resolve_offline_eval_artifact_path,
+    )
+
+    path, report, result = resolve_offline_eval_artifact_path({}, view="current")
+
+    assert path == ""
+    assert report == {}
+    assert result["status"] == "invalid"
+    assert result["reason"] == "offline_eval_artifact_view_invalid"
 
 
 def test_formal_plan_root_without_identity_is_not_formal_history() -> None:

@@ -724,6 +724,7 @@ def list_optional_review_snapshots(
 
     # 团队席位反馈只允许读取 current-incumbents fair25d；显式路径仅供隔离测试。
     resolved_fair25d_path = Path(fair25d_report_path) if fair25d_report_path is not None else None
+    resolved_fair25d_payload: dict[str, object] | None = None
     if resolved_fair25d_path is None:
         try:
             from zservices.trading.trading_plan_generation_service import (
@@ -740,9 +741,16 @@ def list_optional_review_snapshots(
             source_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
             if str(fair25d_source.get("status") or "") == "ok" and source_path:
                 resolved_fair25d_path = Path(source_path)
+                candidate_payload = fair25d_source.get("offline_eval_payload")
+                if isinstance(candidate_payload, dict):
+                    resolved_fair25d_payload = dict(candidate_payload)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             resolved_fair25d_path = None
-    tp_eval = _read_json(resolved_fair25d_path) if resolved_fair25d_path is not None else None
+    tp_eval = (
+        resolved_fair25d_payload
+        if resolved_fair25d_payload is not None
+        else (_read_json(resolved_fair25d_path) if resolved_fair25d_path is not None else None)
+    )
     if tp_eval is not None and resolved_fair25d_path is not None:
         generated_at = str(tp_eval.get("generated_at") or "").strip()
         item_id = f"team_seat_feedback_last:{str(tp_eval.get('window_end') or generated_at or 'last')}"

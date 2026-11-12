@@ -219,6 +219,8 @@ def generate_d1d2_evidence_chain_report(
     offline_source: JsonObject = {}
     configured_offline_path = str(offline_eval_last or "").strip()
     offline_path: Path | None = Path(configured_offline_path) if configured_offline_path else None
+    offline_payload: JsonObject | None = None
+    current_resolver_used = False
     if offline_path is None and as_of:
         try:
             from zservices.trading.trading_plan_generation_service import (
@@ -232,10 +234,15 @@ def generate_d1d2_evidence_chain_report(
                 horizon=25,
                 primary_reason="d1d2_evidence_chain",
             )
+            current_resolver_used = True
             resolved_path = str(offline_source.get("offline_eval_report_path") or "").strip()
             if str(offline_source.get("status") or "") == "ok" and resolved_path:
                 offline_path = Path(resolved_path)
+                raw_payload = offline_source.get("offline_eval_payload")
+                if isinstance(raw_payload, dict):
+                    offline_payload = {key: value for key, value in raw_payload.items() if isinstance(key, str)}
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            current_resolver_used = True
             offline_source = {
                 "status": "missing",
                 "reason": "current_fair25d_resolver_error",
@@ -338,7 +345,11 @@ def generate_d1d2_evidence_chain_report(
         }
 
     # --- offline eval last ---
-    off = _try_read_json_dict(offline_path) if offline_path is not None else None
+    off = (
+        offline_payload
+        if current_resolver_used
+        else (_try_read_json_dict(offline_path) if offline_path is not None else None)
+    )
     if isinstance(off, dict):
         inputs = _dict_or_empty(off.get("inputs"))
         pd = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))

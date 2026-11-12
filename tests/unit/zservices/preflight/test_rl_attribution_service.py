@@ -608,6 +608,7 @@ def test_research_offline_eval_channel_is_used_without_becoming_formal(
                 "status": "ok",
                 "facts_only": True,
                 "offline_eval_report_path": report_path.as_posix(),
+                "offline_eval_payload": json.loads(report_path.read_text(encoding="utf-8")),
             }
         return {
             "target_source": target_source,

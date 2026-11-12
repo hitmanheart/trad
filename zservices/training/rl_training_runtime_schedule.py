@@ -596,6 +596,9 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         return False
     promotion = _dict_at(result, "promotion_decision")
     policy_raw_compare = _dict_at(promotion, "policy_raw_compare")
+    qualification = resolve_policy_raw_qualification_facts(policy_raw_compare)
+    if qualification.get("can_be_used_for_model_promotion") is not True:
+        return False
     identity = extract_policy_raw_consensus_identity(policy_raw_compare)
     manifest = _read_manifest_payload(str(result.get("manifest_path") or ""))
     metadata = _dict_at(manifest, "metadata")
@@ -1407,7 +1410,11 @@ def _parse_iso_date(raw: object) -> date | None:
 def _resolve_recent_fair25d_freshness_status(
     challenger_summary: Mapping[str, object],
 ) -> tuple[str, str]:
-    """Validate the frozen, pre-registered recent-F25D freshness facts."""
+    """Check frozen fact bindings without replacing the persisted qualification."""
+    if "policy_raw_fairness_qualification" in challenger_summary:
+        qualification = resolve_policy_raw_qualification_facts(challenger_summary)
+        if qualification.get("can_be_used_for_model_promotion") is not True:
+            return "unavailable", str(qualification.get("reason") or "policy_raw_qualification_not_ready")
     facts = _dict_at(challenger_summary, "promotion_metric_scope_facts")
     if not facts:
         facts = _dict_at(_dict_at(challenger_summary, "compare_summary"), "promotion_metric_scope_facts")
@@ -1515,6 +1522,8 @@ def _resolve_formal_temporal_oos_status(
     raw_summary = _schedule_mapping(policy_raw_compare.get("compare_summary"))
     canonical = resolve_policy_raw_qualification_facts(policy_raw_compare)
     if str(canonical.get("qualification_source") or "") == "policy_raw_compare":
+        if canonical.get("can_be_used_for_model_promotion") is not True:
+            return ""
         temporal = _schedule_mapping(canonical.get("temporal_oos_qualification"))
         incumbent = _schedule_mapping(canonical.get("incumbent_fairness_window_qualification"))
         expected_training = _parse_iso_date(training_as_of_date)
@@ -1727,8 +1736,8 @@ def build_policy_raw_qualification_facts(
     new compare results publish this top-level object once. Promotion readers
     must use this object rather than selecting among copied nested summaries.
     """
-    challenger = dict(challenger_fairness or {})
-    incumbent = dict(incumbent_fairness or {})
+    challenger = dict(challenger_fairness) if isinstance(challenger_fairness, Mapping) else {}
+    incumbent = dict(incumbent_fairness) if isinstance(incumbent_fairness, Mapping) else {}
     temporal = _dict_at(challenger, "temporal_oos_qualification")
     scope = str(promotion_metric_scope or "unavailable").strip().lower() or "unavailable"
     recent_status = str(recent_fair25d_status or "unavailable").strip().lower() or "unavailable"
@@ -1774,15 +1783,62 @@ def resolve_policy_raw_qualification_facts(
     from formal-reference, summary, and diagnostic branches.
     """
     node = dict(compare or {})
-    canonical = node.get("policy_raw_fairness_qualification")
-    if isinstance(canonical, Mapping):
-        return {**dict(canonical), "qualification_source": "policy_raw_compare"}
+    if "policy_raw_fairness_qualification" in node:
+        canonical = node.get("policy_raw_fairness_qualification")
+        invalid: JsonDict = {
+            "status": "unavailable",
+            "reason": "policy_raw_qualification_invalid",
+            "can_be_used_for_model_promotion": False,
+            "can_be_used_for_replace_decision": False,
+            "qualification_source": "policy_raw_compare",
+            "facts_only": True,
+        }
+        if not isinstance(canonical, Mapping) or not canonical:
+            return invalid
+        current = {**dict(canonical), "qualification_source": "policy_raw_compare"}
+        if (
+            canonical.get("status") not in ("ok", "unavailable")
+            or type(canonical.get("can_be_used_for_model_promotion")) is not bool
+            or type(canonical.get("can_be_used_for_replace_decision")) is not bool
+        ):
+            return invalid
+        if (
+            canonical.get("status") != "ok"
+            or canonical.get("can_be_used_for_model_promotion") is not True
+            or canonical.get("can_be_used_for_replace_decision") is not True
+        ):
+            return {
+                **current,
+                "status": "unavailable",
+                "can_be_used_for_model_promotion": False,
+                "can_be_used_for_replace_decision": False,
+            }
+        if (
+            canonical.get("promotion_metric_scope") != "recent_fair25d"
+            or canonical.get("recent_fair25d_status") != "ok"
+            or not isinstance(canonical.get("temporal_oos_qualification"), Mapping)
+            or not isinstance(canonical.get("challenger_fairness_window_qualification"), Mapping)
+            or not isinstance(canonical.get("incumbent_fairness_window_qualification"), Mapping)
+        ):
+            return invalid
+        challenger_fairness = canonical.get("challenger_fairness_window_qualification")
+        incumbent_fairness = canonical.get("incumbent_fairness_window_qualification")
+        if (
+            not isinstance(challenger_fairness, Mapping)
+            or not isinstance(incumbent_fairness, Mapping)
+            or challenger_fairness.get("can_be_used_for_replace_decision") is not True
+            or incumbent_fairness.get("can_be_used_for_replace_decision") is not True
+        ):
+            return invalid
+        return current
     summary = _dict_at(node, "compare_summary")
     evidence = _dict_at(summary, "policy_raw_execution_evidence")
     legacy = evidence.get("fairness_window_qualification")
     if isinstance(legacy, Mapping):
         return {
             **dict(legacy),
+            "can_be_used_for_model_promotion": False,
+            "can_be_used_for_replace_decision": False,
             "qualification_source": "legacy_policy_raw_execution_evidence",
             "legacy_read_only": True,
         }

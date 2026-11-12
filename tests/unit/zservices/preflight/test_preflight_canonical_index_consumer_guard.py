@@ -319,6 +319,10 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "tools/run_ai_data_health_check.py",
             "zservices.preflight.raw_snapshot_coverage_audit_service",
         ),
+            (
+                "tools/recover_ai_trading_decision_epoch.py",
+                "zservices.preflight.ai_trading_decision_epoch_recovery_service",
+            ),
     }
     allowed_direct_import_reasons = {
         "tools/diagnostics/analyze_continuation_shadow_held_windows.py": (
@@ -366,6 +370,9 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         "tools/run_ai_data_health_check.py": (
             "AI 数据健康审计唯一编排 CLI，复用 raw coverage canonical 服务和既有下载入口。"
         ),
+            "tools/recover_ai_trading_decision_epoch.py": (
+                "A 轨研究账户纪元恢复的唯一 CLI；只执行显式 plan/apply 恢复入口，不读取离线评估产物。"
+            ),
     }
     missing_reason_paths = sorted(
         relative_path

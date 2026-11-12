@@ -18,6 +18,7 @@ import pytest
 def _write_offline_eval_history_sample(path: Path) -> None:
     payload: dict[str, Any] = {
         "window_end": "2026-02-05",
+        "inputs": {"artifact_identity": "formal_official_historical"},
         "results": {},
     }
     for tr in ["stable", "trend", "opportunistic", "explorer"]:

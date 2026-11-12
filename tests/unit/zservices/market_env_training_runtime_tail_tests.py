@@ -300,7 +300,7 @@ def test_load_market_env_daily_fact_for_model_version_rejects_stale_bound_file(
     assert diag["actual_end_date"] == "2026-07-24"
 
 
-def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_active_market_env_daily_facts_ready_rejects_missing_pointer(tmp_path: Path, monkeypatch) -> None:
     src = load_index_daily_sample_path()
     dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
     dest.mkdir(parents=True, exist_ok=True)
@@ -327,9 +327,9 @@ def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tm
         allow_refresh=True,
     )
 
-    assert diag["success"] is True
-    assert diag["source"] == "refreshed_cache"
-    assert facts_last.exists()
+    assert diag["success"] is False
+    assert diag["status"] == "active_model_pointer_unavailable"
+    assert not facts_last.exists()
 
 
 def test_ensure_active_market_env_daily_facts_ready_keeps_attention_when_refresh_disabled(monkeypatch) -> None:
@@ -996,6 +996,72 @@ def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: P
     assert (tmp_path / candidate_pointer).exists()
 
 
+def test_market_env_training_runtime_marks_formal_pit_backfill_as_historical(
+    tmp_path: Path, monkeypatch
+) -> None:
+    src = load_index_daily_sample_path()
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.training_runtime as runtime
+    from zservices.market_env.daily_facts_runtime import MARKET_ENV_DAILY_FACTS_LAST_PATH
+
+    active_pointer = tmp_path / str(MARKET_ENV_DAILY_FACTS_LAST_PATH)
+    active_pointer.parent.mkdir(parents=True, exist_ok=True)
+    active_pointer.write_text('{"model_version_id":"existing_active"}\n', encoding="utf-8")
+    active_pointer_before = active_pointer.read_bytes()
+    captured: dict[str, object] = {}
+    original_write = runtime.write_market_env_daily_facts_artifacts
+
+    def _wrapped_write(**kwargs):
+        captured.update(kwargs)
+        return original_write(**kwargs)
+
+    monkeypatch.setattr(runtime, "write_market_env_daily_facts_artifacts", _wrapped_write)
+
+    res = runtime.run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        as_of_date="2026-04-02",
+        trigger_source="fixupdate1_formal_pit_market_env_backfill",
+        extra_metadata={
+            "num_epochs": 1,
+            "early_stopping_patience": 1,
+            "formal_pit_backfill": True,
+            "market_env_daily_facts_pointer_path": "runtime_data/tmp/pit_pointer.json",
+        },
+    )
+
+    assert res["success"] is True
+    manifest_path = Path(str(res.get("manifest_path") or ""))
+    assert manifest_path.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    metadata = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    metadata = metadata if isinstance(metadata, dict) else {}
+    manifest_registration = metadata.get("model_version_registration")
+    manifest_registration = manifest_registration if isinstance(manifest_registration, dict) else {}
+    assert manifest_registration.get("mode") == "historical_pit_model"
+    assert captured.get("update_pointer") is False
+    assert active_pointer.read_bytes() == active_pointer_before
+    candidate_pointer = tmp_path / "runtime_data/tmp/pit_pointer.json"
+    assert not candidate_pointer.exists()
+    facts_path = (
+        tmp_path
+        / "runtime_data/market_env_daily_facts"
+        / f"market_env_daily_facts__000300.SH__{res['version_id']}.csv"
+    )
+    assert facts_path.is_file()
+
+    versions = json.loads((tmp_path / "models" / "registry" / "versions.json").read_text(encoding="utf-8"))
+    version_payload = versions[res["version_id"]]
+    version_payload = version_payload if isinstance(version_payload, dict) else {}
+    version_meta = version_payload.get("metadata")
+    version_meta = version_meta if isinstance(version_meta, dict) else {}
+    assert version_meta.get("registration_mode") == "historical_pit_model"
+
+
 def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model_features(tmp_path: Path, monkeypatch) -> None:
     src = load_index_daily_sample_path()
     dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
@@ -1160,7 +1226,7 @@ def test_resolve_active_market_env_model_context_prefers_formal_pointer(tmp_path
     )
 
 
-def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_when_pointer_missing(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_active_market_env_model_context_rejects_registry_latest_when_pointer_missing(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     models_dir = tmp_path / "models" / "registry" / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -1191,10 +1257,8 @@ def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_w
 
     ctx = resolve_active_market_env_model_context()
 
-    assert str(ctx.get("model_version_id") or "") == "market_env_latest"
-    assert str(ctx.get("source") or "") == "registry_latest_degraded_read"
-    assert str(ctx.get("source_semantics") or "") == "registry_latest_readback_only"
-    assert "只回读 registry 最新 market_env 模型上下文" in str(ctx.get("source_human_read") or "")
+    assert str(ctx.get("status") or "") == "active_model_pointer_unavailable"
+    assert str(ctx.get("model_version_id") or "") == ""
 
 
 def test_resolve_market_env_model_context_for_as_of_selects_latest_pit_fit(tmp_path: Path, monkeypatch) -> None:
@@ -1272,3 +1336,65 @@ def test_resolve_market_env_model_context_for_as_of_fails_closed_without_eligibl
 
     assert str(ctx.get("status") or "") == "market_env_pit_model_unavailable"
     assert str(ctx.get("model_version_id") or "") == ""
+
+
+def test_ensure_pit_market_env_daily_facts_ready_uses_bound_version_not_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    calls: list[dict[str, object]] = []
+
+    def pit_context(as_of_date: str) -> dict[str, object]:
+        assert as_of_date == "2026-04-09"
+        return {"status": "ready", "model_version_id": "pit-v1", "model_path": "models/pit-v1.pkl"}
+
+    def bound_reader(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        calls.append(dict(kwargs))
+        return pd.DataFrame({"value": [1.0]}), {"status": "ready", "model_version_id": "pit-v1"}
+
+    monkeypatch.setattr(facts, "resolve_market_env_model_context_for_as_of", pit_context)
+    monkeypatch.setattr(facts, "load_bound_market_env_daily_facts_frame", bound_reader)
+    monkeypatch.setattr(
+        facts,
+        "resolve_active_market_env_model_context",
+        lambda: (_ for _ in ()).throw(AssertionError("active model must not be read")),
+    )
+
+    result = facts.ensure_pit_market_env_daily_facts_ready(
+        index_symbols=["000001.SH"], as_of_date="2026-04-09",
+    )
+
+    assert result["status"] == "end_covered_start_unchecked"
+    assert result["ready"] is False
+    assert result["success"] is True
+    assert result["source"] == "pit_bound_end_coverage_only"
+    assert result["pit_model_version_id"] == "pit-v1"
+    assert calls == [{"index_symbol": "000001.SH", "model_version_id": "pit-v1", "required_end_date": "2026-04-09"}]
+
+
+def test_ensure_pit_market_env_daily_facts_is_read_only_when_cache_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    monkeypatch.setattr(
+        facts, "resolve_market_env_model_context_for_as_of",
+        lambda _as_of_date: {"status": "ready", "model_version_id": "pit-v1"},
+    )
+    monkeypatch.setattr(
+        facts, "load_bound_market_env_daily_facts_frame",
+        lambda **_kwargs: (pd.DataFrame(), {"status": "bound_data_file_missing"}),
+    )
+    monkeypatch.setattr(
+        facts, "ensure_market_env_daily_facts_ready_for_model_version",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("dry-run must not refresh")),
+    )
+
+    result = facts.ensure_pit_market_env_daily_facts_ready(
+        index_symbols=["000001.SH"], as_of_date="2026-04-09",
+    )
+
+    assert result["status"] == "attention"
+    assert result["success"] is False
+    assert result["source"] == "pit_bound_cache_not_ready"

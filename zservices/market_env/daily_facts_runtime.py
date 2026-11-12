@@ -272,10 +272,20 @@ def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]
             "model_version_id": version_id,
             "model_path": str(model_path).replace("\\", "/"),
         }
+    try:
+        model_content_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    except OSError:
+        return {
+            "status": "model_file_missing",
+            "model_version_id": version_id,
+            "model_path": str(model_path).replace("\\", "/"),
+        }
     return {
         "status": "ready",
         "model_version_id": version_id,
         "model_path": str(model_path).replace("\\", "/"),
+        "model_created_at": version.created_at.isoformat(),
+        "model_content_sha256": model_content_sha256,
         "model_feature_profile": feature_profile,
         "model_feature_count": int(
             len(feature_names)
@@ -289,7 +299,9 @@ def resolve_market_env_model_context(model_version_id: str) -> dict[str, object]
     }
 
 
-def resolve_market_env_model_context_for_as_of(as_of_date: str) -> dict[str, object]:
+def resolve_market_env_model_context_for_as_of(
+    as_of_date: str,
+) -> dict[str, object]:
     """Resolve the newest usable MarketEnv model whose fit window ends by ``as_of_date``.
 
     This is a read-only PIT resolver for training/research input binding.  It never
@@ -864,39 +876,10 @@ def build_market_env_daily_facts_frame_for_shadow_manifest(
 
 
 def resolve_active_market_env_model_context() -> dict[str, object]:
-    from zservices.market_env.model_management import ModelRegistry
-
     pointer_ctx = _build_active_context_from_pointer_payload(_load_pointer_payload())
     if pointer_ctx:
         return dict(pointer_ctx)
-
-    registry = ModelRegistry("models/registry")
-    current = registry.get_current_version("KMeansTransformer")
-    if current is None:
-        return {"status": "missing_active_model"}
-    tags = [str(x) for x in (current.tags or []) if str(x)]
-    if "market_env" not in tags:
-        return {
-            "status": "active_model_not_market_env",
-            "version_id": str(current.version_id or ""),
-            "tags": list(tags),
-        }
-    perf = current.performance_metrics if isinstance(current.performance_metrics, dict) else {}
-    raw_feature_names = perf.get("feature_names")
-    feature_names = raw_feature_names if isinstance(raw_feature_names, list) else []
-    feature_profile = str(perf.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE)
-    model_path = Path("models/registry") / "models" / f"{current.version_id}.pkl"
-    return {
-        "status": "ready",
-        "model_version_id": str(current.version_id or ""),
-        "model_path": str(model_path).replace("\\", "/"),
-        "model_feature_profile": str(feature_profile),
-        "model_feature_count": int(len(feature_names)),
-        "tags": list(tags),
-        "source": "registry_latest_degraded_read",
-        "source_semantics": "registry_latest_readback_only",
-        "source_human_read": "当前只回读 registry 最新 market_env 模型上下文，用于只读对齐；这不表示 daily facts 指针已经正式就绪。",
-    }
+    return {"status": "active_model_pointer_unavailable", "reason": "active_market_env_pointer_missing_or_invalid"}
 
 
 def _load_daily_facts_csv(path: Path) -> pd.DataFrame:
@@ -1218,6 +1201,42 @@ def ensure_market_env_daily_facts_ready_for_model_version(
     }
 
 
+def ensure_pit_market_env_daily_facts_ready(
+    *,
+    index_symbols: list[str],
+    as_of_date: str,
+) -> dict[str, object]:
+    """Inspect PIT cache end coverage without claiming the training range is ready."""
+    context = resolve_market_env_model_context_for_as_of(str(as_of_date or "").strip())
+    if str(context.get("status") or "") != "ready":
+        return {"success": False, "status": str(context.get("status") or "unavailable"), **context}
+    version_id = str(context.get("model_version_id") or "").strip()
+    targets = [str(symbol).strip() for symbol in (index_symbols or []) if str(symbol).strip()]
+    files_by_index_symbol: dict[str, object] = {}
+    ready = True
+    for symbol in targets:
+        _, diag = load_bound_market_env_daily_facts_frame(
+            index_symbol=symbol,
+            model_version_id=version_id,
+            required_end_date=str(as_of_date),
+        )
+        files_by_index_symbol[symbol] = dict(diag)
+        if str(diag.get("status") or "") != "ready":
+            ready = False
+    return {
+        **context,
+        "status": "end_covered_start_unchecked" if ready else "attention",
+        "ready": False,
+        "success": ready,
+        "source": "pit_bound_end_coverage_only" if ready else "pit_bound_cache_not_ready",
+        "pit_model_version_id": version_id,
+        "index_symbols": targets,
+        "as_of_date": str(as_of_date),
+        "files_by_index_symbol": files_by_index_symbol,
+        "active_pointer_updated": False,
+    }
+
+
 def ensure_active_market_env_daily_facts_ready(
     *,
     index_symbols: list[str],
@@ -1524,6 +1543,7 @@ def write_market_env_daily_facts_artifacts(
     model_feature_profile: str,
     model_feature_count: int,
     pointer_path: str | Path | None = None,
+    update_pointer: bool = True,
     pandera_enabled: bool | None = None,
 ) -> dict[str, object]:
     return refresh_market_env_daily_facts_for_model(
@@ -1535,6 +1555,7 @@ def write_market_env_daily_facts_artifacts(
         model_feature_profile=str(model_feature_profile),
         model_feature_count=int(model_feature_count),
         pointer_path=pointer_path,
+        update_pointer=bool(update_pointer),
         pandera_enabled=pandera_enabled,
     )
 

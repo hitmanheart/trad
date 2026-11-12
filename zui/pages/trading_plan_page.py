@@ -1115,11 +1115,19 @@ def _extract_plan_team_gate_weights(
     return {}
 
 
-def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
+def _load_fair25d_performance_from_report(
+    report_path: str,
+    *,
+    report_payload: Mapping[str, object] | None = None,
+) -> JsonDict:
     path_text = str(report_path or "").strip()
-    if not path_text:
+    if not path_text and not isinstance(report_payload, Mapping):
         return {}
-    payload = _try_read_json_dict(Path(path_text))
+    payload = (
+        dict(report_payload)
+        if isinstance(report_payload, Mapping)
+        else _try_read_json_dict(Path(path_text))
+    )
     if not isinstance(payload, dict) or not payload:
         return {}
     results = _as_dict(payload.get("results"))
@@ -1238,7 +1246,13 @@ def _load_current_champion_fair25d_performance(*, as_of_date: str) -> JsonDict:
             "by_trader": {},
             "source": source,
         }
-    report = _load_fair25d_performance_from_report(str(source.get("offline_eval_report_path") or ""))
+    resolved_payload = source.get("offline_eval_payload")
+    if str(source.get("status") or "") == "ok" and not isinstance(resolved_payload, Mapping):
+        resolved_payload = {}
+    report = _load_fair25d_performance_from_report(
+        str(source.get("offline_eval_report_path") or ""),
+        report_payload=resolved_payload if isinstance(resolved_payload, Mapping) else None,
+    )
     report["source"] = source
     report["evidence_source"] = "research_current_incumbents_policy_raw_fair25d"
     return report

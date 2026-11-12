@@ -396,13 +396,14 @@ def _try_read_json(path: Path) -> JsonObject | None:
         return None
 
 
-def _resolve_asset_snapshot_path(
+def _resolve_asset_snapshot(
     *,
     input_root: Path,
     spec: EvaluationAssetSpec,
-) -> Path:
+) -> tuple[Path, JsonObject | None]:
     if spec["key"] != "trading_plan_offline_eval" or input_root != DEFAULT_INPUT_ROOT:
-        return input_root / spec["snapshot_path"]
+        path = input_root / spec["snapshot_path"]
+        return path, None
     try:
         from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
@@ -416,13 +417,13 @@ def _resolve_asset_snapshot_path(
             primary_reason="evaluation_asset_manifest",
         )
     except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-        return input_root / "current_fair25d_unavailable.json"
+        return input_root / "current_fair25d_unavailable.json", None
     path = Path(str(source.get("offline_eval_report_path") or ""))
-    return (
-        path
-        if str(source.get("status") or "") == "ok" and path.is_file()
-        else input_root / "current_fair25d_unavailable.json"
-    )
+    source_payload = source.get("offline_eval_payload")
+    payload = dict(source_payload) if isinstance(source_payload, Mapping) else None
+    if str(source.get("status") or "") == "ok":
+        return path, payload or {}
+    return input_root / "current_fair25d_unavailable.json", None
 
 
 def _extract_as_of_date(payload: Mapping[str, object] | None) -> str:
@@ -575,11 +576,11 @@ def generate_evaluation_asset_manifest(
     review_case_pack_payload: JsonObject | None = None
 
     for order, spec in enumerate(_ASSET_SPECS, start=1):
-        snapshot_path = _resolve_asset_snapshot_path(
+        snapshot_path, resolved_payload = _resolve_asset_snapshot(
             input_root=input_root_path,
             spec=spec,
         )
-        asset_payload = _try_read_json(snapshot_path)
+        asset_payload = resolved_payload or _try_read_json(snapshot_path)
         exists = isinstance(asset_payload, dict)
         if str(spec["key"]) == "review_case_pack" and isinstance(asset_payload, dict):
             review_case_pack_payload = asset_payload

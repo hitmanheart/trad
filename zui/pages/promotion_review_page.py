@@ -689,6 +689,7 @@ def _load_team_seat_feedback_review(
     report_path: str | Path | None = None,
 ) -> JsonDict | None:
     resolved_path = Path(report_path) if report_path is not None else None
+    resolved_payload: JsonDict | None = None
     if resolved_path is None:
         try:
             from zui.services.trading_plan_operations import (
@@ -705,9 +706,16 @@ def _load_team_seat_feedback_review(
             source_path = str(source.get("offline_eval_report_path") or "").strip()
             if str(source.get("status") or "") == "ok" and source_path:
                 resolved_path = Path(source_path)
+                candidate_payload = source.get("offline_eval_payload")
+                if isinstance(candidate_payload, dict):
+                    resolved_payload = dict(candidate_payload)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             resolved_path = None
-    payload = _read_json(resolved_path) if resolved_path is not None else None
+    payload = (
+        resolved_payload
+        if resolved_payload is not None
+        else (_read_json(resolved_path) if resolved_path is not None else None)
+    )
     if not isinstance(payload, dict) or not payload:
         return None
     try:

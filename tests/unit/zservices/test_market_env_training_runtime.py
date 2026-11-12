@@ -88,6 +88,7 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert version_id in versions
     version_meta = (versions[version_id] or {}).get("metadata") if isinstance(versions[version_id], dict) else {}
     assert str((version_meta or {}).get("trigger_source") or "") == "pytest"
+    assert str((version_meta or {}).get("registration_mode") or "") == "single_active_model"
     assert "effective_as_of_date" not in (version_meta or {})
     assert "historical_backfill" not in (version_meta or {})
     assert "backfill_batch_id" not in (version_meta or {})

@@ -30,6 +30,31 @@ def test_rl_attribution_keeps_typed_payload_boundary() -> None:
     assert hints["return"] is rl_attribution_service.RlAttributionPayload
 
 
+def test_formal_evidence_summary_uses_current_resolver_payload_without_reopening(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.preflight import formal_evidence_summary_service
+
+    monkeypatch.chdir(tmp_path)
+    artifact_path = Path("runtime_data/trading_plan_offline_eval_history/current.json")
+    _write_json(artifact_path, {"identity": "changed-after-validation"})
+    validated_payload = {"identity": "validated", "window_end": "2026-02-06"}
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        lambda **_kwargs: {
+            "status": "ok",
+            "offline_eval_report_path": artifact_path.as_posix(),
+            "offline_eval_payload": validated_payload,
+        },
+    )
+
+    paths, raw_inputs = formal_evidence_summary_service._load_formal_evidence_summary_inputs("runtime_data")
+
+    assert paths["trading_plan_offline_eval"] == artifact_path
+    assert raw_inputs["offline_eval"] == validated_payload
+
+
 def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = input_root

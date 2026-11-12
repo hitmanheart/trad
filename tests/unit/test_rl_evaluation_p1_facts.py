@@ -66,6 +66,35 @@ def test_build_baseline_delta_reads_offline_eval_and_promotion_summary(tmp_path:
     assert round(float(out["incumbent"]["profitability_mean_delta"]), 6) == 0.02
 
 
+def test_build_baseline_delta_uses_current_resolver_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tools import rl_evaluation_p1_facts as p1_facts
+
+    monkeypatch.setattr(
+        p1_facts,
+        "_resolve_current_fair25d_payload",
+        lambda: {
+            "window_end": "2026-11-06",
+            "results": {
+                "stable__25": {
+                    "window_end": "2026-11-06",
+                    "candidate": {"metrics": {"total_return": 0.12, "max_drawdown": -0.08}},
+                }
+            },
+        },
+    )
+    monkeypatch.setattr(
+        p1_facts,
+        "_read_json",
+        lambda _path: (_ for _ in ()).throw(AssertionError("current resolver artifact was reopened")),
+    )
+
+    out = build_baseline_delta(trader="stable", result_node={})
+
+    assert out["current_fair25d"]["status"] == "ready"
+    assert out["current_fair25d"]["window_end"] == "2026-11-06"
+    assert out["current_fair25d"]["total_return"] == pytest.approx(0.12)
+
+
 def test_build_multi_window_consistency_reports_stable_when_equal_weight_deltas_positive(tmp_path: Path) -> None:
     history_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     history_dir.mkdir(parents=True)

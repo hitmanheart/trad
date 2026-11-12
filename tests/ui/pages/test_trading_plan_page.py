@@ -1002,6 +1002,41 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
     assert {row["权重"] for row in rows} == {"25.0%"}
 
 
+def test_fair25d_performance_uses_resolver_payload_without_reopening_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {
+        "window_end": "2026-07-31",
+        "results": {
+            "trend__25": {
+                "window_start": "2026-06-29",
+                "window_end": "2026-07-31",
+                "candidate": {"metrics": {"total_return": 0.01}},
+                "effective_25d_evidence": {"status": "ok", "days_with_valid_decision": 25},
+            }
+        },
+    }
+    report_reads: list[str] = []
+
+    def _read_json(path: Path) -> dict[str, object] | None:
+        normalized = path.as_posix()
+        report_reads.append(normalized)
+        if normalized.endswith("missing/current_fair25d.json"):
+            raise AssertionError("resolver payload should be reused")
+        return None
+
+    monkeypatch.setattr("zui.pages.trading_plan_page._try_read_json_dict", _read_json)
+
+    loaded = _load_fair25d_performance_from_report(
+        "missing/current_fair25d.json",
+        report_payload=payload,
+    )
+
+    assert loaded["status"] == "ok"
+    assert loaded["by_trader"]["trend"]["total_return"] == 0.01
+    assert all(not path.endswith("missing/current_fair25d.json") for path in report_reads)
+
+
 def test_trading_plan_page_renders_latest_fair25d_evidence_status_without_fixed_return_alert() -> None:
     page = TradingPlanPage()
     full_plan: dict[str, object] = {

@@ -1523,6 +1523,7 @@ def prepare_prequential_oos_market_env_input_binding(
     market_env_source_scope: str = "formal_registry",
     market_env_shadow_binding: Mapping[str, object] | None = None,
     evidence_id: str = "",
+    pinned_market_env_model_version_id: str = "",
 ) -> tuple[PrequentialMarketEnvInputBinding | None, JsonDict]:
     """Freeze one PIT MarketEnv facts frame shared by every maturity group."""
     candidate = _prequential_recipe_from_snapshot(candidate_recipe)
@@ -1590,10 +1591,31 @@ def prepare_prequential_oos_market_env_input_binding(
     if source_scope not in {"formal_registry", "research_only_shadow"}:
         return None, {"status": "blocked", "reason": "prequential_oos_market_env_source_scope_invalid"}
     shadow_identity: JsonDict = {}
+    model_identity: JsonDict = {}
     if source_scope == "formal_registry":
         if market_env_shadow_binding is not None:
             return None, {"status": "blocked", "reason": "formal_oos_shadow_binding_forbidden"}
-        model_context = resolve_market_env_model_context_for_as_of(pit_cutoff)
+        pinned_version_id = str(pinned_market_env_model_version_id or "").strip()
+        if pinned_version_id:
+            from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context
+
+            model_context = resolve_market_env_model_context(pinned_version_id)
+            fit_end = str(model_context.get("model_training_sample_end_date") or "").strip()
+            try:
+                if str(model_context.get("status") or "") == "ready" and (
+                    not fit_end or date.fromisoformat(fit_end) > date.fromisoformat(pit_cutoff)
+                ):
+                    model_context = {
+                        "status": "market_env_pit_model_unavailable",
+                        "reason": "pinned_market_env_fit_end_after_pit_cutoff",
+                    }
+            except ValueError:
+                model_context = {
+                    "status": "market_env_pit_model_unavailable",
+                    "reason": "pinned_market_env_fit_end_invalid",
+                }
+        else:
+            model_context = resolve_market_env_model_context_for_as_of(pit_cutoff)
         if str(model_context.get("status") or "") != "ready":
             return None, {
                 "status": "blocked",
@@ -1601,6 +1623,10 @@ def prepare_prequential_oos_market_env_input_binding(
                 "pit_cutoff": pit_cutoff,
                 "model_context_status": str(model_context.get("status") or "missing_status"),
             }
+        model_identity = {
+            "model_created_at": str(model_context.get("model_created_at") or ""),
+            "model_content_sha256": str(model_context.get("model_content_sha256") or ""),
+        }
         model_version_id = str(model_context.get("model_version_id") or "").strip()
         fit_end = str(model_context.get("model_training_sample_end_date") or "").strip()
         try:
@@ -1748,6 +1774,7 @@ def prepare_prequential_oos_market_env_input_binding(
         "required_trading_date_count": len(required_dates),
         "covered_required_trading_date_count": len(required_dates),
         "content_sha256": hashlib.sha256(canonical_csv.encode("utf-8")).hexdigest(),
+        **model_identity,
         **shadow_identity,
     }
     return PrequentialMarketEnvInputBinding(frame=normalized_frame, identity=identity), {

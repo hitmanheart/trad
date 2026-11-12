@@ -22,6 +22,7 @@ from zservices.training.rl_training_runtime_schedule import (
     _resolve_recent_fair25d_freshness_status,
     _resolve_sector_calibration_temporal_status,
     extract_policy_raw_consensus_identity,
+    resolve_policy_raw_qualification_facts,
     validate_cross_seed_training_input_identity,
 )
 
@@ -2360,6 +2361,18 @@ def _evaluate_registry_write_gate(
     policy_raw_compare = _as_dict(challenger_summary.get("policy_raw_compare"))
     policy_raw_status = str(policy_raw_compare.get("status") or "missing").strip().lower()
     policy_raw_winner = str(policy_raw_compare.get("winner") or "").strip().lower()
+    if "policy_raw_fairness_qualification" in policy_raw_compare:
+        qualification = resolve_policy_raw_qualification_facts(policy_raw_compare)
+        if qualification.get("can_be_used_for_model_promotion") is not True:
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "policy_raw_qualification_not_ready",
+                "compare_summary_status": str(compare_status or "unknown"),
+                "training_release_lane": str(training_release_lane),
+                "request_purpose": str(request_purpose),
+                "diagnostic_only": bool(diagnostic_only),
+            }
     policy_raw_evidence_source = str(
         policy_raw_compare.get("evidence_source")
         or policy_raw_compare.get("source")
@@ -2391,6 +2404,16 @@ def _evaluate_registry_write_gate(
             "training_release_lane": str(training_release_lane),
             "request_purpose": str(request_purpose),
             "diagnostic_only": True,
+        }
+    if formal_challenger and "policy_raw_fairness_qualification" not in policy_raw_compare:
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "formal_challenger_policy_raw_qualification_missing",
+            "compare_summary_status": str(compare_status or "unknown"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
         }
     sector_fit_status = _resolve_sector_calibration_temporal_status(
         metadata=runtime_metadata, training_as_of_date=str(runtime_metadata.get("as_of_date") or ""),
@@ -2532,7 +2555,14 @@ def _evaluate_registry_write_gate(
                 "recent_fair25d_status": str(recent_fair25d_status or "not_applicable"),
                 "recent_fair25d_reason": str(recent_fair25d_reason or "not_applicable"),
             }
-        if temporal_oos_status not in {"ok", "research_current_overlap"}:
+        # A fresh, paired recent F25D is an allowed first-promotion basis.
+        # Temporal OOS is a post-promotion monitor for this scope, while an
+        # explicit post-training OOS scope (when supported) remains strict.
+        recent_temporal_monitor_only = promotion_metric_scope == "recent_fair25d"
+        if not recent_temporal_monitor_only and temporal_oos_status not in {
+            "ok",
+            "research_current_overlap",
+        }:
             return {
                 "allowed": False,
                 "status": "blocked",
@@ -2549,6 +2579,17 @@ def _evaluate_registry_write_gate(
         prior_compare = _as_dict(prior.get("policy_raw_compare"))
         prior_identity = _as_dict(prior.get("identity"))
         prior_summary = _as_dict(prior.get("challenger_compare_summary")) or _as_dict(prior_compare.get("compare_summary"))
+        prior_qualification = resolve_policy_raw_qualification_facts(prior_compare)
+        if prior_qualification.get("can_be_used_for_model_promotion") is not True:
+            return {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "formal_challenger_prior_policy_raw_qualification_not_ready",
+                "compare_summary_status": str(compare_status or "ready"),
+                "training_release_lane": str(training_release_lane),
+                "request_purpose": str(request_purpose),
+                "diagnostic_only": bool(diagnostic_only),
+            }
         prior_metric_scope = str(
             extract_policy_raw_consensus_identity(prior).get("promotion_metric_scope") or ""
         )
@@ -2559,16 +2600,23 @@ def _evaluate_registry_write_gate(
                 training_as_of_date=prior_identity.get("as_of_date"),
             )[0] == "ok"
         ) if prior_metric_scope == "recent_fair25d" else False
-        prior_temporal_status = _resolve_formal_temporal_oos_status(
-            prior_summary or prior_compare,
-            training_as_of_date=prior_identity.get("as_of_date"),
-            policy_raw_compare=prior_compare,
-            strict_recent_identity=True,
+        prior_temporal_status = (
+            "recent_fair25d_monitor_only"
+            if prior_metric_scope == "recent_fair25d"
+            else _resolve_formal_temporal_oos_status(
+                prior_summary or prior_compare,
+                training_as_of_date=prior_identity.get("as_of_date"),
+                policy_raw_compare=prior_compare,
+                strict_recent_identity=True,
+            )
         )
         if (
             _parse_iso_date(prior_identity.get("as_of_date")) != current_as_of_date
             or not prior_scope_valid
-            or prior_temporal_status not in {"ok", "research_current_overlap"}
+            or (
+                promotion_metric_scope != "recent_fair25d"
+                and prior_temporal_status not in {"ok", "research_current_overlap"}
+            )
             or prior_metric_scope != promotion_metric_scope
             or any(prior_compare.get(key) != policy_raw_compare.get(key) for key in ("compare_window_start", "compare_window_end"))
         ):

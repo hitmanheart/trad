@@ -49,6 +49,39 @@ def test_d1d2_evidence_chain_public_return_contracts_are_typed() -> None:
     assert get_type_hints(summarize_d1d2_evidence_chain_issues)["return"] is D1D2EvidenceChainIssueSummary
 
 
+def test_d1d2_current_fair25d_uses_resolver_payload_without_reopening_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-01-30"
+    monkeypatch.setattr(
+        "zservices.preflight.d1d2_evidence_chain_service.get_calendar_service",
+        lambda: type("Calendar", (), {"is_trading_day": lambda _self, _day: True})(),
+    )
+    artifact_path = Path("runtime_data/trading_plan_offline_eval_history/current.json")
+    _write_json(artifact_path, {"window_end": "tampered", "inputs": {}})
+    validated_payload = {
+        "window_end": as_of,
+        "inputs": {"plan_diagnostics_window_end": {"status": "ok"}},
+    }
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        lambda **_kwargs: {
+            "status": "ok",
+            "offline_eval_report_path": artifact_path.as_posix(),
+            "offline_eval_payload": validated_payload,
+        },
+    )
+
+    report = generate_d1d2_evidence_chain_report(
+        plan_root="reports/trader_plans",
+        as_of_date=as_of,
+        write=False,
+    )
+
+    offline = report["evidence"]["offline_eval_last"]
+    assert offline["window_end"] == as_of
+    assert offline["has_plan_diagnostics_window_end"] is True
+
+
 def test_d1d2_evidence_chain_ok_but_offline_eval_missing_is_warning(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     as_of = "2026-01-30"

@@ -980,8 +980,9 @@ class SystemOverviewPage(ZBasePage):
             )
             fair25d_source_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
             fair25d_window_end = str(fair25d_source.get("window_end") or "").strip()
-            if str(fair25d_source.get("status") or "") == "ok" and fair25d_source_path:
-                tp_eval = _try_read_json_dict(Path(fair25d_source_path)) or {}
+            candidate_payload = fair25d_source.get("offline_eval_payload")
+            if str(fair25d_source.get("status") or "") == "ok" and fair25d_source_path and isinstance(candidate_payload, dict):
+                tp_eval = dict(candidate_payload)
                 fair25d_window_end = fair25d_window_end or str(tp_eval.get("window_end") or "").strip()
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             tp_eval = {}

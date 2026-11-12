@@ -1293,11 +1293,11 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     monkeypatch.chdir(tmp_path)
     refresh_calls = {}
     def market_facts(**kwargs):
-        refresh_calls["market"] = kwargs["allow_refresh"]
+        refresh_calls["market"] = "allow_refresh" in kwargs
         return {"status": "ready", "ready": True, "effective_source": "cache"}
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         market_facts,
     )
     monkeypatch.setattr(
@@ -1371,7 +1371,7 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     assert plan_check["status"] == "attention"
     assert plan_check["stale_plan_inputs"] is True
     assert plan_check["refresh_status"] == ("skipped_frozen_repeat_resume" if resume else "skipped_explicit_current_selector_snapshot")
-    assert refresh_calls == {"market": not resume, "plan": False}
+    assert refresh_calls == {"market": False, "plan": False}
     assert plan_check["blocked"] is False
     assert plan_check["reason"] == ""
 
@@ -1384,7 +1384,7 @@ def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_de
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
     )
     monkeypatch.setattr(
@@ -1739,7 +1739,7 @@ def test_build_training_preflight_or_blocked_warns_when_registry_baseline_is_sta
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
     )
     monkeypatch.setattr(

@@ -28,6 +28,7 @@ from zcore.position_sizing.bayes_posterior import (
 )
 from zservices.trading.offline_eval_history_source_policy import (
     is_formal_artifact_identity,
+    iter_offline_eval_history_reports,
     resolve_offline_eval_artifact_identity,
     summarize_offline_eval_history_sources,
 )
@@ -37,17 +38,6 @@ OUT_LAST = RUNTIME_DIR / "position_sizing_posterior_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_posterior_history"
 
 JsonDict = dict[str, object]
-
-
-def _load_json_dict(path: Path) -> JsonDict | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8")
-        obj = json.loads(raw) if raw.strip() else None
-        return dict(obj) if isinstance(obj, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -97,17 +87,6 @@ def _parse_day_prefix(filename: str) -> date | None:
         return datetime.strptime(day, "%Y-%m-%d").date()
     except ValueError:
         return None
-
-
-def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
-    try:
-        if not Path(history_dir).exists():
-            return []
-        files = [p for p in Path(history_dir).glob("*_trading_plan_offline_eval.json") if p.is_file()]
-        files.sort(key=lambda p: p.name, reverse=True)
-        return files
-    except (OSError, TypeError, ValueError):
-        return []
 
 
 def _infer_evidence_mode(payload: Mapping[str, object]) -> str:
@@ -357,7 +336,6 @@ def generate_position_sizing_posterior_report(
     hist_dir = Path(history_root)
     if hist_dir.as_posix().rstrip("/") == "runtime_data/trading_plan_offline_eval_history":
         raise ValueError("legacy_global_offline_eval_history_retired")
-    files = _list_offline_eval_history_files(hist_dir)
     today = datetime.now(tz=timezone.utc).date()
     keep_after = today - timedelta(days=int(max(1, inputs.retention_days)))
 
@@ -368,15 +346,12 @@ def generate_position_sizing_posterior_report(
     evidence_modes_all: list[str] = []
     source_policy_reports: list[JsonDict] = []
 
-    for p in files:
+    for raw_payload in iter_offline_eval_history_reports(hist_dir):
+        p = Path(str(raw_payload.get("_path") or ""))
         d = _parse_day_prefix(p.name)
         if d is None or d < keep_after:
             continue
-        payload = _load_json_dict(p)
-        if not payload:
-            continue
-        payload = dict(payload)
-        payload["_path"] = str(p).replace("\\", "/")
+        payload = dict(raw_payload)
         we = str(payload.get("window_end") or "").strip()
         if not we:
             continue

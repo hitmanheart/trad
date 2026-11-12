@@ -29,6 +29,12 @@ MODEL_FAMILIES: dict[str, dict[str, Any]] = {
         "patterns": ("*.pkl",),
         "recent_keep": 5,
     },
+    "legacy_research_models": {
+        "kind": "file",
+        "roots": ("models/research",),
+        "patterns": ("*.pkl",),
+        "recent_keep": 0,
+    },
     "stock_selector_prequential_oos": {
         "kind": "directory",
         "roots": ("runtime_data/stock_selector_prequential_oos",),
@@ -560,6 +566,10 @@ def _collect_training_manifest_candidate_references(
         (
             "runtime_data/research/**/snapshots/**/*_stock_selection_by_trader.json",
             "research_selector_snapshot_reference",
+        ),
+        (
+            "runtime_data/research/selector_short_confirmation_*/**/*.json",
+            "legacy_research_manifest_reference",
         ),
         ("runtime_data/research_runner/jobs/*.json", "research_job_candidate_reference"),
     )

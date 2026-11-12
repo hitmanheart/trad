@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 
 from share.utils.json_mapping import as_json_dict as _json_dict
 
@@ -46,6 +47,12 @@ HISTORICAL_ARTIFACT_IDENTITIES = frozenset(
 
 def _input_text(inputs: Mapping[str, object], key: str) -> str:
     return str(inputs.get(key) or "").strip().lower()
+
+
+def _text_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
 def resolve_offline_eval_artifact_identity(report: Mapping[str, object]) -> JsonDict:
@@ -123,12 +130,19 @@ def resolve_offline_eval_artifact_path(
     """Read one scorecard path through the active/history boundary.
 
     The writer may expose both a run-scoped research snapshot and a history
-    path. A current consumer must use the run-scoped snapshot; a history
-    consumer may use either explicitly identified path. No mtime or filename
+    path. An active consumer reads only the run-scoped snapshot; a history
+    consumer reads only the history path. No mtime, filename, or cross-view
     fallback is allowed.
     """
     normalized_view = str(view or "").strip().lower()
-    keys = ("research_snapshot", "history") if normalized_view == "active" else ("history", "research_snapshot")
+    if normalized_view not in {"active", "history"}:
+        return "", {}, {
+            "status": "invalid",
+            "reason": "offline_eval_artifact_view_invalid",
+            "view": normalized_view,
+            "facts_only": True,
+        }
+    keys = ("research_snapshot",) if normalized_view == "active" else ("history",)
     for key in keys:
         path_text = str(artifacts.get(key) or "").strip()
         if not path_text:
@@ -154,6 +168,39 @@ def resolve_offline_eval_artifact_path(
         "view": normalized_view,
         "facts_only": True,
     }
+
+
+def iter_offline_eval_history_reports(
+    history_dir: str | Path,
+    *,
+    pattern: str = "*_trading_plan_offline_eval.json",
+) -> list[JsonDict]:
+    """Read an explicit offline-eval history directory through one path policy.
+
+    This is a bulk historical reader for research/diagnostic consumers. It does
+    not infer business identity from filenames; callers must still apply
+    ``resolve_offline_eval_artifact_identity`` or ``filter_formal_artifact_reports``
+    before using a report for a formal purpose.
+    """
+    root = Path(history_dir)
+    if not root.is_dir():
+        return []
+    reports: list[JsonDict] = []
+    try:
+        paths = sorted(path for path in root.glob(str(pattern)) if path.is_file())
+    except (OSError, TypeError, ValueError):
+        return []
+    for path in paths:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, Mapping):
+            continue
+        report = dict(payload)
+        report["_path"] = str(path).replace("\\", "/")
+        reports.append(report)
+    return reports
 
 
 def _identity_for_new_report(inputs: Mapping[str, object]) -> str:
@@ -344,9 +391,7 @@ def build_report_provenance(
             shared.get("execution_semantics"),
             alignment.get("execution_semantics"),
         ),
-        "execution_identity_scopes": list(alignment.get("execution_identity_scopes"))
-        if isinstance(alignment.get("execution_identity_scopes"), list)
-        else [],
+        "execution_identity_scopes": _text_list(alignment.get("execution_identity_scopes")),
     }
     artifacts = _json_dict(report.get("artifacts"))
     content_identity = _json_dict(artifacts.get("report_content_identity"))
@@ -456,9 +501,7 @@ def validate_report_provenance(payload: Mapping[str, object]) -> JsonDict:
         "execution_semantics": str(
             shared.get("execution_semantics") or alignment.get("execution_semantics") or ""
         ).strip(),
-        "execution_identity_scopes": list(alignment.get("execution_identity_scopes"))
-        if isinstance(alignment.get("execution_identity_scopes"), list)
-        else [],
+        "execution_identity_scopes": _text_list(alignment.get("execution_identity_scopes")),
     }
     for key, expected in expected_projection.items():
         if expected and str(raw.get(key) or "") != expected:
@@ -476,8 +519,8 @@ def validate_report_provenance(payload: Mapping[str, object]) -> JsonDict:
     if not isinstance(raw_cost, Mapping):
         return {"status": "invalid", "reason": "report_provenance_cost_profile_missing", "facts_only": True}
     for key in ("commission", "slippage", "cost_model_id"):
-        expected = shared.get(key)
-        if expected not in (None, "") and raw_cost.get(key) != expected:
+        shared_value = shared.get(key)
+        if shared_value not in (None, "") and raw_cost.get(key) != shared_value:
             return {"status": "invalid", "reason": f"report_provenance_cost_profile_{key}_mismatch", "facts_only": True}
     inputs = _json_dict(payload.get("inputs"))
     direct_expectations = {
@@ -581,6 +624,7 @@ __all__ = [
     "build_report_provenance",
     "filter_formal_artifact_reports",
     "get_offline_eval_plan_root",
+    "iter_offline_eval_history_reports",
     "is_formal_artifact_identity",
     "resolve_offline_eval_artifact_identity",
     "resolve_offline_eval_artifact_path",

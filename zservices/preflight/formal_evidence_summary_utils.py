@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from zservices.preflight.held_action_score_report_service import (
@@ -46,29 +47,37 @@ def _latest_formal_team_plan_path() -> Path:
     return plan_root / "current_formal_team_plan_unavailable.json"
 
 
-def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
+def _resolve_current_fair25d_evidence_source() -> dict[str, object]:
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            resolve_current_research_fair25d_evidence,
+        )
+
+        return resolve_current_research_fair25d_evidence(
+            as_of_date="9999-12-31",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            evaluation_target_source="formal_current",
+            horizon=25,
+            primary_reason="formal_evidence_summary",
+        )
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return {"status": "missing", "reason": "current_fair25d_resolver_error"}
+
+
+def _formal_evidence_paths(
+    input_root: Path,
+    *,
+    offline_eval_source: Mapping[str, object] | None = None,
+) -> dict[str, Path]:
     offline_eval_path = input_root / "trading_plan_offline_eval_last.json"
     if input_root == Path("runtime_data"):
-        try:
-            from zservices.trading.trading_plan_generation_service import (
-                resolve_current_research_fair25d_evidence,
-            )
-
-            source = resolve_current_research_fair25d_evidence(
-                as_of_date="9999-12-31",
-                trader_types=["stable", "trend", "opportunistic", "explorer"],
-                evaluation_target_source="formal_current",
-                horizon=25,
-                primary_reason="formal_evidence_summary",
-            )
-            resolved_path = Path(str(source.get("offline_eval_report_path") or ""))
-            offline_eval_path = (
-                resolved_path
-                if str(source.get("status") or "") == "ok" and resolved_path.is_file()
-                else input_root / "current_fair25d_unavailable.json"
-            )
-        except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-            offline_eval_path = input_root / "current_fair25d_unavailable.json"
+        source = dict(offline_eval_source) if offline_eval_source is not None else _resolve_current_fair25d_evidence_source()
+        resolved_path = Path(str(source.get("offline_eval_report_path") or ""))
+        offline_eval_path = (
+            resolved_path
+            if str(source.get("status") or "") == "ok" and resolved_path.is_file()
+            else input_root / "current_fair25d_unavailable.json"
+        )
     paths = {
         "trading_plan_offline_eval": offline_eval_path,
         "promotion_evidence": input_root / "promotion_evidence_last.json",
@@ -89,11 +98,24 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
     return paths
 
 
-def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, object]:
+def _load_formal_evidence_raw_inputs(
+    paths: dict[str, Path],
+    *,
+    offline_eval_source: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     # 延迟导入，避免 formal evidence summary 与 team-snapshot guard 的循环初始化。
     from zservices.preflight.formal_team_snapshot_guard import filter_formal_team_snapshot_payload
+    if offline_eval_source is None:
+        offline_eval = _try_read_json(paths["trading_plan_offline_eval"])
+    else:
+        raw_payload = offline_eval_source.get("offline_eval_payload")
+        offline_eval = (
+            {key: value for key, value in raw_payload.items() if isinstance(key, str)}
+            if str(offline_eval_source.get("status") or "") == "ok" and isinstance(raw_payload, dict)
+            else None
+        )
     raw_inputs: dict[str, object] = {
-        "offline_eval": _try_read_json(paths["trading_plan_offline_eval"]),
+        "offline_eval": offline_eval,
         "promotion": _try_read_json(paths["promotion_evidence"]),
         "stock_selection_quality": _try_read_json(paths["stock_selection_quality"]),
         "stock_selector_factor_matrix": _try_read_json(paths["stock_selector_factor_matrix"]),
@@ -127,14 +149,20 @@ def _load_formal_evidence_summary_inputs(
     input_root: str | Path,
 ) -> tuple[dict[str, Path], dict[str, object]]:
     input_root_path = Path(input_root)
-    paths = _formal_evidence_paths(input_root_path)
-    return paths, _load_formal_evidence_raw_inputs(paths)
+    offline_eval_source = (
+        _resolve_current_fair25d_evidence_source()
+        if input_root_path == Path("runtime_data")
+        else None
+    )
+    paths = _formal_evidence_paths(input_root_path, offline_eval_source=offline_eval_source)
+    return paths, _load_formal_evidence_raw_inputs(paths, offline_eval_source=offline_eval_source)
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH",
     "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
     "_try_read_json",
+    "_resolve_current_fair25d_evidence_source",
     "_latest_formal_team_plan_path",
     "_formal_evidence_paths",
     "_load_formal_evidence_raw_inputs",

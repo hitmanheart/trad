@@ -551,6 +551,64 @@ def test_build_index_reverse_checks_research_selector_snapshots(tmp_path: Path) 
     ]
 
 
+def test_build_index_tracks_legacy_research_models_with_their_manifest_closure(tmp_path: Path) -> None:
+    candidate = (
+        tmp_path
+        / "models"
+        / "research"
+        / "selector_short_confirmation_current_20260723_r2"
+        / "candidate"
+        / "stock_selection_lgbm_ranker"
+        / "explorer__candidate.pkl"
+    )
+    unreferenced = (
+        tmp_path
+        / "models"
+        / "research"
+        / "selector_short_confirmation_current_20260723_r3"
+        / "candidate"
+        / "stock_selection_lgbm_ranker"
+        / "explorer__candidate.pkl"
+    )
+    for path in (candidate, unreferenced):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"model")
+
+    manifest = (
+        tmp_path
+        / "runtime_data"
+        / "research"
+        / "selector_short_confirmation_current_20260723_r2"
+        / "runtime"
+        / "stock_selection_lgbm_ranker"
+        / "manifest.json"
+    )
+    _write_json(
+        manifest,
+        {"models": [{"model_path": candidate.relative_to(tmp_path).as_posix()}]},
+    )
+
+    payload = build_index(tmp_path)
+    assets = payload["families"]["legacy_research_models"]["assets"]
+    status_by_path = {str(row["path"]): row["status"] for row in assets}
+
+    assert status_by_path[candidate.relative_to(tmp_path).as_posix()] == (
+        "historical_reference_rebuildable"
+    )
+    assert status_by_path[unreferenced.relative_to(tmp_path).as_posix()] == (
+        "unreferenced_cleanup_candidate"
+    )
+    referenced_row = next(
+        row for row in assets if row["path"] == candidate.relative_to(tmp_path).as_posix()
+    )
+    assert referenced_row["references"] == [
+        {
+            "source_path": manifest.relative_to(tmp_path).as_posix(),
+            "source_type": "legacy_research_manifest_reference",
+        }
+    ]
+
+
 def test_build_index_does_not_protect_replay_history_from_its_own_report(tmp_path: Path) -> None:
     history = tmp_path / "runtime_data" / "production_aligned_replay_history__old"
     _write_json(

@@ -523,7 +523,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         offline_eval_path = str(fair25d_source.get("offline_eval_report_path") or "").strip()
         fair25d_window_end = str(fair25d_source.get("window_end") or "").strip()
         if str(fair25d_source.get("status") or "") == "ok" and offline_eval_path:
-            loaded_offline_eval = _read_json_dict(Path(offline_eval_path))
+            loaded_offline_eval = _as_dict(fair25d_source.get("offline_eval_payload"))
             if loaded_offline_eval is not None:
                 offline_eval_payload = loaded_offline_eval
                 fair25d_window_end = fair25d_window_end or str(

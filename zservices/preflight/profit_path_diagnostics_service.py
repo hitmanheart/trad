@@ -29,6 +29,7 @@ from zservices.preflight.profit_path_diagnostics_result_builders import (
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
     resolve_replay_team_plan_path,
@@ -618,12 +619,15 @@ def _load_scene_inputs(
                 if not isinstance(item, dict):
                     continue
                 artifacts = _safe_dict(item.get("artifacts"))
-                history_path_text = str(artifacts.get("history") or "")
+                history_path_text, history_payload, _ = resolve_offline_eval_artifact_path(
+                    artifacts,
+                    view="history",
+                )
                 if history_path_text:
+                    offline_eval = history_payload
                     break
             if history_path_text:
                 history_path = _extract_path(Path.cwd(), history_path_text)
-                offline_eval = _try_read_json(history_path)
                 scene_ref = history_path.as_posix()
         promotion = _try_read_json(input_root / "promotion_evidence_last.json")
         return {
@@ -639,6 +643,7 @@ def _load_scene_inputs(
         }
 
     resolved_reports_root = reports_root
+    fair25d_source: JsonDict = {}
     if scene_path is None and input_root == DEFAULT_INPUT_ROOT:
         try:
             from zservices.trading.trading_plan_generation_service import (
@@ -657,18 +662,30 @@ def _load_scene_inputs(
                 "status": "missing",
                 "reason": "current_fair25d_resolver_error",
             }
-        offline_eval_path = Path(
-            str(fair25d_source.get("offline_eval_report_path") or "")
+        resolver_ok = str(fair25d_source.get("status") or "") == "ok"
+        offline_eval_path = (
+            Path(str(fair25d_source.get("offline_eval_report_path") or ""))
+            if resolver_ok
+            else input_root / "current_fair25d_unavailable.json"
         )
-        replay_path = Path(str(fair25d_source.get("replay_last_path") or ""))
-        replay_payload = _try_read_json(replay_path)
+        replay_path = (
+            Path(str(fair25d_source.get("replay_last_path") or ""))
+            if resolver_ok
+            else input_root / "current_fair25d_replay_unavailable.json"
+        )
+        replay_payload = _try_read_json(replay_path) if resolver_ok else None
         replay_results = _safe_dict(_safe_dict(replay_payload).get("results"))
         effective_plan_root = str(replay_results.get("effective_plan_root") or "")
         if effective_plan_root:
             resolved_reports_root = _extract_path(Path.cwd(), effective_plan_root)
+        offline_eval = _safe_dict(fair25d_source.get("offline_eval_payload")) if resolver_ok else None
     else:
         offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
-    offline_eval = _try_read_json(offline_eval_path)
+        offline_eval = (
+            _safe_dict(fair25d_source.get("offline_eval_payload"))
+            if str(fair25d_source.get("status") or "") == "ok"
+            else _try_read_json(offline_eval_path)
+        )
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
     window_end = str(_safe_dict(offline_eval).get("window_end") or "")
     plan = _load_formal_plan_readback(resolved_reports_root, window_end)

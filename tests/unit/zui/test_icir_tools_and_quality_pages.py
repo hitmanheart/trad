@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeGuard
 
+import pytest
+
 import zui.services.system_tools_data_service as data_service
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from tests.fixtures.common import write_json_test_file
@@ -689,6 +691,7 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     write_json_test_file(
         offline_eval_history_path,
         {
+            "inputs": {"artifact_identity": "formal_official_historical"},
             "results": {
                 "default__20": {
                     "trader_type": "default",
@@ -751,6 +754,7 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     )
 
     assert out["status"] == "ready"
+    assert out["offline_eval_artifact_status"] == "ok"
     assert out["summary"] == "demo summary"
     assert out["sample_window_end"] == "2026-04-03"
     assert out["sample_plan_status"] == "ready"
@@ -776,6 +780,54 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     stable_sample_plan_path = stable_out["sample_plan_path"]
     assert isinstance(stable_sample_plan_path, str)
     assert stable_sample_plan_path.endswith("trading_plan_stable.json")
+
+
+@pytest.mark.parametrize("case", ["snapshot_only", "missing_history", "missing_identity", "invalid_identity"])
+def test_replay_history_detail_does_not_display_unverified_scorecard(tmp_path, case: str) -> None:
+    scorecard_path = tmp_path / "scorecard.json"
+    scorecard: dict[str, object] = {
+        "inputs": {"artifact_identity": "formal_official_historical"},
+        "results": {
+            "default__20": {
+                "candidate": {"metrics": {"total_return": 0.1, "success": True}},
+            },
+        },
+    }
+    if case == "missing_identity":
+        scorecard.pop("inputs")
+    elif case == "invalid_identity":
+        scorecard["inputs"] = {"artifact_identity": "not_a_known_identity"}
+    write_json_test_file(scorecard_path, scorecard)
+    artifacts = {"history": scorecard_path.as_posix()}
+    if case == "snapshot_only":
+        artifacts = {"research_snapshot": scorecard_path.as_posix()}
+    elif case == "missing_history":
+        artifacts = {
+            "history": (tmp_path / "missing.json").as_posix(),
+            "research_snapshot": scorecard_path.as_posix(),
+        }
+    report_path = tmp_path / "replay.json"
+    write_json_test_file(
+        report_path,
+        {
+            "status": "ok",
+            "results": {
+                "selected_window_ends": ["2026-04-03"],
+                "offline_eval_replay": {
+                    "items": [{"window_end": "2026-04-03", "artifacts": artifacts}],
+                },
+            },
+        },
+    )
+
+    result = data_service.build_production_aligned_replay_report_detail(report_path.as_posix())
+
+    assert result["status"] == "ready"
+    assert result["offline_eval_artifact_status"] == "unavailable"
+    assert result["offline_eval_artifact_reason"] == "offline_eval_artifact_for_view_missing"
+    assert result["compare_rows"] == []
+    assert result["curve_rows"] == []
+    assert result["compare_available_role_count"] == 0
 
 
 def test_page_factory_registers_tools_catalog_icir_and_production_replay_pages() -> None:

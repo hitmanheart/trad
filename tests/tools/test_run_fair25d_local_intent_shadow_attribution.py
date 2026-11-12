@@ -41,6 +41,7 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
         offline_path,
         {
             "window_end": days[-1],
+            "inputs": {"artifact_identity": "research_formal_current_protected"},
             "results": {
                 f"{trader}__25": {
                     "window_start": days[0],
@@ -66,7 +67,15 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
             "request_fingerprint": "fair-fp",
             "results": {
                 "effective_plan_root": plan_root.as_posix(),
-                "fairness_window_qualification": {"status": "ok"},
+                "replay_window_coverage_facts": {
+                    "status": "ok",
+                    "can_be_used_for_replace_decision": True,
+                    "required_for_replace_decision": True,
+                    "expected_trading_days": 25,
+                    "complete_trading_days": 25,
+                    "missing_days_union_count": 0,
+                    "facts_only": True,
+                },
                 "effective_plan_days": {"count": 25, "sample": days},
                 "current_incumbents_snapshot": {
                     "stock_selector": {"version_id": selector_id},
@@ -78,7 +87,7 @@ def _build_reference(tmp_path: Path, *, selector_id: str = "selector-current") -
                         "seed_snapshot_path": seed_path.as_posix(),
                     }
                 },
-                "offline_eval_replay": {"items": [{"artifacts": {"history": offline_path.as_posix()}}]},
+                "offline_eval_replay": {"items": [{"artifacts": {"research_snapshot": offline_path.as_posix()}}]},
             },
         },
     )
@@ -229,7 +238,9 @@ def test_fair25d_reference_accepts_research_snapshot_offline_artifact(
     replay_path = _build_reference(tmp_path)
     replay = json.loads(replay_path.read_text(encoding="utf-8"))
     artifacts = replay["results"]["offline_eval_replay"]["items"][0]["artifacts"]
-    artifacts["research_snapshot"] = artifacts.pop("history")
+    invalid_history = tmp_path / "invalid-history.json"
+    invalid_history.write_text("not JSON", encoding="utf-8")
+    artifacts["history"] = invalid_history.as_posix()
     replay_path.write_text(json.dumps(replay), encoding="utf-8")
 
     monkeypatch.setattr(
@@ -274,6 +285,47 @@ def test_fair25d_reference_rejects_plan_identity_mismatch(
             traders=["stable"],
             write=False,
         )
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "history_only", "missing_snapshot", "missing_identity", "invalid_identity",
+        "historical_identity", "empty_snapshot", "malformed_snapshot",
+    ],
+)
+def test_fair25d_reference_rejects_unavailable_active_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    replay_path = _build_reference(tmp_path)
+    replay = json.loads(replay_path.read_text(encoding="utf-8"))
+    artifacts = replay["results"]["offline_eval_replay"]["items"][0]["artifacts"]
+    offline_path = tmp_path / "offline.json"
+    if case == "history_only":
+        artifacts["history"] = artifacts.pop("research_snapshot")
+    elif case == "missing_snapshot":
+        artifacts["history"] = artifacts["research_snapshot"]
+        artifacts["research_snapshot"] = (tmp_path / "missing.json").as_posix()
+    elif case == "empty_snapshot":
+        _write_json(offline_path, {})
+    elif case == "malformed_snapshot":
+        offline_path.write_text("not JSON", encoding="utf-8")
+    else:
+        offline = json.loads(offline_path.read_text(encoding="utf-8"))
+        if case == "missing_identity":
+            offline.pop("inputs")
+        else:
+            offline["inputs"]["artifact_identity"] = (
+                "formal_official_historical" if case == "historical_identity" else "invalid"
+            )
+        _write_json(offline_path, offline)
+    _write_json(replay_path, replay)
+
+    with pytest.raises(RuntimeError, match="fair25d_offline_eval_artifact_missing"):
+        module._load_fair25d_reference(replay_path, ["stable"])
 
 
 def test_fair25d_reference_rejects_legacy_signal_activity_only_evidence(

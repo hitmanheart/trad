@@ -94,6 +94,12 @@ REPLAY_SELECTOR_INPUT_FREEZE_SEMANTICS = "run_local_selector_snapshot_copy_v1"
 REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS = "run_scoped_sector_calibration_v1"
 REPLAY_BOUND_MARKET_ENV_INPUT_FREEZE_SEMANTICS = "run_scoped_bound_market_env_csv_v1"
 RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
+# Replay emits immutable input/evidence facts under this name.  The old
+# ``fairness_window_qualification`` key is history-only and is never written
+# by new runs, because final promotion qualification belongs to policy-RAW
+# compare and is produced once by its canonical builder.
+REPLAY_WINDOW_COVERAGE_FACTS_KEY = "replay_window_coverage_facts"
+LEGACY_REPLAY_QUALIFICATION_KEY = "fairness_window_qualification"
 
 SUPPORTED_REPLAY_MODES = {
     "historical_artifacts_only",
@@ -1432,7 +1438,7 @@ def _inspect_plan_coverage(
     }
 
 
-def _build_fairness_window_qualification(
+def _build_replay_window_coverage_facts(
     *,
     alignment_mode: str,
     window_sampling: str,
@@ -1478,6 +1484,49 @@ def _build_fairness_window_qualification(
         "expected_trading_days": int(expected_days),
         "complete_trading_days": int(complete_days),
         "missing_days_union_count": int(missing_days),
+        "facts_only": True,
+    }
+
+
+def resolve_replay_window_coverage_facts(
+    results: Mapping[str, object] | None,
+    *,
+    allow_legacy: bool = True,
+) -> JsonDict:
+    """Read replay coverage facts without treating them as promotion facts.
+
+    New replay reports use ``replay_window_coverage_facts``.  The old
+    ``fairness_window_qualification`` node is accepted only as a read-only
+    historical adapter so existing reports remain auditable; it is never
+    written by the current replay producer and never establishes promotion.
+    """
+    payload = dict(results or {})
+    current = payload.get(REPLAY_WINDOW_COVERAGE_FACTS_KEY)
+    if isinstance(current, Mapping):
+        return {**dict(current), "facts_source": REPLAY_WINDOW_COVERAGE_FACTS_KEY}
+    if allow_legacy:
+        legacy = payload.get(LEGACY_REPLAY_QUALIFICATION_KEY)
+        if isinstance(legacy, Mapping):
+            legacy_payload = dict(legacy)
+            return {
+                **legacy_payload,
+                # Keep the historical values for audit, but never expose them
+                # as the current qualification consumed by promotion readers.
+                "status": "unavailable",
+                "reason": "legacy_replay_window_coverage_read_only",
+                "can_be_used_for_replace_decision": False,
+                "can_be_used_for_model_promotion": False,
+                "facts_source": LEGACY_REPLAY_QUALIFICATION_KEY,
+                "legacy_read_only": True,
+                "legacy_status": legacy_payload.get("status"),
+                "legacy_can_be_used_for_replace_decision": legacy_payload.get(
+                    "can_be_used_for_replace_decision"
+                ),
+            }
+    return {
+        "status": "unavailable",
+        "reason": "replay_window_coverage_facts_missing",
+        "facts_source": "missing",
         "facts_only": True,
     }
 
@@ -1949,7 +1998,7 @@ def _apply_selector_temporal_qualification(
     qualification: Mapping[str, object],
     selector_identity: Mapping[str, object],
 ) -> JsonDict:
-    """Keep pre-activation explicit overrides research-only for replacement gates."""
+    """Keep pre-activation explicit overrides research-only in replay facts."""
     out = dict(qualification)
     if not bool(out.get("required_for_replace_decision")):
         return out
@@ -4280,9 +4329,9 @@ def _run_production_aligned_replay_impl(
         if incumbent_issues:
             out["status"] = "error"
             out["reason"] = "current_incumbents_invalid"
-            fairness = _dict_value_or_empty(results_payload, "fairness_window_qualification")
+            fairness = _dict_value_or_empty(results_payload, REPLAY_WINDOW_COVERAGE_FACTS_KEY)
             if fairness:
-                results_payload["fairness_window_qualification"] = {
+                results_payload[REPLAY_WINDOW_COVERAGE_FACTS_KEY] = {
                     **fairness, "status": "incumbent_identity_mismatch",
                     "can_be_used_for_replace_decision": False,
                     "reason": "current_incumbents_invalid",
@@ -4524,14 +4573,14 @@ def _run_production_aligned_replay_impl(
             evaluation_target_source=evaluation_target_source,
         )
         results_payload["plan_coverage_after"] = coverage_after
-        fairness_window_qualification = _build_fairness_window_qualification(
+        replay_window_coverage_facts = _build_replay_window_coverage_facts(
             alignment_mode=alignment_mode,
             window_sampling=window_sampling,
             horizons=horizons,
             coverage_after=coverage_after,
         )
-        fairness_window_qualification = _apply_selector_temporal_qualification(
-            qualification=fairness_window_qualification,
+        replay_window_coverage_facts = _apply_selector_temporal_qualification(
+            qualification=replay_window_coverage_facts,
             selector_identity=selector_snapshot_identity,
         )
         incumbent_plan_alignment = _build_current_incumbents_plan_alignment(
@@ -4541,8 +4590,8 @@ def _run_production_aligned_replay_impl(
             current_incumbents_snapshot=current_incumbents_snapshot,
         )
         results_payload["current_incumbents_plan_alignment"] = incumbent_plan_alignment
-        results_payload["fairness_window_qualification"] = _apply_incumbent_identity_qualification(
-            qualification=fairness_window_qualification,
+        results_payload[REPLAY_WINDOW_COVERAGE_FACTS_KEY] = _apply_incumbent_identity_qualification(
+            qualification=replay_window_coverage_facts,
             identity_alignment=incumbent_plan_alignment,
         )
 
@@ -4735,7 +4784,7 @@ def _run_production_aligned_replay_impl(
             }
             current_qualification = _dict_value_or_empty(
                 results_payload,
-                "fairness_window_qualification",
+                REPLAY_WINDOW_COVERAGE_FACTS_KEY,
             )
             if bool(current_qualification.get("required_for_replace_decision")):
                 latest_item = replay_items[-1] if replay_items else {}
@@ -4743,7 +4792,7 @@ def _run_production_aligned_replay_impl(
                     replay_item=latest_item,
                     trader_types=trader_types,
                 )
-                results_payload["fairness_window_qualification"] = _apply_effective_25d_evidence_qualification(
+                results_payload[REPLAY_WINDOW_COVERAGE_FACTS_KEY] = _apply_effective_25d_evidence_qualification(
                     qualification=current_qualification,
                     evidence=latest_evidence,
                 )
@@ -4957,9 +5006,11 @@ __all__ = [
     "OUT_HIST_DIR",
     "OUT_LAST",
     "ProductionAlignedReplayRequest",
+    "REPLAY_WINDOW_COVERAGE_FACTS_KEY",
     "RUNTIME_STATUS_PATH",
     "adapt_generated_plan_orders_from_policy_raw",
     "build_replay_plan_generation_config",
     "generate_production_aligned_replay_report",
     "run_production_aligned_replay",
+    "resolve_replay_window_coverage_facts",
 ]

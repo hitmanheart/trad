@@ -32,6 +32,9 @@ from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
+from zservices.trading.offline_eval_history_source_policy import (
+    iter_offline_eval_history_reports,
+)
 from zservices.trading.phase0_offline_compare_service import try_build_compare_account_config
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
@@ -235,8 +238,11 @@ def _list_weekly_window_ends(hist_dir: Path) -> list[str]:
     if not hist_dir.exists():
         return []
     wes: list[str] = []
-    for p in hist_dir.glob("*_trading_plan_offline_eval.json"):
-        s = str(p.name)[:10]
+    for report in iter_offline_eval_history_reports(hist_dir):
+        s = str(report.get("window_end") or "").strip()
+        if not s:
+            path_text = str(report.get("_path") or "")
+            s = Path(path_text).name[:10]
         try:
             date.fromisoformat(s)
         except ValueError:
@@ -248,7 +254,12 @@ def _list_weekly_window_ends(hist_dir: Path) -> list[str]:
 
 def _offline_eval_history_sha256(hist_dir: Path) -> str:
     digest = hashlib.sha256()
-    for path in sorted(hist_dir.glob("*_trading_plan_offline_eval.json")):
+    reports = iter_offline_eval_history_reports(hist_dir)
+    paths = sorted(
+        (Path(str(report.get("_path") or "")) for report in reports),
+        key=lambda path: path.name,
+    )
+    for path in paths:
         digest.update(path.name.encode("utf-8"))
         digest.update(b"\0")
         try:

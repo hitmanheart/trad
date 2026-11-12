@@ -25,6 +25,11 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.offline_eval_history_source_policy import (
+    iter_offline_eval_history_reports,
+    resolve_offline_eval_artifact_view,
+)
+
 RUNTIME_DIR = Path("runtime_data")
 
 OUT_DIR = RUNTIME_DIR / "governance"
@@ -47,16 +52,6 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-
-
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -70,15 +65,26 @@ def _parse_day_prefix(name: str) -> date | None:
         return None
 
 
-def _list_history_files(history_dir: Path) -> list[Path]:
+def _load_history_reports(history_dir: Path) -> list[dict[str, Any]]:
     if not history_dir.exists():
         return []
-    files = sorted(history_dir.glob("*_trading_plan_offline_eval.json"))
-    out: list[Path] = []
-    for p in files:
-        if _parse_day_prefix(p.name) is None:
+    out: list[dict[str, Any]] = []
+    for report in iter_offline_eval_history_reports(history_dir):
+        path = Path(str(report.get("_path") or ""))
+        if _parse_day_prefix(path.name) is None:
             continue
-        out.append(p)
+        view = resolve_offline_eval_artifact_view(report, view="history")
+        if str(view.get("status") or "") != "ok":
+            continue
+        out.append(dict(report))
+    return sorted(out, key=lambda report: Path(str(report.get("_path") or "")).name)
+
+
+def _list_history_files(history_dir: Path) -> list[Path]:
+    """Return paths for compatibility with the report's input summary only."""
+    out: list[Path] = []
+    for report in _load_history_reports(history_dir):
+        out.append(Path(str(report.get("_path") or "")))
     return out
 
 
@@ -278,8 +284,8 @@ def generate_walk_forward_governance_report(
         hz = [25]
     horizon_weights: dict[int, float] = {int(h): 1.0 for h in hz}
 
-    files = _list_history_files(history_dir)
-    files = files[-int(max(1, max_files)) :]
+    reports = _load_history_reports(history_dir)
+    reports = reports[-int(max(1, max_files)) :]
 
     # Read current production thresholds (facts-only) from SSOT-configured TradingPlanGenerationConfig.
     cfg_diag: dict[str, Any] = {"status": "skipped"}
@@ -318,7 +324,7 @@ def generate_walk_forward_governance_report(
         "inputs": {
             "offline_eval_history_dir": str(Path(offline_eval_history_dir)).replace("\\", "/"),
             "file_count_total": int(len(_list_history_files(Path(offline_eval_history_dir)))),
-            "file_count_used": int(len(files)),
+            "file_count_used": int(len(reports)),
             "trader_types": list(tt),
             "horizons": list(hz),
             "horizon_weights": dict(horizon_weights),
@@ -330,7 +336,7 @@ def generate_walk_forward_governance_report(
         "cadence_suggestion": {},
         "facts_only": True,
     }
-    if not files:
+    if not reports:
         if write:
             _safe_write_json(OUT_LAST_JSON, out)
         return out
@@ -342,10 +348,8 @@ def generate_walk_forward_governance_report(
     per_trader_q: dict[str, dict[str, list[float]]] = {tr: {"evidence": [], "data": [], "coverage": []} for tr in tt}
     per_trader_gate_pass: dict[str, list[bool]] = {tr: [] for tr in tt}
 
-    for p in files:
-        payload = _load_json(p)
-        if not isinstance(payload, dict):
-            continue
+    for payload in reports:
+        p = Path(str(payload.get("_path") or ""))
         we = str(payload.get("window_end") or "").strip()
         if not we:
             continue

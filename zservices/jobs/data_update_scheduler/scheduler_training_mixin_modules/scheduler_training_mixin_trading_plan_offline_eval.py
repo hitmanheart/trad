@@ -18,6 +18,7 @@ from typing import Protocol, cast
 
 from zinfra.logging import get_logger
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
+from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
 
 from ..state_store import DataUpdateTask
 from ..task_defs import DataUpdateTaskType, TaskPriority
@@ -701,15 +702,18 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(*, task: DataUpdateT
             replay_results = _dict_or_empty(replay.get("results"))
             offline_eval_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
             fresh_report_path = ""
+            fresh_report: JsonDict = {}
             for raw_item in reversed(_list_or_empty(offline_eval_replay.get("items"))):
                 item = _dict_or_empty(raw_item)
                 if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
                     continue
                 artifacts = _dict_or_empty(item.get("artifacts"))
-                fresh_report_path = str(artifacts.get("research_snapshot") or artifacts.get("history") or "").strip()
+                fresh_report_path, fresh_report, _ = resolve_offline_eval_artifact_path(
+                    artifacts,
+                    view="active",
+                )
                 if fresh_report_path:
                     break
-            fresh_report = _try_read_json_dict(fresh_report_path) if fresh_report_path else {}
             if fresh_report:
                 try:
                     from zservices.preflight.candidate_opportunity_boundary_service import (
@@ -718,6 +722,7 @@ def _execute_trading_plan_fair25d_baseline_refresh_unleased(*, task: DataUpdateT
 
                     opportunity_bundle = generate_current_fair25d_opportunity_boundary_bundle(
                         offline_eval_report_path=Path(fresh_report_path),
+                        offline_eval_payload=fresh_report,
                     )
                     out["candidate_opportunity_boundary"] = {
                         "status": str(opportunity_bundle.get("status") or ""),

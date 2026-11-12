@@ -29,6 +29,8 @@ from pathlib import Path
 JsonDict = dict[str, object]
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
+from zservices.trading.replay.index_service import resolve_replay_window_coverage_facts
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
@@ -245,14 +247,11 @@ def _load_current_incumbent_fair25_summary(*, trader: str, as_of_date: str) -> J
     if str(source.get("status") or "") != "ok":
         return {}
     offline_eval_path = _resolve_existing_path(str(source.get("offline_eval_report_path") or ""))
-    if offline_eval_path is None:
-        return {}
-    try:
-        offline_eval_payload = _read_json(offline_eval_path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+    offline_eval_payload = source.get("offline_eval_payload")
+    if not isinstance(offline_eval_payload, dict):
         return {}
     summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=normalized_trader)
-    summary["source_file"] = str(offline_eval_path.as_posix())
+    summary["source_file"] = str(offline_eval_path.as_posix()) if offline_eval_path is not None else ""
     return summary
 
 
@@ -322,8 +321,8 @@ def _load_recovery_formal_current_compare_summary(
         incumbent = _as_dict(_as_dict(recovery_payload.get("incumbent_compare_candidate")).get("summary"))
         challenger_diag = _as_dict(challenger.get("diagnostics_state"))
         incumbent_diag = _as_dict(incumbent.get("diagnostics_state"))
-        challenger_fairness = _as_dict(challenger_diag.get("fairness_window_qualification"))
-        incumbent_fairness = _as_dict(incumbent_diag.get("fairness_window_qualification"))
+        challenger_fairness = resolve_replay_window_coverage_facts(challenger_diag)
+        incumbent_fairness = resolve_replay_window_coverage_facts(incumbent_diag)
         expected_days = _coerce_int(challenger_fairness.get("expected_trading_days"))
         complete_days = _coerce_int(challenger_fairness.get("complete_trading_days"))
         incumbent_complete_days = _coerce_int(incumbent_fairness.get("complete_trading_days"))
@@ -560,19 +559,18 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     replay = _as_dict(_as_dict(report_payload.get("results")).get("offline_eval_replay"))
     items = _as_list(replay.get("items"))
     offline_eval_history_path = ""
+    offline_eval_payload: JsonDict = {}
     for item in reversed(items):
         if not isinstance(item, dict):
             continue
         artifacts = _as_dict(item.get("artifacts"))
-        offline_eval_history_path = str(artifacts.get("history") or "").strip()
+        offline_eval_history_path, offline_eval_payload, _ = resolve_offline_eval_artifact_path(
+            artifacts,
+            view="history",
+        )
         if offline_eval_history_path:
             break
-    offline_eval_path = _resolve_existing_path(offline_eval_history_path)
-    if offline_eval_path is None:
-        return {}
-    try:
-        offline_eval_payload = _read_json(offline_eval_path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+    if not offline_eval_history_path:
         return {}
     challenger_summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=trader)
     incumbent_summary = _load_current_incumbent_fair25_summary(trader=trader, as_of_date=as_of_date)

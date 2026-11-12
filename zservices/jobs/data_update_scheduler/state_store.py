@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from share.types import TaskStatus
@@ -30,6 +31,27 @@ class DataUpdateTask:
     # ✅ DAG任务流支持（2025-10-20新增）
     depends_on: list[str] = field(default_factory=list)  # 依赖的任务ID列表
     dependent_tasks: list[str] = field(default_factory=list)  # 依赖于此任务的下游任务ID列表
+
+    # Process-local hook used by leased research jobs to persist a metadata
+    # patch before long work starts. It is omitted from serialized payloads.
+    metadata_persistor: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
+
+    def persist_metadata(self, updates: Mapping[str, object]) -> bool:
+        """Merge metadata locally and persist the same patch when leased."""
+
+        patch = dict(updates)
+        self.metadata.update(patch)
+        if self.metadata_persistor is None:
+            return True
+        result = self.metadata_persistor(patch)
+        return not (
+            isinstance(result, Mapping)
+            and str(result.get("status") or "") == "stale_claim"
+        )
 
 
 __all__ = ["DataUpdateTask"]

@@ -96,6 +96,37 @@ def test_shared_scan_checkpoint_is_atomic_and_rejects_truncated_payload(tmp_path
     assert _read_shared_scan_checkpoint(checkpoint_path) is None
 
 
+def test_shared_scan_checkpoint_retries_transient_replace_permission_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        _read_shared_scan_checkpoint,
+        _write_shared_scan_checkpoint,
+    )
+
+    checkpoint_path = tmp_path / "shared_scan.pkl"
+    original_payload = {"next_day_index": 1}
+    replacement_payload = {"next_day_index": 2}
+    _write_shared_scan_checkpoint(checkpoint_path, original_payload)
+    original_replace = Path.replace
+    attempts = 0
+
+    def _replace_with_one_transient_failure(source: Path, target: Path) -> Path:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("temporary Windows file lock")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", _replace_with_one_transient_failure)
+    _write_shared_scan_checkpoint(checkpoint_path, replacement_payload)
+
+    assert attempts == 2
+    assert _read_shared_scan_checkpoint(checkpoint_path) == replacement_payload
+    assert list(tmp_path.glob(".shared_scan.pkl.*.tmp")) == []
+
+
 def test_snapshot_generation_marker_is_explicit_and_fail_closed(tmp_path: Path) -> None:
     from zservices.data.trad_data_snapshot_runtime import read_snapshot_generation_marker
 

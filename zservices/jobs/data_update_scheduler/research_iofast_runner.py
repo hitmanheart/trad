@@ -29,6 +29,7 @@ JsonDict = dict[str, object]
 _JOB_SCHEMA_VERSION = 1
 _DEFAULT_ROOT = Path("runtime_data/research_runner/jobs")
 _LEASE_SECONDS = 6 * 60 * 60
+_LEASE_TIMEOUT_BUFFER_SECONDS = 15 * 60
 _MAX_RETRY_ATTEMPTS = 3
 _RETRY_DELAYS_SECONDS = (5 * 60, 15 * 60, 60 * 60)
 _PENDING_RESEARCH_STATUSES = {"ready", "leased", "retry_wait"}
@@ -47,6 +48,8 @@ _IDEMPOTENCY_EXCLUDED_METADATA_KEYS = {
     "lane_guard_checked_at",
     "research_runner",
     "research_run_id",
+    "research_job_id",
+    "research_runner_id",
 }
 
 
@@ -92,6 +95,13 @@ def _int_or_default(value: object, default: int) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _lease_seconds_for_payload(payload: Mapping[str, object]) -> int:
+    task_payload = _json_dict(payload.get("task"))
+    metadata = _json_dict(task_payload.get("metadata"))
+    timeout_seconds = max(_int_or_default(metadata.get("task_timeout_seconds"), 0), 0)
+    return max(_LEASE_SECONDS, timeout_seconds + _LEASE_TIMEOUT_BUFFER_SECONDS)
 
 
 def _task_metadata_for_key(metadata: Mapping[str, object]) -> JsonDict:
@@ -469,6 +479,37 @@ class ResearchJobStore:
         with self._store_lock():
             return self._claim_unlocked(job_id=job_id, runner_id=runner_id, now=now)
 
+    def update_claimed_task_metadata(
+        self,
+        *,
+        job_id: str,
+        runner_id: str,
+        updates: Mapping[str, object],
+    ) -> JsonDict:
+        """Atomically persist a metadata patch under the current research lease."""
+
+        with self._store_lock():
+            payload = self._read(job_id)
+            if payload is None:
+                raise ValueError("research_job_not_found")
+            if (
+                str(payload.get("status") or "") != "leased"
+                or str(payload.get("lease_owner") or "") != str(runner_id)
+            ):
+                return {
+                    "job_id": str(job_id),
+                    "status": "stale_claim",
+                    "reason": "research_job_lease_owner_mismatch",
+                }
+            task_payload = _json_dict(payload.get("task"))
+            metadata = _json_dict(task_payload.get("metadata"))
+            metadata.update(dict(updates))
+            task_payload["metadata"] = metadata
+            payload["task"] = task_payload
+            payload["updated_at_utc"] = _utc_iso()
+            self._write(payload)
+            return payload
+
     def _claim_unlocked(self, *, job_id: str, runner_id: str, now: datetime | None = None) -> JsonDict | None:
         payload = self._read(job_id)
         if payload is None:
@@ -497,7 +538,9 @@ class ResearchJobStore:
         payload["attempt_count"] = _int_or_default(payload.get("attempt_count"), 0) + 1
         payload["lease_owner"] = str(runner_id)
         payload["leased_at_utc"] = _utc_iso(current)
-        payload["lease_expires_at_utc"] = _utc_iso(current + timedelta(seconds=_LEASE_SECONDS))
+        payload["lease_expires_at_utc"] = _utc_iso(
+            current + timedelta(seconds=_lease_seconds_for_payload(payload))
+        )
         payload["updated_at_utc"] = _utc_iso(current)
         self._write(payload)
         return payload
@@ -657,6 +700,13 @@ def run_research_job_once(
     if scheduler_factory is None:
         scheduler_factory = _build_research_scheduler
     task = task_from_research_job(claimed)
+    task.metadata["research_job_id"] = str(job_id)
+    task.metadata["research_runner_id"] = str(runner_id)
+    task.metadata_persistor = lambda updates: active_store.update_claimed_task_metadata(
+        job_id=job_id,
+        runner_id=runner_id,
+        updates=updates,
+    )
     try:
         scheduler = scheduler_factory()
     except Exception as exc:
@@ -685,19 +735,22 @@ def run_research_job_once(
         from .runner import _LegacySchedulerRunnerHost, execute_task
 
         execute_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
-        result = active_store.finish(job_id=job_id, task=task, runner_id=runner_id)
-        if str(result.get("status") or "") == "stale_claim":
-            return {
-                "status": "skipped",
-                "reason": "research_job_lease_lost",
-                "job_id": str(job_id),
-            }
-        return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
     finally:
         executor = getattr(scheduler, "executor", None)
         shutdown = getattr(executor, "shutdown", None)
         if callable(shutdown):
             shutdown(wait=True)
+    # A research job is terminal only after every scheduler-owned worker exits.
+    # Finishing the claim first can expose a terminal job while a child worker
+    # still holds its inputs and keeps the runner alive.
+    result = active_store.finish(job_id=job_id, task=task, runner_id=runner_id)
+    if str(result.get("status") or "") == "stale_claim":
+        return {
+            "status": "skipped",
+            "reason": "research_job_lease_lost",
+            "job_id": str(job_id),
+        }
+    return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
 
 
 __all__ = [

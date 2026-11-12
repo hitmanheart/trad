@@ -93,7 +93,7 @@ from tools.rl_training_schedule_batch_helpers import (
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
-from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
+from zservices.market_env.daily_facts_runtime import ensure_pit_market_env_daily_facts_ready
 from zservices.training.rl_training_runtime import (
     run_scheduled_trader_rl_training_job as run_scheduled_trader_rl_training_job_runtime,
 )
@@ -2237,11 +2237,9 @@ def _build_training_preflight_or_blocked(
             as_of_date=str(as_of_date),
         )
         market_env_cache_targets = _collect_market_env_cache_targets(schedule=sched, traders=traders)
-        market_env_daily_facts_preflight = ensure_active_market_env_daily_facts_ready(
+        market_env_daily_facts_preflight = ensure_pit_market_env_daily_facts_ready(
             index_symbols=list(market_env_cache_targets.get("index_symbols") or ["000001.SH"]),
-            as_of_date=str(as_of_date or "").strip() or None,
-            lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
-            allow_refresh=not bool(args.dry_run) and not frozen_repeat_resume,
+            as_of_date=str(as_of_date or "").strip(),
         )
         curriculum_window_design_preflight = _build_curriculum_window_design_preflight(
             sched=sched,

@@ -520,8 +520,9 @@ class TradeSwitchesPage(ZBasePage):
                 primary_reason="trade_switches_current_champion_readout",
             )
             off_path = str(source.get("offline_eval_report_path") or "").strip()
-            if str(source.get("status") or "") == "ok" and off_path:
-                off = _try_read_json_dict(Path(off_path))
+            candidate_payload = source.get("offline_eval_payload")
+            if str(source.get("status") or "") == "ok" and off_path and isinstance(candidate_payload, dict):
+                off = dict(candidate_payload)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
             off = None
         off_payload = off if isinstance(off, dict) else {}

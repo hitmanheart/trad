@@ -10,6 +10,8 @@
 
 ## 1. 数据与标签边界
 
+- research-only OOS 在进入长计算前，沿现有 research job lease 原子写入绑定事实和 canonical evidence 路径；watchdog 超时或进程中断时，终态 job receipt 至少保留该绑定，区分证据未完成与候选完成但未胜出。该写入复用现有 job metadata 生命周期，不新增 receipt、producer 或晋级资格。
+
 - 数据源：本地 SSOT
 - 预序 OOS / 隔离训练容器只读使用 SSOT 与已落盘的派生事实。`stock_behavior` 等派生事实缺失时必须以结构化 `data_not_ready` 失败，不得在 OOS 训练进程中补写 `unified`；补数只由正式可写的数据准备任务负责。这样同窗候选与 incumbent 只读取同一份冻结输入，也避免研究容器因只读挂载在长跑开始后才异常退出。
 - 正式 `scheduler` 与只读长跑容器可使用同一位置的可重建 shared dataset cache；缓存键仍须完整包含特征列、标签、时间切分、历史股票池与成本语义，四折之间不得以运行名或模糊命中绕过校验。缓存只减少重复 I/O 与特征构建，不能作为 manifest、OOS 证据或晋级依据。

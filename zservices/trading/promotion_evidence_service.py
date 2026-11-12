@@ -25,6 +25,7 @@ from zservices.preflight.paper_trading_feedback_service import (
 from zservices.preflight.raw_snapshot_coverage_audit_service import OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST
 from zservices.trading.offline_eval_history_source_policy import (
     filter_formal_artifact_reports,
+    iter_offline_eval_history_reports,
     summarize_offline_eval_history_sources,
 )
 from zservices.trading.promotion_evidence_readout_helpers import (
@@ -1620,19 +1621,11 @@ def _compute_execution_sanity_calibration(
 
 def _iter_offline_eval_history_reports(*, hist_dir: Path) -> JsonRows:
     """Load offline-eval history reports (best-effort, facts-only)."""
-    out: JsonRows = []
-    try:
-        if not hist_dir.exists() or not hist_dir.is_dir():
-            return []
-        for p in sorted(hist_dir.glob("*.json")):
-            obj = _try_read_json_dict(p)
-            if isinstance(obj, dict) and isinstance(obj.get("results"), dict):
-                r = dict(obj)
-                r["_path"] = str(p).replace("\\", "/")
-                out.append(r)
-    except OSError:
-        return out
-    return out
+    return [
+        report
+        for report in iter_offline_eval_history_reports(hist_dir, pattern="*.json")
+        if isinstance(report.get("results"), dict)
+    ]
 
 
 def _evidence_mode_of_offline_eval_report(rep: Mapping[str, object]) -> str:
@@ -2054,7 +2047,12 @@ def generate_promotion_evidence_report(
             "reason": "explicit_offline_eval_path",
             "offline_eval_report_path": src_path.as_posix(),
         }
-    report = _try_read_json_dict(src_path)
+    candidate_report = source_meta.get("offline_eval_payload")
+    report = (
+        {str(key): value for key, value in candidate_report.items()}
+        if str(source_meta.get("status") or "") == "ok" and isinstance(candidate_report, Mapping)
+        else _try_read_json_dict(src_path)
+    )
     if report is None:
         raise RuntimeError(f"offline eval last missing/invalid: {src_path}")
 

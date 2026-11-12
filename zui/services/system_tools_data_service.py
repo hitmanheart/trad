@@ -26,6 +26,7 @@ from share.utils.structure_intent_runtime_resolver import (
     load_structure_intent_live_latest,
     resolve_structure_intent_input_root_from_report_path,
 )
+from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
 
 
 class _ProcessLike(Protocol):
@@ -1205,12 +1206,22 @@ def build_production_aligned_replay_report_detail(
 
     offline_eval_payload: JsonDict | None = None
     artifact_history_path = ""
-    for row in reversed(window_rows):
-        if str(row.get("window_end") or "") == sample_window_end and str(row.get("artifact_history") or "").strip():
-            artifact_history_path = str(row.get("artifact_history") or "").strip()
-            break
-    if artifact_history_path:
-        offline_eval_payload = _read_json_file(_resolve_report_artifact_path(artifact_history_path))
+    artifact_view: JsonDict = {"status": "unavailable", "reason": "offline_eval_artifact_for_view_missing"}
+    replay_items = _as_list(_as_dict(results.get("offline_eval_replay")).get("items"))
+    for item in reversed(replay_items):
+        replay_item = _as_dict(item)
+        if str(replay_item.get("window_end") or "") != sample_window_end:
+            continue
+        artifacts = _as_dict(replay_item.get("artifacts"))
+        history_path = str(artifacts.get("history") or "").strip()
+        if history_path:
+            artifacts["history"] = str(_resolve_report_artifact_path(history_path))
+        artifact_history_path, candidate_report, artifact_view = resolve_offline_eval_artifact_path(
+            artifacts, view="history"
+        )
+        if str(artifact_view.get("status") or "") == "ok":
+            offline_eval_payload = candidate_report
+        break
     compare_payload = _build_production_replay_compare_payload(
         offline_eval_payload=offline_eval_payload,
         effective_plan_root=effective_plan_root,
@@ -1234,9 +1245,11 @@ def build_production_aligned_replay_report_detail(
         "sample_plan_path": str(sample_plan_path.as_posix()) if isinstance(sample_plan_path, Path) else "",
         "sample_plan": dict(sample_plan_payload) if isinstance(sample_plan_payload, dict) else None,
         "offline_eval_artifact_history_path": artifact_history_path,
+        "offline_eval_artifact_status": str(artifact_view.get("status") or "unavailable"),
+        "offline_eval_artifact_reason": str(artifact_view.get("reason") or ""),
         "compare_horizon_days": _safe_int(compare_payload.get("preferred_horizon_days"), 20),
-        "compare_rows": _as_list(compare_payload.get("compare_rows")),
-        "curve_rows": _as_list(compare_payload.get("curve_rows")),
+        "compare_rows": _as_list(compare_payload.get("compare_rows")) if offline_eval_payload else [],
+        "curve_rows": _as_list(compare_payload.get("curve_rows")) if offline_eval_payload else [],
         "compare_available_role_count": _safe_int(compare_payload.get("available_role_count")),
     }
 

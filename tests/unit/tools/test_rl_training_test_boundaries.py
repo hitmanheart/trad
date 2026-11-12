@@ -29,8 +29,13 @@ WHITEBOX_IMPORT_BOUNDARIES = {
         "tools.rl_manual_compat_runtime_helpers",
     },
     "tests/unit/tools/test_rl_training_schedule_batch_execution.py": {
+        # Batch recovery tests bind the actual qualification/config consumers
+        # and reuse the canonical compare fixture; keep each import explicit.
+        "tests.zservices.training.rl_training_runtime_gate_extracted_tests",
         "tools.rl_training_schedule_audit_helpers",
         "tools.run_rl_training_from_schedule",
+        "zservices.training.rl_training_runtime_schedule",
+        "zservices.training.rl_training_runtime_training_flow_helpers",
     },
     "tests/unit/tools/test_rl_training_schedule_commands_preflight.py": {
         "tools.run_rl_training_from_schedule",

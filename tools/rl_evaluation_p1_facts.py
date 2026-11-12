@@ -18,6 +18,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.offline_eval_history_source_policy import (
+    iter_offline_eval_history_reports,
+)
+
 _TRAINING_RUNS_ROOT = Path("runtime_data/training_runs")
 
 _CROSS_SEED_STABLE_THRESHOLDS = {
@@ -42,7 +46,7 @@ def _host_path_from_container_path(raw: str) -> Path:
     return Path(value)
 
 
-def _resolve_current_fair25d_path() -> Path | None:
+def _resolve_current_fair25d_payload() -> dict[str, Any] | None:
     try:
         from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
@@ -59,8 +63,8 @@ def _resolve_current_fair25d_path() -> Path | None:
         return None
     if str(source.get("status") or "") != "ok":
         return None
-    path = Path(str(source.get("offline_eval_report_path") or ""))
-    return path if path.is_file() else None
+    payload = source.get("offline_eval_payload")
+    return dict(payload) if isinstance(payload, dict) else None
 
 
 def _coerce_float(value: Any) -> float | None:
@@ -129,7 +133,8 @@ def build_baseline_delta(
     offline_eval_last_path: Path | None = None,
 ) -> dict[str, Any]:
     explicit_historical_diagnostic = offline_eval_last_path is not None
-    resolved_offline_path = offline_eval_last_path or _resolve_current_fair25d_path()
+    resolved_offline_path = offline_eval_last_path
+    current_offline_obj = None if explicit_historical_diagnostic else _resolve_current_fair25d_payload()
     result = dict(result_node or {})
     promotion = _as_dict(result.get("promotion_decision"))
     incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
@@ -166,11 +171,12 @@ def build_baseline_delta(
         },
     }
 
-    if resolved_offline_path is not None and resolved_offline_path.exists():
+    if explicit_historical_diagnostic and resolved_offline_path is not None and resolved_offline_path.exists():
         try:
             current_offline_obj = _read_json(resolved_offline_path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             current_offline_obj = {}
+    if isinstance(current_offline_obj, dict):
         current_node = _as_dict(
             _as_dict(current_offline_obj.get("results")).get(f"{str(trader)}__25")
         )
@@ -334,11 +340,7 @@ def build_multi_window_consistency(
 
     result_key = f"{str(trader)}__{int(horizon_days)}"
     latest_by_window_end: dict[str, dict[str, Any]] = {}
-    for path in sorted(history_dir.glob("*.json")):
-        try:
-            obj = _read_json(path)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            continue
+    for obj in iter_offline_eval_history_reports(history_dir, pattern="*.json"):
         results = _as_dict(obj.get("results"))
         node = _as_dict(results.get(result_key))
         baselines = _as_dict(node.get("baselines"))

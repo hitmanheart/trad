@@ -108,6 +108,7 @@ class EvidenceChannelSummary(TypedDict):
     runtime_path: NotRequired[str]
     replay_last_path: NotRequired[str]
     offline_eval_report_path: NotRequired[str]
+    offline_eval_payload: NotRequired[Mapping[str, object]]
     window_end: NotRequired[str]
     alignment_mode: NotRequired[str]
     can_be_used_for_replace_decision: NotRequired[bool]
@@ -1000,6 +1001,9 @@ def _resolve_evidence_channel(
         value = resolved.get(key)
         if isinstance(value, str) and value:
             summary[key] = value
+    payload = resolved.get("offline_eval_payload")
+    if isinstance(payload, Mapping):
+        summary["offline_eval_payload"] = dict(payload)
     can_replace = resolved.get("can_be_used_for_replace_decision")
     if isinstance(can_replace, bool):
         summary["can_be_used_for_replace_decision"] = can_replace
@@ -1012,10 +1016,10 @@ def _resolve_evidence_channel(
 def _read_research_offline_eval(channel: EvidenceChannelSummary) -> Mapping[str, object] | None:
     """读取已解析 research channel 的 offline-eval，不把它冒充 formal-current。"""
 
-    path_text = channel.get("offline_eval_report_path")
-    if not isinstance(path_text, str) or not path_text:
+    payload = channel.get("offline_eval_payload")
+    if not isinstance(payload, Mapping):
         return None
-    compact = _build_offline_eval_compact(_try_read_json(Path(path_text)))
+    compact = _build_offline_eval_compact(payload)
     return compact if isinstance(compact, dict) else None
 
 

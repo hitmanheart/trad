@@ -166,17 +166,27 @@ def _run_oos_worker_with_continuations(
     runner_id: str,
     timeout_seconds: int,
     store: ResearchJobStore,
+    allow_continuation: bool = False,
     popen_factory: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
 ) -> int:
-    """Resume the same research run after bounded worker timeouts.
+    """Optionally resume the same research run after bounded worker timeouts.
 
     Each child keeps the existing hard deadline.  ``ResearchJobStore.rerun``
     creates a new queue identity while preserving the frozen research run id,
     so completed lookahead checkpoints remain reusable and no second OOS chain
-    is introduced.
+    is introduced. Continuation is opt-in because the declared task timeout is
+    otherwise the total budget.
     """
 
     active_job_id = str(job_id)
+    if not allow_continuation:
+        return _run_worker_with_deadline(
+            job_id=active_job_id,
+            runner_id=runner_id,
+            timeout_seconds=timeout_seconds,
+            store=store,
+            popen_factory=popen_factory,
+        )
     for continuation in range(_MAX_OOS_TIMEOUT_CONTINUATIONS + 1):
         result = _run_worker_with_deadline(
             job_id=active_job_id,
@@ -259,6 +269,7 @@ def main() -> int:
             runner_id=runner_id,
             timeout_seconds=timeout_seconds,
             store=store,
+            allow_continuation=bool(metadata.get("allow_timeout_continuation")),
         )
     try:
         timeout_seconds = int(metadata.get("task_timeout_seconds") or 0) if isinstance(metadata, dict) else 0

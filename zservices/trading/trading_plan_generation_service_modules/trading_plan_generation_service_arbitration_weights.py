@@ -25,6 +25,9 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
 )
+from zservices.trading.offline_eval_history_source_policy import (
+    resolve_offline_eval_artifact_path,
+)
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -295,17 +298,6 @@ def _read_json_dict_readonly(path: Path) -> JsonDict | None:
         return None
 
 
-def _resolve_research_scorecard_path(artifacts: Mapping[str, object]) -> Path | None:
-    for key in ("research_snapshot", "history"):
-        path_text = str(artifacts.get(key) or "").strip()
-        if not path_text:
-            continue
-        path = Path(path_text)
-        if path.is_file():
-            return path
-    return None
-
-
 def _validate_optional_report_content_identity(payload: Mapping[str, object]) -> JsonDict:
     """Validate optional content identities written for replay and scorecard reports."""
     artifacts = payload.get("artifacts")
@@ -431,8 +423,8 @@ def _validate_parent_scorecard_content_identity(
             "facts_only": True,
         }
     if parent_has_provenance and child_has_provenance:
-        parent_provenance_dict = dict(parent_provenance)
-        child_provenance_dict = dict(child_provenance)
+        parent_provenance_dict = _dict_or_empty(parent_provenance)
+        child_provenance_dict = _dict_or_empty(child_provenance)
         for key in (
             "channel",
             "lane",
@@ -446,7 +438,7 @@ def _validate_parent_scorecard_content_identity(
             "cost_profile",
             "execution_identity",
         ):
-            if parent_provenance.get(key) != child_provenance.get(key):
+            if parent_provenance_dict.get(key) != child_provenance_dict.get(key):
                 return {
                     "status": "invalid",
                     "reason": "research_fair25d_scorecard_provenance_mismatch",
@@ -720,14 +712,15 @@ def resolve_current_research_fair25d_evidence(
                 }
             continue
         replay_results = _dict_or_empty(replay_payload.get("results"))
-        qualification = _dict_or_empty(replay_results.get("fairness_window_qualification"))
+        from zservices.trading.replay.index_service import (
+            resolve_replay_window_coverage_facts,
+        )
+
+        qualification = resolve_replay_window_coverage_facts(replay_results)
         identity = _dict_or_empty(replay_results.get("current_incumbents_plan_alignment"))
         if (
-            str(qualification.get("status") or "") not in {"ok", "historical_selector_override"}
-            or (
-                str(qualification.get("status") or "") == "ok"
-                and not bool(qualification.get("can_be_used_for_replace_decision"))
-            )
+            str(qualification.get("status") or "") != "ok"
+            or qualification.get("can_be_used_for_replace_decision") is not True
             or str(identity.get("status") or "") != "ok"
             or not bool(identity.get("can_be_used_for_replace_decision"))
         ):
@@ -751,8 +744,19 @@ def resolve_current_research_fair25d_evidence(
             if as_of_ymd and _as_yyyymmdd(window_end) > as_of_ymd:
                 continue
             artifacts = _dict_or_empty(row.get("artifacts"))
-            report_path = _resolve_research_scorecard_path(artifacts)
-            report_payload = _read_json_dict_readonly(report_path) if report_path is not None else None
+            report_path_text, report_payload, artifact_view = resolve_offline_eval_artifact_path(
+                artifacts, view="active"
+            )
+            if str(artifact_view.get("status") or "") != "ok" or not report_path_text:
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": str(artifact_view.get("reason") or "offline_eval_artifact_for_view_missing"),
+                        "runtime_path": runtime_path.as_posix(),
+                        "offline_eval_report_path": "",
+                    }
+                continue
+            report_path = Path(report_path_text)
             parent_scorecard_identity = _validate_parent_scorecard_content_identity(
                 parent_artifacts=artifacts,
                 scorecard_payload=report_payload or {},
@@ -834,6 +838,7 @@ def resolve_current_research_fair25d_evidence(
                 "runtime_path": runtime_path.as_posix(),
                 "replay_last_path": replay_path.as_posix(),
                 "offline_eval_report_path": report_path.as_posix() if report_path is not None else "",
+                "offline_eval_payload": dict(report_payload),
                 "window_end": window_end,
                 "alignment_mode": "formal-current",
                 "evaluation_target_source": target_source,
@@ -842,6 +847,7 @@ def resolve_current_research_fair25d_evidence(
                 "replay_mode": (POLICY_RAW_ORDER_REPLAY_MODE if target_source == POLICY_RAW_TARGET_SOURCE else FORMAL_CURRENT_ORDER_REPLAY_MODE),
                 "execution_semantics": FORMAL_CURRENT_EXECUTION_SEMANTICS,
                 "plan_contract": plan_contract,
+                "replay_window_coverage_facts": dict(qualification),
                 "request_fingerprint": recorded_fingerprint,
             }
     missing_reason = "research_current_incumbents_policy_raw_fair25d_missing" if target_source == POLICY_RAW_TARGET_SOURCE else "research_current_incumbents_fair25d_missing"

@@ -976,3 +976,25 @@ def test_current_fair25d_bundle_is_colocated_and_uses_all_four_traders(tmp_path:
     assert persisted["by_trader"]["trend"]["rl_reachable_opportunity_boundary_total_return"] == pytest.approx(0.04)
     assert persisted["by_trader"]["trend"]["selector_opportunity_boundary_average_invested_ratio"] == pytest.approx(0.18)
     assert persisted["by_trader"]["trend"]["rl_reachable_opportunity_boundary_average_invested_ratio"] == pytest.approx(0.12)
+
+
+def test_current_fair25d_opportunity_bundle_uses_resolved_payload_without_reopening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report_path = tmp_path / "validated-report.json"
+    payload = {
+        "inputs": {"alignment_mode": "formal-current", "plan_root": "missing-plan-root"},
+        "config": {"initial_capital": 200000, "horizons": [25]},
+    }
+
+    def reject_read(_path: Path) -> dict[str, object]:
+        raise AssertionError("resolved payload should be consumed without reopening the report")
+
+    monkeypatch.setattr(boundary_service, "_read_json", reject_read)
+    with pytest.raises(ValueError, match="fair25d_plan_root_missing"):
+        boundary_service.generate_current_fair25d_opportunity_boundary_bundle(
+            offline_eval_report_path=report_path,
+            offline_eval_payload=payload,
+            runtime_root=tmp_path / "runtime",
+            unified_root=tmp_path / "unified",
+        )

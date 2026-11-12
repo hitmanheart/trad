@@ -38,9 +38,9 @@
 
 三项长期收敛已经落到现有主链：
 
-1. **资格事实只生产一次**：新 policy-RAW compare 由 `build_policy_raw_qualification_facts` 生成唯一顶层 `policy_raw_fairness_qualification`；晋级读取优先使用该节点。旧的嵌套 fairness 只作为历史兼容读取，不能覆盖当前节点，也不能与其它副本合并。
-2. **同域产物读取合并**：离线评估 scorecard 的 `research_snapshot/history` 读取统一经过 `offline_eval_history_source_policy.resolve_offline_eval_artifact_path`，读取时先校验显式 artifact identity，不再由各消费者自行按字段或文件名选择。
-3. **活动与历史分开**：当前 resolver 只能读取 `research_policy_raw_protected` 或 `research_formal_current_protected` 的 active view；history view 仅用于审计和重建，缺身份的旧文件返回 `unavailable`，不能提升为当前方案、当前资格或晋级证据。
+1. **资格事实只生产一次**：单次 replay 只生产 `replay_window_coverage_facts`（覆盖、selector 时间和 incumbent 对齐等原始事实），不再写入会与晋级混名的 `fairness_window_qualification`。配对 policy-RAW compare 由 `build_policy_raw_qualification_facts` 生成唯一顶层 `policy_raw_fairness_qualification`；seed2 启动、双 seed 决策、恢复和 registry gate 必须消费该节点的同一结论。否定、缺失或畸形的当前资格不能被旧嵌套 fairness 或下游重算覆盖。消费者仍复核日期、冻结 freshness facts 和 paired identity 的绑定完整性，但不另行生产资格。旧 replay 的 `fairness_window_qualification` 只经历史适配器读取；适配器保留旧状态供审计，但对当前消费者返回 `unavailable/false`，不能作为当前资格，也不能与其它副本合并。
+2. **同域产物读取合并**：离线评估 scorecard 的 `research_snapshot/history` 读取统一经过 `offline_eval_history_source_policy.resolve_offline_eval_artifact_path`，读取时先校验显式 artifact identity，不再由各消费者自行按字段或文件名选择。消费者直接使用统一 reader 同次返回的 payload，不在校验后重新打开文件。
+3. **活动与历史分开**：active view 只从 `research_snapshot` 路径读取，并且只能读取 `research_policy_raw_protected` 或 `research_formal_current_protected`；history view 只从 `history` 路径读取，缺身份的旧文件返回 `unavailable`，不能提升为当前方案、当前资格或晋级证据。
 
 这三项只收敛事实生产和读取边界，不合并 F/A、recent F25D、双 seed、post-training OOS 的业务职责，也不改变 reward、selector、仓位、资金、执行或账户语义。旧历史产物继续只读，待消费者闭包和可恢复归档完成后再按类退役。
 
@@ -49,6 +49,9 @@
 7. **Serving 输入完整性**：当 serving observation contract 启用 `cyq4` 时，现有 serving 对齐入口必须在当前窗口内逐标的检查四个 CYQ 特征；有真实行情 bar 的日期缺列、缺值或非有限值必须 fail-closed。无真实行情 bar 的停牌/缺 bar 行继续沿既有缺失语义处理，不把缺口当作 0 的业务事实。
 
 8. **晋级后 OOS 监测入口**：沿用同一 policy-RAW sidecar，不新增评价器。显式监测请求只接受已完成的 formal challenger repeat=2、真实 `registry_write_applied=true` 且当前 RL registry 仍指向该 artifact；输出继续隔离在该 run 的 research sidecar，标记 `post_training_oos`，不得写 registry/latest、正式账户或订单，也不得自动回退。监测结果只提供退化与回退判断所需的事实，自动回退仍需另有明确的人工/生产门禁契约。
+
+9. **研究任务超时边界**：`tools/run_research_iofast_runner.py` 将 request 的 `task_timeout_seconds` 视为总预算；`research_only_lgbm_oos` 收件时按冻结 `label_lookahead_by_trader` 的不同组数，为每组复用现有 7200 秒 worker deadline 计算总预算下限，同时记录对应的估计分钟数。调用方可以显式给更大预算，但低于下限的 request 在创建任务前拒绝，不把明显不足的 timeout 带入长跑。超时后只收口为失败并保留 checkpoint/partial evidence，不自动创建 continuation。只有 request metadata 明确声明 `allow_timeout_continuation=true`，且运行说明已给出总预算、停止标准和回滚方式时，才允许沿同一 research run 续跑。该预算是防止单组预算误套多组串行任务的下限，不是完成时间保证。
+   - 仅当正式嵌套证据中的每个 lookahead 组都包含四个唯一、可比 fold，逐席摘要完整，MarketEnv 冻结身份一致，且候选确实未胜出时，任务才记录为 `research_only_completed_no_promotion`；叶级 `evidence.status=failed` 保留“候选未胜出”的业务结论。缺组、缺指标、不可比、身份变化、输入不足或超时均属于执行失败，不能仅凭 fold 数量收口。
 
 以上边界的验收是：新增产物只出现 V2；V1 full、V1 order-projection、V2 三类历史 fixture 通过同一 reader 的接受/拒绝测试；current 与 historical 反查结果不混淆；退役前能从归档恢复并重新通过身份校验。未满足这些条件时，状态保持 `retained` 或 `waiting`，不猜测、不删除。
 
@@ -112,7 +115,7 @@
 ### 3.1 policy RAW 两种子确认的原子晋级
 
 - 适用范围：`formal_repeat_runs=2` 的同一 challenger 确认；其目的仅是验证独立训练 seed，不是让第一个 challenger 成为第二个 challenger 的冠军或父模型。formal 计划层拒绝大于 2 的 repeat；发布层还必须防御性确认身份严格为 `repeat_total=2`、`repeat_index=1 -> 2`，不得让第三 seed 成为发布者。
-- paired RAW 汇总从 `formal_reference_eval` 转为 `policy_raw_execution_evidence` 时，必须原样保留两 lane 的 `fairness_window_qualification`。首次正式替换只允许合格的 `recent_fair25d`，并通过运行前冻结的新鲜度事实和预注册单候选校验；其 temporal overlap 标签保留为事实，不单独阻断该 lane。训练后 `post_training_oos` 只供晋级后监测/回退；未声明为 recent lane 的 `temporal_overlap_diagnostic` 仅作诊断。任何身份不一致均拒绝，不用当前日期补认历史结果。
+- paired RAW 汇总从 `formal_reference_eval` 转为 `policy_raw_execution_evidence` 时，必须原样保留两 lane 的 `replay_window_coverage_facts`。首次正式替换只允许合格的 `recent_fair25d`，并通过运行前冻结的新鲜度事实和预注册单候选校验；其 temporal overlap 标签保留为事实，不单独阻断该 lane。训练后 `post_training_oos` 只供晋级后监测/回退；未声明为 recent lane 的 `temporal_overlap_diagnostic` 仅作诊断。任何身份不一致均拒绝，不用当前日期补认历史结果。
 - seed1 lineage 的 `challenger_compare_summary` 必须与此次 `policy_raw_compare` 同源，优先使用其中的 `compare_summary`；旧格式缺少该摘要时才沿用 manifest 原摘要。独立 OOS 补评不改写原训练 manifest，故不得将原 overlap 摘要拼入新 OOS prior；同一比较报告内部的日期或资格矛盾仍按原门禁拒绝。
 - 独立 OOS 或 recent F25D 恢复 seed2 前，原 completed seed1 的 `stages.artifact.artifact_id` 必须为非空字符串，且与 request 的 `artifact_id`、结果的 `challenger_artifact_id` 完全一致；request/result 彼此相同不能替代原训练产物身份。recent lane 还必须在启动 seed2 前复读同一组 freshness facts；缺失或畸形的 artifact/facts 不从 metadata 或当前 registry 补认，须拒绝并保持原 run 不变。
 - 批次启动时必须冻结当前 registry incumbent 的 `run_id / artifact_id / manifest_path / as_of_date`；两个 repeat 都必须显式对同一冻结基线做 paired policy RAW compare，并复用同日候选池、同窗、同隔离账户和同一费用/滑点语义。
@@ -233,8 +236,9 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：训练后监测�
 
 ### 3.3 只读训练快照的本地数据缓存
 
+- Active MarketEnv 只能由 `runtime_data/market_env_daily_facts_last.json` 中经 registry 与模型文件复核的正式 pointer 指定；pointer 缺失、损坏或引用不可用时返回 unavailable，不得以 registry 最新版本或无身份本地模型文件推断 active。历史训练仍使用下方按 `as_of_date` 解析的 PIT 版本，不受此限制。
 - RL 训练入口在未显式绑定 MarketEnv 版本时，必须按 `registry.performance_metrics.sample_dates.end <= as_of_date` 选择拟合截止日不晚于运行截止日的最近可用 `market_env` 版本，并把 `pit_registry_as_of_date` 写入运行元数据；不能直接读取 active/latest 代替历史 PIT。版本缺失、模型文件缺失、拟合截止日不可解析或没有合格历史版本时，训练/研究输入明确 `market_env_pit_model_unavailable` 并停止，不使用当前模型或默认值兜底。显式冻结版本由调用方负责身份复读，不能被该解析器静默改绑。该规则只修正输入身份选择，不改变 selector、reward、订单、账户、registry/latest 或晋级门槛。
-- 正式训练已绑定 MarketEnv 版本后，若该版本 facts CSV 明确不存在，可在本次训练进程中复用同一 canonical facts builder，按冻结版本和训练截止日重建内存帧；训练输入身份必须记录版本、指数、请求日期范围与内容摘要，双 seed 复核这些身份。模型绑定、PIT fit end、范围覆盖或摘要任一不满足时仍 fail-closed；空/损坏/版本不符文件不得触发重建，不读取 active，不写全局 facts CSV 或 pointer。该恢复只修复可由同一冻结模型确定性重建的派生事实，不改变模型、特征语义、selector、reward、账户、订单、registry/latest 或晋级门槛。
+- 正式训练已绑定 MarketEnv 版本后，若该版本 facts CSV 明确不存在，或有效绑定文件的结束日期不足，可在本次训练进程中复用同一 canonical facts builder，按冻结版本和训练截止日重建内存帧；起始日期覆盖不足、空/损坏文件、版本不符或 PIT fit end 晚于截止日时不得重建，仍 fail-closed。训练输入身份必须记录版本、指数、请求日期范围与内容摘要，双 seed 复核这些身份；不读取 active，不写全局 facts CSV 或 pointer。该恢复只修复可由同一冻结模型确定性重建的派生事实，不改变模型、特征语义、selector、reward、账户、订单、registry/latest 或晋级门槛。
 
 - 训练 MarketEnv 有效范围检查复用绑定事实 loader 的原始范围证明：预检与 loader 都 ready、模型版本及请求起止一致、返回帧非空且日期落在请求内时，接受截片后的真实交易日期；不得要求周末或节假日也存在交易行。缺少证明、模型不符、空帧或原始来源首尾不足仍不可用，并输出非 ready 状态及原因；其他来源保持原覆盖规则。此项不证明窗内数据完整性或历史 PIT，不新增日历、数据或晋级例外。
 - `SCHEDULER_EXECUTION_LANE=research_iofast` 的统一 RL runtime 必须在读取训练输入前复用 `hold_unified_snapshot_read_lease`，持有至本次训练及评价返回；成功、异常、中断都释放。快照刷新沿用既有 `snapshot_in_use` 返回，不清空活跃读者的数据；刷新已进行时按既有有界等待取得租约，失败不启动训练。普通 scheduler/app 不获取该快照租约，不改变其数据路由。租约只防止本次运行期间原地刷新，不是历史 generation 封存，也不替代双 seed 内容摘要核验。
@@ -345,7 +349,7 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：训练后监测�
 - paired policy RAW 的 `turnover_cost_ratio` 只从实际回放 `execution_diagnostics.cost.fees_total / final_value` 计算；缺失或非法费用事实时该诊断为 unavailable，不得由 `turnover` 推成零成本。该字段是费用诊断，不改变 RAW 主比较使用已扣执行成本 `total_return` 的资格和赢家规则。
 - `25d` 是近期配对比较长度，不是稳定盈利证明；`10d` 仅作适应性/严重反例诊断。recent F25D 描述截至冻结成熟日的近期适应性，候选可能已在同一窗口训练；因此它不能证明未见市场泛化或未来持续有效。双 seed 减少单次随机初始化赢家风险，但不能消除同窗拟合偏差。晋级后 OOS 用于发现退化并支持回退判断，当前不据此声称自动回退已经实现。
 
-- 训练后 OOS 资格必须绑定当前模型的实际训练截止日和同一 `policy_raw_compare` 的实际起止日；recent lane 必须绑定运行开始时成功 preflight 的最新成熟日、评价末日、统一交易日历和不超过 3 个交易日 lag；任何 scope 字符串本身不能建立资格。seed1 确认资格、双 seed 共识与最终 registry 门复用同一日期解析，缺失、错接或不同嵌套资格冲突均不授予正式资格，不从当前文件补造历史。原生 RAW 的 `fairness_window_qualification` 节点存在时，其外层许可仍必须是布尔 `true`；摘要、seed1 确认、双 seed 和最终登记均保留 selector、覆盖率、PIT、身份及风险限制。两个 RAW lane 分别校验各自 scope，formal/downstream 诊断不替代独立 RAW 资格。研究指标和 overlap 诊断继续保留，不新增第二条训练或回放主链。
+- 训练后 OOS 资格必须绑定当前模型的实际训练截止日和同一 `policy_raw_compare` 的实际起止日；recent lane 必须绑定运行开始时成功 preflight 的最新成熟日、评价末日、统一交易日历和不超过 3 个交易日 lag；任何 scope 字符串本身不能建立资格。seed1 确认资格、双 seed 共识与最终 registry 门复用同一日期解析，缺失、错接或不同嵌套资格冲突均不授予正式资格，不从当前文件补造历史。最终许可只认唯一的 `policy_raw_fairness_qualification` canonical 节点；摘要、seed1 确认、双 seed 和最终登记均保留 selector、覆盖率、PIT、身份及风险限制。两个 RAW lane 分别校验各自 scope，formal/downstream 诊断不替代独立 RAW 资格。研究指标和 overlap 诊断继续保留，不新增第二条训练或回放主链。
 
 ### 3.15 席位环境单步时间语义
 

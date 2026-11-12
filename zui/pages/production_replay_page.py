@@ -361,6 +361,11 @@ class ProductionReplayPage(ZBasePage):
                     f"`{_safe_int(detail.get('compare_available_role_count'))}`"
                 )
                 st.write(f"- **离线评估结果文件**：`{_text_or_dash(detail.get('offline_eval_artifact_history_path'))}`")
+                if str(detail.get("offline_eval_artifact_status") or "") != "ok":
+                    st.warning(
+                        "历史离线评估不可用（unavailable），未展示收益比较；"
+                        f"原因：{_text_or_dash(detail.get('offline_eval_artifact_reason'))}"
+                    )
 
                 window_rows = _json_rows(detail.get("window_rows"))
                 if window_rows:

@@ -418,6 +418,7 @@ def test_missing_bound_market_env_facts_rebuilds_run_local_and_records_digest(
     assert rebuild_calls[0]["as_of_date"] == "2026-01-12"
     assert diag["run_local_rebuild"] is True
     assert diag["formal_global_facts_unchanged"] is True
+    assert diag["cache_source_human_read"] == "绑定 facts 缺失或截止日覆盖不足，沿 canonical builder 在本次运行内存重建；不写全局 facts 或 pointer。"
     digest = diag["frame_content_digest"]
     assert isinstance(digest, dict)
     assert len(str(digest.get("sha256") or "")) == 64
@@ -452,14 +453,16 @@ def test_missing_bound_market_env_facts_rebuilds_run_local_and_records_digest(
     [
         ("bound_data_file_missing", "2025-04-30", True),
         ("bound_data_file_missing", "not-a-date", False),
+        ("bound_data_file_missing", "2026-01-13", False),
         ("bound_data_file_invalid", "2025-04-30", False),
         ("bound_data_file_empty", "2025-04-30", False),
         ("bound_data_model_version_mismatch", "2025-04-30", False),
         ("bound_range_not_covered_start", "2025-04-30", False),
-        ("bound_range_not_covered_end", "2025-04-30", False),
+        ("bound_range_not_covered_end", "2025-04-30", True),
+        ("bound_range_not_covered_end", "2026-01-13", False),
     ],
 )
-def test_bound_market_env_rebuild_is_limited_to_missing_file(
+def test_bound_market_env_rebuild_accepts_only_missing_or_end_incomplete_pit_facts(
     monkeypatch: pytest.MonkeyPatch,
     cache_status: str,
     fit_end: str,
@@ -663,26 +666,18 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
     assert str(out.loc[pd.Timestamp("2026-01-25"), "market_env_model_version_id"]) == "market_env_v_active_01"
 
 
-def test_resolve_active_market_env_version_id_returns_registry_current_version(
+def test_resolve_active_market_env_version_id_does_not_fallback_to_registry_current(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.training import rl_training_runtime_market_env as mod
 
-    class _CurrentVersion:
-        version_id = "market_env_v_active_02"
-        tags = ["market_env", "index_only"]
-
-    class _Registry:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            return None
-
-        def get_current_version(self, _model_type: str) -> _CurrentVersion:
-            return _CurrentVersion()
-
-    monkeypatch.setattr("zservices.market_env.model_management.ModelRegistry", _Registry)
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {"status": "active_model_pointer_unavailable"},
+    )
 
     version_id = mod._resolve_active_market_env_version_id()
-    assert version_id == "market_env_v_active_02"
+    assert version_id == ""
 
 
 def test_resolve_active_market_env_version_id_uses_pit_resolver_when_as_of_is_given(

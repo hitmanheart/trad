@@ -276,7 +276,7 @@ def test_replay_execution_rechecks_frozen_files_before_accepting_evidence(
         assert any(expected_issue in str(issue) for issue in _require_json_path(report, "results", "current_incumbents_validation")["issues"])
         if when in {"before", "redirect_before", "signature_before", "run_before"}:
             assert calls == []
-        fairness = _require_json_path(report, "results").get("fairness_window_qualification")
+        fairness = _require_json_path(report, "results").get("replay_window_coverage_facts")
         if isinstance(fairness, dict):
             assert fairness["can_be_used_for_replace_decision"] is False
     else:
@@ -6284,13 +6284,14 @@ def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_no
     )
 
     assert report["status"] == "ok"
-    qualification = _require_json_path(report["results"], "fairness_window_qualification")
+    qualification = _require_json_path(report["results"], "replay_window_coverage_facts")
     assert qualification["status"] == "insufficient_coverage"
     assert qualification["required_for_replace_decision"] is True
     assert qualification["can_be_used_for_replace_decision"] is False
     assert qualification["reason"] == "current_fair25d_requires_full_coverage"
     assert qualification["expected_trading_days"] == 3
     assert qualification["complete_trading_days"] == 2
+    assert "fairness_window_qualification" not in report["results"]
     fra_qualification = _require_json_path(
         report["results"], "fra_comparability_qualification"
     )
@@ -6531,3 +6532,32 @@ def test_fair25d_reader_validates_optional_replay_report_content_identity() -> N
     tampered["run_id"] = "tampered"
     assert weights._validate_optional_report_content_identity(tampered)["reason"] == "report_content_identity_digest_mismatch"
     assert weights._validate_optional_report_content_identity({"artifacts": {}})["status"] == "legacy"
+
+
+def test_replay_window_coverage_reader_accepts_current_and_legacy_history() -> None:
+    from zservices.trading import production_aligned_replay_service as replay_svc
+
+    current = replay_svc.resolve_replay_window_coverage_facts(
+        {"replay_window_coverage_facts": {"status": "ok"}}
+    )
+    assert current["status"] == "ok"
+    assert current["facts_source"] == "replay_window_coverage_facts"
+    legacy = replay_svc.resolve_replay_window_coverage_facts(
+        {
+            "fairness_window_qualification": {
+                "status": "ok",
+                "can_be_used_for_replace_decision": True,
+            }
+        }
+    )
+    assert legacy["status"] == "unavailable"
+    assert legacy["reason"] == "legacy_replay_window_coverage_read_only"
+    assert legacy["can_be_used_for_replace_decision"] is False
+    assert legacy["can_be_used_for_model_promotion"] is False
+    assert legacy["legacy_read_only"] is True
+    assert legacy["legacy_status"] == "ok"
+    assert legacy["legacy_can_be_used_for_replace_decision"] is True
+    assert replay_svc.resolve_replay_window_coverage_facts(
+        {"fairness_window_qualification": {"status": "ok"}},
+        allow_legacy=False,
+    )["status"] == "unavailable"

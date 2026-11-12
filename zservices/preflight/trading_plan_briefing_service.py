@@ -136,9 +136,10 @@ def _load_current_fair25d_for_briefing() -> tuple[JsonDict | None, Path | None]:
     except (ImportError, OSError, RuntimeError, TypeError, ValueError):
         return None, None
     path = Path(str(source.get("offline_eval_report_path") or ""))
-    if str(source.get("status") or "") != "ok" or not path.is_file():
+    payload = source.get("offline_eval_payload")
+    if str(source.get("status") or "") != "ok" or not path.is_file() or not isinstance(payload, dict):
         return None, None
-    return _try_read_json(path), path
+    return dict(payload), path
 
 
 def generate_trading_plan_briefing_report(

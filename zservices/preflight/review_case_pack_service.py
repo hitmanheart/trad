@@ -730,7 +730,11 @@ def generate_review_case_pack_report(
             offline_eval_path = candidate
     except (ImportError, OSError, RuntimeError, TypeError, ValueError):
         pass
-    offline_eval = _try_read_json(offline_eval_path)
+    offline_eval = (
+        _as_dict(fair25d_source.get("offline_eval_payload"))
+        if str(fair25d_source.get("status") or "") == "ok"
+        else _try_read_json(offline_eval_path)
+    )
     promotion_evidence = _try_read_json(_RUNTIME_ROOT / "promotion_evidence_last.json")
     paper_feedback = _try_read_json(_RUNTIME_ROOT / "paper_trading_feedback_last.json")
     weekly_governance = _try_read_json(_RUNTIME_ROOT / "weekly_governance_review_last.json")

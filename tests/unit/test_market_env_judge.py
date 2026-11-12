@@ -30,7 +30,7 @@ from share.types.market_environment_types import (
 )
 from tests.base import BaseTestCase
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2,
@@ -42,6 +42,31 @@ from zservices.market_env.model_feature_contract import (
     get_market_env_model_feature_names,
     normalize_market_env_feature_profile,
 )
+
+
+def test_market_env_judge_does_not_load_unbound_local_model_without_active_pointer(
+    tmp_path, monkeypatch
+) -> None:
+    service = MarketEnvJudgeService(
+        ServiceConfig(
+            model_save_dir=str(tmp_path),
+            model_version="legacy",
+            auto_load_existing_model=False,
+        )
+    )
+    legacy_model = tmp_path / "market_env_model_legacy.pkl"
+    legacy_model.write_bytes(b"unbound")
+    loaded: list[str] = []
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {"status": "active_model_pointer_unavailable"},
+    )
+    monkeypatch.setattr(service, "load_model", lambda path, version=None: loaded.append(str(path)))
+
+    service._try_load_existing_model()
+
+    assert loaded == []
 
 
 class TestMarketEnvJudgeService(BaseTestCase):

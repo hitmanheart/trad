@@ -1648,6 +1648,7 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
     (offline_eval_dir / "2026-06-26_trend_repeat1_trading_plan_offline_eval.json").write_text(
         json_dumps(
             {
+                "inputs": {"artifact_identity": "formal_official_historical"},
                 "window_end": "2026-06-26",
                 "results": {
                     "trend__25": {
@@ -1734,6 +1735,22 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
             "status": "ok",
             "evaluation_target_source": "policy_raw_seat_local",
             "offline_eval_report_path": "runtime_data/research_current_fair25d/offline_eval.json",
+            "offline_eval_payload": {
+                "window_end": "2026-06-26",
+                "results": {
+                    "trend__25": {
+                        "window_start": "2026-05-22",
+                        "window_end": "2026-06-26",
+                        "plan_coverage_ratio": 1.0,
+                        "candidate": {
+                            "metrics": {
+                                "total_return": 0.06666626299999989,
+                                "trade_count": 75,
+                            }
+                        },
+                    }
+                },
+            },
         },
     )
     monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
@@ -1789,13 +1806,21 @@ def test_formal_current_summary_exposes_only_complete_recovery_as_readonly(tmp_p
     (attempt_dir / "formal_reference_eval_request.json").write_text(
         json_dumps(request_payload), encoding="utf-8"
     )
-    fairness = {"status": "ok", "expected_trading_days": 25, "complete_trading_days": 25}
+    fairness = {
+        "status": "ok",
+        "expected_trading_days": 25,
+        "complete_trading_days": 25,
+        "missing_days_union_count": 0,
+        "can_be_used_for_replace_decision": True,
+        "required_for_replace_decision": True,
+        "facts_only": True,
+    }
     diagnostics = {
         "window_start": "2026-06-12",
         "window_end": "2026-07-17",
         "plan_coverage_ratio": 1.0,
         "trade_count": 19,
-        "fairness_window_qualification": fairness,
+        "replay_window_coverage_facts": fairness,
     }
     recovery_payload = {
         "status": "executed",

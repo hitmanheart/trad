@@ -516,10 +516,12 @@ def test_research_only_oos_dispatch_forwards_frozen_shadow_binding(
         },
     )
 
-    assert _Host()._execute_lgbm_weekly_training(task, "trace-shadow-oos") is True
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-shadow-oos") is False
     assert captured["market_env_source_scope"] == "research_only_shadow"
     assert captured["market_env_shadow_binding"] == expected_binding
     training_result = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert training_result["success"] is False
+    assert training_result["status"] == "research_only_failed"
     assert training_result["registry_write_enabled"] is False
     assert training_result["no_promotion"] is True
     assert training_result["market_env_source_scope"] == "research_only_shadow"
@@ -538,6 +540,394 @@ def test_research_only_oos_dispatch_forwards_frozen_shadow_binding(
     assert json.loads(evidence_path.read_text(encoding="utf-8"))["evidence_id"] == (
         "shadow_run__prequential_oos"
     )
+    assert task.max_retries == 0
+
+
+def test_research_only_oos_formal_binding_uses_pit_model_before_persisting_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20261030_stock_daily.csv").write_text(
+        "symbol,trade_date\n000001.SZ,20261030\n",
+        encoding="utf-8",
+    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: pytest.fail("formal research OOS must not read the active MarketEnv pointer"),
+    )
+
+    from zservices.training.lgbm_training_runtime import PrequentialMarketEnvInputBinding
+
+    pit_identity = _build_test_market_env_input_identity(model_version_id="market_env_pit_20261030")
+    captured: dict[str, object] = {}
+    resolved_kwargs: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.prepare_prequential_oos_market_env_input_binding",
+        lambda **kwargs: (
+            resolved_kwargs.append(dict(kwargs))
+            or (
+                PrequentialMarketEnvInputBinding(
+                    frame=pd.DataFrame(
+                        {"market_env_model_version_id": ["market_env_pit_20261030"]},
+                        index=pd.to_datetime(["2026-10-30"]),
+                    ),
+                    identity=pit_identity,
+                ),
+                {"status": "ready", **pit_identity},
+            )
+        ),
+    )
+
+    def _fake_build_evidence(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "status": "passed",
+            "evidence_id": "pit-run__prequential_oos",
+            "fold_count": 4,
+            "folds": [{"fold_number": number} for number in range(1, 5)],
+            "promotion_eligible_traders": list(_FORMAL_TRADERS),
+        }
+
+    monkeypatch.setattr(f"{module_path}._build_per_trader_prequential_oos_evidence", _fake_build_evidence)
+    task = DataUpdateTask(
+        task_id="pit-formal-oos-task",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "research_only_oos": True,
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "no_promotion": True,
+            "frozen_as_of_date": "2026-10-30",
+            "research_run_id": "pit-run",
+            "trader_types": list(_FORMAL_TRADERS),
+            "candidate_recipe": {"train_window_months": 6},
+            "incumbent_recipe": {"train_window_months": 6},
+            "label_lookahead_by_trader": dict(_LABEL_LOOKAHEAD_BY_TRADER),
+            "market_env_source_scope": "formal_registry",
+        },
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-pit-formal-oos") is True
+    binding = _require_json_dict(task.metadata["research_oos_binding"])
+    assert binding["market_env_model_version_id"] == "market_env_pit_20261030"
+    assert binding["market_env_input_identity"] == pit_identity
+    assert captured["market_env_model_version_id"] == "market_env_pit_20261030"
+    assert captured["market_env_input_binding"].identity == pit_identity
+    assert len(resolved_kwargs) == 1
+
+    changed_identity = {**pit_identity, "content_sha256": "1" * 64}
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.prepare_prequential_oos_market_env_input_binding",
+        lambda **_kwargs: (
+            PrequentialMarketEnvInputBinding(
+                frame=pd.DataFrame(
+                    {"market_env_model_version_id": ["market_env_pit_20261030"]},
+                    index=pd.to_datetime(["2026-10-30"]),
+                ),
+                identity=changed_identity,
+            ),
+            {"status": "ready", **changed_identity},
+        ),
+    )
+    monkeypatch.setattr(
+        f"{module_path}._build_per_trader_prequential_oos_evidence",
+        lambda **_kwargs: pytest.fail("identity drift must stop before evidence generation"),
+    )
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-pit-formal-oos-resume") is False
+    assert task.error_message == "research_only_oos_frozen_market_env_identity_changed"
+
+
+def test_research_only_oos_rejects_bound_legacy_record_without_pit_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20261030_stock_daily.csv").write_text(
+        "symbol,trade_date\n000001.SZ,20261030\n",
+        encoding="utf-8",
+    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    monkeypatch.setattr(
+        f"{module_path}._build_per_trader_prequential_oos_evidence",
+        lambda **_kwargs: pytest.fail("incomplete historical identity must fail before evidence generation"),
+    )
+
+    legacy_binding = {
+        "schema_version": "research_only_oos_binding_v1",
+        "status": "bound",
+        "research_run_id": "legacy-pit-run",
+        "market_env_source_scope": "formal_registry",
+        "market_env_model_version_id": "market_env_active_20261108",
+    }
+    task = DataUpdateTask(
+        task_id="legacy-pit-oos-task",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "research_only_oos": True,
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "no_promotion": True,
+            "frozen_as_of_date": "2026-10-30",
+            "research_run_id": "legacy-pit-run",
+            "trader_types": list(_FORMAL_TRADERS),
+            "candidate_recipe": {"train_window_months": 6},
+            "incumbent_recipe": {"train_window_months": 6},
+            "label_lookahead_by_trader": dict(_LABEL_LOOKAHEAD_BY_TRADER),
+            "market_env_source_scope": "formal_registry",
+            "research_oos_binding": legacy_binding,
+        },
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-legacy-pit-oos") is False
+    assert task.error_message == "research_only_oos_frozen_market_env_identity_missing"
+    assert task.max_retries == 0
+    assert task.metadata["research_oos_binding"] == legacy_binding
+    assert not (tmp_path / "runtime_data" / "stock_selector_prequential_oos").exists()
+
+
+@pytest.mark.parametrize(
+    "invalid_case",
+    [
+        None,
+        "missing_fold",
+        "incomparable_fold",
+        "duplicate_fold",
+        "missing_summary",
+        "identity_mismatch",
+        "missing_lookahead",
+        "missing_metric",
+        "failed_candidate",
+        "nonfinite_metric",
+        "summary_metric_mismatch",
+        "candidate_not_losing",
+    ],
+)
+def test_research_only_oos_negative_comparison_requires_complete_comparable_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_case: str | None,
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True)
+    (daily_dir / "20260325_stock_daily.csv").write_text(
+        "symbol,trade_date\n000001.SZ,20260325\n",
+        encoding="utf-8",
+    )
+    module_path = "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training"
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    negative_evidence = _valid_prequential_oos_evidence()
+    negative_evidence["status"] = "blocked"
+    negative_evidence["evidence_id"] = "negative_run__prequential_oos"
+    negative_evidence["promotion_eligible_traders"] = []
+    evidence_by_lookahead = _require_json_dict(negative_evidence["evidence_by_lookahead"])
+    for lookahead_key, raw_node in list(evidence_by_lookahead.items()):
+        node = _require_json_dict(raw_node)
+        scoped = _require_json_dict(node["evidence"])
+        scoped["status"] = "failed"
+        scoped["promotion_eligible_traders"] = []
+        folds = scoped["folds"]
+        assert isinstance(folds, list)
+        scoped_traders = [
+            trader
+            for trader in _FORMAL_TRADERS
+            if _LABEL_LOOKAHEAD_BY_TRADER[trader] == int(lookahead_key)
+        ]
+        fold_deltas_by_trader: dict[str, list[dict[str, object]]] = {
+            trader: [] for trader in scoped_traders
+        }
+        for index, raw_fold in enumerate(folds):
+            fold = _require_json_dict(raw_fold)
+            fold_number = index + 1
+            candidate_by_trader: dict[str, object] = {}
+            incumbent_by_trader: dict[str, object] = {}
+            for trader in scoped_traders:
+                candidate_by_trader[trader] = {
+                    "horizon_days": _PROMOTION_HORIZON_BY_TRADER[trader],
+                    "future_return_mean": -0.02,
+                    "future_excess_return_vs_equal_weight_mean": -0.01,
+                    "future_return_count": 100,
+                    "valid_group_count": 10,
+                }
+                incumbent_by_trader[trader] = {
+                    "horizon_days": _PROMOTION_HORIZON_BY_TRADER[trader],
+                    "future_return_mean": 0.0,
+                    "future_excess_return_vs_equal_weight_mean": 0.0,
+                    "future_return_count": 100,
+                    "valid_group_count": 10,
+                }
+                fold_deltas_by_trader[trader].append(
+                    {
+                        "fold_number": fold_number,
+                        "future_return_delta": -0.02,
+                        "future_excess_delta": -0.01,
+                        "both_not_below_incumbent": False,
+                    }
+                )
+            fold.update(
+                {
+                    "candidate_success": True,
+                    "incumbent_success": True,
+                    "candidate_by_trader": candidate_by_trader,
+                    "incumbent_by_trader": incumbent_by_trader,
+                }
+            )
+            folds[index] = fold
+        scoped["folds"] = folds
+        summary_by_trader: dict[str, object] = {}
+        for trader in scoped_traders:
+            deltas = fold_deltas_by_trader[trader]
+            summary_by_trader[trader] = {
+                "status": "ready",
+                "fold_count": 4,
+                "candidate_future_return_mean": -0.02,
+                "incumbent_future_return_mean": 0.0,
+                "future_return_delta": -0.02,
+                "candidate_future_excess_return_mean": -0.01,
+                "incumbent_future_excess_return_mean": 0.0,
+                "future_excess_delta": -0.01,
+                "fold_win_count": 0,
+                "fold_loss_count": 4,
+                "latest_fold": deltas[-1],
+                "fold_deltas": deltas,
+            }
+        scoped["summary_by_trader"] = summary_by_trader
+        node["evidence"] = scoped
+        evidence_by_lookahead[lookahead_key] = node
+    negative_evidence["evidence_by_lookahead"] = evidence_by_lookahead
+
+    first_node = _require_json_dict(evidence_by_lookahead["6"])
+    first_scoped = _require_json_dict(first_node["evidence"])
+    first_folds = first_scoped["folds"]
+    assert isinstance(first_folds, list)
+    if invalid_case == "missing_fold":
+        first_folds.pop()
+    elif invalid_case == "incomparable_fold":
+        first_folds[0] = {**_require_json_dict(first_folds[0]), "comparable": False}
+    elif invalid_case == "duplicate_fold":
+        first_folds[-1] = {**_require_json_dict(first_folds[-1]), "fold_number": 3}
+    elif invalid_case == "missing_summary":
+        summary = _require_json_dict(first_scoped["summary_by_trader"])
+        summary.pop("opportunistic")
+        first_scoped["summary_by_trader"] = summary
+    elif invalid_case == "identity_mismatch":
+        identity = _require_json_dict(first_scoped["market_env_input_identity"])
+        identity["content_sha256"] = "f" * 64
+        first_scoped["market_env_input_identity"] = identity
+    elif invalid_case == "missing_lookahead":
+        evidence_by_lookahead.pop("61")
+    elif invalid_case == "missing_metric":
+        candidate_by_trader = _require_json_dict(first_folds[0]["candidate_by_trader"])
+        candidate_metric = _require_json_dict(candidate_by_trader["opportunistic"])
+        candidate_metric.pop("future_return_mean")
+        candidate_by_trader["opportunistic"] = candidate_metric
+        first_folds[0] = {**_require_json_dict(first_folds[0]), "candidate_by_trader": candidate_by_trader}
+    elif invalid_case == "failed_candidate":
+        first_folds[0] = {**_require_json_dict(first_folds[0]), "candidate_success": False}
+    elif invalid_case == "nonfinite_metric":
+        candidate_by_trader = _require_json_dict(first_folds[0]["candidate_by_trader"])
+        candidate_metric = _require_json_dict(candidate_by_trader["opportunistic"])
+        candidate_metric["future_return_mean"] = float("nan")
+        candidate_by_trader["opportunistic"] = candidate_metric
+        first_folds[0] = {**_require_json_dict(first_folds[0]), "candidate_by_trader": candidate_by_trader}
+    elif invalid_case == "summary_metric_mismatch":
+        summary = _require_json_dict(first_scoped["summary_by_trader"])
+        trader_summary = _require_json_dict(summary["opportunistic"])
+        trader_summary["future_return_delta"] = 0.0
+        summary["opportunistic"] = trader_summary
+        first_scoped["summary_by_trader"] = summary
+    elif invalid_case == "candidate_not_losing":
+        for index, raw_fold in enumerate(first_folds):
+            fold = _require_json_dict(raw_fold)
+            candidate_by_trader = _require_json_dict(fold["candidate_by_trader"])
+            candidate_metric = _require_json_dict(candidate_by_trader["opportunistic"])
+            candidate_metric["future_return_mean"] = 0.01
+            candidate_metric["future_excess_return_vs_equal_weight_mean"] = 0.02
+            candidate_by_trader["opportunistic"] = candidate_metric
+            fold_delta = {
+                "fold_number": index + 1,
+                "future_return_delta": 0.01,
+                "future_excess_delta": 0.02,
+                "both_not_below_incumbent": True,
+            }
+            fold["candidate_by_trader"] = candidate_by_trader
+            first_folds[index] = fold
+            summary = _require_json_dict(first_scoped["summary_by_trader"])
+            trader_summary = _require_json_dict(summary["opportunistic"])
+            raw_deltas = trader_summary["fold_deltas"]
+            assert isinstance(raw_deltas, list)
+            deltas = [_require_json_dict(item) for item in raw_deltas]
+            deltas[index] = fold_delta
+            trader_summary.update(
+                {
+                    "candidate_future_return_mean": 0.01,
+                    "future_return_delta": 0.01,
+                    "candidate_future_excess_return_mean": 0.02,
+                    "future_excess_delta": 0.02,
+                    "fold_win_count": 4,
+                    "fold_loss_count": 0,
+                    "latest_fold": deltas[-1],
+                    "fold_deltas": deltas,
+                }
+            )
+            summary["opportunistic"] = trader_summary
+            first_scoped["summary_by_trader"] = summary
+        first_scoped["folds"] = first_folds
+    first_node["evidence"] = first_scoped
+    evidence_by_lookahead["6"] = first_node
+    negative_evidence["evidence_by_lookahead"] = evidence_by_lookahead
+    monkeypatch.setattr(
+        f"{module_path}._build_per_trader_prequential_oos_evidence",
+        lambda **kwargs: negative_evidence,
+    )
+    task = DataUpdateTask(
+        task_id="negative-oos-task",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "research_only_oos": True,
+            "training_release_lane": "research_only",
+            "registry_write_enabled": False,
+            "no_promotion": True,
+            "frozen_as_of_date": "2026-03-25",
+            "research_run_id": "negative_run",
+            "trader_types": list(_FORMAL_TRADERS),
+            "candidate_recipe": {"train_window_months": 6},
+            "incumbent_recipe": {"train_window_months": 6},
+            "label_lookahead_by_trader": dict(_LABEL_LOOKAHEAD_BY_TRADER),
+            "market_env_source_scope": "formal_registry",
+            "market_env_model_version_id": "market_env_frozen_v1",
+        },
+    )
+
+    completed = _Host()._execute_lgbm_weekly_training(task, "trace-negative-oos")
+    training_result = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert training_result["success"] is (invalid_case is None)
+    assert completed is (invalid_case is None)
+    assert task.error_message == ("" if invalid_case is None else "research_only_oos_failed")
+    assert training_result["status"] == (
+        "research_only_completed_no_promotion" if invalid_case is None else "research_only_failed"
+    )
+    assert training_result["no_promotion"] is True
     assert task.max_retries == 0
 
 
@@ -2322,3 +2712,91 @@ def test_execute_lgbm_weekly_training_keeps_invalid_lookback_failure(tmp_path: P
     assert _Host()._execute_lgbm_weekly_training(task, "trace-invalid-lookback") is False
     assert task.error_message is not None
     assert "invalid literal" in task.error_message
+
+
+def test_research_only_oos_body_write_error_is_not_reported_as_lease_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import contextmanager
+
+    from zservices.data import trad_data_snapshot_runtime
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_lgbm_weekly_training as training_module,
+    )
+
+    @contextmanager
+    def _lease(**_kwargs: object):
+        yield {"status": "active"}
+
+    def _write_failure(**_kwargs: object) -> bool:
+        raise PermissionError("checkpoint_replace_denied")
+
+    monkeypatch.setattr(trad_data_snapshot_runtime, "hold_unified_snapshot_read_lease", _lease)
+    monkeypatch.setattr(
+        training_module,
+        "_execute_research_only_lgbm_oos_locked",
+        _write_failure,
+    )
+    task = DataUpdateTask(
+        task_id="research-oos-write-failure",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={"execution_lane": "research_iofast"},
+    )
+
+    with pytest.raises(PermissionError, match="checkpoint_replace_denied"):
+        training_module._execute_research_only_lgbm_oos(
+            task=task,
+            runtime_dir=tmp_path,
+            model_dir=tmp_path / "models",
+            trace_id="write-failure",
+            build_evidence=object(),
+            registry=object(),
+            required_traders=[],
+        )
+
+    assert task.error_message is None
+
+
+def test_research_only_oos_lease_acquisition_error_keeps_lease_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import contextmanager
+
+    from zservices.data import trad_data_snapshot_runtime
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_lgbm_weekly_training as training_module,
+    )
+
+    @contextmanager
+    def _unavailable_lease(**_kwargs: object):
+        raise RuntimeError("snapshot_refresh_busy_before_reader_start")
+        yield {"status": "unavailable"}
+
+    monkeypatch.setattr(
+        trad_data_snapshot_runtime,
+        "hold_unified_snapshot_read_lease",
+        _unavailable_lease,
+    )
+    task = DataUpdateTask(
+        task_id="research-oos-lease-failure",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={"execution_lane": "research_iofast"},
+    )
+
+    assert training_module._execute_research_only_lgbm_oos(
+        task=task,
+        runtime_dir=tmp_path,
+        model_dir=tmp_path / "models",
+        trace_id="lease-failure",
+        build_evidence=object(),
+        registry=object(),
+        required_traders=[],
+    ) is False
+    assert task.error_message == (
+        "research_only_oos_snapshot_read_lease_unavailable:"
+        "snapshot_refresh_busy_before_reader_start"
+    )

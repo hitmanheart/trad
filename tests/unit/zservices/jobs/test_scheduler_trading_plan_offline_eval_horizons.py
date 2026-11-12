@@ -524,7 +524,10 @@ def test_fair25d_success_preserves_existing_evidence_and_audit_references(
 
     def replay(**kwargs: object) -> dict[str, object]:
         replay_calls.append(kwargs)
-        payload = {"request": {"window_sampling": "latest_only", "snapshot_root": str(snapshot_root)}}
+        payload = {
+            "request": {"window_sampling": "latest_only", "snapshot_root": str(snapshot_root)},
+            "inputs": {"artifact_identity": "research_formal_current_protected"},
+        }
         for path in (new_runtime, new_last, fresh_report):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(payload), encoding="utf-8")

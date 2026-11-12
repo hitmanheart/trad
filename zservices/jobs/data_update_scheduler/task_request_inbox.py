@@ -100,6 +100,11 @@ _SCHEDULER_DATA_DOWNLOAD_MODES: set[str] = {
 }
 _RESET_CONFIRM_TEXT = "确认重置"
 _RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
+# One maturity group has historically been allowed one 7200-second worker
+# deadline.  A multi-group prequential request runs those groups serially, so
+# its total deadline must scale with the frozen lookahead scope.
+_RESEARCH_OOS_PER_LOOKAHEAD_TIMEOUT_SECONDS = 7200
+_RESEARCH_OOS_PER_LOOKAHEAD_ESTIMATED_MINUTES = 120
 TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
     OSError,
     TypeError,
@@ -141,6 +146,39 @@ def _int_or_none(value: object) -> int | None:
     if isinstance(value, (str, int, float)):
         return int(value)
     return None
+
+
+def _resolve_research_oos_budget(
+    *,
+    label_lookahead_by_trader: Mapping[str, object],
+    requested_estimated_minutes: object = None,
+    requested_timeout_seconds: object = None,
+) -> tuple[int, int, int]:
+    """Return an explicit total budget for serial maturity-group evaluation.
+
+    The producer executes one shared OOS run serially by distinct label
+    lookahead.  Reusing the existing per-worker deadline as a per-group floor
+    prevents a multi-group request from silently inheriting a single-group
+    timeout.  Caller-provided budgets may be larger, but never smaller.
+    """
+
+    lookaheads = {
+        _int_or_default(value, 0)
+        for value in label_lookahead_by_trader.values()
+        if _int_or_default(value, 0) > 0
+    }
+    group_count = len(lookaheads)
+    if group_count <= 0:
+        raise RuntimeError("research_only_lgbm_oos_requires_positive_lookahead_scope")
+    minimum_timeout_seconds = _RESEARCH_OOS_PER_LOOKAHEAD_TIMEOUT_SECONDS * group_count
+    minimum_estimated_minutes = _RESEARCH_OOS_PER_LOOKAHEAD_ESTIMATED_MINUTES * group_count
+    estimated_minutes = _int_or_default(requested_estimated_minutes, minimum_estimated_minutes)
+    timeout_seconds = _int_or_default(requested_timeout_seconds, minimum_timeout_seconds)
+    if estimated_minutes < minimum_estimated_minutes:
+        raise RuntimeError("research_only_lgbm_oos_estimated_budget_insufficient")
+    if timeout_seconds < minimum_timeout_seconds or timeout_seconds < estimated_minutes * 60:
+        raise RuntimeError("research_only_lgbm_oos_timeout_budget_insufficient")
+    return group_count, estimated_minutes, timeout_seconds
 
 
 class _TaskRequestScheduler(Protocol):
@@ -1268,6 +1306,13 @@ def process_task_request_inbox(
                     int(lookahead_by_trader.get(trader) or 0) <= 0 for trader in trader_types
                 ):
                     raise RuntimeError("research_only_lgbm_oos_requires_frozen_label_lookahead")
+                lookahead_group_count, estimated_duration_minutes, task_timeout_seconds = (
+                    _resolve_research_oos_budget(
+                        label_lookahead_by_trader=lookahead_by_trader,
+                        requested_estimated_minutes=payload.get("estimated_duration_minutes"),
+                        requested_timeout_seconds=payload.get("task_timeout_seconds"),
+                    )
+                )
                 comparison_mode = str(payload.get("comparison_mode") or "recipe_delta_paired_v1").strip()
                 if comparison_mode not in {"recipe_delta_paired_v1", "weekly_refresh_vs_prior_week_hold_v1"}:
                     raise RuntimeError("research_only_lgbm_oos_invalid_comparison_mode")
@@ -1329,8 +1374,9 @@ def process_task_request_inbox(
                             "market_env_shadow_binding": market_env_shadow_binding,
                             "market_env_model_version_id": str(payload.get("market_env_model_version_id") or "").strip(),
                             "training_chain_source": "research_only_lgbm_oos_request",
-                            "estimated_duration_minutes": 90,
-                            "task_timeout_seconds": 7200,
+                            "lookahead_group_count": lookahead_group_count,
+                            "estimated_duration_minutes": estimated_duration_minutes,
+                            "task_timeout_seconds": task_timeout_seconds,
                         },
                     )
                 )
@@ -1371,12 +1417,13 @@ def process_task_request_inbox(
 
                 run_dir = Path("runtime_data") / "training_runs" / run_id
                 manifest = _safe_read_json_dict(run_dir / "manifest.json")
-                metadata = _dict_or_empty(manifest.get("metadata")) if manifest else {}
+                manifest_payload = manifest or {}
+                metadata = _dict_or_empty(manifest_payload.get("metadata"))
                 repeat_index = _int_or_none(metadata.get("repeat_index")) or 0
                 repeat_total = _int_or_none(metadata.get("repeat_total")) or 0
-                trader_type = str(manifest.get("trader_type") or "").strip().lower() if manifest else ""
+                trader_type = str(manifest_payload.get("trader_type") or "").strip().lower()
                 artifact_id = str(
-                    _dict_or_empty(_dict_or_empty(manifest.get("stages")).get("artifact")).get("artifact_id")
+                    _dict_or_empty(_dict_or_empty(manifest_payload.get("stages")).get("artifact")).get("artifact_id")
                     or metadata.get("artifact_id")
                     or ""
                 ).strip()
@@ -1389,9 +1436,9 @@ def process_task_request_inbox(
                     or ""
                 ).strip()
                 common_valid = (
-                    bool(manifest)
-                    and str(manifest.get("status") or "").strip().lower() == "completed"
-                    and str(manifest.get("run_id") or "").strip() == run_id
+                    bool(manifest_payload)
+                    and str(manifest_payload.get("status") or "").strip().lower() == "completed"
+                    and str(manifest_payload.get("run_id") or "").strip() == run_id
                     and trader_type in {"stable", "trend", "opportunistic", "explorer"}
                     and str(metadata.get("schedule_mode") or metadata.get("mode") or "").strip().lower() == "formal"
                     and str(metadata.get("training_release_lane") or "").strip().lower() == "formal_challenger"

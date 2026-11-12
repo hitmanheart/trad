@@ -303,6 +303,34 @@ def test_research_job_store_recovers_expired_lease_and_applies_retry_backoff(tmp
     assert store.next_claimable_job_id(now=started + timedelta(hours=7, minutes=15)) == submitted["job_id"]
 
 
+def test_research_job_lease_outlasts_declared_multi_group_oos_timeout(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task()
+    task.metadata["task_timeout_seconds"] = 28_800
+    store.submit(task)
+    started = datetime(2026, 7, 16, 3, 0, tzinfo=timezone.utc)
+
+    first_claim = store.claim(job_id="research-task", runner_id="runner-a", now=started)
+    assert first_claim is not None
+    assert first_claim["lease_expires_at_utc"] == "2026-07-16T11:15:00Z"
+
+    recovered_too_early = store.claim(
+        job_id="research-task",
+        runner_id="runner-b",
+        now=started + timedelta(hours=6),
+    )
+    assert recovered_too_early is None
+    assert store.next_claimable_job_id(now=started + timedelta(hours=6)) is None
+
+    recovered_after_timeout_and_buffer = store.claim(
+        job_id="research-task",
+        runner_id="runner-b",
+        now=started + timedelta(hours=8, minutes=15),
+    )
+    assert recovered_after_timeout_and_buffer is not None
+    assert recovered_after_timeout_and_buffer["attempt_count"] == 2
+
+
 def test_research_job_store_rejects_finish_from_lost_lease_owner(tmp_path: Path) -> None:
     store = ResearchJobStore(root=tmp_path / "jobs")
     store.submit(_research_task())
@@ -368,6 +396,43 @@ def test_research_job_store_closes_oos_claim_only_after_worker_exit(tmp_path: Pa
     )
     assert stale["status"] == "stale_claim"
     assert store._read("research-task") == result
+
+
+def test_claimed_metadata_patch_survives_worker_timeout_close(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task()
+    task.metadata.update({"research_only_oos": True, "task_timeout_seconds": 30})
+    store.submit(task)
+    claimed = store.claim(job_id="research-task", runner_id="runner-a")
+    assert claimed is not None
+    running = research_iofast_runner.task_from_research_job(claimed)
+    running.metadata_persistor = lambda updates: store.update_claimed_task_metadata(
+        job_id="research-task",
+        runner_id="runner-a",
+        updates=updates,
+    )
+
+    assert running.persist_metadata(
+        {
+            "research_oos_binding": {
+                "status": "bound",
+                "evidence_id": "research-task__prequential_oos",
+                "evidence_path": "runtime_data/stock_selector_prequential_oos/research-task__prequential_oos/prequential_oos_evidence.json",
+            }
+        }
+    )
+    result = store.fail_claim_after_worker_exit(
+        job_id="research-task",
+        runner_id="runner-a",
+        error_message="research_worker_hard_timeout:30s",
+        timeout_seconds=30,
+    )
+
+    failed_task = result["task"]
+    assert isinstance(failed_task, dict)
+    metadata = failed_task["metadata"]
+    assert isinstance(metadata, dict)
+    assert metadata["research_oos_binding"]["status"] == "bound"
 
 
 def test_terminate_worker_process_group_kills_remaining_descendants(
@@ -481,10 +546,38 @@ def test_oos_worker_timeout_continues_same_research_run(
         runner_id="runner-a",
         timeout_seconds=10,
         store=FakeStore(),  # type: ignore[arg-type]
+        allow_continuation=True,
     )
 
     assert result == 0
     assert calls == ["oos-job"]
+
+
+def test_oos_worker_timeout_is_final_without_explicit_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class FakeStore:
+        def rerun(self, *, job_id: str) -> dict[str, object]:
+            calls.append(job_id)
+            return {"created": True, "job_id": "unexpected-rerun"}
+
+    monkeypatch.setattr(
+        io_fast_cli,
+        "_run_worker_with_deadline",
+        lambda **_kwargs: 124,
+    )
+
+    result = _run_oos_worker_with_continuations(
+        job_id="oos-job",
+        runner_id="runner-a",
+        timeout_seconds=10,
+        store=FakeStore(),  # type: ignore[arg-type]
+    )
+
+    assert result == 124
+    assert calls == []
 
 
 def test_main_applies_declared_hard_timeout_to_non_oos_research_job(
@@ -735,6 +828,35 @@ def test_explicit_runner_executes_claimed_job_without_request_inbox(
     assert result == {"status": "succeeded", "job_id": "research-task"}
     assert handled == ["research-task"]
     assert store.next_claimable_job_id() is None
+
+
+def test_explicit_runner_finishes_claim_only_after_scheduler_executor_shutdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_research_task())
+    events: list[str] = []
+    original_finish = store.finish
+
+    def finish_after_shutdown(**kwargs: object) -> dict[str, object]:
+        events.append("finish")
+        return original_finish(**kwargs)  # type: ignore[arg-type]
+
+    store.finish = finish_after_shutdown  # type: ignore[method-assign]
+    scheduler = _RunnerScheduler([])
+    scheduler.executor = SimpleNamespace(shutdown=lambda **_kwargs: events.append("shutdown"))
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+
+    result = run_research_job_once(
+        job_id="research-task",
+        runner_id="runner-test",
+        store=store,
+        scheduler_factory=lambda: scheduler,
+    )
+
+    assert result == {"status": "succeeded", "job_id": "research-task"}
+    assert events == ["shutdown", "finish"]
 
 
 def test_explicit_runner_uses_composition_root_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

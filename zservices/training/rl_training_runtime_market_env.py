@@ -162,21 +162,10 @@ def _resolve_active_market_env_version_id(*, as_of_date: str = "") -> str:
 
         current = resolve_active_market_env_model_context()
         if str(current.get("status") or "") != "ready":
-            raise RuntimeError(str(current.get("status") or "missing_active_model"))
+            return ""
         return str(current.get("model_version_id") or "")
     except READONLY_MARKET_ENV_EXCEPTIONS:
-        try:
-            from zservices.market_env.model_management import ModelRegistry
-
-            current_version = ModelRegistry("models/registry").get_current_version("KMeansTransformer")
-            if current_version is None:
-                return ""
-            tags = [str(x) for x in (getattr(current_version, "tags", None) or []) if str(x)]
-            if "market_env" not in tags:
-                return ""
-            return str(getattr(current_version, "version_id", "") or "")
-        except READONLY_MARKET_ENV_EXCEPTIONS:
-            return ""
+        return ""
 
 
 def _load_market_env_service_for_version(
@@ -1186,10 +1175,12 @@ def _build_market_env_feature_frame_for_symbol_map(
                 **dict(cache_diag),
             }
         if bound_version_id:
-            # A missing bound file is recoverable in-process from the same
-            # canonical builder.  Empty, corrupt, mismatched, or incomplete
-            # bound data remains fail-closed and must not fall back to active.
-            if str(cache_diag.get("status") or "") == "bound_data_file_missing":
+            # Missing or end-incomplete bound facts can use the canonical builder.
+            # Empty, corrupt, mismatched, or start-incomplete data stays fail-closed.
+            if str(cache_diag.get("status") or "") in {
+                "bound_data_file_missing",
+                "bound_range_not_covered_end",
+            }:
                 try:
                     bound_context = resolve_market_env_model_context(str(resolved_version_id))
                     fit_end = str(bound_context.get("model_training_sample_end_date") or "")
@@ -1279,7 +1270,7 @@ def _build_market_env_feature_frame_for_symbol_map(
                         return rebuilt_frame, {
                             "cache_source": "bound_market_env_run_local_rebuild",
                             "cache_source_semantics": "immutable_training_model_version_run_local_rebuild",
-                            "cache_source_human_read": "绑定 facts 文件缺失，沿 canonical builder 在本次运行内存重建；不写全局 facts 或 pointer。",
+                            "cache_source_human_read": "绑定 facts 缺失或截止日覆盖不足，沿 canonical builder 在本次运行内存重建；不写全局 facts 或 pointer。",
                             "run_local_rebuild": True,
                             "formal_global_facts_unchanged": True,
                             "model_version_id": str(resolved_version_id),
