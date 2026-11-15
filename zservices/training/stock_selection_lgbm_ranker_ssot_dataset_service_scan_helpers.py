@@ -433,6 +433,7 @@ def _load_dataset_support_context(
                     model_version_id=bound_version_id,
                     required_start_date=_yyyymmdd_to_iso(start_yyyymmdd),
                     required_end_date=_yyyymmdd_to_iso(end_yyyymmdd),
+                    validate_trade_date_coverage=True,
                 )
             else:
                 market_ctx = resolve_active_market_env_model_context()

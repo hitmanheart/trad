@@ -212,6 +212,80 @@ def test_explicit_fair25d_rerun_does_not_reuse_pending_scheduled_job(tmp_path: P
     assert "research_retryable_failure" not in rerun_task["metadata"]
 
 
+def test_research_oos_rerun_requires_explicit_timeout_continuation_authorization(
+    tmp_path: Path,
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task("oos")
+    task.metadata.update(
+        {
+            "research_only_oos": True,
+            "research_run_id": "run-oos",
+            "allow_timeout_continuation": False,
+        }
+    )
+    store.submit(task)
+    claimed = store.claim(job_id="oos", runner_id="runner-a")
+    assert claimed is not None
+    store.fail_claim_after_worker_exit(
+        job_id="oos",
+        runner_id="runner-a",
+        error_message="research_worker_hard_timeout:10s",
+        timeout_seconds=10,
+    )
+
+    with pytest.raises(ValueError, match="not_authorized"):
+        store.rerun(job_id="oos")
+
+
+def test_research_oos_rerun_requires_hard_timeout_receipt(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task("oos")
+    task.metadata.update(
+        {
+            "research_only_oos": True,
+            "research_run_id": "run-oos",
+            "allow_timeout_continuation": True,
+        }
+    )
+    store.submit(task)
+    claimed = store.claim(job_id="oos", runner_id="runner-a")
+    assert claimed is not None
+    claimed_task = research_iofast_runner.task_from_research_job(claimed)
+    claimed_task.status = TaskStatus.FAILED
+    claimed_task.error_message = "worker_failed_without_timeout"
+    store.finish(job_id="oos", task=claimed_task, runner_id="runner-a")
+
+    with pytest.raises(ValueError, match="requires_timeout"):
+        store.rerun(job_id="oos")
+
+
+def test_research_oos_rerun_allows_authorized_hard_timeout(tmp_path: Path) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _research_task("oos")
+    task.metadata.update(
+        {
+            "research_only_oos": True,
+            "research_run_id": "run-oos",
+            "allow_timeout_continuation": True,
+        }
+    )
+    store.submit(task)
+    claimed = store.claim(job_id="oos", runner_id="runner-a")
+    assert claimed is not None
+    store.fail_claim_after_worker_exit(
+        job_id="oos",
+        runner_id="runner-a",
+        error_message="research_worker_hard_timeout:10s",
+        timeout_seconds=10,
+    )
+
+    rerun = store.rerun(job_id="oos")
+
+    assert rerun["created"] is True
+    assert rerun["job_id"] != "oos"
+
+
 def test_stale_scheduled_fair25d_is_superseded_before_next_claim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -362,9 +436,24 @@ def test_research_job_store_rejects_finish_from_lost_lease_owner(tmp_path: Path)
 
 
 def test_research_job_store_closes_oos_claim_only_after_worker_exit(tmp_path: Path) -> None:
-    store = ResearchJobStore(root=tmp_path / "jobs")
+    store = ResearchJobStore(root=tmp_path / "runtime_data" / "research_runner" / "jobs")
     task = _research_task()
-    task.metadata.update({"research_only_oos": True, "task_timeout_seconds": 30})
+    task.metadata.update(
+        {
+            "research_only_oos": True,
+            "research_run_id": "research-task",
+            "task_timeout_seconds": 30,
+        }
+    )
+    checkpoint = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selector_prequential_oos"
+        / "research-task__prequential_oos__lookahead_11d"
+        / "run_state__snapshot_demo.json"
+    )
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_text(json.dumps({"status": "running"}), encoding="utf-8")
     store.submit(task)
     store.claim(job_id="research-task", runner_id="runner-a")
 
@@ -387,6 +476,9 @@ def test_research_job_store_closes_oos_claim_only_after_worker_exit(tmp_path: Pa
         "timeout_seconds": 30,
         "policy": "process_group_terminated_and_claim_closed",
     }
+    terminal = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert terminal["status"] == "blocked"
+    assert terminal["terminal_reason"] == "research_worker_hard_timeout:30s"
 
     stale = store.fail_claim_after_worker_exit(
         job_id="research-task",
@@ -433,6 +525,51 @@ def test_claimed_metadata_patch_survives_worker_timeout_close(tmp_path: Path) ->
     metadata = failed_task["metadata"]
     assert isinstance(metadata, dict)
     assert metadata["research_oos_binding"]["status"] == "bound"
+
+
+def test_research_job_store_reports_checkpoint_terminalization_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "runtime_data" / "research_runner" / "jobs")
+    task = _research_task()
+    task.metadata.update({"research_only_oos": True, "research_run_id": "research-task"})
+    checkpoint = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selector_prequential_oos"
+        / "research-task__prequential_oos__lookahead_11d"
+        / "run_state__snapshot_demo.json"
+    )
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_text(json.dumps({"status": "running"}), encoding="utf-8")
+    store.submit(task)
+    store.claim(job_id="research-task", runner_id="runner-a")
+
+    original_replace = research_iofast_runner.os.replace
+
+    def fail_checkpoint_replace(source: str | bytes, target: str | bytes) -> None:
+        if "run_state__snapshot_demo.json" in str(target):
+            raise OSError("checkpoint_replace_failed")
+        original_replace(source, target)
+
+    monkeypatch.setattr(research_iofast_runner.os, "replace", fail_checkpoint_replace)
+    failed_task = _research_task()
+    failed_task.status = TaskStatus.FAILED
+    failed_task.error_message = "research_worker_hard_timeout:30s"
+    result = store.finish(
+        job_id="research-task",
+        task=failed_task,
+        runner_id="runner-a",
+    )
+
+    task_payload = result["task"]
+    assert isinstance(task_payload, dict)
+    assert "research_oos_checkpoint_terminalization_failed:1" in str(task_payload["error_message"])
+    terminalization = task_payload["metadata"]["research_oos_checkpoint_terminalization"]
+    assert terminalization["status"] == "partial"
+    assert terminalization["inspected_count"] == 1
+    assert len(terminalization["write_failed_paths"]) == 1
+    assert json.loads(checkpoint.read_text(encoding="utf-8"))["status"] == "running"
 
 
 def test_terminate_worker_process_group_kills_remaining_descendants(

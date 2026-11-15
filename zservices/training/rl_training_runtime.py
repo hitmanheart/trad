@@ -2214,7 +2214,54 @@ def run_scheduled_trader_rl_training_job(
                 }
             if not isinstance(meta.get("recent_latest_complete_trade_date"), str):
                 meta["recent_latest_complete_trade_date"] = ""
-            raise
+            manifest = TraderRLTrainingRunManifest(
+                run_id=run_id,
+                created_at_utc=started_at,
+                finished_at_utc=None,
+                status="running",
+                trader_type=tt,
+                as_of_date=as_of_date,
+                window_days=int(window),
+                seed=int(seed),
+                git_commit=git_commit,
+                trigger_source=trigger,
+                stages={},
+                selection={},
+                strategy_registry_snapshot=dict(strategy_snapshot),
+                metrics={},
+                error=None,
+                metadata=meta,
+                warm_start={
+                    "enabled": False,
+                    "source": "none",
+                    "disabled_reason": "not_evaluated_yet",
+                },
+            )
+            return _finalize_failed_training_run(
+                exc=exc,
+                manifest=manifest,
+                runtime_metadata=meta,
+                runtime_timing=runtime_timing,
+                record_timing=_record_timing,
+                run_total_started=run_total_started,
+                started_at_dt=started_at_dt,
+                started_at_utc=started_at,
+                run_id=run_id,
+                trader_type=tt,
+                window_days=int(window),
+                as_of_date=as_of_date,
+                run_dir=run_dir,
+                history_path=runtime_dir / "training_history.json",
+                selection_fact={},
+                receipt_id=receipt_id,
+                progress_path=progress_path,
+                write_progress=_best_effort_write_progress,
+                stage1_steps=int(stage1_steps),
+                stage2_steps=int(stage2_steps),
+                artifact_id="",
+                update_artifact_metadata_fn=None,
+                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            )
         finally:
             _record_timing("observation_preflight", preflight_started, selection_mode=str(selection_mode))
     _record_timing(

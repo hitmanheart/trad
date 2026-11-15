@@ -1142,7 +1142,8 @@ def test_prequential_weekly_oos_rejects_legacy_top20pct_as_promotion_metric() ->
     assert reasons == {"stable": "missing_promotion_topk_metric"}
 
 
-def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> None:
+@pytest.mark.parametrize("failure_mode", ["returned_failure", "filesystem_error"])
+def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path, failure_mode) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
     trading_days: list[str] = []
@@ -1154,6 +1155,8 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
 
     def _failed_seed(**kwargs: object) -> dict[str, object]:
         assert str(kwargs["job_id"]).endswith("__fact_cache_seed__incumbent")
+        if failure_mode == "filesystem_error":
+            raise PermissionError("shared_dataset_checkpoint_replace_denied")
         return {"success": False, "error": "seed_dataset_integrity_failed", "models": []}
 
     evidence = build_prequential_weekly_oos_evidence(
@@ -1173,7 +1176,12 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path) -> Non
     assert evidence["reason"] == "prequential_oos_fact_cache_seed_failed"
     seed = _require_dict(evidence["fact_cache_seed"])
     assert seed["recipe_role"] == "incumbent"
-    assert seed["error"] == "seed_dataset_integrity_failed"
+    expected_error = (
+        "shared_dataset_checkpoint_replace_denied"
+        if failure_mode == "filesystem_error"
+        else "seed_dataset_integrity_failed"
+    )
+    assert seed["error"] == expected_error
     checkpoints = list((tmp_path / "runtime").rglob("run_state__snapshot_*.json"))
     assert len(checkpoints) == 1
     checkpoint = json.loads(checkpoints[0].read_text(encoding="utf-8"))

@@ -588,16 +588,41 @@ def _collect_training_manifest_candidate_references(
             continue
         source_path = _safe_rel(manifest_path, project_root)
         for matched in matches:
-            for candidate in normalized_candidates:
-                if source_type == "replay_report_candidate_reference" and source_path.startswith(f"{candidate}/"):
-                    continue
-                if matched == candidate or matched.startswith(f"{candidate}/"):
-                    references[candidate].append(
-                        {
-                            "source_path": source_path,
-                            "source_type": source_type,
-                        }
-                    )
+            if (
+                source_type == "replay_report_candidate_reference"
+                and source_path.startswith(f"{matched}/")
+            ):
+                continue
+            references[matched].append(
+                {
+                    "source_path": source_path,
+                    "source_type": source_type,
+                }
+            )
+    return references
+
+
+def _collect_running_prequential_checkpoint_references(
+    project_root: Path,
+) -> dict[str, list[dict[str, str]]]:
+    """Keep run-local running OOS checkpoints out of cleanup candidates."""
+    references: dict[str, list[dict[str, str]]] = defaultdict(list)
+    root = project_root / "runtime_data" / "stock_selector_prequential_oos"
+    if not root.is_dir():
+        return references
+    for evidence_root in sorted(path for path in root.iterdir() if path.is_dir()):
+        for checkpoint in sorted(evidence_root.glob("run_state__snapshot_*.json")):
+            payload = _read_json(checkpoint)
+            if not isinstance(payload, dict) or str(payload.get("status") or "").lower() != "running":
+                continue
+            relative_root = _safe_rel(evidence_root, project_root)
+            references[relative_root].append(
+                {
+                    "source_path": _safe_rel(checkpoint, project_root),
+                    "source_type": "running_prequential_checkpoint",
+                }
+            )
+            break
     return references
 
 
@@ -647,20 +672,18 @@ def _classify_asset(
     rel_path: str,
     path: Path,
     family: str,
-    current_refs: dict[str, list[dict[str, str]]],
-    manifest_refs: dict[str, list[dict[str, str]]],
+    current_asset_refs: list[dict[str, str]],
+    historical_asset_refs: list[dict[str, str]],
     recent_paths: set[str],
 ) -> tuple[str, list[str], list[dict[str, str]]]:
     refs: list[dict[str, str]] = []
     reasons: list[str] = []
-    current_asset_refs = _references_for_asset(asset_path=rel_path, references=current_refs)
     if current_asset_refs:
         refs.extend(current_asset_refs)
         reasons.append("current_pointer_reference")
         if "shadow" in family:
             return "current_shadow_reference", reasons, refs
         return "current_protected_reference", reasons, refs
-    historical_asset_refs = _references_for_asset(asset_path=rel_path, references=manifest_refs)
     if historical_asset_refs:
         refs.extend(historical_asset_refs)
         reasons.append("manifest_or_history_reference")
@@ -672,16 +695,20 @@ def _classify_asset(
     return "unreferenced_cleanup_candidate", reasons, refs
 
 
-def _references_for_asset(
-    *, asset_path: str, references: dict[str, list[dict[str, str]]]
-) -> list[dict[str, str]]:
-    prefix = f"{asset_path.rstrip('/')}/"
-    return [
-        ref
-        for referenced_path, rows in references.items()
-        if referenced_path == asset_path or referenced_path.startswith(prefix)
-        for ref in rows
-    ]
+def _reference_rows_by_asset(
+    *, asset_paths: set[str], references: dict[str, list[dict[str, str]]]
+) -> dict[str, list[dict[str, str]]]:
+    rows_by_asset: dict[str, list[dict[str, str]]] = {path: [] for path in asset_paths}
+    for referenced_path, rows in references.items():
+        parent = referenced_path.rstrip("/")
+        while parent:
+            if parent in rows_by_asset:
+                rows_by_asset[parent].extend(rows)
+            separator = parent.rfind("/")
+            if separator < 0:
+                break
+            parent = parent[:separator]
+    return rows_by_asset
 
 
 def build_index(project_root: Path) -> dict[str, Any]:
@@ -690,10 +717,27 @@ def build_index(project_root: Path) -> dict[str, Any]:
     manifest_refs = _collect_manifest_references(project_root)
     for referenced_path, pointer_rows in _collect_replay_pointer_references(project_root).items():
         manifest_refs[referenced_path].extend(pointer_rows)
+    for referenced_path, checkpoint_rows in _collect_running_prequential_checkpoint_references(
+        project_root
+    ).items():
+        manifest_refs[referenced_path].extend(checkpoint_rows)
     assets_by_family: dict[str, list[Path]] = {
         family: _list_family_assets(project_root, family, spec)
         for family, spec in MODEL_FAMILIES.items()
     }
+    relative_asset_paths = {
+        _safe_rel(path, project_root)
+        for assets in assets_by_family.values()
+        for path in assets
+    }
+    current_asset_refs = _reference_rows_by_asset(
+        asset_paths=relative_asset_paths,
+        references=current_refs,
+    )
+    historical_asset_refs = _reference_rows_by_asset(
+        asset_paths=relative_asset_paths,
+        references=manifest_refs,
+    )
     recent_by_family: dict[str, set[str]] = {
         family: _recent_assets_by_family(
             assets,
@@ -705,14 +749,8 @@ def build_index(project_root: Path) -> dict[str, Any]:
         _safe_rel(path, project_root)
         for family, assets in assets_by_family.items()
         for path in assets
-        if not _references_for_asset(
-            asset_path=_safe_rel(path, project_root),
-            references=current_refs,
-        )
-        and not _references_for_asset(
-            asset_path=_safe_rel(path, project_root),
-            references=manifest_refs,
-        )
+        if not current_asset_refs[_safe_rel(path, project_root)]
+        and not historical_asset_refs[_safe_rel(path, project_root)]
         and path.as_posix() not in recent_by_family[family]
     }
     training_manifest_refs = _collect_training_manifest_candidate_references(
@@ -720,7 +758,7 @@ def build_index(project_root: Path) -> dict[str, Any]:
         candidate_paths=cleanup_candidates,
     )
     for candidate_path, refs in training_manifest_refs.items():
-        manifest_refs[candidate_path].extend(refs)
+        historical_asset_refs[candidate_path].extend(refs)
     families: dict[str, Any] = {}
     stats_by_status: dict[str, int] = defaultdict(int)
 
@@ -734,8 +772,8 @@ def build_index(project_root: Path) -> dict[str, Any]:
                 rel_path=rel,
                 path=asset_path,
                 family=family,
-                current_refs=current_refs,
-                manifest_refs=manifest_refs,
+                current_asset_refs=current_asset_refs[rel],
+                historical_asset_refs=historical_asset_refs[rel],
                 recent_paths=recent,
             )
             stats_by_status[status] += 1

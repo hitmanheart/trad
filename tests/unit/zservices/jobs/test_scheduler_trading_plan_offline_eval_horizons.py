@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NoReturn
 
@@ -543,9 +544,15 @@ def test_fair25d_success_preserves_existing_evidence_and_audit_references(
 
     monkeypatch.setattr("zservices.trading.replay.index_service.generate_production_aligned_replay_report", replay)
     bundle_calls: list[Path] = []
+    bundle_payloads: list[Mapping[str, object]] = []
 
-    def bundle(*, offline_eval_report_path: Path) -> dict[str, object]:
+    def bundle(
+        *,
+        offline_eval_report_path: Path,
+        offline_eval_payload: Mapping[str, object],
+    ) -> dict[str, object]:
         bundle_calls.append(offline_eval_report_path)
+        bundle_payloads.append(offline_eval_payload)
         return {"status": "ok", "artifact_path": str(new_history / "new-boundary.json"), "window": {"end": "2026-07-06"}}
 
     monkeypatch.setattr("zservices.preflight.candidate_opportunity_boundary_service.generate_current_fair25d_opportunity_boundary_bundle", bundle)
@@ -567,6 +574,10 @@ def test_fair25d_success_preserves_existing_evidence_and_audit_references(
         assert "artifact_cleanup" not in result
     assert len(replay_calls) == 2
     assert bundle_calls == [fresh_report, fresh_report]
+    assert all(
+        payload.get("inputs") == {"artifact_identity": "research_formal_current_protected"}
+        for payload in bundle_payloads
+    )
     assert new_runtime.is_file() and new_last.is_file() and fresh_report.is_file()
 
 def test_fair25d_baseline_refresh_waits_for_prospective_current_selector_window(

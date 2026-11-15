@@ -607,6 +607,53 @@ def test_raw_snapshot_coverage_audit_reports_rl_raw_env_fact_readiness(tmp_path:
     assert readiness["no_training_or_trading_behavior_change"] is True
 
 
+def test_raw_snapshot_latest_write_does_not_move_to_an_older_as_of_day(tmp_path: Path) -> None:
+    import json
+
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260102", "20260103"])
+    out_last = tmp_path / "runtime_data" / "raw_snapshot_coverage_last.json"
+    datasets = [
+        DatasetSpec(
+            key="stock_daily_snapshot",
+            rel_dir="trad_data/unified/raw/stock/stock_daily/daily",
+            filename_regex=r"^(\d{8})_stock_daily\.csv$",
+            required_each_open_day=True,
+            note="required",
+        )
+    ]
+
+    latest = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260103",
+        lookback_years=0.1,
+        write=True,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        out_last=out_last,
+        datasets=datasets,
+    )
+    older = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260102",
+        lookback_years=0.1,
+        write=True,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        out_last=out_last,
+        datasets=datasets,
+    )
+
+    persisted = json.loads(out_last.read_text(encoding="utf-8"))
+    assert latest["publication_status"] == "written"
+    assert older["inputs"]["end_day"] == "20260102"
+    assert older["publication_status"] == "skipped_older_as_of"
+    assert persisted["inputs"]["end_day"] == "20260103"
+
+
 def test_narrow_operational_dataset_can_use_full_readiness_specs(tmp_path: Path) -> None:
     from zservices.preflight.raw_snapshot_coverage_audit_service import (
         DATASETS_DEFAULT,

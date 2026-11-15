@@ -149,6 +149,65 @@ def test_oos_cli_dispatches_without_training_or_formal_writes(tmp_path: Path, mo
     assert not run_dir.exists()
 
 
+def test_post_training_oos_monitor_cli_supports_read_only_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "promoted_candidate"
+    calls: list[dict[str, object]] = []
+
+    def _prepare(**kwargs: object) -> dict[str, object]:
+        calls.append(dict(kwargs))
+        return {
+            "status": "blocked",
+            "reason": "policy_raw_oos_evaluation_window_overlaps_training",
+        }
+
+    monkeypatch.setattr(
+        mod.sys,
+        "argv",
+        [
+            "rl-cli",
+            "--oos-run-dir",
+            str(run_dir),
+            "--oos-evaluation-end-date",
+            "2026-11-13",
+            "--post-training-oos-monitor",
+        ],
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_schedule_and_selected_traders",
+        lambda *_: pytest.fail("OOS monitor preflight must not initialize training"),
+    )
+    monkeypatch.setattr(mod, "build_policy_raw_oos_recheck_request", _prepare)
+    monkeypatch.setattr(
+        mod,
+        "try_acquire_process_lock",
+        lambda **_: pytest.fail("read-only preflight must not acquire an execution lock"),
+    )
+    monkeypatch.setattr(
+        mod,
+        "_execute_policy_raw_compare_sidecar",
+        lambda **_: pytest.fail("read-only preflight must not execute OOS"),
+    )
+
+    assert mod.main() == 2
+    assert calls == [
+        {
+            "run_dir": run_dir.resolve(),
+            "evaluation_end_date": "2026-11-13",
+            "dry_run": True,
+            "monitoring_only": True,
+        }
+    ]
+    assert json.loads(capsys.readouterr().out)["reason"] == "policy_raw_oos_evaluation_window_overlaps_training"
+    assert not run_dir.exists()
+
+
 def test_oos_cli_missing_real_run_is_read_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -1294,6 +1353,7 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     refresh_calls = {}
     def market_facts(**kwargs):
         refresh_calls["market"] = "allow_refresh" in kwargs
+        refresh_calls["market_kwargs"] = dict(kwargs)
         return {"status": "ready", "ready": True, "effective_source": "cache"}
     monkeypatch.setattr(
         mod,
@@ -1371,7 +1431,9 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     assert plan_check["status"] == "attention"
     assert plan_check["stale_plan_inputs"] is True
     assert plan_check["refresh_status"] == ("skipped_frozen_repeat_resume" if resume else "skipped_explicit_current_selector_snapshot")
-    assert refresh_calls == {"market": False, "plan": False}
+    assert refresh_calls["market"] is False
+    assert refresh_calls["market_kwargs"]["required_start_date"] == "2025-09-07"
+    assert refresh_calls["plan"] is False
     assert plan_check["blocked"] is False
     assert plan_check["reason"] == ""
 
@@ -1886,7 +1948,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "stable",
                         "horizon": "20d",
                         "weeks_requested": 4,
-                        "weeks_used": 2,
+                        "weeks_used": 4,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": -0.03,
                         "worst_topk_max_loss": -0.4,
@@ -1897,7 +1959,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "stable",
                         "horizon": "20d",
                         "weeks_requested": 12,
-                        "weeks_used": 2,
+                        "weeks_used": 12,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": -0.02,
                         "worst_topk_max_loss": -0.5,
@@ -1908,7 +1970,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "opportunistic",
                         "horizon": "20d",
                         "weeks_requested": 4,
-                        "weeks_used": 2,
+                        "weeks_used": 4,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": -0.01,
                         "worst_topk_max_loss": -0.35,
@@ -1919,7 +1981,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "opportunistic",
                         "horizon": "20d",
                         "weeks_requested": 12,
-                        "weeks_used": 2,
+                        "weeks_used": 12,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": -0.015,
                         "worst_topk_max_loss": -0.45,
@@ -1930,7 +1992,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "trend",
                         "horizon": "20d",
                         "weeks_requested": 4,
-                        "weeks_used": 2,
+                        "weeks_used": 4,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": 0.02,
                         "worst_topk_max_loss": -0.3,
@@ -1941,7 +2003,7 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
                         "trader_type": "trend",
                         "horizon": "20d",
                         "weeks_requested": 12,
-                        "weeks_used": 2,
+                        "weeks_used": 12,
                         "avg_coverage": 1.0,
                         "avg_topk_avg_return": 0.01,
                         "worst_topk_max_loss": -0.28,
@@ -1964,7 +2026,55 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
     assert out["stop_training_recommended"] is True
     assert out["recommended_action"] == "pause_high_budget_and_repair_selector"
     assert out["severe_traders"] == ["stable", "opportunistic"]
-    assert out["by_trader"]["trend"]["status"] == "insufficient"
+    assert out["by_trader"]["trend"]["status"] == "pass"
+
+
+def test_build_stock_selection_quality_quickcheck_does_not_treat_four_weeks_as_12_week_evidence(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": trader,
+                        "horizon": "20d",
+                        "weeks_requested": weeks,
+                        "weeks_used": 4,
+                        "latest_week_end": "2026-11-15",
+                        "latest_as_of_date": "2026-11-13",
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.02,
+                        "worst_topk_max_loss": -0.2,
+                        "total_sample_days": 80,
+                    }
+                    for trader in ("stable", "opportunistic")
+                    for weeks in (4, 12)
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable", "opportunistic"],
+        as_of_date="2026-11-13",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    assert out["status"] == "insufficient"
+    assert out["stop_training_recommended"] is False
+    assert out["severe_traders"] == []
+    assert out["insufficient_traders"] == ["stable", "opportunistic"]
+    for trader in ("stable", "opportunistic"):
+        row = out["by_trader"][trader]
+        assert row["windows"]["4w"]["20d"]["sufficient"] is True
+        assert row["windows"]["12w"]["20d"]["sufficient"] is False
 
 
 def test_build_stock_selection_quality_quickcheck_marks_partial_positive_evidence_insufficient(
@@ -2025,6 +2135,93 @@ def test_build_stock_selection_quality_quickcheck_marks_partial_positive_evidenc
     assert trend["latest_20d_week_end"] == "2026-06-21"
     assert trend["latest_20d_week_end_gap_calendar_days"] == 29
     assert trend["windows"]["4w"]["20d"]["sufficient"] is False
+
+
+def test_build_stock_selection_quality_quickcheck_uses_observed_date_not_calendar_week_end(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": weeks,
+                        "weeks_used": weeks,
+                        "latest_week_end": "2026-11-15",
+                        "latest_as_of_date": "2026-11-13",
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.04,
+                        "total_sample_days": 60,
+                    }
+                    for weeks in (4, 12)
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["trend"],
+        as_of_date="2026-11-13",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    trend = out["by_trader"]["trend"]
+    assert out["future_window_rows_excluded"] == 0
+    assert out["status"] == "pass"
+    assert trend["latest_20d_week_end"] == "2026-11-15"
+    assert trend["latest_20d_data_as_of_date"] == "2026-11-13"
+    assert trend["latest_20d_data_as_of_gap_calendar_days"] == 0
+
+
+def test_build_stock_selection_quality_quickcheck_does_not_pause_on_one_negative_week(
+    tmp_path: Path,
+) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "stable",
+                        "horizon": "20d",
+                        "weeks_requested": weeks,
+                        "weeks_used": 1,
+                        "latest_week_end": "2026-11-15",
+                        "latest_as_of_date": "2026-11-13",
+                        "avg_coverage": 0.6,
+                        "avg_topk_avg_return": -0.03,
+                        "total_sample_days": 36,
+                    }
+                    for weeks in (4, 12)
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable"],
+        as_of_date="2026-11-13",
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    stable = out["by_trader"]["stable"]
+    assert out["status"] == "insufficient"
+    assert out["stop_training_recommended"] is False
+    assert out["severe_traders"] == []
+    assert stable["insufficient_20d_windows"] == [4, 12]
 
 
 def test_build_stock_selection_quality_quickcheck_marks_empty_old_rollup_stale(

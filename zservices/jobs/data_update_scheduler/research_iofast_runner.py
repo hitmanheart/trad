@@ -291,6 +291,92 @@ class ResearchJobStore:
         temporary.write_text(json.dumps(dict(payload), ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
         os.replace(temporary, path)
 
+    def _terminalize_prequential_oos_checkpoints(
+        self,
+        *,
+        task: DataUpdateTask,
+        reason: str,
+        now: datetime | None = None,
+    ) -> JsonDict:
+        """Close run-local OOS checkpoints when their research job is terminal.
+
+        A killed worker cannot execute the training runtime's normal finally
+        block.  The job store is the only reliable terminal boundary, so it
+        marks the same run's still-running checkpoints as blocked here.
+        """
+
+        metadata = task.metadata
+        if not bool(metadata.get("research_only_oos")):
+            return {
+                "status": "not_applicable",
+                "inspected_count": 0,
+                "terminalized_paths": [],
+                "write_failed_paths": [],
+            }
+        research_run_id = str(metadata.get("research_run_id") or "").strip()
+        if (
+            not research_run_id
+            or Path(research_run_id).name != research_run_id
+            or research_run_id in {".", ".."}
+        ):
+            return {
+                "status": "not_applicable",
+                "inspected_count": 0,
+                "terminalized_paths": [],
+                "write_failed_paths": [],
+            }
+        runtime_root = self._root.parent.parent / "stock_selector_prequential_oos"
+        if not runtime_root.is_dir():
+            return {
+                "status": "not_applicable",
+                "inspected_count": 0,
+                "terminalized_paths": [],
+                "write_failed_paths": [],
+            }
+        evidence_roots = sorted(
+            path
+            for path in runtime_root.glob(f"{research_run_id}__prequential_oos*")
+            if path.is_dir()
+        )
+        terminalized: list[str] = []
+        write_failed: list[str] = []
+        inspected_count = 0
+        terminalized_at = _utc_iso(now)
+        for evidence_root in evidence_roots:
+            for checkpoint_path in sorted(evidence_root.glob("run_state__snapshot_*.json")):
+                try:
+                    payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                    continue
+                if not isinstance(payload, dict) or str(payload.get("status") or "").lower() != "running":
+                    continue
+                inspected_count += 1
+                payload["status"] = "blocked"
+                payload["terminal_reason"] = str(reason or "research_job_failed")
+                payload["terminalized_at_utc"] = terminalized_at
+                payload["terminal_source"] = "research_iofast_job_store"
+                temporary = checkpoint_path.with_name(f".{checkpoint_path.name}.tmp")
+                try:
+                    temporary.write_text(
+                        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    os.replace(temporary, checkpoint_path)
+                except OSError:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    write_failed.append(checkpoint_path.as_posix())
+                    continue
+                terminalized.append(checkpoint_path.as_posix())
+        return {
+            "status": "partial" if write_failed else "ready",
+            "inspected_count": int(inspected_count),
+            "terminalized_paths": terminalized,
+            "write_failed_paths": write_failed,
+        }
+
     def _find_by_key(
         self,
         key: str,
@@ -641,6 +727,13 @@ class ResearchJobStore:
         payload = self._read(job_id)
         if payload is None:
             raise ValueError("research_job_not_found")
+        # Worker exit paths may submit a reduced task object. Preserve the
+        # persisted research identity so terminal cleanup still reaches the
+        # run-local checkpoints.
+        persisted_task = task_from_research_job(payload)
+        persisted_metadata = dict(persisted_task.metadata or {})
+        persisted_metadata.update(dict(task.metadata or {}))
+        task.metadata = persisted_metadata
         if (
             str(payload.get("status") or "") != "leased"
             or str(payload.get("lease_owner") or "") != str(runner_id)
@@ -671,6 +764,31 @@ class ResearchJobStore:
         else:
             payload["status"] = "failed"
             payload["completed_at_utc"] = _utc_iso(current)
+        if (
+            task.status == TaskStatus.FAILED
+            and not bool(task.metadata.get("research_retryable_failure"))
+        ):
+            terminalization = self._terminalize_prequential_oos_checkpoints(
+                task=task,
+                reason=str(task.error_message or "research_job_failed"),
+                now=current,
+            )
+            task.metadata["research_oos_checkpoint_terminalization"] = terminalization
+            raw_failed_paths = terminalization.get("write_failed_paths")
+            failed_paths = (
+                [str(path) for path in raw_failed_paths]
+                if isinstance(raw_failed_paths, list)
+                else []
+            )
+            if failed_paths:
+                task.error_message = (
+                    f"{str(task.error_message or 'research_job_failed')};"
+                    f"research_oos_checkpoint_terminalization_failed:{len(failed_paths)}"
+                )
+            task_payload = _task_to_payload(task)
+            task_payload["status"] = str(task.status.value)
+            task_payload["error_message"] = str(task.error_message or "")
+            payload["task"] = task_payload
         self._write(payload)
         return payload
 
@@ -679,6 +797,17 @@ class ResearchJobStore:
         if payload is None:
             raise ValueError("research_job_not_found")
         task = task_from_research_job(payload)
+        if bool(task.metadata.get("research_only_oos")):
+            task_payload = _json_dict(payload.get("task"))
+            timeout_metadata = _json_dict(task.metadata.get("research_worker_timeout"))
+            if task.metadata.get("allow_timeout_continuation") is not True:
+                raise ValueError("research_oos_timeout_continuation_not_authorized")
+            if (
+                str(payload.get("status") or "") != "failed"
+                or str(task_payload.get("status") or "") != TaskStatus.FAILED.value
+                or timeout_metadata.get("timed_out") is not True
+            ):
+                raise ValueError("research_oos_timeout_continuation_requires_timeout")
         task.task_id = uuid.uuid4().hex
         task.metadata.pop("research_worker_timeout", None)
         task.metadata.pop("research_retryable_failure", None)

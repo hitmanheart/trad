@@ -229,6 +229,7 @@ def _valid_prequential_oos_evidence(
         }
     return {
         "schema_version": STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION,
+        "evidence_id": "formal_delta__prequential_oos",
         "sample_weight_anchor_policy": STOCK_SELECTION_LGBM_EVALUATION_WEIGHT_ANCHOR_POLICY,
         "promotion_topk": 20,
         "status": "passed" if set(eligible) == set(_FORMAL_TRADERS) else "partial_passed",
@@ -244,6 +245,13 @@ def _valid_prequential_oos_evidence(
         "evidence_by_lookahead": evidence_by_lookahead,
         "candidate_recipe": resolved_candidate_recipe,
         "incumbent_recipe": incumbent_recipe,
+        "research_oos_binding": {
+            "schema_version": "research_only_oos_binding_v1",
+            "status": "bound",
+            "request_id": "test-request",
+            "research_run_id": "test-run",
+            "evidence_id": "formal_delta__prequential_oos",
+        },
     }
 
 
@@ -502,6 +510,7 @@ def test_research_only_oos_dispatch_forwards_frozen_shadow_binding(
         priority=TaskPriority.NORMAL,
         metadata={
             "research_only_oos": True,
+            "request_id": "shadow-oos-request",
             "training_release_lane": "research_only",
             "registry_write_enabled": False,
             "no_promotion": True,
@@ -603,6 +612,7 @@ def test_research_only_oos_formal_binding_uses_pit_model_before_persisting_ident
         priority=TaskPriority.NORMAL,
         metadata={
             "research_only_oos": True,
+            "request_id": "pit-formal-oos-request",
             "training_release_lane": "research_only",
             "registry_write_enabled": False,
             "no_promotion": True,
@@ -680,6 +690,7 @@ def test_research_only_oos_rejects_bound_legacy_record_without_pit_identity(
         priority=TaskPriority.NORMAL,
         metadata={
             "research_only_oos": True,
+            "request_id": "legacy-pit-oos-request",
             "training_release_lane": "research_only",
             "registry_write_enabled": False,
             "no_promotion": True,
@@ -905,6 +916,7 @@ def test_research_only_oos_negative_comparison_requires_complete_comparable_evid
         priority=TaskPriority.NORMAL,
         metadata={
             "research_only_oos": True,
+            "request_id": "negative-oos-request",
             "training_release_lane": "research_only",
             "registry_write_enabled": False,
             "no_promotion": True,
@@ -951,6 +963,7 @@ def test_research_only_oos_rejects_unsupported_market_state_profile_before_build
         priority=TaskPriority.NORMAL,
         metadata={
             "research_only_oos": True,
+            "request_id": "unsupported-profile-request",
             "training_release_lane": "research_only",
             "registry_write_enabled": False,
             "no_promotion": True,
@@ -1282,6 +1295,44 @@ def test_per_trader_wrapper_preserves_blocked_checkpoint_identity_reason(tmp_pat
     }
 
 
+def test_per_trader_wrapper_preserves_blocked_snapshot_generation_reason(tmp_path: Path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _build_per_trader_prequential_oos_evidence,
+    )
+
+    def _missing_snapshot_generation(**_kwargs: object) -> dict[str, object]:
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_snapshot_generation_unavailable",
+            "snapshot_generation": {
+                "status": "missing",
+                "schema_version": "trad_data_snapshot_generation_v1",
+            },
+            "scope": "selector_raw_posterior_only",
+        }
+
+    evidence = _build_per_trader_prequential_oos_evidence(
+        build_evidence=_missing_snapshot_generation,
+        runtime_dir=tmp_path / "runtime_data",
+        model_dir=tmp_path / "models",
+        evidence_id="missing_snapshot_generation",
+        trading_days=["2026-07-20", "2026-07-21"],
+        lookahead_by_trader={"stable": 13},
+        candidate_recipe={"train_window_months": 6},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=["stable"],
+        max_date_yyyymmdd="20260724",
+        market_env_model_version_id="market_env_frozen_v1",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["blocked_reasons_by_lookahead"] == {
+        "13": "prequential_oos_snapshot_generation_unavailable"
+    }
+    scoped = evidence["evidence_by_lookahead"]["13"]["evidence"]
+    assert scoped["snapshot_generation"]["status"] == "missing"
+
+
 def test_completed_6m_oos_skeleton_receipt_cannot_be_reused(tmp_path: Path) -> None:
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
         _load_reusable_prequential_oos_evidence,
@@ -1344,6 +1395,8 @@ def test_completed_strict_v5_oos_receipt_can_be_reused_without_rebuilding_contro
     result = _load_reusable_prequential_oos_evidence(
         runtime_dir=runtime_dir,
         raw_path="stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+        expected_request_id="test-request",
+        expected_research_run_id="test-run",
     )
 
     assert result["reuse_mode"] == "completed_formal_prequential_oos"
@@ -1917,6 +1970,8 @@ def test_reused_recipe_delta_receipt_drives_the_same_deployment_recipe(
         metadata={
             "job_id": "job-recipe-delta",
             "prequential_oos_evidence_path": ("stock_selector_prequential_oos/formal_delta/prequential_oos_evidence.json"),
+            "prequential_oos_evidence_request_id": "test-request",
+            "prequential_oos_evidence_research_run_id": "test-run",
         },
     )
 

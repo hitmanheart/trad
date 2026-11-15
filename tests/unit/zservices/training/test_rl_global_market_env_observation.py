@@ -134,7 +134,7 @@ def test_direct_runtime_classifies_resolved_schema_before_features_without_learn
             runtime_metadata=effective,
         )
         assert gate["allowed"] is False
-        assert gate["reason"] == "formal_challenger_requires_paired_policy_raw_winner"
+        assert gate["reason"] == "formal_challenger_policy_raw_qualification_missing"
 
 
 @pytest.mark.parametrize("override,error", [

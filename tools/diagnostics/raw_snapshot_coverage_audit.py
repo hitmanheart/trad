@@ -82,7 +82,11 @@ def main() -> int:
     )
 
     if args.write:
-        print(f"wrote: {RAW_SNAPSHOT_OUT_LAST_DEFAULT.as_posix()}")
+        publication_status = str(payload.get("publication_status") or "")
+        if publication_status == "written":
+            print(f"wrote: {RAW_SNAPSHOT_OUT_LAST_DEFAULT.as_posix()}")
+        elif publication_status == "skipped_older_as_of":
+            print(f"preserved newer latest: {RAW_SNAPSHOT_OUT_LAST_DEFAULT.as_posix()}")
 
     return 0
 

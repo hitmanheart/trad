@@ -25,7 +25,6 @@ from share.contracts.model_version_contracts import (
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.trading.named_seat_order_execution import (
-    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1,
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
 )
@@ -37,7 +36,6 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _apply_temporal_oos_qualification,
-    _build_formal_reference_compare_candidate,
     _build_formal_reference_compare_summary,
     _build_formal_reference_eval_sidecar_contract,
     _build_policy_raw_compare_sidecar_contract,
@@ -313,6 +311,23 @@ def _fair_replay_days(window_end: str) -> list[str]:
     evaluation_days = _fair25_days(window_end)
     preroll_day = (date.fromisoformat(evaluation_days[0]) - timedelta(days=1)).isoformat()
     return [preroll_day, *evaluation_days]
+
+
+def _canonical_open_days(start: str, end: str) -> list[str]:
+    """Build facts fixtures from the same open-day calendar as production."""
+    from zservices.market_env import daily_facts_runtime as facts
+
+    calendar = pd.read_csv(
+        facts._resolve_trading_calendar_path(),
+        dtype={"cal_date": str, "is_open": str},
+    )
+    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
+    return calendar.loc[
+        (calendar["is_open"].astype(str) == "1")
+        & (calendar_dates >= pd.Timestamp(start))
+        & (calendar_dates <= pd.Timestamp(end)),
+        "cal_date",
+    ].map(lambda value: f"{str(value)[:4]}-{str(value)[4:6]}-{str(value)[6:8]}").tolist()
 
 
 def _training_policy_snapshot():
@@ -2399,7 +2414,7 @@ def test_formal_reference_sidecar_freezes_selector_and_incumbents_for_both_lanes
     )
     monkeypatch.setattr(
         eval_flow_helpers,
-        "_resolve_formal_reference_account_snapshot_root",
+        "_resolve_formal_reference_account_seed_root",
         lambda **_: "",
     )
     monkeypatch.setattr(
@@ -2766,7 +2781,7 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
             "stock_selector_version_id": "selector_frozen_20260720",
         },
     )
-    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_snapshot_root", lambda **_: "")
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_seed_root", lambda **_: "")
     monkeypatch.setattr(
         eval_flow_helpers,
         "_build_run_isolated_formal_reference_account",
@@ -2841,7 +2856,7 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
             "stock_selector_version_id": "selector_20260803",
         },
     )
-    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_snapshot_root", lambda **_: "")
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_account_seed_root", lambda **_: "")
     monkeypatch.setattr(
         eval_flow_helpers,
         "_build_run_isolated_formal_reference_account",
@@ -3390,38 +3405,18 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
         ) + "\n",
         encoding="utf-8",
     )
-    report_path = runtime_dir / "production_aligned_replay_history__research_current_incumbents_fair25d_20260622" / "report.json"
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "results": {
-                    "lane_comparability_evidence": {
-                        "actual_execution_alignment": {
-                            "status": "ok",
-                            "execution_identity_scopes": [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2],
-                        }
-                    }
-                },
-            },
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260622_200kacct.json").write_text(
-        json.dumps(
-            {
-                "report_last_path": str(report_path.as_posix()),
-                "request": {
-                    "account_snapshot_root": "runtime_data/research_accounts/cash_200000_demo",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
+    account_seed_root = "runtime_data/research_accounts/cash_200000_demo"
+    rolling_account_root = "runtime_data/production_aligned_replay_generated_plans/demo/research_accounting"
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        lambda **kwargs: {
+            "status": "ok",
+            "window_end": "2026-06-22",
+            "account_snapshot_root": rolling_account_root,
+            "account_seed_root": account_seed_root,
+        }
+        if kwargs.get("evaluation_target_source") == "formal_current"
+        else {"status": "rejected"},
     )
     snapshot_dir = runtime_dir / "research_accounts" / "cash_200000_demo" / "account_snapshot_history"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -3443,57 +3438,47 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
 
     request_payload = json.loads(Path(str(result["request_path"])).read_text(encoding="utf-8"))
     assert request_payload["account_snapshot_root"] == "runtime_data/research_accounts/cash_200000_demo"
+    assert request_payload["account_snapshot_root"] != rolling_account_root
     assert request_payload["account_snapshot_source"] == "research_current_incumbents_fair25d_reuse"
 
 
-def test_formal_reference_account_root_does_not_reuse_legacy_runtime_name(
+def test_formal_reference_account_seed_requires_exact_canonical_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    report_path = runtime_dir / "legacy_report.json"
-    report_path.write_text(
-        json.dumps(
-            {
-                "status": "ok",
-                "results": {
-                    "lane_comparability_evidence": {
-                        "actual_execution_alignment": {
-                            "status": "ok",
-                            "execution_identity_scopes": [
-                                NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2
-                            ],
-                        }
-                    }
-                },
-            }
-        )
-        + "\n",
-        encoding="utf-8",
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        lambda **_: {
+            "status": "ok",
+            "window_end": "2026-06-21",
+            "account_seed_root": "runtime_data/research_accounts/cash_200000_stale",
+        },
     )
-    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260622.json").write_text(
-        json.dumps(
-            {
-                "report_last_path": str(report_path.as_posix()),
-                "request": {
-                    "account_snapshot_root": "runtime_data/research_accounts/cash_200000_legacy",
-                },
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
 
     assert (
-        eval_flow_helpers._resolve_formal_reference_account_snapshot_root(
-            runtime_dir=runtime_dir,
+        eval_flow_helpers._resolve_formal_reference_account_seed_root(
             as_of_date="2026-06-22",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
             trading_days=["2026-06-01"],
         )
         == ""
     )
+
+
+def test_formal_reference_account_seed_requires_canonical_seed_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        lambda **_: {"status": "ok", "window_end": "2026-06-22"},
+    )
+
+    assert eval_flow_helpers._resolve_formal_reference_account_seed_root(
+        as_of_date="2026-06-22",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        trading_days=["2026-06-01"],
+    ) == ""
 
 
 def test_formal_reference_sidecar_contract_blocks_selection_date_mismatch(tmp_path: Path) -> None:
@@ -3571,6 +3556,10 @@ def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
         )
         + "\n",
         encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        lambda **_: {"status": "rejected", "reason": "bound_report_missing"},
     )
     snapshot_dir = runtime_dir / "research_accounts" / "cash_200000_stale_demo" / "account_snapshot_history"
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -3671,6 +3660,14 @@ def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_r
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     for day in _fair_replay_days("2026-06-26"):
         (snapshot_dir / f"{day}_account_snapshot.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        lambda **_: {
+            "status": "ok",
+            "window_end": "2026-06-26",
+            "account_seed_root": "runtime_data/research_accounts/cash_200000_global_demo",
+        },
+    )
 
     result = _build_formal_reference_eval_sidecar_contract(
         run_dir=run_dir,
@@ -4037,7 +4034,15 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         days=lookback_days + max(90, 20 * 2)
     )
     # The pair freezes the complete serving input range before either replay.
-    facts_days = pd.date_range(facts_start, replay_days[-1], freq="D").strftime("%Y-%m-%d")
+    # Production validates facts against the canonical open-day calendar.  Keep
+    # the fixture aligned with that contract instead of manufacturing weekend
+    # rows that can never be produced by the MarketEnv facts writer.
+    facts_days = _canonical_open_days(str(facts_start), replay_days[-1])
+    assert facts._validate_market_env_trade_date_coverage(
+        facts_days,
+        required_start_date=str(facts_start),
+        required_end_date=str(replay_days[-1]),
+    )["status"] == "ready"
     for manifest_file, version in ((sidecar_dir / "incumbent_manifest.json", versions[0]), (challenger_manifest_path, versions[1])):
         manifest_payload = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
         manifest_payload["metadata"] = {
@@ -4936,7 +4941,7 @@ def test_replay_bound_market_env_identity_controls_resume_root(
     registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}), encoding="utf-8")
     facts_path = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
     distribution = json.dumps({"high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3})
-    fixture_dates = pd.date_range("2025-10-04", "2026-01-10", freq="D").strftime("%Y-%m-%d")
+    fixture_dates = _canonical_open_days("2025-10-04", "2026-01-10")
     frame = pd.DataFrame({
         "trade_date": fixture_dates,
         "market_env_model_version_id": ["fixture_version"] * len(fixture_dates),
@@ -5042,7 +5047,7 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
         json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
-    fixture_dates = pd.date_range("2025-10-04", "2026-01-10", freq="D").strftime("%Y-%m-%d")
+    fixture_dates = _canonical_open_days("2025-10-04", "2026-01-10")
     pd.DataFrame(
         {
             "trade_date": fixture_dates,
@@ -5053,12 +5058,12 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
 
     with pytest.raises(
         ValueError,
-        match="replay_bound_market_env_unavailable:trend:bound_range_not_covered_end",
+        match="replay_bound_market_env_unavailable:trend:bound_trade_date_coverage_invalid",
     ):
         build_replay_bound_market_env_identity(
             registry_path=str(registry_path),
             trader_types=["trend"],
-            plan_dates=["2026-01-09", "2026-01-11"],
+            plan_dates=["2026-01-09", "2026-01-12"],
         )
 
 
@@ -5382,267 +5387,6 @@ def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
     assert result["reason"] == "formal_reference_replay_not_ready"
     assert result["replay_report_status"] == "error"
     assert result["replay_report_reason"] == "no_complete_plan_days_in_range"
-
-
-@pytest.mark.parametrize("report_status,validation_status", [
-    ("ok", "ok"), ("partial_error", "ok"), ("error", "ok"), ("ok", "error"), ("", "ok"),
-])
-@pytest.mark.parametrize(
-    "execution_identity_scopes,execution_ready",
-    [([NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2], True),
-     ([NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1], False),
-     (None, False)],
-)
-def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(
-    tmp_path: Path,
-    report_status: str,
-    validation_status: str,
-    execution_identity_scopes: list[str] | None,
-    execution_ready: bool,
-) -> None:
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps(
-            {
-                "incumbents": {
-                    "explorer": {
-                        "artifact_id": "explorer_incumbent_artifact",
-                        "manifest_path": "/app/runtime_data/training_runs/explorer_incumbent/manifest.json",
-                    }
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
-    )
-    report_last_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260622.json"
-    offline_eval_history = runtime_dir / "trading_plan_offline_eval_history" / "current_incumbent.json"
-    offline_eval_history.parent.mkdir(parents=True, exist_ok=True)
-    offline_eval_history.write_text(
-        json.dumps(
-            {
-                "inputs": {"artifact_identity": "research_formal_current_protected"},
-                "window_end": "2026-06-22",
-                "explorer__25": {
-                    "window_start": "2026-05-19",
-                    "window_end": "2026-06-22",
-                    "horizon": 25,
-                    "plan_coverage_ratio": 1.0,
-                    "candidate": {
-                        "metrics": {
-                            "total_return": 0.09,
-                            "max_drawdown": -0.04,
-                            "win_rate": 0.55,
-                            "profit_factor": 1.6,
-                            "sharpe_ratio": 1.1,
-                            "final_value": 109000.0,
-                            "fees_total": 100.0,
-                            "trade_count": 5,
-                        },
-                    },
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
-    )
-    report_last_path.write_text(
-        json.dumps(
-            {
-                "status": report_status,
-                "results": {
-                    "lane_comparability_evidence": {
-                        "actual_execution_alignment": {
-                            "status": "ok" if execution_ready else "incomplete",
-                            "checked_execution_day_count": 25,
-                            "execution_identity_scopes": execution_identity_scopes,
-                        }
-                    },
-                    "current_incumbents_validation": {"status": validation_status},
-                    "replay_window_coverage_facts": {
-                        "status": "ok",
-                        "can_be_used_for_replace_decision": True,
-                        "required_for_replace_decision": True,
-                    },
-                    "offline_eval_replay": {
-                        "items": [
-                            {
-                                "artifacts": {
-                                    "research_snapshot": str(offline_eval_history.as_posix()),
-                                }
-                            }
-                        ]
-                    },
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
-    )
-    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260622.json").write_text(
-        json.dumps(
-            {
-                "report_last_path": str(report_last_path.as_posix()),
-            },
-            ensure_ascii=False,
-            indent=2,
-        ) + "\n",
-        encoding="utf-8",
-    )
-
-    candidate = _build_formal_reference_compare_candidate(
-        runtime_dir=runtime_dir,
-        trader_type="explorer",
-        as_of_date="2026-06-22",
-    )
-
-    if (
-        report_status not in {"ok", "partial_error"}
-        or validation_status == "error"
-        or not execution_ready
-    ):
-        assert candidate is None
-        return
-    assert candidate is not None
-    candidate_summary = _require_mapping(candidate["summary"])
-    assert candidate["artifact_id"] == "explorer_incumbent_artifact"
-    assert candidate_summary["profitability_after_fee"] == 0.09
-    assert "rolling_20d_profitability_after_fee_p50" not in candidate_summary
-
-
-def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(tmp_path: Path) -> None:
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
-        json.dumps(
-            {
-                "incumbents": {
-                    "trend": {
-                        "artifact_id": "trend_incumbent_artifact",
-                        "manifest_path": "/app/runtime_data/training_runs/trend_incumbent/manifest.json",
-                    }
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    stale_report_last_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260703.json"
-    stale_offline_eval = runtime_dir / "trading_plan_offline_eval_history" / "stale.json"
-    fresh_report_last_path = (
-        runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260703_200kacct.json"
-    )
-    fresh_runtime_path = (
-        runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260703_200kacct.json"
-    )
-    fresh_offline_eval = runtime_dir / "trading_plan_offline_eval_history" / "fresh_200k.json"
-    stale_offline_eval.parent.mkdir(parents=True, exist_ok=True)
-
-    def write_offline_eval(path: Path, *, total_return: float, coverage: float) -> None:
-        path.write_text(
-            json.dumps(
-                {
-                    "window_end": "2026-07-03",
-                    "inputs": {"artifact_identity": "research_formal_current_protected"},
-                    "results": {
-                        "trend__25": {
-                            "window_start": "2026-05-29",
-                            "window_end": "2026-07-03",
-                            "horizon": 25,
-                            "plan_coverage_ratio": coverage,
-                            "candidate": {
-                                "metrics": {
-                                    "total_return": total_return,
-                                    "max_drawdown": -0.04,
-                                    "win_rate": 0.55,
-                                    "profit_factor": 1.6,
-                                    "sharpe_ratio": 1.1,
-                                    "final_value": 109000.0,
-                                    "fees_total": 100.0,
-                                    "trade_count": 5,
-                                },
-                            },
-                        },
-                    },
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-
-    def write_replay(path: Path, offline_eval_path: Path, *, can_replace: bool) -> None:
-        path.write_text(
-            json.dumps(
-                {
-                    "status": "ok",
-                    "alignment_mode": "formal-current",
-                    "results": {
-                        "lane_comparability_evidence": {
-                            "actual_execution_alignment": {
-                                "status": "ok",
-                                "checked_execution_day_count": 25,
-                                "execution_identity_scopes": [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2],
-                            }
-                        },
-                        "replay_window_coverage_facts": {
-                            "status": "ok" if can_replace else "insufficient_coverage",
-                            "can_be_used_for_replace_decision": can_replace,
-                            "required_for_replace_decision": True,
-                        },
-                        "offline_eval_replay": {
-                            "items": [
-                                {
-                                    "window_end": "2026-07-03",
-                                    "status": "ok",
-                                    "artifacts": {
-                                        "research_snapshot": str(offline_eval_path.as_posix()),
-                                    },
-                                }
-                            ]
-                        },
-                        "effective_plan_root": "runtime_data/generated/fresh",
-                    },
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-
-    write_offline_eval(stale_offline_eval, total_return=-0.03, coverage=0.36)
-    write_replay(stale_report_last_path, stale_offline_eval, can_replace=False)
-    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260703.json").write_text(
-        json.dumps({"report_last_path": str(stale_report_last_path.as_posix())}) + "\n",
-        encoding="utf-8",
-    )
-
-    write_offline_eval(fresh_offline_eval, total_return=0.0518, coverage=1.0)
-    write_replay(fresh_report_last_path, fresh_offline_eval, can_replace=True)
-    fresh_runtime_path.write_text(
-        json.dumps({"report_last_path": str(fresh_report_last_path.as_posix())}) + "\n",
-        encoding="utf-8",
-    )
-    candidate = _build_formal_reference_compare_candidate(
-        runtime_dir=runtime_dir,
-        trader_type="trend",
-        as_of_date="2026-07-03",
-    )
-
-    assert candidate is not None
-    candidate_summary = _require_mapping(candidate["summary"])
-    assert candidate["artifact_id"] == "trend_incumbent_artifact"
-    assert candidate_summary["profitability_after_fee"] == 0.0518
-    assert "rolling_20d_profitability_after_fee_p50" not in candidate_summary
 
 
 def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() -> None:

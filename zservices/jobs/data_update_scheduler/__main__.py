@@ -17,8 +17,9 @@ import importlib
 import json
 import os
 import socket
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -31,7 +32,10 @@ from zservices.training.training_activity_runtime import reconcile_orphan_traini
 
 from . import DataUpdateSchedulerConfig
 from .defaults import resolve_history_dir
+from .runner import _LegacySchedulerRunnerHost, _retry_task
 from .scheduler import DataUpdateScheduler
+from .state_store import DataUpdateTask
+from .task_defs import DataUpdateTaskType, TaskPriority
 
 
 def _parse_cli_args(argv: Sequence[str] | None = None) -> None:
@@ -89,17 +93,16 @@ def _iso_utc_now() -> str:
 def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT) -> tuple[str, int]:
     digest = hashlib.sha256()
     file_count = 0
-    # These generated-state roots are excluded by the Docker build and must
-    # never be interpreted as unpublished code (for example runner skills).
-    # Backup/retirement copies are outside the deployable release tree; a
-    # retired .py file must not force a production reload.
-    generated_roots = {
+    # Runtime state, tests, and retirement copies are not scheduler runtime
+    # source and must not trigger a production reload.
+    excluded_roots = {
         "runtime_data",
         "ai_trading/runtime",
         "ai_trading/test",
         "tmp",
         "temp",
         "backups",
+        "tests",
     }
     source_paths: list[Path] = []
     for directory, subdirectories, filenames in os.walk(source_root):
@@ -108,7 +111,7 @@ def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT)
             name
             for name in subdirectories
             if name != "__pycache__"
-            and (directory_path / name).relative_to(source_root).as_posix() not in generated_roots
+            and (directory_path / name).relative_to(source_root).as_posix() not in excluded_roots
         ]
         source_paths.extend(directory_path / name for name in filenames if name.endswith(".py"))
     for path in sorted(source_paths):
@@ -345,7 +348,7 @@ def _write_scheduler_heartbeat(
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
-        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v5",
+        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v6",
         "loaded_source_root": str(_SCHEDULER_SOURCE_ROOT),
         "observed_source_root": str(observed_source_root),
         "loaded_source_fingerprint": str(loaded_source_fingerprint),
@@ -469,6 +472,143 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
     return recovered
 
 
+def _parse_task_datetime(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _string_list(value: object) -> list[str] | None:
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        return None
+    return list(value)
+
+
+def _recover_scheduled_task_retries(
+    *,
+    scheduler: DataUpdateScheduler,
+    history_dir: Path,
+    now: datetime | None = None,
+) -> int:
+    """Restore only tasks whose persisted history proves a retry was scheduled."""
+    if not history_dir.is_dir():
+        return 0
+    current = now or datetime.now(tz=timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    else:
+        current = current.astimezone(timezone.utc)
+
+    recovered = 0
+    for path in sorted(history_dir.glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, Mapping) or str(payload.get("status") or "") != "pending":
+            continue
+        metadata_raw = payload.get("metadata")
+        if not isinstance(metadata_raw, Mapping):
+            continue
+        metadata = dict(metadata_raw)
+        retry_scheduled = metadata.get("retry_scheduled")
+        retry_count = payload.get("retry_count")
+        retry_ready_after_timer = (
+            retry_scheduled is False
+            and type(retry_count) is int
+            and retry_count > 0
+            and "next_retry_at" not in metadata
+        )
+        if retry_scheduled is not True and not retry_ready_after_timer:
+            continue
+        if str(metadata.get("execution_lane") or "").strip() == "research_iofast":
+            continue
+
+        task_id = payload.get("task_id")
+        task_type_raw = payload.get("task_type")
+        priority_raw = payload.get("priority")
+        retry_at = (
+            _parse_task_datetime(metadata.get("next_retry_at"))
+            if retry_scheduled is True
+            else current
+        )
+        created_at = _parse_task_datetime(payload.get("created_at"))
+        max_retries = payload.get("max_retries")
+        depends_on = _string_list(payload.get("depends_on"))
+        dependent_tasks = _string_list(payload.get("dependent_tasks"))
+        if (
+            not isinstance(task_id, str)
+            or task_id != path.stem
+            or not isinstance(task_type_raw, str)
+            or not isinstance(priority_raw, str)
+            or retry_at is None
+            or created_at is None
+            or type(retry_count) is not int
+            or type(max_retries) is not int
+            or retry_count < 0
+            or max_retries <= retry_count
+            or depends_on is None
+            or dependent_tasks is None
+        ):
+            logger.warning("scheduler retry recovery skipped malformed task history: %s", path.name)
+            continue
+        try:
+            task_type = DataUpdateTaskType(task_type_raw)
+            priority = TaskPriority(priority_raw)
+        except ValueError:
+            logger.warning("scheduler retry recovery skipped unknown task type or priority: %s", path.name)
+            continue
+        if (
+            task_id in scheduler.running_tasks
+            or task_id in scheduler.completed_tasks
+            or task_id in scheduler.pending_workflow_tasks
+            or any(
+                queued.task_id == task_id
+                for queue in scheduler.task_queues.values()
+                for queued in queue
+            )
+        ):
+            continue
+
+        started_at = _parse_task_datetime(payload.get("started_at"))
+        scheduled_at = _parse_task_datetime(payload.get("scheduled_at"))
+        error_message_raw = payload.get("error_message")
+        task = DataUpdateTask(
+            task_id=task_id,
+            task_type=task_type,
+            priority=priority,
+            status=scheduler.TaskStatus.PENDING,
+            created_at=created_at,
+            started_at=started_at,
+            scheduled_at=scheduled_at,
+            metadata=metadata,
+            error_message=error_message_raw if isinstance(error_message_raw, str) else None,
+            retry_count=retry_count,
+            max_retries=max_retries,
+            depends_on=depends_on,
+            dependent_tasks=dependent_tasks,
+        )
+        delay_seconds = max(0.0, (retry_at - current).total_seconds())
+        if delay_seconds == 0:
+            _retry_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
+        else:
+            threading.Timer(
+                delay_seconds,
+                _retry_task,
+                args=[cast(_LegacySchedulerRunnerHost, scheduler), task],
+            ).start()
+        recovered += 1
+    return recovered
+
+
 def _recover_missed_daily_workflow(
     *,
     scheduler: DataUpdateScheduler,
@@ -574,6 +714,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         build_data_update_scheduler(config=config),
     )
     scheduler.initialize()
+    try:
+        recovered_retries = _recover_scheduled_task_retries(
+            scheduler=scheduler,
+            history_dir=Path(resolve_history_dir(history_dir=config.history_dir)),
+        )
+        if recovered_retries:
+            logger.warning("scheduler restart restored scheduled retries: count=%d", recovered_retries)
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS as exc:
+        logger.error("scheduler scheduled retry recovery failed: %s", exc, exc_info=True)
     try:
         _recover_missed_trading_calendar_update(
             scheduler=scheduler,

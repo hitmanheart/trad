@@ -55,7 +55,8 @@
 
 - adapter 是常见架构命名，不能一概视为技术债。
 - `track_debt_code.py` 只输出技术债候选，不得把关键词计数、bucket hint 或扫描趋势解释为已确认技术债、清债完成率或发布门禁。
-- 旧 `docs/legacy_code_progress.json` 伪进度输出已退役；关键词候选只允许写入 `runtime_data/legacy_keyword_scan_last.json` 等运行态只读事实。
+- 旧 `runtime_data/legacy_code_progress.json` 是 2026-01-23 生成的伪进度快照，没有当前消费者；不得用作技术债进度依据，文件清理前按运行态产物删除纪律核验并归档。
+- 关键词候选只允许写入 `runtime_data/legacy_keyword_scan_last.json` 等运行态只读事实。
 - legacy / shim / compat 候选必须先确认消费者、替代入口、测试覆盖和回滚方式；不能只按文件名删除。
 - 清债优先级：删除无消费者迁移入口 > 收口 canonical 消费者 > 补防回流护栏 > 压缩文档入口。
 - 只读治理不得改 schema、正式调度入口、模型产物、latest/history/manifest、资金、订单、仓位、risk_hard_limits。

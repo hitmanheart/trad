@@ -158,7 +158,7 @@ def test_challenger_snapshot_keeps_model_bytes_strict_and_allows_run_summary_upd
 
 @pytest.mark.parametrize("use_resume", [False, True])
 @pytest.mark.parametrize("mode", ["dry_run", "prepare_only", "evaluation"])
-@pytest.mark.parametrize("when", ["unchanged", "before", "during", "redirect_before", "registry_during", "signature_before", "run_before"])
+@pytest.mark.parametrize("when", ["unchanged", "before", "during", "redirect_before", "registry_during", "signature_before", "run_before", "interrupt", "base_interruption", "unexpected", "partial"])
 def test_replay_execution_rechecks_frozen_files_before_accepting_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, when: str, use_resume: bool,
 ) -> None:
@@ -210,12 +210,14 @@ def test_replay_execution_rechecks_frozen_files_before_accepting_evidence(
             payload["incumbents"]["stable"]["run_id"] = "other-run"
         registry.write_text(json.dumps(payload), encoding="utf-8")
     day = "2026-01-05"
+    trading_days = [day, "2026-01-06"] if when == "partial" else [day]
     snapshots = tmp_path / "snapshots"
     snapshots.mkdir()
-    (snapshots / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
-    write_valid_account_snapshots(tmp_path, [day])
+    for snapshot_day in trading_days:
+        (snapshots / f"{snapshot_day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    write_valid_account_snapshots(tmp_path, trading_days)
     monkeypatch.setattr(svc, "get_calendar_service", lambda: SimpleNamespace(
-        get_trading_days=lambda **kwargs: SimpleNamespace(trading_days=[day], error_message=None),
+        get_trading_days=lambda **kwargs: SimpleNamespace(trading_days=trading_days, error_message=None),
     ))
     monkeypatch.setattr(svc, "_load_replay_generation_base_config", lambda: svc.TradingPlanGenerationConfig())
     monkeypatch.setattr(svc, "_freeze_shared_execution_conditions", lambda **kwargs: ({"status": "unavailable"}, {}))
@@ -238,6 +240,12 @@ def test_replay_execution_rechecks_frozen_files_before_accepting_evidence(
     def coverage(**kwargs: object) -> dict[str, object]:
         root = Path(str(kwargs["plan_root"]))
         write_plan_file(root, day, "stable")
+        if when == "partial":
+            return original_coverage(**kwargs)
+        if when == "interrupt":
+            raise KeyboardInterrupt
+        if when == "base_interruption":
+            raise GeneratorExit
         if mode == "dry_run" and when in {"during", "registry_during"}:
             mutate()
         return original_coverage(**kwargs)
@@ -257,17 +265,75 @@ def test_replay_execution_rechecks_frozen_files_before_accepting_evidence(
     monkeypatch.setattr(svc, "_inspect_plan_coverage", coverage)
     monkeypatch.setattr(svc, "_rebuild_all_plans_with_current_incumbents", rebuild)
     monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", evaluate)
+    if when == "unexpected":
+        monkeypatch.setattr(
+            svc,
+            "_write_report_artifacts",
+            lambda **_kwargs: (_ for _ in ()).throw(IndexError("unexpected replay failure")),
+        )
     if when == "before":
         source.write_bytes(b"modified")
-    report = svc.generate_production_aligned_replay_report(
-        start_date=day, end_date=day, trader_types=["stable"], horizons=[10],
-        replay_mode="rebuild_all_with_current_incumbents", alignment_mode="formal-current",
-        snapshot_root=str(snapshots), account_snapshot_root=str(tmp_path / "accounting"),
-        generated_plan_root_base=str(tmp_path / "plans"), runtime_channel="research_file_drift",
-        current_incumbents_snapshot_override_path=str(override), use_resume=use_resume,
-        trader_rl_serving_registry_override_path=str(registry),
-        dry_run=mode == "dry_run", prepare_only=mode == "prepare_only", write_reports=False,
-    )
+    replay_kwargs = {
+        "start_date": day, "end_date": day, "trader_types": ["stable"], "horizons": [10],
+        "replay_mode": "rebuild_all_with_current_incumbents", "alignment_mode": "formal-current",
+        "snapshot_root": str(snapshots), "account_snapshot_root": str(tmp_path / "accounting"),
+        "generated_plan_root_base": str(tmp_path / "plans"), "runtime_channel": "research_file_drift",
+        "current_incumbents_snapshot_override_path": str(override), "use_resume": use_resume,
+        "trader_rl_serving_registry_override_path": str(registry),
+        "dry_run": mode == "dry_run", "prepare_only": mode == "prepare_only", "write_reports": False,
+    }
+    if when == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            svc.generate_production_aligned_replay_report(**replay_kwargs)
+        assert states[-1]["status"] == "interrupted"
+        assert states[-1]["result_status"] == "interrupted"
+        assert states[-1]["phase"] == "interrupted"
+        lock = svc.try_acquire_process_lock(path=str(tmp_path / "replay.lock"))
+        assert lock is not None
+        lock.release()
+        return
+
+    if when == "base_interruption":
+        with pytest.raises(GeneratorExit):
+            svc.generate_production_aligned_replay_report(**replay_kwargs)
+        assert states[-1]["status"] == "interrupted"
+        assert states[-1]["result_status"] == "interrupted"
+        assert states[-1]["result_reason"] == "replay_aborted:GeneratorExit"
+        assert states[-1]["phase"] == "interrupted"
+        lock = svc.try_acquire_process_lock(path=str(tmp_path / "replay.lock"))
+        assert lock is not None
+        lock.release()
+        return
+
+    if when == "partial":
+        report = svc.generate_production_aligned_replay_report(**replay_kwargs)
+        if mode != "evaluation":
+            assert report["status"] == ("dry_run" if mode == "dry_run" else "prepare_only")
+            return
+        assert report["status"] == "error"
+        assert report["reason"] == "incomplete_replay_window"
+        completion = _require_json_path(report, "results", "completion_guard")
+        assert completion["expected_days"] == 2
+        assert completion["complete_days"] == 1
+        assert completion["missing_days"] == [trading_days[-1]]
+        assert states[-1]["status"] == "error"
+        lock = svc.try_acquire_process_lock(path=str(tmp_path / "replay.lock"))
+        assert lock is not None
+        lock.release()
+        return
+    if when == "unexpected":
+        with pytest.raises(IndexError, match="unexpected replay failure"):
+            svc.generate_production_aligned_replay_report(**replay_kwargs)
+        assert states[-1]["status"] == "error"
+        assert states[-1]["result_status"] == "error"
+        assert states[-1]["result_reason"] == "unexpected_exception:IndexError"
+        assert states[-1]["phase"] == "finished"
+        lock = svc.try_acquire_process_lock(path=str(tmp_path / "replay.lock"))
+        assert lock is not None
+        lock.release()
+        return
+
+    report = svc.generate_production_aligned_replay_report(**replay_kwargs)
     if when != "unchanged":
         assert report["status"] == "error"
         assert report["reason"] == "current_incumbents_invalid"
@@ -3401,10 +3467,21 @@ def _write_replay_bound_market_env_fixture(tmp_path: Path, *, value: float) -> P
     import pandas as pd
 
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from zservices.market_env.daily_facts_runtime import _resolve_trading_calendar_path
 
     path = tmp_path / "market_env_facts" / "market_env_daily_facts__000001.SH__synthetic_replay.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
-    dates = pd.date_range("2025-01-01", "2026-01-07", name="trade_date")
+    calendar = pd.read_csv(_resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str})
+    dates = pd.to_datetime(
+        calendar.loc[
+            (calendar["is_open"] == "1")
+            & (calendar["cal_date"] >= "20250101")
+            & (calendar["cal_date"] <= "20260107"),
+            "cal_date",
+        ],
+        format="%Y%m%d",
+    )
+    dates = pd.DatetimeIndex(dates, name="trade_date")
     frame = pd.DataFrame({
         "market_env_model_version_id": "synthetic_replay",
         **{name: value for name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES},
@@ -6283,27 +6360,14 @@ def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_no
         write_reports=False,
     )
 
-    assert report["status"] == "ok"
-    qualification = _require_json_path(report["results"], "replay_window_coverage_facts")
-    assert qualification["status"] == "insufficient_coverage"
-    assert qualification["required_for_replace_decision"] is True
-    assert qualification["can_be_used_for_replace_decision"] is False
-    assert qualification["reason"] == "current_fair25d_requires_full_coverage"
-    assert qualification["expected_trading_days"] == 3
-    assert qualification["complete_trading_days"] == 2
-    assert "fairness_window_qualification" not in report["results"]
-    fra_qualification = _require_json_path(
-        report["results"], "fra_comparability_qualification"
-    )
-    assert fra_qualification == {
-        "status": "not_available",
-        "reason": "single_lane_replay_requires_external_fra_aggregation",
-        "lanes_present": ["F"],
-        "required_lanes": ["F", "R", "A"],
-        "facts_only": True,
-    }
-    assert len(eval_calls) == 1
-    assert eval_calls[0]["window_end"] == "2026-01-07"
+    assert report["status"] == "error"
+    assert report["reason"] == "incomplete_replay_window"
+    completion = _require_json_path(report, "results", "completion_guard")
+    assert completion["status"] == "blocked"
+    assert completion["expected_days"] == 3
+    assert completion["complete_days"] == 2
+    assert completion["missing_days"] == ["2026-01-05"]
+    assert eval_calls == []
 
 
 def test_production_aligned_replay_rebuild_all_records_error_samples(

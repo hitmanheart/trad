@@ -2060,6 +2060,11 @@ def build_prequential_weekly_oos_evidence(
                 completed_evidence["resumed_from_checkpoint"] = True
                 return completed_evidence
         checkpoint = dict(existing_checkpoint)
+        if str(checkpoint.get("status") or "").lower() == "blocked":
+            checkpoint["status"] = "running"
+            checkpoint.pop("terminal_reason", None)
+            checkpoint.pop("terminalized_at_utc", None)
+            checkpoint.pop("terminal_source", None)
     else:
         checkpoint = {
             "schema_version": _PREQUENTIAL_OOS_CHECKPOINT_SCHEMA_VERSION,
@@ -2102,7 +2107,7 @@ def build_prequential_weekly_oos_evidence(
     def _run_prequential_phase(**kwargs: object) -> JsonDict:
         try:
             return _dict_or_empty(runner(**kwargs))
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             return {"success": False, "error": str(exc)}
 
     _persist_checkpoint()

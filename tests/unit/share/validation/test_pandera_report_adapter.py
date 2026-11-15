@@ -340,6 +340,48 @@ def test_formal_market_data_types_are_registered_with_valid_pandera_contracts(da
     assert report.is_valid is True
 
 
+def test_weekly_rollup_window_schema_accepts_as_of_date_and_rejects_future_or_invalid_dates() -> None:
+    frame = pd.DataFrame(
+        {
+            "lane": ["real_weekly"],
+            "lane_label": ["真实周度"],
+            "trader_type": ["stable"],
+            "horizon": ["20d"],
+            "weeks_requested": [4],
+            "weeks_used": [1],
+            "latest_week_end": ["2026-11-15"],
+            "latest_as_of_date": ["2026-11-13"],
+            "avg_rank_ic_mean": [0.1],
+            "avg_ic_ir": [0.2],
+            "avg_positive_rate": [0.5],
+            "avg_coverage": [0.8],
+            "avg_decile_spread": [0.01],
+            "avg_topk_avg_return": [0.02],
+            "avg_topk_q10_return": [-0.03],
+            "worst_topk_max_loss": [-0.05],
+            "total_sample_days": [5],
+        }
+    )
+
+    valid_report = validate_dataframe_contract(
+        frame,
+        "stock_selection_quality_weekly_rollup_window_summaries",
+        enabled=True,
+    )
+    assert valid_report is not None
+    assert valid_report.is_valid is True
+
+    for invalid_as_of_date in ("2026-11-16", "not-a-date"):
+        invalid_frame = frame.assign(latest_as_of_date=invalid_as_of_date)
+        invalid_report = validate_dataframe_contract(
+            invalid_frame,
+            "stock_selection_quality_weekly_rollup_window_summaries",
+            enabled=True,
+        )
+        assert invalid_report is not None
+        assert invalid_report.is_valid is False
+
+
 @pytest.mark.parametrize("winner_rate", [0.0, 0.31, 1.0, 3.52, 83.11, 100.0])
 def test_unified_validation_service_accepts_cyq_percentage_without_rescaling(winner_rate: float) -> None:
     frame = pd.DataFrame({

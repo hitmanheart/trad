@@ -506,6 +506,7 @@ def build_replay_bound_market_env_identity(
     # importing the replay/serving dependency graph during training module setup.
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.market_env.daily_facts_runtime import (
+        _validate_market_env_trade_date_coverage,
         build_market_env_daily_facts_frame_for_model_version,
         load_bound_market_env_daily_facts_frame,
     )
@@ -555,6 +556,9 @@ def build_replay_bound_market_env_identity(
             source_frame, diag = load_bound_market_env_daily_facts_frame(
                 index_symbol=index,
                 model_version_id=version,
+                required_start_date=str(start),
+                required_end_date=str(end),
+                validate_trade_date_coverage=True,
                 # Validate the immutable source before slicing.  A previously
                 # sliced frame cannot prove that its first row covered the
                 # requested calendar boundary when that boundary is a weekend.
@@ -585,33 +589,21 @@ def build_replay_bound_market_env_identity(
                 diag = research_diag
             if source_frame.empty:
                 raise ValueError(f"replay_bound_market_env_unavailable:{trader}:{diag.get('status')}")
-            source_start = pd.Timestamp(source_frame.index.min()).normalize()
-            source_end = pd.Timestamp(source_frame.index.max()).normalize()
-            required_start = pd.Timestamp(start).normalize()
-            if source_start > required_start:
-                raise ValueError(
-                    f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_start"
-                )
-            if source_end < required_end:
-                raise ValueError(
-                    f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_end"
-                )
             # Keep all historical rows needed by any serving lookback, while
             # excluding rows after the frozen evaluation window.
             frame = source_frame.loc[source_frame.index <= required_end].copy(deep=True)
             if bound_frames is not None:
                 bound_frames[(index, version)] = frame.copy(deep=True)
-        source_start = pd.Timestamp(frame.index.min()).normalize()
-        source_end = pd.Timestamp(frame.index.max()).normalize()
         required_start = pd.Timestamp(start).normalize()
         required_end = pd.Timestamp(end).normalize()
-        if source_start > required_start:
+        coverage = _validate_market_env_trade_date_coverage(
+            frame.index,
+            required_start_date=str(required_start.date()),
+            required_end_date=str(required_end.date()),
+        )
+        if str(coverage.get("status") or "") != "ready":
             raise ValueError(
-                f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_start"
-            )
-        if source_end < required_end:
-            raise ValueError(
-                f"replay_bound_market_env_unavailable:{trader}:bound_range_not_covered_end"
+                f"replay_bound_market_env_unavailable:{trader}:bound_trade_date_coverage_invalid"
             )
         frame = _ensure_market_env_probability_feature_columns(frame)
         required = _required_market_env_feature_names_for_serving(meta=meta, observation_switches=switches)

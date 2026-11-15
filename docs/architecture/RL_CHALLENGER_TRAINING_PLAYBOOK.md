@@ -38,7 +38,7 @@
 - 入口必须显式传入评价结束日，并从 run manifest 固定训练截止日；评价窗固定为截止日之后的最近连续 25 个交易日，评价窗起点不晚于训练截止日时直接阻断。
 - 入口写入唯一的 `training_runs/<run_id>/policy_raw_compare/oos_recheck_<date>_<identity>/`，并在 request 中同时留痕 `training_as_of_date`、`evaluation_end_date`、`promotion_metric_scope=post_training_oos`。研究账户强制使用该 sidecar 下新建的 20 万隔离账户，禁止复用全局 current fair25d 账户、正式 accounting、registry、latest 或 manifest。
 - 严格 OOS 还必须复用 run manifest 中完整且可验证的 `metadata.selector_replay_identity`，其 `status` 必须为 `ready`；缺失、过期或与评价日身份不一致时，适配器必须在写入任何 OOS sidecar 之前 fail-closed，返回明确阻断原因。禁止按评价日重建 current selector 或用当前 registry 补齐历史 selector 身份。
-- CLI 沿用 `tools/run_rl_training_from_schedule.py --oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>`，默认只读预检；明确追加 `--execute-oos-recheck` 才生成并消费研究 request。预检不重建 selector、不创建账户，不能替代实际评价；执行和旧请求重用纪律以 `RL_TRAINING_GOVERNANCE.md` 为准。单席或单次结果不能代表四席双 seed 晋级，也不能单凭绝对收益宣称盈利提升。
+- CLI 沿用 `tools/run_rl_training_from_schedule.py --oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>`，默认只读预检；`--post-training-oos-monitor` 也默认只读预检，明确追加 `--execute-oos-recheck` 才生成并消费研究 request。预检不重建 selector、不创建账户，不能替代实际评价；执行和旧请求重用纪律以 `RL_TRAINING_GOVERNANCE.md` 为准。单席或单次结果不能代表四席双 seed 晋级，也不能单凭绝对收益宣称盈利提升。
 - 统一 scheduler 接线使用明确的 `research_only_policy_raw_oos` request；scheduler 只编排 ResearchJobStore，`scheduler_iofast` 复用本节既有 sidecar builder/replay engine。该请求的 receipt 只证明 OOS 研究产物 ready/blocked/failed，不生成 formal 命名 RAW 产物，不写 registry/latest/account/订单/计划；输入契约失败直接收口，不能用邻日、当前 registry 或 `TRADING_PLAN_OFFLINE_EVAL` 兼容分支补齐。
 
 ## 1）定位与边界
@@ -162,7 +162,7 @@
 - 能稳定产出强冠军的 trader，通常不是靠“更多随机搜索”赢出来的，而是靠“共享课程正确 + 个性参数贴合 trader 风格”。
 - 当近期弱 trader 的 research run 已经出现系统性负 `after_fee`、低 `fill` 或 paired policy RAW 明显落后时，优先复盘失败结构，再决定是否值得追加百万步以上训练量。
   - 经验含义：训练量是放大器，不是纠偏器；方向错了，先烧更多 budget 往往只会更稳定地失败。
-- selector 周度质量快检只有在每个声称的 4/12 周窗口具备至少 4 个成熟周样本时，才能输出“未见持续性偏弱”。正收益但只有部分周样本必须标为 `insufficient`，并先补成熟后验或做定向诊断；未来 replay 行必须排除。该快检是训练优先级证据，不是正式晋级门禁。
+- selector 周度质量快检按窗口长度判断样本是否充分：4 周窗口需要 4 个实际成熟周样本，12 周窗口需要 12 个；同一批最近 4 周不能同时证明短期和 12 周持续性。任一 20d 窗口样本不足时，状态优先为 `insufficient`，不得据此输出“持续偏弱”或暂停高预算建议。未来 replay 行按实际 `latest_as_of_date` 排除，`week_end` 只表示日历周界，可能晚于数据截止日；旧摘要缺少实际数据日时，继续按 `week_end` 保守排除。该快检只影响训练优先级人工判断，不是自动训练或正式晋级门禁。
 
 ### 5.2 stable / trend / opportunistic
 

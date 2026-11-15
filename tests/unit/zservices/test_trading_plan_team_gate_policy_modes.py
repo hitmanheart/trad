@@ -458,3 +458,62 @@ def test_fair25d_fingerprint_mismatch_keeps_incumbent_change_reason(
     assert result["status"] == "rejected"
     assert result["reason"] == "research_fair25d_current_incumbents_fingerprint_mismatch"
     assert result["current_incumbents_match_frozen"] is False
+
+
+def test_current_fair25d_reports_missing_bound_report_before_stale_candidate_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir()
+    request = {
+        "evaluation_target_source": "formal_current",
+        "evaluation_seat_allocation_mode": "equal_seat",
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "horizons": [25],
+        "account_snapshot_root": "runtime_data/research_accounts/current",
+        "end_date": "2026-11-09",
+    }
+    runtime_path = runtime_root / (
+        "production_aligned_replay_runtime__"
+        "research_current_incumbents_fair25d_20261109_200kacct.json"
+    )
+    _write_json(
+        runtime_path,
+        {
+            "run_id": "run-without-report",
+            "status": "ok",
+            "phase": "finished",
+            "runtime_channel": "research_current_incumbents_fair25d_20261109_200kacct",
+            "alignment_mode": "formal-current",
+            "request_fingerprint": "current-fingerprint",
+            "request": request,
+            "report_history_dir": str(runtime_root / "missing-history"),
+            "report_last_path": str(runtime_root / "missing-report.json"),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        stock_selector_config_registry,
+        "resolve_current_stock_selector_activation",
+        lambda: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        weights_service,
+        "_current_research_fair25d_request_fingerprint",
+        lambda **_kwargs: "current-fingerprint",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.validate_stock_selection_snapshot_time_alignment",
+        lambda **_kwargs: {"status": "ok"},
+    )
+
+    result = weights_service.resolve_current_research_fair25d_evidence(
+        as_of_date="2026-11-09",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        evaluation_target_source="formal_current",
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_fair25d_bound_replay_report_unavailable"
+    assert result["runtime_path"] == Path("runtime_data").joinpath(runtime_path.name).as_posix()

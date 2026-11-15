@@ -29,6 +29,19 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
+def test_market_env_trade_date_coverage_rejects_internal_open_day_gap() -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    result = facts._validate_market_env_trade_date_coverage(
+        ["2026-04-01", "2026-04-03"],
+        required_start_date="2026-04-01",
+        required_end_date="2026-04-03",
+    )
+
+    assert result["status"] == "trade_date_coverage_invalid"
+    assert result["missing_days"] == ["2026-04-02"]
+
+
 @pytest.mark.parametrize("failure", [None, RuntimeError, KeyboardInterrupt])
 def test_bound_market_env_frame_scope_preserves_coverage_copies_and_outer_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: type[BaseException] | None,
@@ -974,6 +987,7 @@ def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: P
 
     def _wrapped_write(**kwargs):
         captured["pointer_path"] = kwargs.get("pointer_path")
+        captured["validate_trade_date_coverage"] = kwargs.get("validate_trade_date_coverage")
         return original_write(**kwargs)
 
     monkeypatch.setattr(runtime, "write_market_env_daily_facts_artifacts", _wrapped_write)
@@ -993,6 +1007,7 @@ def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: P
 
     assert res["success"] is True
     assert captured["pointer_path"] == candidate_pointer
+    assert captured["validate_trade_date_coverage"] is True
     assert (tmp_path / candidate_pointer).exists()
 
 
@@ -1371,6 +1386,43 @@ def test_ensure_pit_market_env_daily_facts_ready_uses_bound_version_not_active(
     assert result["source"] == "pit_bound_end_coverage_only"
     assert result["pit_model_version_id"] == "pit-v1"
     assert calls == [{"index_symbol": "000001.SH", "model_version_id": "pit-v1", "required_end_date": "2026-04-09"}]
+
+
+def test_ensure_pit_market_env_daily_facts_ready_checks_both_bounds_when_start_is_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        facts,
+        "resolve_market_env_model_context_for_as_of",
+        lambda _as_of_date: {"status": "ready", "model_version_id": "pit-v1"},
+    )
+
+    def bound_reader(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        calls.append(dict(kwargs))
+        return pd.DataFrame({"value": [1.0]}), {"status": "ready", "model_version_id": "pit-v1"}
+
+    monkeypatch.setattr(facts, "load_bound_market_env_daily_facts_frame", bound_reader)
+
+    result = facts.ensure_pit_market_env_daily_facts_ready(
+        index_symbols=["000001.SH"],
+        as_of_date="2026-04-09",
+        required_start_date="2026-01-01",
+    )
+
+    assert result["status"] == "ready"
+    assert result["ready"] is True
+    assert result["source"] == "pit_bound_range"
+    assert calls == [
+        {
+            "index_symbol": "000001.SH",
+            "model_version_id": "pit-v1",
+            "required_start_date": "2026-01-01",
+            "required_end_date": "2026-04-09",
+        }
+    ]
 
 
 def test_ensure_pit_market_env_daily_facts_is_read_only_when_cache_is_missing(

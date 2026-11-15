@@ -209,6 +209,7 @@ class RawSnapshotCoveragePayload(TypedDict, total=False):
     sector_global_snapshots: SectorGlobalSnapshotsAudit
     rl_raw_env_facts_readiness: RlRawEnvFactsReadiness
     dual_storage: RawSnapshotDualStorageAudit
+    publication_status: str
     registered_data_types: dict[str, RegisteredDataTypeAudit]
 
 
@@ -334,6 +335,39 @@ def _utc_now_iso(now_fn: Callable[[], datetime] | None = None) -> str:
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     return now.replace(microsecond=0).isoformat()
+
+
+def _publish_latest_payload(*, out_path: Path, payload: RawSnapshotCoveragePayload, end_day: str) -> None:
+    """Keep the shared latest pointer from moving to an older audit window."""
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+    from zinfra.utils.process_lock import acquire_process_lock
+
+    lock_path = out_path.parent / "tmp" / "locks" / f"{out_path.name}.lock"
+    lock = acquire_process_lock(path=str(lock_path), timeout_seconds=5.0)
+    try:
+        try:
+            current = json.loads(out_path.read_text(encoding="utf-8"))
+            inputs = current.get("inputs") if isinstance(current, dict) else None
+            current_end_day = (
+                str(inputs.get("end_day") or "") if isinstance(inputs, dict) else ""
+            )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            current_end_day = ""
+
+        if len(current_end_day) == 8 and current_end_day.isdigit() and current_end_day > end_day:
+            payload["publication_status"] = "skipped_older_as_of"
+            return
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        payload["publication_status"] = "written"
+        AtomicFileWriter.write_text(
+            out_path,
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            backup=False,
+        )
+    finally:
+        lock.release()
 
 
 def _resolve_end_day(*, end_day: str | None, now_fn: Callable[[], datetime] | None = None) -> str:
@@ -1247,8 +1281,7 @@ def generate_raw_snapshot_coverage_audit_report(
             "facts_only": True,
         }
         if write:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(error_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _publish_latest_payload(out_path=out_path, payload=error_payload, end_day=end_day_r)
         return error_payload
 
     start_day = (
@@ -1357,8 +1390,7 @@ def generate_raw_snapshot_coverage_audit_report(
         },
     }
     if write:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _publish_latest_payload(out_path=out_path, payload=payload, end_day=end_day_r)
     return payload
 
 

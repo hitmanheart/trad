@@ -209,6 +209,7 @@ def _build_window_summaries(weekly_rows: JsonRows) -> JsonRows:
                     "weeks_requested": int(weeks_requested),
                     "weeks_used": int(len(chosen)),
                     "latest_week_end": str(chosen[-1].get("week_end") or ""),
+                    "latest_as_of_date": str(chosen[-1].get("latest_as_of_date") or ""),
                     "avg_rank_ic_mean": _weighted_mean(chosen, "rank_ic_mean"),
                     "avg_ic_ir": _weighted_mean(chosen, "ic_ir"),
                     "avg_positive_rate": _weighted_mean(chosen, "positive_rate"),

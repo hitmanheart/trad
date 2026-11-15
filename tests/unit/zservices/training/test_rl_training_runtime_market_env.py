@@ -74,16 +74,25 @@ def test_bound_market_env_preflight_consumes_loader_calendar_range_proof(
     symbol_map = {
         "000001.SZ": pd.DataFrame({"close": [10.0]}, index=pd.to_datetime(["2024-12-13"]))
     }
-    # The 90-day warm-up begins on Saturday 09-14, before the Mid-Autumn holiday.
-    dates = pd.to_datetime(["2024-09-13", "2024-09-18", "2024-12-12", "2024-12-13", "2024-12-16"])
+    # The warm-up starts on Saturday 09-14; derive the full expected interval
+    # from the same canonical calendar used by the production reader.
+    calendar = pd.read_csv(
+        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
+    )
+    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
+    dates = calendar_dates.loc[
+        (calendar["is_open"].astype(str) == "1")
+        & (calendar_dates >= "2024-09-14")
+        & (calendar_dates <= "2024-12-16")
+    ].dropna()
     source = pd.DataFrame(
         {"market_env_model_version_id": [version] * len(dates)},
         index=pd.DatetimeIndex(dates, name="trade_date"),
     )
     if missing_boundary == "start":
-        source = source.loc[source.index >= "2024-09-18"]
+        source = source.iloc[1:]
     elif missing_boundary == "end":
-        source = source.loc[source.index <= "2024-12-12"]
+        source = source.loc[source.index != pd.Timestamp("2024-12-13")]
     monkeypatch.setattr(
         mod, "resolve_market_env_model_context",
         lambda requested: {"status": "ready", "model_version_id": requested},
@@ -107,7 +116,7 @@ def test_bound_market_env_preflight_consumes_loader_calendar_range_proof(
     if missing_boundary:
         assert frame.empty
         assert out["effective_ready"] is False
-        assert out["effective_status"] == f"bound_range_not_covered_{missing_boundary}"
+        assert out["effective_status"] == "bound_trade_date_coverage_invalid"
     else:
         assert not frame.empty
         assert diag["requested_start_date"] == "2024-09-14"

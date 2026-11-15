@@ -121,6 +121,7 @@
 - retention 的 current 身份只从 selector registry 的 `current`、四席 RL incumbent 的 `manifest_path`、serving index 的 snapshot/manifest 路径和专用 current fair25d resolver 闭包提取；registry `history`、incumbent summary/promotion 中的旧 compare、以及 training manifest 内的历史 replay 引用不得因嵌套在 current 文件中升级为 current。全量索引不解析所有 training run；脚本会对原始删除候选做定向历史引用反查，命中后降级为 `historical_reference_rebuildable`。
 - `runtime_data/tmp/rl_training_batch_last.json` 只是最近批次读板，不是活动任务或正式 current 指针；只有 `active_training_tasks.json` 中的活动任务、正式 registry、serving index 和 current fair25d resolver 闭包可以提升运行资产为 current。
 - replay UI 只有在 runtime status 属于活动状态且 replay 锁存在时才显示“当前运行”；根级 official runtime 的终态文件只作为历史线索，不能证明当前任务仍在运行。
+- production-aligned replay 正常返回后，runtime receipt 才标记 `phase=finished`；`KeyboardInterrupt` / `SystemExit` 必须记录 `status=interrupted`、`phase=interrupted` 后继续传播。部分 `progress` 和已生成计划不能单独代表 replay 完成，current fair25d 仍须由专用 resolver 验证完整报告、窗口覆盖和身份。
 - 改动路径前必须同时更新本文件、对应生产者/消费者测试和 README 导航；删除目录前必须完成消费者扫描、活动任务核验和删除后扫描。这个顺序比单纯增加更多目录更重要。
 
 ## 开发便捷入口（Developer Convenience）

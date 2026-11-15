@@ -44,14 +44,15 @@
 
 这三项只收敛事实生产和读取边界，不合并 F/A、recent F25D、双 seed、post-training OOS 的业务职责，也不改变 reward、selector、仓位、资金、执行或账户语义。旧历史产物继续只读，待消费者闭包和可恢复归档完成后再按类退役。
 
-6. **异常终局收口**：scheduler 启动恢复时，沿现有 `training_activity_runtime` 识别超过宽限期、无活动任务、训练锁已释放且未被当前 registry 引用的 `running` RL manifest；将其收敛为 `failed` 中断事实并写 runtime-only exception receipt。该恢复不删除产物、不重建模型、不改 registry/latest、账户或订单；存在活动任务、锁占用或当前引用时保持原状。`SIGKILL`、断电等不可处理终止仍只能作为中断事实，不能作为 active、completed、OOS 或晋级证据。
+6. **异常终局收口**：scheduler 启动恢复时，沿现有 `training_activity_runtime` 识别超过宽限期、无活动任务、训练锁已释放且未被当前 registry 引用的 `running` RL manifest；将其收敛为 `failed` 中断事实并写 runtime-only exception receipt。运行中若 D1 observation preflight 因数据不完整或校验失败而退出，必须沿同一 run 的现有失败终结器写入 failed manifest、progress、exception receipt 与 history；不得保留 `running/init`，也不得启动训练或改变晋级资格。该恢复不删除产物、不重建模型、不改 registry/latest、账户或订单；存在活动任务、锁占用或当前引用时保持原状。`SIGKILL`、断电等不可处理终止仍只能作为中断事实，不能作为 active、completed、OOS 或晋级证据。
 
 7. **Serving 输入完整性**：当 serving observation contract 启用 `cyq4` 时，现有 serving 对齐入口必须在当前窗口内逐标的检查四个 CYQ 特征；有真实行情 bar 的日期缺列、缺值或非有限值必须 fail-closed。无真实行情 bar 的停牌/缺 bar 行继续沿既有缺失语义处理，不把缺口当作 0 的业务事实。
 
 8. **晋级后 OOS 监测入口**：沿用同一 policy-RAW sidecar，不新增评价器。显式监测请求只接受已完成的 formal challenger repeat=2、真实 `registry_write_applied=true` 且当前 RL registry 仍指向该 artifact；输出继续隔离在该 run 的 research sidecar，标记 `post_training_oos`，不得写 registry/latest、正式账户或订单，也不得自动回退。监测结果只提供退化与回退判断所需的事实，自动回退仍需另有明确的人工/生产门禁契约。
 
-9. **研究任务超时边界**：`tools/run_research_iofast_runner.py` 将 request 的 `task_timeout_seconds` 视为总预算；`research_only_lgbm_oos` 收件时按冻结 `label_lookahead_by_trader` 的不同组数，为每组复用现有 7200 秒 worker deadline 计算总预算下限，同时记录对应的估计分钟数。调用方可以显式给更大预算，但低于下限的 request 在创建任务前拒绝，不把明显不足的 timeout 带入长跑。超时后只收口为失败并保留 checkpoint/partial evidence，不自动创建 continuation。只有 request metadata 明确声明 `allow_timeout_continuation=true`，且运行说明已给出总预算、停止标准和回滚方式时，才允许沿同一 research run 续跑。该预算是防止单组预算误套多组串行任务的下限，不是完成时间保证。
+9. **研究任务超时边界**：`tools/run_research_iofast_runner.py` 将 request 的 `task_timeout_seconds` 视为总预算；`research_only_lgbm_oos` 收件时按冻结 `label_lookahead_by_trader` 的不同组数，为每组复用现有 7200 秒 worker deadline 计算总预算下限，同时记录对应的估计分钟数。调用方可以显式给更大预算，但低于下限的 request 在创建任务前拒绝，不把明显不足的 timeout 带入长跑。超时后只收口为失败并保留 checkpoint/partial evidence，不自动创建 continuation。只有 request payload 中明确给出 JSON 布尔值 `allow_timeout_continuation=true`，且运行说明已给出总预算、停止标准和回滚方式时，才允许沿同一 research run 续跑；收件器必须把该值写入 job metadata，缺失或非布尔 true 一律按 false。显式 rerun 还必须核验原 job 与嵌套 task 均为 failed，且存在 `research_worker_timeout.timed_out=true`；该限制只适用于 OOS continuation，不改变其他 research job 的既有 rerun 行为。该预算是防止单组预算误套多组串行任务的下限，不是完成时间保证。
    - 仅当正式嵌套证据中的每个 lookahead 组都包含四个唯一、可比 fold，逐席摘要完整，MarketEnv 冻结身份一致，且候选确实未胜出时，任务才记录为 `research_only_completed_no_promotion`；叶级 `evidence.status=failed` 保留“候选未胜出”的业务结论。缺组、缺指标、不可比、身份变化、输入不足或超时均属于执行失败，不能仅凭 fold 数量收口。
+   - OOS 训练阶段的 runner 抛出文件系统 `OSError` 时，现有阶段边界必须记录失败原因并尝试将 run checkpoint 收敛为 `blocked`；不得只把 scheduler job 标为失败而留下 `run_state.status=running`。若 run checkpoint 自身写入失败，保留底层写入错误，不宣称终态已持久化。
 
 以上边界的验收是：新增产物只出现 V2；V1 full、V1 order-projection、V2 三类历史 fixture 通过同一 reader 的接受/拒绝测试；current 与 historical 反查结果不混淆；退役前能从归档恢复并重新通过身份校验。未满足这些条件时，状态保持 `retained` 或 `waiting`，不猜测、不删除。
 

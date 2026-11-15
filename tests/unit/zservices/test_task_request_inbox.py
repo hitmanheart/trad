@@ -285,6 +285,8 @@ def test_task_request_inbox_weekly_lgbm_only_passes_completed_oos_path(
         payload={
                 "lgbm_training_metadata": {
                     "prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+                "prequential_oos_evidence_request_id": "research-request-1",
+                "prequential_oos_evidence_research_run_id": "research-run-1",
                 "train_window_months": 18,
             }
         },
@@ -302,11 +304,20 @@ def test_task_request_inbox_weekly_lgbm_only_passes_completed_oos_path(
 
     assert summary["accepted"] == 1
     assert scheduler.weekly_lgbm_training_metadata == [
-        {"prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json"}
+        {
+            "prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+            "prequential_oos_evidence_request_id": "research-request-1",
+            "prequential_oos_evidence_research_run_id": "research-run-1",
+        }
     ]
 
 
-def test_task_request_inbox_freezes_research_only_shadow_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("allow_timeout_continuation", [True, False, "true", None])
+def test_task_request_inbox_freezes_research_only_shadow_binding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    allow_timeout_continuation: object,
+) -> None:
     monkeypatch.chdir(tmp_path)
     paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
     binding = {
@@ -333,6 +344,7 @@ def test_task_request_inbox_freezes_research_only_shadow_binding(tmp_path: Path,
                 "explorer": 61,
             },
             "comparison_mode": "weekly_refresh_vs_prior_week_hold_v1",
+            "allow_timeout_continuation": allow_timeout_continuation,
             "market_env_source_scope": "research_only_shadow",
             "market_env_shadow_binding": binding,
         },
@@ -358,6 +370,7 @@ def test_task_request_inbox_freezes_research_only_shadow_binding(tmp_path: Path,
     assert metadata["lookahead_group_count"] == 4
     assert metadata["estimated_duration_minutes"] == 480
     assert metadata["task_timeout_seconds"] == 28_800
+    assert metadata["allow_timeout_continuation"] is (allow_timeout_continuation is True)
 
 
 def test_task_request_inbox_rejects_shadow_binding_outside_oos_run_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

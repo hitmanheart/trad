@@ -274,7 +274,13 @@ def _validated_prequential_promotion_eligible_traders(
     return sorted(eligible)
 
 
-def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: object) -> JsonDict:
+def _load_reusable_prequential_oos_evidence(
+    *,
+    runtime_dir: Path,
+    raw_path: object,
+    expected_request_id: object = "",
+    expected_research_run_id: object = "",
+) -> JsonDict:
     """Load one completed formal OOS receipt without opening a second training path."""
 
     value = str(raw_path or "").strip().replace("\\", "/")
@@ -293,6 +299,22 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return {}
     evidence = _as_dict(payload)
+    binding = _as_dict(evidence.get("research_oos_binding"))
+    expected_request = str(expected_request_id or "").strip()
+    expected_run = str(expected_research_run_id or "").strip()
+    evidence_id = str(evidence.get("evidence_id") or "").strip()
+    if (
+        str(binding.get("schema_version") or "") != "research_only_oos_binding_v1"
+        or str(binding.get("status") or "") != "bound"
+        or not str(binding.get("request_id") or "").strip()
+        or not str(binding.get("research_run_id") or "").strip()
+        or str(binding.get("evidence_id") or "").strip() != evidence_id
+        or not expected_request
+        or not expected_run
+        or str(binding.get("request_id") or "").strip() != expected_request
+        or str(binding.get("research_run_id") or "").strip() != expected_run
+    ):
+        return {}
     candidate = _as_dict(evidence.get("candidate_recipe"))
     if (
         str(evidence.get("schema_version") or "") != STOCK_SELECTION_LGBM_PREQUENTIAL_OOS_SCHEMA_VERSION
@@ -318,6 +340,7 @@ def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: obje
     if not eligible_traders:
         return {}
     evidence["evidence_path"] = str(path.as_posix())
+    evidence["research_oos_binding"] = binding
     evidence["reuse_mode"] = "completed_formal_prequential_oos"
     evidence["promotion_eligible_traders"] = eligible_traders
     return evidence
@@ -446,7 +469,7 @@ def _build_per_trader_prequential_oos_evidence(
                 "status": "blocked",
                 "reason": "prequential_oos_promotion_metric_contract_invalid",
             }
-        elif (
+        elif status not in {"blocked", "error"} and (
             str(evidence.get("market_env_model_version_id") or "").strip()
             != bound_market_env_model_version_id
             or _as_dict(evidence.get("market_env_input_identity")) != market_env_binding.identity
@@ -600,6 +623,11 @@ def _execute_research_only_lgbm_oos_locked(
 
     market_env_source_scope = str(task.metadata.get("market_env_source_scope") or "formal_registry").strip()
     market_env_shadow_binding = _as_dict(task.metadata.get("market_env_shadow_binding"))
+    request_id = str(task.metadata.get("request_id") or "").strip()
+    if not request_id:
+        task.error_message = "research_only_oos_request_id_missing"
+        task.max_retries = 0
+        return False
     market_env_input_identity: JsonDict = {}
     if market_env_source_scope == "formal_registry":
         existing_binding = _as_dict(task.metadata.get("research_oos_binding"))
@@ -678,6 +706,7 @@ def _execute_research_only_lgbm_oos_locked(
     binding_metadata: JsonDict = {
         "schema_version": "research_only_oos_binding_v1",
         "status": "bound",
+        "request_id": request_id,
         "research_run_id": str(task.metadata.get("research_run_id") or task.task_id),
         "evidence_id": evidence_id,
         "evidence_path": evidence_path.as_posix(),
@@ -717,6 +746,7 @@ def _execute_research_only_lgbm_oos_locked(
         market_env_shadow_binding=market_env_shadow_binding or None,
         market_env_input_binding=market_env_binding if market_env_source_scope == "formal_registry" else None,
     )
+    evidence["research_oos_binding"] = binding_metadata
     evidence_status = str(evidence.get("status") or "blocked").strip().lower()
     resolved_evidence_id = str(evidence.get("evidence_id") or "").strip()
     expected_evidence_id = f"{str(task.metadata.get('research_run_id') or task.task_id).strip()}__prequential_oos"
@@ -732,12 +762,12 @@ def _execute_research_only_lgbm_oos_locked(
         return False
     evidence_root = runtime_dir / "stock_selector_prequential_oos" / resolved_evidence_id
     evidence_path = evidence_root / "prequential_oos_evidence.json"
+    evidence["evidence_path"] = evidence_path.as_posix()
     AtomicFileWriter(evidence_path).write_json_atomic(
         evidence_path.as_posix(),
         evidence,
         backup=False,
     )
-    evidence["evidence_path"] = evidence_path.as_posix()
     completed_negative_evidence = _is_completed_negative_prequential_oos_evidence(
         evidence,
         trader_types=trader_types,
@@ -1344,6 +1374,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             explicit_oos_evidence = _load_reusable_prequential_oos_evidence(
                 runtime_dir=runtime_dir,
                 raw_path=explicit_oos_evidence_path,
+                expected_request_id=task.metadata.get("prequential_oos_evidence_request_id"),
+                expected_research_run_id=task.metadata.get("prequential_oos_evidence_research_run_id"),
             )
             if not explicit_oos_evidence:
                 reason = "explicit_prequential_oos_evidence_invalid"

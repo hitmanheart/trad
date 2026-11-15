@@ -8,19 +8,24 @@ from __future__ import annotations
 
 import datetime
 import json
+import threading
+from collections import deque
 from pathlib import Path
 
 import pytest
 
 import zservices.jobs.data_update_scheduler.__main__ as scheduler_main
+from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.__main__ import (
     _reconcile_orphan_training_manifests_if_due,
     _recover_interrupted_task_histories,
     _recover_missed_daily_workflow,
     _recover_missed_trading_calendar_update,
+    _recover_scheduled_task_retries,
     _scheduler_source_fingerprint,
     _write_scheduler_heartbeat,
 )
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
 class _DailyWorkflowSchedulerStub:
@@ -55,6 +60,41 @@ class _CalendarRecoverySchedulerStub:
     def create_task(self, task_type: object, **kwargs: object) -> str:
         self.created.append({"task_type": task_type, **kwargs})
         return "calendar-recovery-task"
+
+
+class _RetryRecoverySchedulerStub:
+    TaskStatus = TaskStatus
+
+    class _Logger:
+        def info(self, _message: object, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        def error(self, _message: object, *_args: object, **_kwargs: object) -> None:
+            return None
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.logger = self._Logger()
+        self.task_queues = {priority: deque() for priority in TaskPriority}
+        self.running_tasks: dict[str, object] = {}
+        self.completed_tasks: dict[str, object] = {}
+        self.pending_workflow_tasks: dict[str, object] = {}
+        self.persisted: list[object] = []
+        self.history_dir: Path | None = None
+
+    def _persist_task_history(self, task: object) -> None:
+        self.persisted.append(task)
+        if self.history_dir is None:
+            return
+        task_id = getattr(task, "task_id", None)
+        if not isinstance(task_id, str):
+            return
+        path = self.history_dir / f"{task_id}.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["status"] = getattr(getattr(task, "status", None), "value", None)
+        payload["metadata"] = getattr(task, "metadata", {})
+        payload["error_message"] = getattr(task, "error_message", None)
+        _write_history(path, payload)
 
 
 def _write_history(path: Path, payload: dict[str, object]) -> None:
@@ -134,6 +174,139 @@ def test_recover_interrupted_task_histories_only_closes_formal_running_tasks(tmp
     }
     assert json.loads(iofast.read_text(encoding="utf-8"))["status"] == "running"
     assert json.loads(completed.read_text(encoding="utf-8"))["status"] == "completed"
+
+
+def test_recover_scheduled_task_retries_requeues_only_expired_formal_retry(tmp_path: Path) -> None:
+    retry_path = tmp_path / "retry-task.json"
+    retry_ready_path = tmp_path / "retry-ready-task.json"
+    ignored_pending = tmp_path / "ordinary-pending.json"
+    ignored_iofast = tmp_path / "iofast-retry.json"
+    _write_history(
+        retry_path,
+        {
+            "task_id": "retry-task",
+            "task_type": DataUpdateTaskType.STOCK_PRICE.value,
+            "priority": TaskPriority.HIGH.value,
+            "status": "pending",
+            "created_at": "2026-11-14T01:00:00",
+            "started_at": "2026-11-14T01:05:00",
+            "retry_count": 1,
+            "max_retries": 5,
+            "metadata": {
+                "retry_scheduled": True,
+                "next_retry_at": "2026-11-14T02:00:00Z",
+                "request_id": "quarterly-repair",
+            },
+            "error_message": "provider temporarily unavailable",
+            "depends_on": [],
+            "dependent_tasks": [],
+        },
+    )
+    _write_history(
+        retry_ready_path,
+        {
+            "task_id": "retry-ready-task",
+            "task_type": DataUpdateTaskType.STOCK_PRICE.value,
+            "priority": TaskPriority.HIGH.value,
+            "status": "pending",
+            "created_at": "2026-11-14T01:00:00Z",
+            "retry_count": 2,
+            "max_retries": 5,
+            "metadata": {"retry_scheduled": False, "request_id": "retry-ready"},
+        },
+    )
+    _write_history(
+        ignored_pending,
+        {"task_id": "ordinary-pending", "status": "pending", "metadata": {"retry_scheduled": False}},
+    )
+    _write_history(
+        ignored_iofast,
+        {
+            "task_id": "iofast-retry",
+            "task_type": DataUpdateTaskType.RL_TRAINING.value,
+            "priority": TaskPriority.HIGH.value,
+            "status": "pending",
+            "created_at": "2026-11-14T01:00:00Z",
+            "retry_count": 1,
+            "max_retries": 5,
+            "metadata": {
+                "retry_scheduled": True,
+                "next_retry_at": "2026-11-14T02:00:00Z",
+                "execution_lane": "research_iofast",
+            },
+        },
+    )
+    scheduler = _RetryRecoverySchedulerStub()
+    scheduler.history_dir = tmp_path
+
+    recovered = _recover_scheduled_task_retries(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 11, 15, 0, 0, tzinfo=datetime.timezone.utc),
+    )
+
+    assert recovered == 2
+    queue = scheduler.task_queues[TaskPriority.HIGH]
+    assert len(queue) == 2
+    tasks_by_id = {task.task_id: task for task in queue}
+    task = tasks_by_id["retry-task"]
+    assert task.task_id == "retry-task"
+    assert task.task_type == DataUpdateTaskType.STOCK_PRICE
+    assert task.retry_count == 1
+    assert task.error_message is None
+    assert task.metadata["retry_scheduled"] is False
+    assert "next_retry_at" not in task.metadata
+    assert tasks_by_id["retry-ready-task"].retry_count == 2
+    assert len(scheduler.persisted) == 2
+    assert _recover_scheduled_task_retries(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 11, 15, 0, 0, tzinfo=datetime.timezone.utc),
+    ) == 0
+
+
+def test_recover_scheduled_task_retries_preserves_future_delay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    retry_path = tmp_path / "future-task.json"
+    _write_history(
+        retry_path,
+        {
+            "task_id": "future-task",
+            "task_type": DataUpdateTaskType.STOCK_PRICE.value,
+            "priority": TaskPriority.NORMAL.value,
+            "status": "pending",
+            "created_at": "2026-11-14T01:00:00Z",
+            "retry_count": 1,
+            "max_retries": 5,
+            "metadata": {
+                "retry_scheduled": True,
+                "next_retry_at": "2026-11-15T00:10:00Z",
+            },
+        },
+    )
+    scheduler = _RetryRecoverySchedulerStub()
+    timers: list[tuple[float, object, list[object]]] = []
+
+    class _Timer:
+        def __init__(self, delay: float, callback: object, args: list[object]) -> None:
+            timers.append((delay, callback, args))
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(scheduler_main.threading, "Timer", _Timer)
+
+    recovered = _recover_scheduled_task_retries(
+        scheduler=scheduler,  # type: ignore[arg-type]
+        history_dir=tmp_path,
+        now=datetime.datetime(2026, 11, 15, 0, 0, tzinfo=datetime.timezone.utc),
+    )
+
+    assert recovered == 1
+    assert timers and timers[0][0] == 600.0
+    assert not any(scheduler.task_queues.values())
 
 
 def test_recover_missed_daily_workflow_is_idempotent_after_1730(tmp_path: Path) -> None:
@@ -344,11 +517,11 @@ def test_scheduler_heartbeat_fingerprints_complete_release_tree(
     assert payload["status"] == "reload_required"
     assert payload["reload_required"] is True
     assert payload["source_file_count"] == 2
-    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v5"
+    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v6"
 
 
 @pytest.mark.parametrize("change", ["add", "modify", "delete"])
-def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
+def test_scheduler_heartbeat_ignores_non_runtime_trees_but_detects_source_changes(
     tmp_path: Path, change: str,
 ) -> None:
     source_root = tmp_path / "source"
@@ -363,6 +536,7 @@ def test_scheduler_heartbeat_ignores_generated_state_but_detects_source_changes(
         "tmp",
         "temp",
         "backups/retired",
+        "tests",
         "__pycache__",
     ):
         artifact_root = source_root / relative

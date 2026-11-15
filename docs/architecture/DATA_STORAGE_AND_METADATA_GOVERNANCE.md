@@ -68,6 +68,7 @@
   - `runtime_data/local_data_coverage_history/` 有 54 份 facts-only 覆盖审计。相同 `lookback_trading_days=60`、`sample_limit=200` 的 52 份中，27 份有 `insufficient_range`，但 `missing_files=0`、`missing_cols=0`；2026-04 至 2026-06 的近期开窗稳定在 1-3 个历史不足样本，未显示上升。
   - `runtime_data/local_market_data_preflight_history/` 有大量预检记录，但其 symbol universe 与检查窗口不同；最近 26 个 distinct window 没有缺文件、落后或历史不足。该来源不得与 200 样本覆盖审计混合计算趋势。
   - `runtime_data/raw_snapshot_coverage_last.json` 只有 latest，没有可比 history；`trad_data.DataQualityReport` 当前没有可用的 `reports/data_quality` 历史样本。context-hub 的 `data_quality` 仅为资产目录，不保存指标时序。
+  - latest 只允许同日刷新或向更新 `end_day` 推进；较旧的历史审计仍返回本次结果，但不得覆盖共享 latest。比较与原子发布在同一跨进程锁内完成，避免并发审计将日期倒退或写出半文件。
 - 后续只有在同一检查口径、同一 universe 与同一窗口下出现连续的恶化证据，且已有正式消费者确实需要跨期判断时，才允许提出一个只读滚动汇总；届时必须直接复用现有 history，不得为了监控另建采集、数据库或告警链。
 
 ## 4）吸收范围

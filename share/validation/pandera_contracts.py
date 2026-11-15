@@ -308,6 +308,7 @@ def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> ob
             "weeks_requested": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
             "weeks_used": _pa.Column(int, checks=_pa.Check.ge(1), nullable=False, coerce=True),
             "latest_week_end": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
+            "latest_as_of_date": _pa.Column(str, checks=_pa.Check(_is_iso_date_series), nullable=False, coerce=True),
             "avg_rank_ic_mean": _pa.Column(float, nullable=False, coerce=True),
             "avg_ic_ir": _pa.Column(float, nullable=False, coerce=True),
             "avg_positive_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
@@ -318,7 +319,10 @@ def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> ob
             "worst_topk_max_loss": _pa.Column(float, nullable=False, coerce=True),
             "total_sample_days": _pa.Column(int, checks=_pa.Check.ge(0), nullable=False, coerce=True),
         },
-        checks=[_pa.Check(lambda df: df["weeks_used"] <= df["weeks_requested"])],
+        checks=[
+            _pa.Check(lambda df: df["weeks_used"] <= df["weeks_requested"]),
+            _pa.Check(lambda df: df["latest_as_of_date"] <= df["latest_week_end"]),
+        ],
         strict=True,
         coerce=False,
     )

@@ -126,6 +126,7 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     assert any(row["lane"] == "real_weekly" for row in weekly_rows)
     assert all(row["lane"] != "replay_weekly" for row in weekly_rows)
     assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in window_summaries)
+    assert next(item for item in window_summaries if item["lane"] == "real_weekly")["latest_as_of_date"] == "2026-03-14"
     assert all(item["lane"] != "replay_weekly" for item in window_summaries)
     assert str(summary["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
     assert summary["pandera_validation_strictness"] == "warning-only"

@@ -848,6 +848,11 @@ def test_rl_training_runtime_arms_failure_finalizer_before_initial_manifest_writ
     )
     import zservices.training.rl_training_runtime as runtime_module
 
+    monkeypatch.setattr(
+        runtime_module,
+        "_initialize_market_env_feature_runtime",
+        lambda **_kwargs: (False, False, False, False, False, False, False, False, None, None, "disabled_by_test", "000001.SH", 120, []),
+    )
     original_write_manifest = runtime_module._finalization_write_training_run_manifest
     calls = 0
 
@@ -881,6 +886,78 @@ def test_rl_training_runtime_arms_failure_finalizer_before_initial_manifest_writ
     assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
 
 
+def test_rl_training_runtime_terminalizes_d1_preflight_failure_before_training(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.training.rl_training_runtime as runtime_module
+
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "_initialize_sector_feature_runtime",
+        lambda **_kwargs: {
+            "enable_sector_features": True,
+            "enable_sector_weak_moneyflow_features": False,
+            "enable_sector_raw_facts": False,
+            "sector_provider": None,
+        },
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "_initialize_market_env_feature_runtime",
+        lambda **_kwargs: (False, False, False, False, False, False, False, False, None, None, "disabled_by_test", "000001.SH", 120, []),
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "_helper_attach_broad_feature_layers",
+        lambda **kwargs: {
+            "broad_map": kwargs["broad_map"],
+            "market_env_feature_frame": None,
+        },
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "_helper_attach_fine_feature_layers",
+        lambda **kwargs: kwargs["fine_map"],
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
+        lambda **_kwargs: {"status": "blocked", "reason": "cyq_perf_not_aligned"},
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+    )
+
+    assert result.get("success") is False
+    assert "d1_observation_preflight_blocked:cyq_perf_not_aligned" in str(result.get("error") or "")
+    manifest_path = Path(str(result.get("manifest_path")))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    assert manifest["error"] == "d1_observation_preflight_blocked:cyq_perf_not_aligned"
+    progress_files = list((runtime_dir / "tmp" / "rl_training_progress").glob("*.json"))
+    assert len(progress_files) == 1
+    progress = json.loads(progress_files[0].read_text(encoding="utf-8"))
+    assert progress["status"] == "failed"
+    assert progress["error"] == manifest["error"]
+    receipt_files = list((runtime_dir / "tmp" / "run_receipts").glob("*__exception__*.json"))
+    assert len(receipt_files) == 1
+    receipt = json.loads(receipt_files[0].read_text(encoding="utf-8"))
+    assert receipt["payload"]["run_id"] == manifest["run_id"]
+    assert receipt["payload"]["status"] == "failed"
+    history = json.loads((runtime_dir / "training_history.json").read_text(encoding="utf-8"))
+    assert len(history) == 1
+    assert history[0]["status"] == "failed"
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
 @pytest.fixture(autouse=True)
 def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
     from zservices.market_env import daily_facts_runtime as facts
@@ -897,6 +974,11 @@ def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
     facts_root = tmp_path / "synthetic_market_env_facts"
     facts_root.mkdir()
     dates = pd.date_range("2023-01-01", "2027-12-31", freq="D", name="trade_date")
+    calendar_path = facts_root / "synthetic_trading_calendar.csv"
+    pd.DataFrame(
+        {"cal_date": dates.strftime("%Y%m%d"), "is_open": 1}
+    ).to_csv(calendar_path, index=False)
+    monkeypatch.setattr(facts, "_resolve_trading_calendar_path", lambda: calendar_path)
     frame = pd.DataFrame(
         {"market_env_model_version_id": version, **market_env._build_market_env_default_feature_row()},
         index=dates,

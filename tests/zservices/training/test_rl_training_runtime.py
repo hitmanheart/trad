@@ -1374,6 +1374,11 @@ def test_evaluate_registry_write_gate_requires_explicit_top_level_metric_scope()
                 "status": "ready",
                 "winner": "challenger",
                 "promotion_metric_scope": "post_training_oos",
+                "policy_raw_fairness_qualification": extracted_tests._policy_raw_compare(
+                    training_as_of_date="2026-06-05",
+                    compare_window_start="2026-06-08",
+                    compare_window_end="2026-07-10",
+                )["policy_raw_fairness_qualification"],
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",
@@ -1413,6 +1418,9 @@ def test_evaluate_registry_write_gate_rejects_post_training_oos_as_first_promoti
             "status": "ready",
             "promotion_metric_scope": "post_training_oos",
             "policy_raw_compare": {
+                "policy_raw_fairness_qualification": extracted_tests._policy_raw_compare()[
+                    "policy_raw_fairness_qualification"
+                ],
                 "status": "ready",
                 "winner": "challenger",
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
@@ -1435,7 +1443,14 @@ def test_evaluate_registry_write_gate_rejects_post_training_oos_as_first_promoti
 def test_evaluate_registry_write_gate_requires_paired_policy_raw_winner_for_formal_challenger() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
-        challenger_summary={"status": "ready"},
+        challenger_summary={
+            "status": "ready",
+            "policy_raw_compare": {
+                "policy_raw_fairness_qualification": extracted_tests._policy_raw_compare()[
+                    "policy_raw_fairness_qualification"
+                ],
+            },
+        },
         runtime_metadata={"training_release_lane": "formal_challenger"},
     )
 
@@ -1533,6 +1548,11 @@ def test_evaluate_registry_write_gate_rejects_metric_scope_mismatch_even_when_te
                 "compare_window_end": "2026-07-10",
                 "status": "ready",
                 "winner": "challenger",
+                "policy_raw_fairness_qualification": extracted_tests._policy_raw_compare(
+                    training_as_of_date="2026-06-05",
+                    compare_window_start="2026-06-08",
+                    compare_window_end="2026-07-10",
+                )["policy_raw_fairness_qualification"],
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",
@@ -1568,6 +1588,12 @@ def test_evaluate_registry_write_gate_rejects_overlap_even_when_valid_oos_is_als
     shared = extracted_tests._shared_execution_identity()
     snapshot = {"evaluation_snapshot_input_receipt": extracted_tests._snapshot_input_receipt(start="2026-07-31", end="2026-09-04"),
                 "compare_window_start": "2026-08-03", "compare_window_end": "2026-09-04"}
+    overlap_qualification = extracted_tests._policy_raw_compare(
+        training_as_of_date="2026-07-31",
+        compare_window_start="2026-08-03",
+        compare_window_end="2026-09-04",
+    )["policy_raw_fairness_qualification"]
+    overlap_qualification["temporal_oos_qualification"]["status"] = "research_current_overlap"
     out = _evaluate_registry_write_gate(
         promotion_decision={
             "promoted": True,
@@ -1584,6 +1610,7 @@ def test_evaluate_registry_write_gate_rejects_overlap_even_when_valid_oos_is_als
                 "shared_execution_condition_identity": shared,
                 "status": "ready",
                 "winner": "challenger",
+                "policy_raw_fairness_qualification": overlap_qualification,
                 "account_seed_contract_version": POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
                 "rolling_research_account_evidence": {
                     "status": "ok",

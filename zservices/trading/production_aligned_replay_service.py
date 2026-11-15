@@ -290,6 +290,7 @@ def _build_replay_bound_market_env_evidence_by_date(
                 model_version_id=model_version_id,
                 required_start_date=day,
                 required_end_date=day,
+                validate_trade_date_coverage=True,
             )
             if frame.empty:
                 raise ValueError(
@@ -4276,6 +4277,7 @@ def _run_production_aligned_replay_impl(
         "facts_only": True,
     }
     _write_runtime_state(runtime_state)
+    completed_normally = False
 
     def _incumbents_invalid() -> bool:
         if current_incumbents_snapshot is None:
@@ -4624,6 +4626,24 @@ def _run_production_aligned_replay_impl(
             _write_report_artifacts(report=out, request=request)
             return out
 
+        if (
+            replay_mode == "rebuild_all_with_current_incumbents"
+            and not bool(request.dry_run)
+            and not bool(request.prepare_only)
+            and len(complete_days) != len(trading_days)
+        ):
+            out["status"] = "error"
+            out["reason"] = "incomplete_replay_window"
+            results_payload["completion_guard"] = {
+                "status": "blocked",
+                "expected_days": len(trading_days),
+                "complete_days": len(complete_days),
+                "missing_days": [day for day in trading_days if day not in complete_days],
+                "facts_only": True,
+            }
+            _write_report_artifacts(report=out, request=request)
+            return out
+
         if replay_mode == "historical_artifacts_only" and _int_or_zero(coverage_after.get("missing_days_union_count")) > 0:
             out["status"] = "error"
             out["reason"] = "historical_artifacts_missing_plan_days"
@@ -4843,6 +4863,7 @@ def _run_production_aligned_replay_impl(
                     "error": str(exc),
                 }
             _write_report_artifacts(report=out, request=request)
+        completed_normally = True
         return out
     except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
         out["status"] = "error"
@@ -4851,14 +4872,34 @@ def _run_production_aligned_replay_impl(
         out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
         _write_report_artifacts(report=out, request=request)
         return out
+    except Exception as exc:
+        out["status"] = "error"
+        out["reason"] = f"unexpected_exception:{type(exc).__name__}"
+        out["error"] = str(exc)
+        out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+        raise
+    except (KeyboardInterrupt, SystemExit):
+        out["status"] = "interrupted"
+        out["reason"] = "replay_interrupted"
+        out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+        raise
+    except BaseException as exc:
+        out["status"] = "interrupted"
+        out["reason"] = f"replay_aborted:{type(exc).__name__}"
+        out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+        raise
     finally:
+        if str(out.get("status") or "") == "ok" and not completed_normally:
+            out["status"] = "interrupted"
+            out["reason"] = "replay_exited_before_normal_completion"
+        final_status = str(out.get("status") or "error")
         final_runtime = {
             **runtime_state,
-            "status": str(out.get("status") or "error"),
-            "phase": "finished",
+            "status": final_status,
+            "phase": "interrupted" if final_status == "interrupted" else "finished",
             "finished_at": _utc_now_iso(),
             "duration_seconds": round(float(time.monotonic() - started_monotonic), 3),
-            "result_status": str(out.get("status") or "error"),
+            "result_status": final_status,
             "result_reason": str(out.get("reason") or ""),
             "report_last_path": str(out_last_path).replace("\\", "/") if bool(request.write_reports) else "",
             "report_history_dir": str(out_hist_dir).replace("\\", "/"),

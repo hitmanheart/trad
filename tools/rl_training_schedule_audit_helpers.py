@@ -9,7 +9,7 @@ import math
 import re
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
@@ -266,21 +266,41 @@ def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -
     }
 
 
-def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list[str]) -> dict[str, Any]:
+def _collect_market_env_cache_targets(
+    *, schedule: dict[str, Any], traders: list[str], as_of_date: str | None = None
+) -> dict[str, Any]:
     index_symbols: list[str] = []
     lookback_days = 120
+    required_calendar_days = 0
     for trader in list(traders or []):
         node = _as_dict(schedule.get(str(trader)))
         index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
         if index_symbol not in index_symbols:
             index_symbols.append(index_symbol)
         try:
-            lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
+            trader_lookback_days = max(120, int(node.get("market_env_lookback_days") or 120))
+            trader_window_days = max(80, int(node.get("window_days") or 80))
         except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-            lookback_days = max(int(lookback_days), 120)
+            trader_lookback_days = 120
+            trader_window_days = 80
+        lookback_days = max(int(lookback_days), int(trader_lookback_days))
+        required_calendar_days = max(
+            int(required_calendar_days),
+            int(trader_window_days) + max(90, int(trader_lookback_days) * 2),
+        )
+    required_start_date = ""
+    if str(as_of_date or "").strip():
+        try:
+            required_start_date = (
+                date.fromisoformat(str(as_of_date).strip())
+                - timedelta(days=int(required_calendar_days or (80 + max(90, int(lookback_days) * 2))))
+            ).isoformat()
+        except (TypeError, ValueError):
+            required_start_date = ""
     return {
         "index_symbols": list(index_symbols or ["000001.SH"]),
         "lookback_days": int(max(20, lookback_days)),
+        "required_start_date": required_start_date,
     }
 
 
@@ -304,6 +324,7 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "market_env_ready": bool(market_env_ready),
         "market_env_status": market_env_status,
         "market_env_effective_source": market_env_effective_source,
+        "market_env_required_start_date": str(market_env.get("required_start_date") or ""),
         "market_env_index_symbols": list(targets.get("index_symbols") or []),
         "market_env_lookback_days": int(targets.get("lookback_days") or 0),
         **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
@@ -1739,6 +1760,7 @@ def _build_stock_selection_quality_quickcheck_trader_row(
     negative_60_windows: list[int] = []
     chosen_lanes: list[str] = []
     latest_20d_week_end: date | None = None
+    latest_20d_data_as_of_date: date | None = None
     for weeks in windows_requested:
         week_key = f"{int(weeks)}w"
         horizon_map: dict[str, Any] = {}
@@ -1757,7 +1779,7 @@ def _build_stock_selection_quality_quickcheck_trader_row(
             valid = bool(row) and weeks_used > 0 and (
                 total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0)
             )
-            min_weeks_required = min(4, max(1, int(weeks)))
+            min_weeks_required = max(1, int(weeks))
             sufficient = bool(valid) and weeks_used >= min_weeks_required
             lane = str(row.get("lane") or "").strip()
             if lane and lane not in chosen_lanes:
@@ -1768,6 +1790,7 @@ def _build_stock_selection_quality_quickcheck_trader_row(
                 "min_weeks_required": min_weeks_required,
                 "sufficient": bool(sufficient),
                 "latest_week_end": str(row.get("latest_week_end") or ""),
+                "latest_as_of_date": str(row.get("latest_as_of_date") or ""),
                 "avg_topk_avg_return": avg_return,
                 "worst_topk_max_loss": _safe_float(row.get("worst_topk_max_loss")),
                 "avg_rank_ic_mean": _safe_float(row.get("avg_rank_ic_mean")),
@@ -1789,6 +1812,14 @@ def _build_stock_selection_quality_quickcheck_trader_row(
                     week_end = None
                 if week_end is not None and (latest_20d_week_end is None or week_end > latest_20d_week_end):
                     latest_20d_week_end = week_end
+                try:
+                    data_as_of_date = date.fromisoformat(str(row.get("latest_as_of_date") or ""))
+                except ValueError:
+                    data_as_of_date = None
+                if data_as_of_date is not None and (
+                    latest_20d_data_as_of_date is None or data_as_of_date > latest_20d_data_as_of_date
+                ):
+                    latest_20d_data_as_of_date = data_as_of_date
             if str(horizon) == "60d":
                 valid_60_windows.append(int(weeks))
                 if avg_return < 0:
@@ -1798,17 +1829,17 @@ def _build_stock_selection_quality_quickcheck_trader_row(
     if not valid_20_windows:
         trader_status = "insufficient"
         summary_line = "缺少可用的 20d 周度选股质量窗口，当前只做留痕。"
-    elif len(valid_20_windows) >= min(2, len(windows_requested)) and len(negative_20_windows) == len(valid_20_windows) and (
-        not valid_60_windows or len(negative_60_windows) == len(valid_60_windows)
-    ):
-        trader_status = "severe"
-        summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
     elif insufficient_20_windows:
         trader_status = "insufficient"
         summary_line = (
             f"20d 仅覆盖 {','.join(str(x) for x in insufficient_20_windows)} 周窗口的部分周样本，"
             "不得据此得出 selector 正常或继续高预算训练的结论。"
         )
+    elif len(valid_20_windows) >= min(2, len(windows_requested)) and len(negative_20_windows) == len(valid_20_windows) and (
+        not valid_60_windows or len(negative_60_windows) == len(valid_60_windows)
+    ):
+        trader_status = "severe"
+        summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
     elif negative_20_windows or negative_60_windows:
         trader_status = "warning"
         summary_line = (
@@ -1825,6 +1856,14 @@ def _build_stock_selection_quality_quickcheck_trader_row(
         "negative_60d_windows": negative_60_windows,
         "insufficient_20d_windows": insufficient_20_windows,
         "latest_20d_week_end": latest_20d_week_end.isoformat() if latest_20d_week_end else "",
+        "latest_20d_data_as_of_date": (
+            latest_20d_data_as_of_date.isoformat() if latest_20d_data_as_of_date else ""
+        ),
+        "latest_20d_data_as_of_gap_calendar_days": (
+            int((requested_as_of_date - latest_20d_data_as_of_date).days)
+            if requested_as_of_date is not None and latest_20d_data_as_of_date is not None
+            else None
+        ),
         "latest_20d_week_end_gap_calendar_days": (
             int((requested_as_of_date - latest_20d_week_end).days)
             if requested_as_of_date is not None and latest_20d_week_end is not None
@@ -1931,10 +1970,12 @@ def _build_stock_selection_quality_quickcheck(
         eligible_rows: list[dict[str, Any]] = []
         for row in rows:
             try:
-                latest_week_end = date.fromisoformat(str(row.get("latest_week_end") or ""))
+                latest_observed_date = date.fromisoformat(
+                    str(row.get("latest_as_of_date") or row.get("latest_week_end") or "")
+                )
             except ValueError:
-                latest_week_end = None
-            if latest_week_end is not None and latest_week_end > cutoff_day:
+                latest_observed_date = None
+            if latest_observed_date is not None and latest_observed_date > cutoff_day:
                 future_rows.append(row)
                 continue
             eligible_rows.append(row)

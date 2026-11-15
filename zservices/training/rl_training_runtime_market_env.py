@@ -257,6 +257,7 @@ def _build_market_env_preflight_summary(
             model_version_id=str(ctx.get("model_version_id") or ""),
             required_start_date=str(start_date),
             required_end_date=str(end_date),
+            validate_trade_date_coverage=True,
         )
     else:
         _, diag = load_market_env_daily_facts_frame(
@@ -1110,6 +1111,7 @@ def _build_market_env_feature_frame_for_symbol_map(
                 model_version_id=str(resolved_version_id),
                 required_start_date=str(start_date),
                 required_end_date=str(end_date),
+                validate_trade_date_coverage=True,
             )
         else:
             cached_frame, cache_diag = load_market_env_daily_facts_frame(

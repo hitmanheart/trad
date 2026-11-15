@@ -697,6 +697,13 @@ def resolve_current_research_fair25d_evidence(
             continue
         bound_replay = _read_bound_research_replay_report(runtime_payload)
         if bound_replay is None:
+            if first_rejection is None:
+                first_rejection = {
+                    "status": "rejected",
+                    "reason": "research_fair25d_bound_replay_report_unavailable",
+                    "runtime_path": runtime_path.as_posix(),
+                    "request_fingerprint": recorded_fingerprint,
+                }
             continue
         replay_path, replay_payload = bound_replay
         if not replay_payload or str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
@@ -843,6 +850,7 @@ def resolve_current_research_fair25d_evidence(
                 "alignment_mode": "formal-current",
                 "evaluation_target_source": target_source,
                 "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
+                "account_seed_root": account_root,
                 "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
                 "replay_mode": (POLICY_RAW_ORDER_REPLAY_MODE if target_source == POLICY_RAW_TARGET_SOURCE else FORMAL_CURRENT_ORDER_REPLAY_MODE),
                 "execution_semantics": FORMAL_CURRENT_EXECUTION_SEMANTICS,

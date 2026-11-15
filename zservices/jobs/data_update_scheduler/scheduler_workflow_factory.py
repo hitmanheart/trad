@@ -714,6 +714,12 @@ class SchedulerWorkflowFactory:
         schedule_job_id = "stock_selection_lgbm_weekly_workflow"
         requested_training_metadata = dict(lgbm_training_metadata or {})
         reusable_oos_evidence_path = str(requested_training_metadata.get("prequential_oos_evidence_path") or "").strip()
+        reusable_oos_evidence_request_id = str(
+            requested_training_metadata.get("prequential_oos_evidence_request_id") or ""
+        ).strip()
+        reusable_oos_evidence_research_run_id = str(
+            requested_training_metadata.get("prequential_oos_evidence_research_run_id") or ""
+        ).strip()
 
         task_stock_behavior = DataUpdateTask(
             task_id=f"{workflow_id}_stock_behavior_weekly_prepare",
@@ -758,6 +764,14 @@ class SchedulerWorkflowFactory:
                 # overrides are intentionally not propagated from task requests.
                 **(
                     {"prequential_oos_evidence_path": reusable_oos_evidence_path}
+                    | (
+                        {
+                            "prequential_oos_evidence_request_id": reusable_oos_evidence_request_id,
+                            "prequential_oos_evidence_research_run_id": reusable_oos_evidence_research_run_id,
+                        }
+                        if reusable_oos_evidence_request_id and reusable_oos_evidence_research_run_id
+                        else {}
+                    )
                     if reusable_oos_evidence_path
                     else {}
                 ),

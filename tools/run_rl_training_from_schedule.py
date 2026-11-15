@@ -2171,7 +2171,9 @@ def _build_training_preflight_or_blocked(
                 coverage=index_daily_coverage,
                 as_of_date=str(as_of_date),
             )
-            market_env_cache_targets = _collect_market_env_cache_targets(schedule=sched, traders=traders)
+            market_env_cache_targets = _collect_market_env_cache_targets(
+                schedule=sched, traders=traders, as_of_date=str(as_of_date)
+            )
             training_preflight = {
                 "facts_only": True,
                 "index_daily": dict(index_daily_preflight),
@@ -2236,10 +2238,13 @@ def _build_training_preflight_or_blocked(
             coverage=index_daily_coverage,
             as_of_date=str(as_of_date),
         )
-        market_env_cache_targets = _collect_market_env_cache_targets(schedule=sched, traders=traders)
+        market_env_cache_targets = _collect_market_env_cache_targets(
+            schedule=sched, traders=traders, as_of_date=str(as_of_date)
+        )
         market_env_daily_facts_preflight = ensure_pit_market_env_daily_facts_ready(
             index_symbols=list(market_env_cache_targets.get("index_symbols") or ["000001.SH"]),
             as_of_date=str(as_of_date or "").strip(),
+            required_start_date=str(market_env_cache_targets.get("required_start_date") or "").strip() or None,
         )
         curriculum_window_design_preflight = _build_curriculum_window_design_preflight(
             sched=sched,
@@ -2455,7 +2460,6 @@ def _run_completed_run_oos_recheck(args: argparse.Namespace) -> int:
         not args.oos_run_dir
         or not args.oos_evaluation_end_date
         or (args.execute_oos_recheck and args.dry_run)
-        or (args.post_training_oos_monitor and not args.execute_oos_recheck)
     ):
         _print_json_payload({"status": "blocked", "reason": "oos_requires_run_and_end_date_without_execute_dry_run_conflict"})
         return 2

@@ -29,7 +29,6 @@ from share.contracts.model_version_contracts import (
 )
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zservices.trading.named_seat_order_execution import (
-    NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     NAMED_SEAT_EXECUTION_SEMANTICS,
 )
 from zservices.trading.offline_eval_history_source_policy import (
@@ -1438,73 +1437,40 @@ def validate_explicit_formal_reference_selector_snapshot(
     return None
 
 
-def _resolve_formal_reference_account_snapshot_root(
+def _resolve_formal_reference_account_seed_root(
     *,
-    runtime_dir: Path,
     as_of_date: str,
+    trader_types: Sequence[str],
     trading_days: Sequence[str],
 ) -> str:
-    target_suffix = str(as_of_date or "").replace("-", "")
-    runtime_dirs: list[Path] = [runtime_dir]
-    for parent in runtime_dir.parents:
-        if parent.name == "runtime_data":
-            runtime_dirs.append(parent)
-            break
-    if Path("runtime_data") not in runtime_dirs:
-        runtime_dirs.append(Path("runtime_data"))
-
-    candidate_paths: list[Path] = []
-    canonical_pattern = (
-        "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json"
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        resolve_current_research_fair25d_evidence,
     )
-    for candidate_runtime_dir in runtime_dirs:
-        exact_path = candidate_runtime_dir / (
-            "production_aligned_replay_runtime__research_current_incumbents_fair25d_"
-            f"{target_suffix}_200kacct.json"
+
+    try:
+        evidence = resolve_current_research_fair25d_evidence(
+            as_of_date=str(as_of_date),
+            trader_types=[str(item) for item in trader_types],
+            evaluation_target_source="formal_current",
+            horizon=25,
         )
-        if exact_path.exists():
-            candidate_paths.append(exact_path)
-    for candidate_runtime_dir in runtime_dirs:
-        candidate_paths.extend(
-            sorted(
-                candidate_runtime_dir.glob(canonical_pattern),
-                reverse=True,
-            )
-        )
-    seen: set[str] = set()
-    for candidate in candidate_paths:
-        norm = str(candidate.as_posix())
-        if norm in seen:
-            continue
-        seen.add(norm)
-        payload = _read_json_dict(candidate)
-        report_path = _resolve_existing_path(str(payload.get("report_last_path") or ""))
-        if not isinstance(report_path, Path) or not report_path.exists():
-            continue
-        report_payload = _read_json_dict(report_path)
-        report_results = _dict_value(report_payload, "results")
-        execution_alignment = _dict_value(
-            _dict_value(report_results, "lane_comparability_evidence"),
-            "actual_execution_alignment",
-        )
-        if (
-            str(execution_alignment.get("status") or "") != "ok"
-            or execution_alignment.get("execution_identity_scopes")
-            != [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2]
-        ):
-            continue
-        request_raw = payload.get("request")
-        request_payload = request_raw if isinstance(request_raw, dict) else {}
-        account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
-        try:
-            _reject_formal_accounting_root(account_snapshot_root)
-        except ValueError:
-            continue
-        if _is_isolated_research_200k_account_root(account_snapshot_root) and _account_snapshot_root_has_days(
-            account_snapshot_root=account_snapshot_root,
-            trading_days=trading_days,
-        ):
-            return account_snapshot_root
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return ""
+    if (
+        str(evidence.get("status") or "") != "ok"
+        or str(evidence.get("window_end") or "") != str(as_of_date)
+    ):
+        return ""
+    account_seed_root = str(evidence.get("account_seed_root") or "").strip()
+    try:
+        _reject_formal_accounting_root(account_seed_root)
+    except ValueError:
+        return ""
+    if _is_isolated_research_200k_account_root(account_seed_root) and _account_snapshot_root_has_days(
+        account_snapshot_root=account_seed_root,
+        trading_days=trading_days,
+    ):
+        return account_seed_root
     return ""
 
 
@@ -1941,9 +1907,9 @@ def _build_formal_reference_eval_sidecar_contract(
     account_snapshot_root = ""
     account_snapshot_source = "run_isolated_research_200k_generated"
     if not force_isolated_research_account:
-        account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
-            runtime_dir=runtime_dir,
+        account_snapshot_root = _resolve_formal_reference_account_seed_root(
             as_of_date=str(as_of_date),
+            trader_types=expected_traders,
             trading_days=replay_trading_days,
         )
         account_snapshot_source = "research_current_incumbents_fair25d_reuse"
@@ -2796,131 +2762,6 @@ def _build_formal_reference_compare_summary(
         },
     }
     return summary
-
-
-def _build_formal_reference_compare_candidate(
-    *,
-    runtime_dir: Path,
-    trader_type: str,
-    as_of_date: str,
-) -> JsonDict | None:
-    yyyymmdd = str(as_of_date).replace("-", "")
-
-    def _append_path(candidates: list[Path], raw: object) -> None:
-        resolved = _resolve_existing_path(str(raw or "").strip())
-        if isinstance(resolved, Path) and resolved.exists():
-            candidates.append(resolved)
-
-    def _append_runtime_report_path(candidates: list[Path], raw: object) -> None:
-        resolved = _resolve_existing_path(str(raw or "").strip())
-        if not isinstance(resolved, Path) or not resolved.exists():
-            return
-        payload = _read_json_dict(resolved)
-        _append_path(candidates, payload.get("report_last_path"))
-
-    replay_report_candidates: list[Path] = []
-    _append_runtime_report_path(
-        replay_report_candidates,
-        runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{yyyymmdd}_200kacct.json",
-    )
-    _append_path(
-        replay_report_candidates,
-        runtime_dir / f"production_aligned_replay_last__research_current_incumbents_fair25d_{yyyymmdd}_200kacct.json",
-    )
-    _append_runtime_report_path(
-        replay_report_candidates,
-        runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{yyyymmdd}.json",
-    )
-    _append_path(
-        replay_report_candidates,
-        runtime_dir / f"production_aligned_replay_last__research_current_incumbents_fair25d_{yyyymmdd}.json",
-    )
-
-    report_payload: JsonDict = {}
-    offline_eval_payload: JsonDict = {}
-    fairness_raw: object = {}
-    seen_report_paths: set[str] = set()
-    for replay_report_path in replay_report_candidates:
-        report_key = str(replay_report_path.as_posix())
-        if report_key in seen_report_paths:
-            continue
-        seen_report_paths.add(report_key)
-        candidate_report = _read_json_dict(replay_report_path)
-        candidate_results = _dict_value(candidate_report, "results")
-        if str(candidate_report.get("status") or "").strip().lower() not in {"ok", "partial_error"}:
-            continue
-        execution_alignment = _dict_value(
-            _dict_value(candidate_results, "lane_comparability_evidence"),
-            "actual_execution_alignment",
-        )
-        if (
-            str(execution_alignment.get("status") or "") != "ok"
-            or _int_or_default(execution_alignment.get("checked_execution_day_count"), -1) != 25
-            or execution_alignment.get("execution_identity_scopes")
-            != [NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2]
-        ):
-            continue
-        if str(_dict_value(candidate_results, "current_incumbents_validation").get("status") or "") == "error":
-            continue
-        candidate_fairness = resolve_replay_window_coverage_facts(candidate_results)
-        if not bool(candidate_fairness.get("can_be_used_for_replace_decision")):
-            continue
-        offline_eval_replay = _dict_value(candidate_results, "offline_eval_replay")
-        replay_items = _list_value(offline_eval_replay, "items")
-        candidate_offline_eval: JsonDict = {}
-        if isinstance(replay_items, list):
-            for item in reversed(replay_items):
-                if not isinstance(item, dict):
-                    continue
-                artifacts = _dict_value(item, "artifacts")
-                _, candidate_report, _ = resolve_offline_eval_artifact_path(
-                    artifacts,
-                    view="active",
-                )
-                if candidate_report:
-                    candidate_offline_eval = candidate_report
-                    break
-        if not candidate_offline_eval:
-            candidate_offline_eval = {}
-        if not candidate_offline_eval:
-            continue
-        result_payloads = _dict_value(candidate_offline_eval, "results")
-        result_payload_raw = candidate_offline_eval.get(f"{str(trader_type)}__25")
-        nested_result_payload_raw = result_payloads.get(f"{str(trader_type)}__25")
-        result_payload = result_payload_raw if isinstance(result_payload_raw, dict) else nested_result_payload_raw if isinstance(nested_result_payload_raw, dict) else {}
-        if str(result_payload.get("window_end") or candidate_offline_eval.get("window_end") or "") != str(as_of_date):
-            continue
-        if float(result_payload.get("plan_coverage_ratio") or 0.0) < 1.0:
-            continue
-        report_payload = candidate_report
-        offline_eval_payload = candidate_offline_eval
-        fairness_raw = candidate_fairness
-        break
-    if not offline_eval_payload:
-        return None
-    registry_payload = _read_json_dict(runtime_dir / "trader_rl_incumbent_registry.json")
-    incumbents = _dict_value(registry_payload, "incumbents")
-    incumbent_raw = incumbents.get(str(trader_type))
-    incumbent_entry = incumbent_raw if isinstance(incumbent_raw, dict) else {}
-    artifact_id = str(incumbent_entry.get("artifact_id") or "")
-    fair_summary = _build_formal_reference_compare_summary(
-        offline_eval_payload=offline_eval_payload,
-        trader_type=str(trader_type),
-        artifact_id=str(artifact_id),
-        fairness_window_qualification=fairness_raw if isinstance(fairness_raw, dict) else {},
-        replay_report=report_payload,
-        formal_reference_eval={
-            "status": "reference_loaded",
-            "reason": "current_incumbent_fairness_loaded",
-            "source": "research_current_incumbents_fair25d",
-        },
-    )
-    return {
-        "artifact_id": str(artifact_id),
-        "manifest_path": str(incumbent_entry.get("manifest_path") or ""),
-        "summary": dict(fair_summary),
-        "compare_score": None,
-    }
 
 
 def _extract_replay_offline_eval(

@@ -810,6 +810,7 @@ def run_scheduled_market_env_training_job(
             model_feature_count=int(len(get_market_env_model_feature_names(profile=feature_profile))),
             pointer_path=pointer_path,
             update_pointer=registration_mode != "historical_pit_model",
+            validate_trade_date_coverage=True,
         )
         manifest.metadata["daily_facts_cache"] = dict(daily_facts_cache)
         _flush_manifest()

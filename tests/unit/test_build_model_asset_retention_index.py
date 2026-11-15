@@ -11,12 +11,80 @@ import os
 from pathlib import Path
 from typing import cast
 
-from tools.build_model_asset_retention_index import build_index
+from tools.build_model_asset_retention_index import (
+    _collect_training_manifest_candidate_references,
+    _reference_rows_by_asset,
+    build_index,
+)
 
 
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_reference_rows_by_asset_matches_exact_and_descendant_paths() -> None:
+    rows = {
+        "runtime_data/training_runs/run1/manifest.json": [{"source_path": "job.json"}],
+        "runtime_data/training_runs/run10/manifest.json": [{"source_path": "other.json"}],
+        "models/current.pkl": [{"source_path": "registry.json"}],
+    }
+
+    indexed = _reference_rows_by_asset(
+        asset_paths={
+            "runtime_data/training_runs/run1",
+            "runtime_data/training_runs/run10",
+            "models/current.pkl",
+            "models/current.pkl.backup",
+        },
+        references=rows,
+    )
+
+    assert indexed["runtime_data/training_runs/run1"] == rows[
+        "runtime_data/training_runs/run1/manifest.json"
+    ]
+    assert indexed["runtime_data/training_runs/run10"] == rows[
+        "runtime_data/training_runs/run10/manifest.json"
+    ]
+    assert indexed["models/current.pkl"] == rows["models/current.pkl"]
+    assert indexed["models/current.pkl.backup"] == []
+
+
+def test_candidate_references_match_overlapping_candidates_and_ignore_replay_self_reference(
+    tmp_path: Path,
+) -> None:
+    parent = "runtime_data/research_accounts/account_demo"
+    child = f"{parent}/snapshot"
+    replay_root = "runtime_data/production_aligned_replay_history__demo"
+    job = tmp_path / "runtime_data" / "research_runner" / "jobs" / "job.json"
+    replay_report = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_history__demo"
+        / "account_demo"
+        / "report.json"
+    )
+    _write_json(job, {"references": [parent, child]})
+    _write_json(replay_report, {"replay_root": replay_root})
+
+    references = _collect_training_manifest_candidate_references(
+        project_root=tmp_path,
+        candidate_paths={parent, child, replay_root},
+    )
+
+    assert references[parent] == [
+        {
+            "source_path": "runtime_data/research_runner/jobs/job.json",
+            "source_type": "research_job_candidate_reference",
+        }
+    ]
+    assert references[child] == [
+        {
+            "source_path": "runtime_data/research_runner/jobs/job.json",
+            "source_type": "research_job_candidate_reference",
+        }
+    ]
+    assert replay_root not in references
 
 
 def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Path) -> None:
@@ -547,6 +615,34 @@ def test_build_index_reverse_checks_research_selector_snapshots(tmp_path: Path) 
         {
             "source_path": snapshot.relative_to(tmp_path).as_posix(),
             "source_type": "research_selector_snapshot_reference",
+        }
+    ]
+
+
+def test_build_index_protects_running_prequential_checkpoint(tmp_path: Path) -> None:
+    candidate = tmp_path / "runtime_data" / "stock_selector_prequential_oos" / "running_evidence"
+    newer = [
+        tmp_path / "runtime_data" / "stock_selector_prequential_oos" / f"newer_{index}"
+        for index in range(4)
+    ]
+    for index, path in enumerate((candidate, *newer), start=1):
+        path.mkdir(parents=True, exist_ok=True)
+        os.utime(path, (1000 + index, 1000 + index))
+    checkpoint = candidate / "run_state__snapshot_demo.json"
+    _write_json(checkpoint, {"status": "running", "evidence_id": "running_evidence"})
+
+    payload = build_index(tmp_path)
+    row = next(
+        item
+        for item in payload["families"]["stock_selector_prequential_oos"]["assets"]
+        if item["path"] == candidate.relative_to(tmp_path).as_posix()
+    )
+
+    assert row["status"] == "historical_reference_rebuildable"
+    assert row["references"] == [
+        {
+            "source_path": checkpoint.relative_to(tmp_path).as_posix(),
+            "source_type": "running_prequential_checkpoint",
         }
     ]
 

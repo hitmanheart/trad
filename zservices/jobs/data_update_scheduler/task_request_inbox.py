@@ -1266,9 +1266,16 @@ def process_task_request_inbox(
                     workflow_id = f"weekly_lgbm_training_manual_{rid[:8]}"
                 raw_training_metadata = _dict_or_empty(payload.get("lgbm_training_metadata"))
                 evidence_path = str(raw_training_metadata.get("prequential_oos_evidence_path") or "").strip()
-                lgbm_training_metadata = (
-                    {"prequential_oos_evidence_path": evidence_path} if evidence_path else {}
-                )
+                lgbm_training_metadata = {}
+                if evidence_path:
+                    lgbm_training_metadata["prequential_oos_evidence_path"] = evidence_path
+                    for key in (
+                        "prequential_oos_evidence_request_id",
+                        "prequential_oos_evidence_research_run_id",
+                    ):
+                        binding_value = str(raw_training_metadata.get(key) or "").strip()
+                        if binding_value:
+                            lgbm_training_metadata[key] = binding_value
                 created_workflow_id = _create_weekly_lgbm_training_workflow(
                     scheduler,
                     workflow_id=workflow_id,
@@ -1377,6 +1384,7 @@ def process_task_request_inbox(
                             "lookahead_group_count": lookahead_group_count,
                             "estimated_duration_minutes": estimated_duration_minutes,
                             "task_timeout_seconds": task_timeout_seconds,
+                            "allow_timeout_continuation": payload.get("allow_timeout_continuation") is True,
                         },
                     )
                 )
