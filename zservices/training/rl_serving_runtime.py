@@ -24,6 +24,7 @@ from share.contracts.market_env_contracts import (
 )
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -770,6 +771,7 @@ def _resolve_observation_contract(*, meta: Mapping[str, object], signature: Mapp
         enable_market_env_global_once=bool(profile.get("enable_market_env_global_once")),
         enable_holding_age_context=bool(profile.get("enable_holding_age_context")),
         enable_execution_lot_context=bool(profile.get("enable_execution_lot_context")),
+        enable_execution_quantity_context=bool(profile.get("enable_execution_quantity_context")),
         enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             profile.get("enable_distribution_risk_candidate_features")
@@ -809,6 +811,7 @@ def _resolve_serving_observation_switches(
         "enable_market_env_global_once": None,
         "enable_holding_age_context": "seat_holding_age_context",
         "enable_execution_lot_context": "seat_execution_lot_context",
+        "enable_execution_quantity_context": None,
         "enable_stock_behavior_features": "stock_behavior",
         "enable_distribution_risk_candidate_features": "distribution_risk_candidate",
     }
@@ -818,14 +821,21 @@ def _resolve_serving_observation_switches(
     }
     if switches["enable_execution_lot_context"] != bool(profile.get("enable_execution_lot_context")):
         raise TraderRlServingRuntimeError("execution_lot_context_requires_candidate_profile")
+    if switches["enable_execution_quantity_context"] != bool(profile.get("enable_execution_quantity_context")):
+        raise TraderRlServingRuntimeError("execution_quantity_context_requires_candidate_profile")
     contract_schema = str(contract.get("schema_version") or "").strip()
+    expected_quantity_schema = (
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+        if switches["enable_execution_quantity_context"]
+        else RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    )
     if (
         switches["enable_execution_lot_context"] and contract_schema
-        and contract_schema != RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+        and contract_schema != expected_quantity_schema
     ):
         raise TraderRlServingRuntimeError(
             f"signature_mismatch:observation_schema_version:contract={contract_schema}:"
-            f"profile={RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE}"
+            f"profile={expected_quantity_schema}"
         )
     return switches
 
@@ -882,7 +892,10 @@ def _validate_formal_serving_observation_schema(
     safe_meta = _as_dict(meta)
     metadata_schema = str(safe_meta.get("observation_schema_version") or "").strip()
     if (
-        metadata_schema == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+        metadata_schema in {
+            RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+            RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        }
         and effective_schema != metadata_schema
     ):
         raise TraderRlServingRuntimeError(
@@ -903,6 +916,7 @@ def _validate_formal_serving_observation_schema(
             str(RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE),
             str(RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE),
             str(RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE),
+            str(RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE),
         }
         and authorized_schema == effective_schema
         and str(safe_meta.get("training_release_lane") or "").strip().lower() == "research_only"
@@ -1073,6 +1087,7 @@ def _build_runtime_env(
         enable_market_env_global_once=bool(observation_switches.get("enable_market_env_global_once")),
         enable_holding_age_context=bool(observation_switches.get("enable_holding_age_context")),
         enable_execution_lot_context=bool(observation_switches.get("enable_execution_lot_context")),
+        enable_execution_quantity_context=bool(observation_switches.get("enable_execution_quantity_context")),
         enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
         enable_distribution_risk_candidate_features=bool(
             observation_switches.get("enable_distribution_risk_candidate_features")

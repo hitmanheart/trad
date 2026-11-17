@@ -79,6 +79,7 @@ from zservices.training.rl_training_runtime_data import (
     _validate_stage2_selector_model_time_boundary,
     _validate_stage2_selection_snapshot_alignment,
 )
+from zservices.governance.version_control import fingerprint_python_release_tree
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
     _is_reward_contract_only_mismatch,
@@ -169,11 +170,17 @@ def test_real_run_binds_initial_risk_config_to_learning_and_eval_envs(
     assert RiskManager().config["max_position_size"] == 0.1
 
 
+@pytest.mark.parametrize(
+    "schema,quantity_context",
+    [
+        ("d1_observation_v13_execution_lot_candidate", False),
+        ("d1_observation_v14_execution_quantity_candidate", True),
+    ],
+)
 def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema: str, quantity_context: bool,
 ) -> None:
     import zservices.training.rl_training_runtime as runtime
-    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
 
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
@@ -204,6 +211,7 @@ def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_mani
 
     def setup(**kwargs):
         assert kwargs["enable_execution_lot_context"] is True
+        assert kwargs["enable_execution_quantity_context"] is quantity_context
         assert kwargs["enable_holding_age_context"] is False
         meta = kwargs["meta"]
         meta["market_env_features"] = {
@@ -232,13 +240,16 @@ def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_mani
 
     def instantiate(config):
         assert config["kwargs"]["enable_execution_lot_context"] is True
+        assert config["kwargs"]["enable_execution_quantity_context"] is quantity_context
         env = original_instantiate(config)
         environments.append(env)
         return env
 
     def evaluate(*, runtime_context):
         assert runtime_context["enable_execution_lot_context"] is True
+        assert runtime_context["enable_execution_quantity_context"] is quantity_context
         assert runtime_context["training_env_common_kwargs"]["enable_execution_lot_context"] is True
+        assert runtime_context["training_env_common_kwargs"]["enable_execution_quantity_context"] is quantity_context
         stages.append("post_eval")
         return original_eval(runtime_context=runtime_context)
 
@@ -248,7 +259,7 @@ def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_mani
     result = _run_training_runtime_job(
         trader_type="stable", runtime_dir=runtime_dir, data_root=data_root, universe_symbols=symbols,
         extra_metadata={
-            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+            "observation_schema_version": schema,
             "enable_sector_features": True, "enable_cyq_features": True,
             "market_env_model_version_id": "isolated_transport_fixture",
             "training_release_lane": "research_only", "registry_write_enabled": False,
@@ -259,16 +270,20 @@ def test_execution_lot_candidate_real_run_wires_preparation_stages_eval_and_mani
     manifest_path, manifest = _load_manifest_from_result(result)
     meta = _manifest_metadata(manifest)
     contract = meta["observation_contract"]
-    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    assert contract["schema_version"] == schema
     assert contract["enable_execution_lot_context"] is True
+    assert contract["enable_execution_quantity_context"] is quantity_context
     assert meta["enable_execution_lot_context"] is True
+    assert meta["enable_execution_quantity_context"] is quantity_context
     assert meta["enable_holding_age_context"] is False
     assert stages == ["prepared", "post_eval"]
     assert len(environments) >= 3
     assert all(env._enable_execution_lot_context for env in environments)
+    assert all(env._enable_execution_quantity_context is quantity_context for env in environments)
     shadow = json.loads((manifest_path.parent / "learning_fields_shadow.json").read_text(encoding="utf-8"))
-    assert shadow["observation_contract"]["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    assert shadow["observation_contract"]["schema_version"] == schema
     assert shadow["observation_contract"]["enable_execution_lot_context"] is True
+    assert shadow["observation_contract"]["enable_execution_quantity_context"] is quantity_context
     assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
 
 
@@ -1814,6 +1829,42 @@ def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_p
     assert bool(contract.get("enable_distribution_risk_candidate_features")) is True
     assert int((contract.get("feature_group_counts") or {}).get("distribution_risk_candidate") or 0) == 6
     assert "distribution_risk_score" in list((contract.get("feature_groups") or {}).get("distribution_risk_candidate") or [])
+
+
+def test_rl_training_runtime_manifest_records_runtime_code_identity(tmp_path: Path) -> None:
+    _data_root, _runtime_dir, _symbols, result = _run_training_fixture(tmp_path)
+    _manifest_path, manifest = _load_manifest_from_result(result)
+    metadata = _manifest_metadata(manifest)
+    identity = metadata.get("runtime_code_identity")
+
+    assert isinstance(identity, dict)
+    assert identity.get("status") == "ok"
+    assert identity.get("algorithm") == "python_release_tree_content_sha256_v6"
+    assert identity.get("source_root")
+    assert identity.get("sha256")
+    assert len(str(identity.get("sha256"))) == 64
+    assert int(identity.get("python_file_count") or 0) > 0
+
+
+def test_python_release_tree_fingerprint_tracks_runtime_source_only(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    runtime = source / "runtime_data"
+    runtime.mkdir()
+    runtime_file = runtime / "ignored.py"
+    runtime_file.write_text("runtime = 1\\n", encoding="utf-8")
+    source_file = source / "module.py"
+    source_file.write_text("value = 1\\n", encoding="utf-8")
+
+    initial_digest, initial_count = fingerprint_python_release_tree(source_root=source)
+    runtime_file.write_text("runtime = 2\\n", encoding="utf-8")
+    runtime_digest, runtime_count = fingerprint_python_release_tree(source_root=source)
+    source_file.write_text("value = 2\\n", encoding="utf-8")
+    changed_digest, changed_count = fingerprint_python_release_tree(source_root=source)
+
+    assert (initial_digest, initial_count) == (runtime_digest, runtime_count)
+    assert changed_digest != initial_digest
+    assert changed_count == 1
 
 
 def test_rl_training_runtime_persists_step_cyclic_permutation_identity(tmp_path: Path) -> None:
@@ -6913,12 +6964,12 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
     assert not str((meta or {}).get("incumbent_registry_path") or "").strip()
     registry_gate = (meta or {}).get("registry_write_gate") if isinstance(meta, dict) else {}
     assert bool((registry_gate or {}).get("allowed")) is False
-    assert str((registry_gate or {}).get("reason") or "") == "compare_summary_not_ready"
+    assert str((registry_gate or {}).get("reason") or "") == "formal_challenger_policy_raw_qualification_missing"
     assert bool((meta or {}).get("registry_write_skipped")) is True
-    assert str((meta or {}).get("registry_write_skip_reason") or "") == "compare_summary_not_ready"
+    assert str((meta or {}).get("registry_write_skip_reason") or "") == "formal_challenger_policy_raw_qualification_missing"
     serving_snapshots = (meta or {}).get("serving_model_snapshots") if isinstance(meta, dict) else {}
     assert str((serving_snapshots or {}).get("status") or "") == "skipped"
-    assert str((serving_snapshots or {}).get("reason") or "") == "compare_summary_not_ready"
+    assert str((serving_snapshots or {}).get("reason") or "") == "formal_challenger_policy_raw_qualification_missing"
 
 
 def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not_ready(
@@ -6961,7 +7012,7 @@ def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not
     assert str((details or {}).get("event") or "") == "registry_write_gate_blocked"
     assert str((details or {}).get("trace_id") or "") == "test-trace-id"
     gate = (details or {}).get("gate") if isinstance((details or {}).get("gate"), dict) else {}
-    assert str((gate or {}).get("reason") or "") == "compare_summary_not_ready"
+    assert str((gate or {}).get("reason") or "") == "formal_challenger_policy_raw_qualification_missing"
 
 
 def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: Path, monkeypatch) -> None:

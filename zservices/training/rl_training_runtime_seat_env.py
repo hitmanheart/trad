@@ -295,6 +295,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         enable_market_env_global_once: bool = False,
         enable_holding_age_context: bool = False,
         enable_execution_lot_context: bool = False,
+        enable_execution_quantity_context: bool = False,
         enable_stock_behavior_features: bool = False,
         enable_distribution_risk_candidate_features: bool = False,
         fundamental_analyzer: object | None = None,
@@ -411,7 +412,10 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             enable_market_env_global_once and self._enable_market_env_features
         )
         self._enable_holding_age_context = bool(enable_holding_age_context)
-        self._enable_execution_lot_context = bool(enable_execution_lot_context)
+        self._enable_execution_quantity_context = bool(enable_execution_quantity_context)
+        self._enable_execution_lot_context = bool(
+            enable_execution_lot_context or self._enable_execution_quantity_context
+        )
         if self._enable_execution_lot_context and (
             self._enable_holding_age_context or not self._enable_market_env_global_once
         ):
@@ -1499,7 +1503,12 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             build_slot_position_context_features_fn=self._build_slot_position_context_features,
             positions=self._positions,
             get_step_price_fn=self._get_step_price,
-            execution_lot_size=_A_SHARE_BUY_LOT_SIZE if self._enable_execution_lot_context else None,
+            execution_lot_size=(
+                _A_SHARE_BUY_LOT_SIZE
+                if self._enable_execution_lot_context and not self._enable_execution_quantity_context
+                else None
+            ),
+            execution_quantity_rule=bool(self._enable_execution_quantity_context),
         )
 
     def _build_slot_position_context_features_from_view(

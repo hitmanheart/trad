@@ -117,7 +117,7 @@ _R1_FUTURE_RETURN_HORIZONS = (5, 10, 12, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
-_SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION = "shared_dataset_scan_checkpoint_v1"
+_SHARED_SCAN_CHECKPOINT_SCHEMA_VERSION = "shared_dataset_scan_checkpoint_v2_fina_pit_identity"
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
 _V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
@@ -2536,6 +2536,12 @@ def build_ssot_ranker_datasets_shared_scan(
             stats["market_env_daily_facts_binding"] = dict(
                 market_env_daily_facts_binding
             )
+            source_identity = getattr(fina_provider, "source_identity", None)
+            stats["fina_indicator_pit_source_identity"] = (
+                dict(source_identity)
+                if want_v4 and isinstance(source_identity, Mapping)
+                else {"status": "unavailable" if want_v4 else "not_used"}
+            )
     sector_summary_frame = support_context["sector_summary_frame"]
     sector_summary_row_by_date = support_context["sector_summary_row_by_date"]
     structure_intent_by_date = support_context["structure_intent_by_date"]
@@ -2556,6 +2562,11 @@ def build_ssot_ranker_datasets_shared_scan(
         "stock_daily_files": _shared_scan_checkpoint_file_identity(paths),
         "market_env_model_version_id": str(market_env_model_version_id or ""),
         "market_env_daily_facts_binding": dict(market_env_daily_facts_binding),
+        "fina_indicator_pit_source_identity": dict(
+            _dict_str_any(
+                stats_by_trader[sorted(req_by_trader)[0]].get("fina_indicator_pit_source_identity")
+            )
+        ),
         "industry_code_map": dict(industry_code_map),
         "feature_flags": dict(feature_flags),
     }
@@ -3608,6 +3619,12 @@ def iter_ssot_cross_section_ranker_groups(
         market_env_frame = support_context["market_env_frame"]
         stats["market_env_daily_facts_binding"] = dict(
             support_context["market_env_daily_facts_binding"]
+        )
+        source_identity = getattr(fina_provider, "source_identity", None)
+        stats["fina_indicator_pit_source_identity"] = (
+            dict(source_identity)
+            if want_v4 and isinstance(source_identity, Mapping)
+            else {"status": "unavailable" if want_v4 else "not_used"}
         )
         sector_summary_frame = support_context["sector_summary_frame"]
         structure_intent_by_date = support_context["structure_intent_by_date"]

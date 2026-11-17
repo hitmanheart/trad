@@ -4407,8 +4407,13 @@ def _execution_alignment_fixture(
         execution_date="2026-01-06",
     )
     shared_identity = _shared_execution_identity(svc)
+    identity_market_snapshot = (
+        frozen_market_snapshot
+        if hash_full_snapshot or identity_scope != "named_seat_execution_input_sha256_v1"
+        else execution_market_snapshot
+    )
     identity_body = _build_execution_input_identity(
-        market_snapshot=(frozen_market_snapshot if hash_full_snapshot else execution_market_snapshot),
+        market_snapshot=identity_market_snapshot,
         parsed_orders=[{
             "source_index": 0, "symbol": "000001.SZ", "side": "buy",
             "seat_id": "stable", "owner_trader": "stable",
@@ -4471,7 +4476,7 @@ def test_lane_comparability_evidence_binds_actual_plan_set(tmp_path: Path) -> No
     }
 
 
-def test_formal_lane_comparability_ignores_unordered_frozen_symbol_changes(
+def test_formal_lane_comparability_rejects_unordered_frozen_symbol_changes(
     tmp_path: Path,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
@@ -4495,11 +4500,13 @@ def test_formal_lane_comparability_ignores_unordered_frozen_symbol_changes(
     )
 
     alignment = _require_json_path(evidence, "actual_execution_alignment")
-    assert alignment["status"] == "ok"
-    assert _require_json_list(alignment["reasons"]) == []
+    assert alignment["status"] == "incomplete"
+    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
+        alignment["reasons"]
+    )
 
 
-def test_policy_raw_lane_comparability_ignores_unordered_frozen_symbol_changes(
+def test_policy_raw_lane_comparability_rejects_unordered_frozen_symbol_changes(
     tmp_path: Path,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
@@ -4523,8 +4530,10 @@ def test_policy_raw_lane_comparability_ignores_unordered_frozen_symbol_changes(
     )
 
     alignment = _require_json_path(evidence, "actual_execution_alignment")
-    assert alignment["status"] == "ok"
-    assert _require_json_list(alignment["reasons"]) == []
+    assert alignment["status"] == "incomplete"
+    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
+        alignment["reasons"]
+    )
 
 
 @pytest.mark.parametrize("hash_full_snapshot", [False, True])
@@ -4626,6 +4635,44 @@ def test_lane_comparability_rejects_frozen_symbol_drift(
     alignment = _require_json_path(evidence, "actual_execution_alignment")
     assert alignment["status"] == "incomplete"
     assert reason in _require_json_list(alignment["reasons"])
+
+
+def test_lane_comparability_rejects_v2_full_daily_digest_drift(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    _write_lane_plan(tmp_path)
+    shared_identity, market_snapshot, backfill = _execution_alignment_fixture(svc)
+    rolling = _require_json_path(backfill, "rolling_research_account")
+    rows = _require_json_list(rolling["execution_days"])
+    execution_row = _require_json_dict(rows[0])
+    identity = _require_json_dict(execution_row["execution_input_identity"])
+    assert identity["identity_scope"] == "named_seat_execution_input_sha256_v2"
+    identity["daily_digest"] = "0" * 64
+    identity_body = dict(identity)
+    identity_body.pop("digest", None)
+    identity["digest"] = svc._canonical_payload_digest(identity_body)
+    execution_row["execution_input_identity"] = identity
+    rows[0] = execution_row
+    rolling["execution_days"] = rows
+    backfill["rolling_research_account"] = rolling
+
+    evidence = svc._build_lane_comparability_evidence(
+        lane_id="R",
+        shared_execution_condition_identity=shared_identity,
+        frozen_market_snapshots_by_execution_date={"2026-01-06": market_snapshot},
+        backfill_summary=backfill,
+        plan_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06"],
+        trader_types=["stable"],
+    )
+
+    alignment = _require_json_path(evidence, "actual_execution_alignment")
+    assert alignment["status"] == "incomplete"
+    assert "shared_execution_condition_changed:2026-01-06:daily_digest" in _require_json_list(
+        alignment["reasons"]
+    )
 
 
 def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbols(

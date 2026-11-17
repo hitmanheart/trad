@@ -13,8 +13,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -126,33 +129,67 @@ def get_fina_indicator_pit_path(*, as_of_date: str, data_root: Path | None = Non
 
 def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.DataFrame:
     """一次性加载并规范化季度财务原始表，供 PIT provider / builder 复用。"""
+    frame, identity = _load_fina_indicator_quarterly_source(data_root=data_root)
+    frame.attrs["fina_indicator_pit_source_identity"] = identity
+    return frame
+
+
+def _load_fina_indicator_quarterly_source(*, data_root: Path | None = None) -> tuple[pd.DataFrame, JsonDict]:
+    """Parse and identify the exact bytes used for the in-memory PIT source."""
     spec = FinaIndicatorPitSpec()
     root = data_root or _path_manager().get_data_dir("raw")
     quarterly_dir = root / spec.quarterly_rel_dir
     files = sorted(quarterly_dir.glob(spec.quarterly_glob))
-    if not files:
-        return pd.DataFrame()
-
     parts: list[pd.DataFrame] = []
+    file_identities: list[JsonDict] = []
     for fp in files:
         try:
-            df = pd.read_csv(fp)
-        except (OSError, UnicodeDecodeError, pd.errors.ParserError, ValueError):
+            raw = fp.read_bytes()
+        except OSError:
+            file_identities.append({"name": fp.name, "status": "unreadable"})
             continue
+        file_identity: JsonDict = {
+            "name": fp.name,
+            "size_bytes": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+        try:
+            df = pd.read_csv(io.BytesIO(raw))
+        except pd.errors.EmptyDataError:
+            file_identity["status"] = "empty"
+            file_identities.append(file_identity)
+            continue
+        except (UnicodeDecodeError, pd.errors.ParserError, ValueError):
+            file_identity["status"] = "invalid"
+            file_identities.append(file_identity)
+            continue
+        file_identity["status"] = "parsed" if not df.empty else "empty"
+        file_identities.append(file_identity)
         if isinstance(df, pd.DataFrame) and not df.empty:
             parts.append(df)
 
+    failed_files = any(str(item.get("status")) in {"unreadable", "invalid"} for item in file_identities)
+    status = "partial" if failed_files else "available" if parts else "missing" if not files else "empty"
+    identity_body: JsonDict = {
+        "identity_scope": "fina_indicator_quarterly_source_bytes_v1",
+        "status": status,
+        "file_count": len(files),
+        "files": file_identities,
+    }
+    identity_body["digest"] = hashlib.sha256(
+        json.dumps(identity_body, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
     if not parts:
-        return pd.DataFrame()
+        return pd.DataFrame(), identity_body
 
     all_df = pd.concat(parts, ignore_index=True)
     if all_df.empty:
-        return pd.DataFrame()
+        return pd.DataFrame(), identity_body
 
     if "symbol" not in all_df.columns and "ts_code" in all_df.columns:
         all_df = all_df.rename(columns={"ts_code": "symbol"})
     if "symbol" not in all_df.columns:
-        return pd.DataFrame()
+        return pd.DataFrame(), identity_body
 
     all_df["symbol"] = all_df["symbol"].astype(str)
     for c in ("ann_date", "end_date"):
@@ -160,18 +197,18 @@ def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.
             all_df[c] = _normalize_yyyymmdd_series(all_df[c])
 
     if "ann_date" not in all_df.columns or "end_date" not in all_df.columns:
-        return pd.DataFrame()
+        return pd.DataFrame(), identity_body
 
     ok_ann = all_df["ann_date"].astype(str).map(_is_yyyymmdd)
     ok_end = all_df["end_date"].astype(str).map(_is_yyyymmdd)
     all_df = all_df.loc[ok_ann & ok_end].copy()
     if all_df.empty:
-        return pd.DataFrame()
+        return pd.DataFrame(), identity_body
 
     keep_cols = [c for c in _FINA_PIT_KEEP_COLS if c in all_df.columns]
     if "symbol" not in keep_cols or "ann_date" not in keep_cols or "end_date" not in keep_cols:
-        return pd.DataFrame()
-    return all_df[keep_cols].sort_values(by=["ann_date", "end_date", "symbol"], kind="mergesort").reset_index(drop=True)
+        return pd.DataFrame(), identity_body
+    return all_df[keep_cols].sort_values(by=["ann_date", "end_date", "symbol"], kind="mergesort").reset_index(drop=True), identity_body
 
 
 class FinaIndicatorPitProvider:
@@ -183,7 +220,17 @@ class FinaIndicatorPitProvider:
         data_root: Path | None = None,
         quarterly_df: pd.DataFrame | None = None,
     ) -> None:
-        base = quarterly_df if isinstance(quarterly_df, pd.DataFrame) else load_fina_indicator_quarterly_frame(data_root=data_root)
+        if isinstance(quarterly_df, pd.DataFrame):
+            base = quarterly_df
+            self.source_identity: JsonDict = {"status": "unavailable", "reason": "injected_frame"}
+        else:
+            base = load_fina_indicator_quarterly_frame(data_root=data_root)
+            identity = base.attrs.get("fina_indicator_pit_source_identity")
+            self.source_identity = (
+                dict(identity)
+                if isinstance(identity, Mapping)
+                else {"status": "unavailable", "reason": "source_identity_missing"}
+            )
         self._base = base if isinstance(base, pd.DataFrame) else pd.DataFrame()
         self._rows: list[JsonDict] = (
             [{str(key): value for key, value in row.items()} for row in self._base.to_dict(orient="records")]

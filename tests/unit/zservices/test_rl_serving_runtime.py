@@ -1854,7 +1854,17 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
 
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
     plan_date = "2026-09-07"
-    dates = pd.bdate_range("2025-01-01", "2026-10-22")
+    calendar = pd.read_csv(
+        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
+    )
+    dates = pd.to_datetime(
+        calendar.loc[
+            (calendar["is_open"] == "1")
+            & calendar["cal_date"].between("20250101", "20261022"),
+            "cal_date",
+        ],
+        format="%Y%m%d",
+    )
     facts_path = tmp_path / "market_env_daily_facts__000001.SH__market-v1.csv"
     source = pd.DataFrame({
         "trade_date": dates,
@@ -1883,8 +1893,11 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
         entries[trader] = {"manifest_path": str(manifest_path)}
     registry_path = tmp_path / "registry.json"
     registry_path.write_text(json.dumps({"incumbents": entries}), encoding="utf-8")
-    price_dates = pd.bdate_range("2026-03-11", plan_date)
-    price_frame = pd.DataFrame({"date": price_dates, "close": 10.0}, index=price_dates)
+    price_dates = dates.loc[
+        (dates >= pd.Timestamp("2026-03-11"))
+        & (dates <= pd.Timestamp(plan_date))
+    ]
+    price_frame = pd.DataFrame({"date": price_dates.to_numpy(), "close": 10.0}, index=price_dates)
     original_price_frame = price_frame.copy(deep=True)
     switches = {"enable_market_env_features": True}
     with freeze_replay_bound_market_env_inputs(
@@ -1925,7 +1938,17 @@ def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
     model_version = "market-v1"
     facts_path = tmp_path / f"market_env_daily_facts__000001.SH__{model_version}.csv"
-    dates = pd.bdate_range("2025-01-01", "2026-10-22")
+    calendar = pd.read_csv(
+        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
+    )
+    dates = pd.to_datetime(
+        calendar.loc[
+            (calendar["is_open"] == "1")
+            & calendar["cal_date"].between("20250101", "20261022"),
+            "cal_date",
+        ],
+        format="%Y%m%d",
+    )
     pd.DataFrame(
         {
             "trade_date": dates,
@@ -1951,8 +1974,11 @@ def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
         json.dumps({"incumbents": {"stable": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
-    price_dates = pd.bdate_range("2026-03-11", "2026-09-07")
-    price_frame = pd.DataFrame({"date": price_dates, "close": 10.0}, index=price_dates)
+    price_dates = dates.loc[
+        (dates >= pd.Timestamp("2026-03-11"))
+        & (dates <= pd.Timestamp("2026-09-07"))
+    ]
+    price_frame = pd.DataFrame({"date": price_dates.to_numpy(), "close": 10.0}, index=price_dates)
     with freeze_replay_bound_market_env_inputs(
         registry_paths=[str(registry_path)],
         trader_types=["stable"],
@@ -2879,7 +2905,8 @@ def test_serving_observation_switch_group_fallback_preserves_precedence_and_orde
         "enable_sector_raw_facts", "enable_cyq_features", "enable_market_env_features",
         "enable_market_env_probe_features", "enable_market_env_raw_facts", "enable_market_env_raw_breadth",
         "enable_market_env_global_once", "enable_holding_age_context", "enable_execution_lot_context",
-        "enable_stock_behavior_features", "enable_distribution_risk_candidate_features",
+        "enable_execution_quantity_context", "enable_stock_behavior_features",
+        "enable_distribution_risk_candidate_features",
     ]
     contract["enable_sector_features"] = False
     assert runtime._resolve_serving_observation_switches(meta=meta, observation_contract=contract)["enable_sector_features"] is False
@@ -3981,6 +4008,70 @@ def test_execution_lot_serving_profile_and_contract_reach_real_environment(execu
     explicit_disabled = {**contract, "enable_execution_lot_context": False}
     with pytest.raises(runtime.TraderRlServingRuntimeError, match="execution_lot_context_requires_candidate_profile"):
         runtime._resolve_serving_observation_switches(meta=bundle["meta"], observation_contract=explicit_disabled)
+
+
+def test_execution_quantity_candidate_serving_is_research_only_and_uses_shared_rule(tmp_path, monkeypatch):
+    from share.contracts.model_version_contracts import (
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER,
+        get_rl_observation_schema_lifecycle_for_trader,
+    )
+    from zservices.training import rl_serving_runtime as runtime
+
+    schema = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    assert set(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER.values()) == {
+        "d1_observation_v11_global_market_env_candidate"
+    }
+    assert get_rl_observation_schema_lifecycle_for_trader(schema, trader_type="trend")["lifecycle"] == "candidate"
+    meta = {
+        "observation_schema_version": schema, "training_release_lane": "research_only",
+        "registry_write_enabled": False, "observation_schema_lifecycle": "candidate",
+        "window_size": 20, "seed": 42, "state_standardization_mode": "window",
+    }
+    signature = {
+        "observation_schema_version": schema, "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position", "seat_symbol_count": 8,
+    }
+    contract = runtime._resolve_observation_contract(meta=meta, signature=signature)
+    switches = runtime._resolve_serving_observation_switches(meta=meta, observation_contract=contract)
+    assert switches["enable_execution_quantity_context"] is True
+    assert contract["buy_quantity_contract_version"]
+    symbol = "688008.SH"
+    frame = _build_price_df([10.0] * 80)
+    bundle = {
+        "meta": meta,
+        "entry": {"trader_type": "trend"},
+        "observation_contract": contract,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "seat_symbol_count": 8,
+        "action_space_family": "continuous_target_position",
+    }
+    env = runtime._build_runtime_env(
+        bundle=bundle, active_symbols=[symbol], symbol_to_df={symbol: frame}, initial_balance=50_000.0,
+    )
+    names = contract["feature_names"]
+    observation, _ = env.reset(seed=0, options={"fixed_active_symbols": [symbol], "observation_only": True})
+    assert env._enable_execution_quantity_context is True
+    assert observation[names.index("slot0.slot_reference_buy_lot_nav_ratio")] == pytest.approx(0.04)
+    runtime._validate_formal_serving_observation_schema(
+        signature_summary={"observation_schema_version": schema}, meta=meta,
+        registry_path=tmp_path / "trader_rl_serving_registry_override.json",
+        research_experiment_flags={"research_only_observation_schema_version": schema},
+        trader_type="trend",
+    )
+    with pytest.raises(runtime.TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+        runtime._validate_formal_serving_observation_schema(
+            signature_summary={"observation_schema_version": schema}, meta=meta,
+            registry_path=tmp_path / "trader_rl_serving_registry.json",
+            research_experiment_flags={"research_only_observation_schema_version": schema},
+            trader_type="trend",
+        )
+    with pytest.raises(runtime.TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+        runtime._validate_formal_serving_observation_schema(
+            signature_summary={"observation_schema_version": schema}, meta=meta,
+            registry_path=tmp_path / "trader_rl_serving_registry_override.json",
+            trader_type="trend",
+        )
 
 
 @pytest.mark.parametrize("other_schema", ["d1_observation_v11_global_market_env_candidate", "d1_observation_v12_holding_age_candidate"])

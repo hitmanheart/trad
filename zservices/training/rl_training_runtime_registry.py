@@ -156,6 +156,7 @@ def _emit_registry_write_gate_audit(
     gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
     if str(gate.get("reason") or "") not in {
         "compare_summary_not_ready",
+        "formal_challenger_policy_raw_qualification_missing",
         "compare_baseline_as_of_date_mismatch",
         "formal_registry_expected_incumbent_missing",
         "formal_registry_incumbent_changed_before_publish",

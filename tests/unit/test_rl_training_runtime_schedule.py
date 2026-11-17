@@ -302,13 +302,50 @@ def test_policy_raw_bound_market_env_digest_is_order_stable_and_content_sensitiv
     assert resolve_policy_raw_bound_market_env_digest({"bound_market_env": changed}) != original
 
 
+@pytest.mark.parametrize(
+    ("fit_end", "expected"),
+    [("2026-10-11", True), ("2026-10-12", True), ("2026-10-13", False), ("", False)],
+)
+def test_policy_raw_bound_market_env_digest_requires_pit_model_cutoff(
+    fit_end: str,
+    expected: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paired = _bound_market_env_identity()
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_market_env_model_context",
+        lambda version_id: {
+            "status": "ready" if fit_end else "invalid",
+            "model_version_id": version_id,
+            "model_training_sample_end_date": fit_end,
+        },
+    )
+    compare = {
+        "bound_market_env": paired,
+        "compare_window_start": "2026-10-12",
+    }
+    digest = resolve_policy_raw_bound_market_env_digest(
+        compare,
+        evaluation_window_start=compare["compare_window_start"],
+    )
+    assert bool(digest) is expected
+
+
 @pytest.mark.parametrize("present", [True, False])
 @pytest.mark.parametrize("fairness", ["qualified", "denied", "missing", "nonbool", "incumbent_denied"])
 def test_policy_raw_repeat_preliminary_consumes_bound_market_env(
-    present: bool, fairness: str, tmp_path: Path,
+    present: bool, fairness: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
 
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_market_env_model_context",
+        lambda version_id: {
+            "status": "ready",
+            "model_version_id": version_id,
+            "model_training_sample_end_date": "2026-06-10",
+        },
+    )
     compare = _policy_raw_compare()
     if present:
         compare["bound_market_env"] = _bound_market_env_identity()

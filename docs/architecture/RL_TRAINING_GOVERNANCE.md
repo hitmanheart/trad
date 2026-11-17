@@ -44,7 +44,7 @@
 
 这三项只收敛事实生产和读取边界，不合并 F/A、recent F25D、双 seed、post-training OOS 的业务职责，也不改变 reward、selector、仓位、资金、执行或账户语义。旧历史产物继续只读，待消费者闭包和可恢复归档完成后再按类退役。
 
-6. **异常终局收口**：scheduler 启动恢复时，沿现有 `training_activity_runtime` 识别超过宽限期、无活动任务、训练锁已释放且未被当前 registry 引用的 `running` RL manifest；将其收敛为 `failed` 中断事实并写 runtime-only exception receipt。运行中若 D1 observation preflight 因数据不完整或校验失败而退出，必须沿同一 run 的现有失败终结器写入 failed manifest、progress、exception receipt 与 history；不得保留 `running/init`，也不得启动训练或改变晋级资格。该恢复不删除产物、不重建模型、不改 registry/latest、账户或订单；存在活动任务、锁占用或当前引用时保持原状。`SIGKILL`、断电等不可处理终止仍只能作为中断事实，不能作为 active、completed、OOS 或晋级证据。
+6. **异常终局收口**：scheduler 启动恢复时，沿现有 `training_activity_runtime` 识别超过宽限期、无活动任务、训练锁已释放且未被当前 registry 引用的 `running` RL manifest；将其收敛为 `failed` 中断事实并写 runtime-only exception receipt。若 progress 仍为 `running`、对应 manifest 缺失，也仅在同样满足宽限期、无活动任务、无 registry 引用且训练锁已释放后，将 progress 收敛为 `failed/interrupted` 并写 runtime-only exception receipt；无法确认席位或仍有活动、锁占用、当前引用时保持原状。运行中若 D1 observation preflight 因数据不完整或校验失败而退出，必须沿同一 run 的现有失败终结器写入 failed manifest、progress、exception receipt 与 history；不得保留 `running/init`，也不得启动训练或改变晋级资格。该恢复不删除产物、不重建模型、不改 registry/latest、账户或订单；`SIGKILL`、断电等不可处理终止仍只能作为中断事实，不能作为 active、completed、OOS 或晋级证据。
 
 7. **Serving 输入完整性**：当 serving observation contract 启用 `cyq4` 时，现有 serving 对齐入口必须在当前窗口内逐标的检查四个 CYQ 特征；有真实行情 bar 的日期缺列、缺值或非有限值必须 fail-closed。无真实行情 bar 的停牌/缺 bar 行继续沿既有缺失语义处理，不把缺口当作 0 的业务事实。
 
@@ -96,6 +96,8 @@
 ## 3）固定边界
 
 - RL manifest 的 `metadata.reward_params_effective` 必须同时记录 `reward_contract_version`、`fee_reward_model`、`fee_assumptions`（`model_name / commission / stamp_duty_rate / transfer_fee_rate / min_commission`）以及 `slippage_model / slippage_model_enabled`。这些字段只描述本次 RL reward 的有效成本假设，不等同于 formal/replay 的 `cost_model_id`、正式 commission/slippage，也不得在报告中混用。当前正式 reward 口径为 `broker_min5_v1`（佣金 0.00018、卖出印花税 0.001、沪市过户费 0.00002、最低佣金 5 元），RL 滑点固定为 `none`；旧 manifest 缺少具体假设时只能按历史身份读取，不回填或宣称可复现。
+
+- 每个新 RL training run manifest 必须记录 `metadata.runtime_code_identity`：实际导入源码根、源码指纹算法版本、Python 源码文件数和内容 SHA-256。该身份复用 scheduler 的 `python_release_tree_content_sha256_v6` 规则，仅证明该源码根内的 Python 文件内容，不冒充容器镜像 digest、非 Python 配置或外部依赖身份。字段缺失的旧 manifest 保持历史可读，但其源码身份为 `unavailable`；不回填、不据此改变晋级资格。该字段只用于运行来源复核和研究可归因性，不改变训练、比较、恢复或 registry gate。
 
 - 不新增第二条正式训练主链。
 - schedule CLI 的 `--dry-run` 只读规划/前检不得创建或获取 trader 训练锁，也不得因真实训练已持锁而跳过前检；它不保留执行资格。实际执行仍须在启动时获取原 trader 锁，保持并发互斥。
@@ -226,14 +228,16 @@ paired policy RAW 摘要必须记录 `promotion_metric_scope`：训练后监测�
 ### 3.2C research-only 一手尺度输入候选
 
 - 单变量假设：以现行 v11 为基线，只增加各 active slot 的 `slot_reference_buy_lot_nav_ratio`，使相同价格形态但不同本金的空仓状态可区分。现有比例字段不表达这一共同尺度，v12 的持仓天数字段也不能改作金额；不叠加 holding_age，不改 action、reward、资金仲裁、订单下限或费用。
-- 候选版本为 `d1_observation_v13_execution_lot_candidate`，仅复用既有 profile、环境、签名和 research-only serving override，不新建训练链。参考值为决策日已知的 raw close 乘该实验固定100股参考量，再除以当前席位净值；不截断大于1的值，不使用未知 T+1 开盘价。它表达参考整手尺度，不承诺扣费后或下一日一定能成交，不能冒充全板块交易所申报下限。2026-10-20科创数量修复采用上文共享规格，不改该旧候选输入定义；来源、数量消费者和限定金额复算见 `docs/research/fix_111_review_20261016.md` 的“当前候选金额可达性与科创板申报下限”。
+- v13 `d1_observation_v13_execution_lot_candidate` 是固定100股参考量的历史候选，既有 manifest、权重与 research override 永远按该语义解释；不得因现行交易规则变化而重算或复用其权重。
+- 新候选 v14 `d1_observation_v14_execution_quantity_candidate` 复用同一特征位置与研究环境，但参考股数按共享 `get_buy_quantity_rule(symbol).minimum` 逐标的解析，并将 `BUY_QUANTITY_CONTRACT_VERSION` 纳入契约语义。普通股最低100股，科创板最低200股。它只表示决策日已知 raw close 下的最低申报名义金额 / 当前席位净值，不含费用，不代表次日一定可成交；不使用未来 T+1 价格。
+- v13 与 v14 均保持 candidate 生命周期，只能通过现有 research-only serving override、`registry_write_enabled=false` 和隔离 run 使用；现行正式四席 schema/map、正式 registry 与晋级资格不变。版本、特征身份和语义必须互不兼容，禁止载入 v13 权重执行 v14 输入。
 - 有效 active slot 在空仓和持仓时均生成尺度；空补位槽继续全零。有效候选缺价、非有限或非正价格/净值、不能以float32表示的比值明确拒绝，不用零伪装可负担；原持仓上下文的空仓零语义保留。训练与 serving 必须调用同一构造函数和请求日价格口径。
 - 八槽候选为493维，与v12可能同维但语义不同，必须由独立schema、特征名和feature_set_id进入既有兼容签名；不得加载v11/v12权重续训。现行四席formal map保持v11，正式serving与registry继续拒绝该候选。仅显式候选授权、research-only lane、registry_write_enabled=false及既有研究override文件身份同时成立时允许研究serving；批次继续强制scratch和隔离产物。
-- 当前消费者仅为输入可辨识性及训练/serving一致性验证，不启动优化或实际回放。验收覆盖v11原值不变、空仓尺度变化、空槽、缺失/非法输入、复读及重复调用、worker透传、训练/serving同义、同维v12签名不兼容和正式拒绝；任何接线不一致先停止，不新增兼容兜底。此阶段不提供盈利或晋级证据。验收不能成立或后续单变量实验无增益时停止该候选，按消费者闭包退役；回滚仅撤本候选增量，不回退已有修复或正式历史。
+- v14 当前消费者仅为输入可辨识性及训练/serving一致性验证。现有 smoke 会调用真实 PPO learner 并更新隔离候选参数，以验证最小训练链路；它不是无学习 dry-run，也不是以收益提升为目标的优化实验。PPO 按完整 rollout 采样，实际步数可超过请求预算；以 manifest `stages.*.timesteps` 为实际步数、`timesteps_budget` 为请求预算。此阶段不运行 fair25d/实际交易回放，不产生 paired policy RAW 晋级证据，也不提供盈利或模型能力提升结论。验收覆盖v11原值不变、v13仍固定100、v14普通股100/科创200、空仓尺度变化、空槽、缺失/非法输入、复读及重复调用、worker透传、训练/serving同义、同维旧签名不兼容和正式拒绝；任何接线不一致先停止，不新增兼容兜底。验收不能成立或后续单变量实验无增益时停止该候选，按消费者闭包退役；回滚仅撤v14增量，不回退已有修复或正式历史。
 - 2026-10-19 四席 research-only smoke `d1f0d6acb26a`（2026-10-09、seed=42、64+64、同 selection reuse、baseline `training_cash_only_v1`）确认 v13 输入链和研究隔离成立：按资金分配请求计的 stable/trend/opportunistic/explorer 买入成交分别为 `0/53`、`11/71`、`23/47`、`2/76`；动作层买入尝试分别为 `53/71/48/76`，其中 opportunistic 多出的 1 次是 `limit_up_block_buy`。逐单 `projected_buy_value` 均未超过原始 `requested_buy_value`，每步执行总额也未超过该步原始请求预算，投影放大问题未复现。该小批量只证明执行金额边界恢复，不能证明成交机会、收益或模型能力改善；stable 与 explorer 仍有明显整手阻塞，候选继续保持 research-only/collecting，不进入正式晋级。
 - 同一批次的严格 PIT 资格目前为 `unavailable`：四席均绑定 `kmeans_transformer_20261018_034022_e8fac2d9_7cb8b028`，其 registry `sample_dates.end=2026-10-16`，晚于该 smoke 的 `as_of_date=2026-10-09`。Docker 复读确认实际逐日 facts 行可截到 10-09，但不能把一个在截止日之后拟合的模型当作历史 PIT 模型；当前 manifest 也没有记录或阻断该模型拟合截止日。因此上述成交统计只能作为执行机制/隔离的暂时诊断，不能作为严格 PIT 的执行证据、训练证据或晋级依据。
-- 同一 batch 的逐单归因显示：stable `53/53`、trend `60/71`、opportunistic `25/48`、explorer `74/76` 的原始买入请求低于一手；stable 请求时现金约 50,000 且全部为 `lot_size_blocked`，opportunistic 另有 1 笔 `limit_up_block_buy`。进一步按该批冻结的 `max_position_size=0.4`、关闭动态缩放及完整成交轨迹推算，211 条整手阻塞中，102 条在仓位上限内无法再增加一手（四席分别39/28/0/35），109 条可同时满足一手仓位空间和现金条件，但原目标增量仍不足一手（14/32/24/39）；全部 allocation scale 为1。归因必须区分候选价格与仓位上限不匹配、原模型目标不足，不能把现金足够等同于动作可达，也不能全部归为 RL 学习不足或 reward 问题。此为历史机制诊断，不赋予该批严格 PIT/OOS 资格，不据此改变 selector、资金或仓位规则；后续研究保持 baseline 执行器，避免恢复整手金额放大投影。
-- 进一步只读核验四席共 248 个动作层买入尝试：212 个低于一手或被前置拒绝，其中 211 个最终为 `lot_size_blocked`；其中 182 个在 trace 可见现金足够覆盖一手金额加 5 元最低佣金，29 个是一手金额本身超过当时可用现金。`execute_buy_requests` 对 `lot_size_blocked` 不增加 `invalid_action_count`，因此本 batch 的整手阻塞没有进入既有无效动作罚项。Docker 既有边界测试和 `RL_MAINLINE_GUIDE` 均确认：一手舍入导致的买入未成交只保留执行诊断，不计为无效策略动作。若只把整手阻塞加入 `invalid_action_penalty=0.001`，no-write 反事实的四席额外罚项约为 `0.053/0.060/0.024/0.074`；涨停前置拒绝已有自己的语义，不能重复计入整手罚项。该假设与现有 reward 契约冲突，本轮关闭，不训练、不改 reward。后续唯一研究方向回到动作/目标仓位表达层，保持 baseline 执行器和正式 reward 不变。
+- 同一 batch 的逐单归因显示：stable `53/53`、trend `60/71`、opportunistic `25/48`、explorer `74/76` 的买入意图低于一手；opportunistic 另有 1 笔 `limit_up_block_buy`。历史 manifest 对全部标的记录一手为100股；现行共享规则为普通标的最低100股、科创板最低200股。68条科创板买入意图均不足100股，因此按现行规则仍为不足一手。按历史100股规则计算，211条 `lot_size_blocked` 中102条无一手仓位空间、109条同时有仓位空间和现金（四席后者分别14/32/24/39）；按现行规则重算，同一冻结轨迹为106条无仓位空间、105条同时有空间和现金（分别39/32/0/35、14/28/24/39）。该批各步 `allocation_scale=1`；计数使用 `max_position_size=0.4`、逐步净值和关闭动态缩放条件，不是收益证据。归因应区分单票仓位上限和原目标增量，不把现金足够等同于动作可达，也不据此修改 selector、资金、仓位或 reward；后续保持 baseline 执行器，不恢复整手金额放大投影。
+- 四席共248次动作层买入尝试中，211次最终为 `lot_size_blocked`、1次为 `limit_up_block_buy`。原 trace 使用历史100股规则；按现行100/200股规则及 trace 中当时可用现金、每笔至少5元佣金重算，159次整手阻塞时现金足够覆盖一手，52次不足。`execute_buy_requests` 对 `lot_size_blocked` 不增加 `invalid_action_count`，所以该批整手阻塞没有进入既有无效动作罚项。历史边界测试和 `RL_MAINLINE_GUIDE` 确认不足一手的未成交只留执行诊断，不计作无效策略动作。将整手阻塞计入 `invalid_action_penalty=0.001` 的旧 trace no-write 反事实为四席约 `0.053/0.060/0.024/0.074`；这不构成改 reward 的依据。涨停前置拒绝已有自身语义，不重复计罚。后续只研究动作/目标仓位表达，保持 reward 和正式执行规则不变。
 
 ### 3.3 只读训练快照的本地数据缓存
 

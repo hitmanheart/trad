@@ -313,6 +313,20 @@ def finalize_ssot_ranker_training_outputs(
         if price_adjustment_semantics != "raw_ohlcv_v1"
         else ""
     )
+    fina_identity_by_trader = {
+        str(trader_key): _as_dict(_as_dict(stats).get("fina_indicator_pit_source_identity"))
+        for trader_key, stats in ds_by_trader.items()
+    }
+    fina_identity_values = list(fina_identity_by_trader.values())
+    if fina_identity_values and all(value == fina_identity_values[0] for value in fina_identity_values):
+        fina_indicator_pit_source_identity = dict(fina_identity_values[0])
+    elif fina_identity_values:
+        fina_indicator_pit_source_identity = {
+            "status": "mixed",
+            "by_trader": fina_identity_by_trader,
+        }
+    else:
+        fina_indicator_pit_source_identity = {"status": "unavailable"}
     recipe_identity = build_lgbm_recipe_identity(
         {
             **dict(training_parameter_snapshot),
@@ -345,6 +359,7 @@ def finalize_ssot_ranker_training_outputs(
         "feature_set_version": feature_set_version,
         "price_adjustment_semantics": price_adjustment_semantics,
         "price_input_identity": dict(price_input_identity),
+        "fina_indicator_pit_source_identity": dict(fina_indicator_pit_source_identity),
         "recipe_identity": dict(recipe_identity),
         "target_encoding": target_encoding,
         "price_adjustment_coverage_by_trader": dict(price_adjustment_coverage_by_trader),

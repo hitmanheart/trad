@@ -2788,6 +2788,10 @@ def _build_lane_comparability_evidence(
                 alignment_reasons.append(
                     f"shared_execution_condition_changed:{execution_date}:order_daily_digest"
                 )
+            elif reason == "identity_daily_digest_mismatch":
+                alignment_reasons.append(
+                    f"shared_execution_condition_changed:{execution_date}:daily_digest"
+                )
             else:
                 alignment_reasons.append(f"execution_identity_invalid:{execution_date}:{reason}")
         elif (

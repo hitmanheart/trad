@@ -123,8 +123,12 @@ def resolve_policy_raw_snapshot_input_digest(compare: object) -> str:
     return digest if receipt.get("content_digest") == digest else ""
 
 
-def resolve_policy_raw_bound_market_env_digest(compare: object) -> str:
-    """Validate each lane's consumed probability/probe facts without live I/O."""
+def resolve_policy_raw_bound_market_env_digest(
+    compare: object,
+    *,
+    evaluation_window_start: object | None = None,
+) -> str:
+    """Validate bound facts and, when supplied, their PIT model cutoff."""
     paired = _dict_at(compare, "bound_market_env")
     if set(paired) != {"challenger", "incumbent"}:
         return ""
@@ -132,6 +136,35 @@ def resolve_policy_raw_bound_market_env_digest(compare: object) -> str:
     traders = set(lanes[0])
     if not traders or traders != set(lanes[1]) or not traders <= {"stable", "trend", "opportunistic", "explorer"}:
         return ""
+    evaluation_start: date | None = None
+    if evaluation_window_start is not None and str(evaluation_window_start).strip():
+        try:
+            evaluation_start = date.fromisoformat(str(evaluation_window_start).strip())
+        except ValueError:
+            return ""
+    model_context_by_version: dict[str, JsonDict] = {}
+    if evaluation_start is not None:
+        # Keep the resolver read-only and lazy: this helper is also used by
+        # isolated unit tests that only validate the serialized identity shape.
+        from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context
+
+        for lane in lanes:
+            for value in lane.values():
+                if not isinstance(value, Mapping) or value.get("status") == "disabled":
+                    continue
+                version_id = str(value.get("model_version_id") or "").strip()
+                if version_id not in model_context_by_version:
+                    context = resolve_market_env_model_context(version_id)
+                    if str(context.get("status") or "") != "ready":
+                        return ""
+                    model_context_by_version[version_id] = dict(context)
+                fit_end = str(model_context_by_version[version_id].get("model_training_sample_end_date") or "").strip()
+                try:
+                    fit_end_day = date.fromisoformat(fit_end)
+                except ValueError:
+                    return ""
+                if fit_end_day > evaluation_start:
+                    return ""
     for lane in lanes:
         for value in lane.values():
             if not isinstance(value, Mapping):
@@ -357,6 +390,8 @@ def extract_policy_raw_consensus_identity(summary: object) -> JsonDict:
         ),
         "execution_identity_scopes": execution_identity_scopes,
         "evaluation_snapshot_input_content_digest": resolve_policy_raw_snapshot_input_digest(compare),
+        # Identity extraction remains a pure, historical-readable shape check.
+        # PIT model-cutoff validation belongs to qualification consumers below.
         "bound_market_env_content_digest": resolve_policy_raw_bound_market_env_digest(compare),
         "sector_calibration_content_digest": resolve_policy_raw_sector_calibration_digest(compare),
         "incumbent_artifact_id": str(compare.get("incumbent_artifact_id") or ""),
@@ -600,6 +635,10 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
     if qualification.get("can_be_used_for_model_promotion") is not True:
         return False
     identity = extract_policy_raw_consensus_identity(policy_raw_compare)
+    pit_market_env_digest = resolve_policy_raw_bound_market_env_digest(
+        policy_raw_compare,
+        evaluation_window_start=identity.get("window_start"),
+    )
     manifest = _read_manifest_payload(str(result.get("manifest_path") or ""))
     metadata = _dict_at(manifest, "metadata")
     training_date = _parse_iso_date(metadata.get("as_of_date"))
@@ -661,7 +700,8 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
         and str(identity.get("rl_serving_date_semantics") or "") == RL_SERVING_DATE_SEMANTICS
         and bool(identity.get("shared_execution_condition_content_digest"))
         and bool(identity.get("evaluation_snapshot_input_content_digest"))
-        and bool(identity.get("bound_market_env_content_digest"))
+        and bool(pit_market_env_digest)
+        and pit_market_env_digest == identity.get("bound_market_env_content_digest")
         and bool(identity.get("sector_calibration_content_digest"))
         and bool(str(identity.get("incumbent_artifact_id") or "").strip())
         and bool(str(identity.get("window_start") or "").strip())

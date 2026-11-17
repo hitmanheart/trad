@@ -1384,9 +1384,15 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     class _FakeFinaProvider:
         init_count = 0
         build_count = 0
+        identity_digest = "quarterly-source-a"
 
         def __init__(self) -> None:
             type(self).init_count += 1
+            self.source_identity = {
+                "identity_scope": "fina_indicator_quarterly_source_bytes_v1",
+                "status": "available",
+                "digest": type(self).identity_digest,
+            }
 
         def build_snapshot_frame(self, *, as_of_date: str) -> pd.DataFrame:
             _ = as_of_date
@@ -1570,22 +1576,25 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
         embargo_trading_days=0,
     )
 
+    requests = [
+        ds.SharedTraderDatasetRequest(
+            trader_type="stable",
+            cfg=cfg_stable,
+            encode_relevance=lambda ys: [1 if y > 0 else 0 for y in ys],
+            include_splits=("train",),
+        ),
+        ds.SharedTraderDatasetRequest(
+            trader_type="trend",
+            cfg=cfg_trend,
+            encode_relevance=lambda ys: [2 if y > 0 else 0 for y in ys],
+            include_splits=("train",),
+        ),
+    ]
+    checkpoint_path = tmp_path / "shared-scan-checkpoint.pkl"
     parts_by_trader, stats_by_trader = ds.build_ssot_ranker_datasets_shared_scan(
-        requests=[
-            ds.SharedTraderDatasetRequest(
-                trader_type="stable",
-                cfg=cfg_stable,
-                encode_relevance=lambda ys: [1 if y > 0 else 0 for y in ys],
-                include_splits=("train",),
-            ),
-            ds.SharedTraderDatasetRequest(
-                trader_type="trend",
-                cfg=cfg_trend,
-                encode_relevance=lambda ys: [2 if y > 0 else 0 for y in ys],
-                include_splits=("train",),
-            ),
-        ],
+        requests=requests,
         progress_interval_days=30,
+        checkpoint_path=checkpoint_path,
     )
 
     assert bool(stats_by_trader["stable"].get("success", True)) is True
@@ -1619,6 +1628,18 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     assert _FakeSectorFeatureProvider.summary_count == 1
     assert _FakeStockBehaviorProvider.init_count == 1
     assert market_env_calls["count"] == 1
+    assert stats_by_trader["stable"]["fina_indicator_pit_source_identity"]["digest"] == "quarterly-source-a"
+    checkpoint = ds._read_shared_scan_checkpoint(checkpoint_path)
+    assert checkpoint is not None
+    assert checkpoint["identity"]["fina_indicator_pit_source_identity"]["digest"] == "quarterly-source-a"
+
+    _FakeFinaProvider.identity_digest = "quarterly-source-b"
+    with pytest.raises(ValueError, match="shared_dataset_checkpoint_identity_mismatch"):
+        ds.build_ssot_ranker_datasets_shared_scan(
+            requests=requests,
+            progress_interval_days=30,
+            checkpoint_path=checkpoint_path,
+        )
 
 
 def test_iter_ssot_cross_section_ranker_groups_v6_keeps_stock_behavior_features(monkeypatch, tmp_path) -> None:

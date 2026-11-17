@@ -21,6 +21,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BASE,
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -31,6 +32,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 
 _OBS_BUILDER_ID = "stable_trading_env_v6"
 _SEAT_OBS_BUILDER_ID = "seat_portfolio_env_v1"
@@ -90,6 +92,7 @@ _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_distribution_risk_candidate_features",
     "enable_holding_age_context",
     "enable_execution_lot_context",
+    "enable_execution_quantity_context",
 )
 _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     "d1_observation_v1": {
@@ -189,6 +192,22 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
         "enable_execution_lot_context": True,
+        "enable_execution_quantity_context": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
+        "enable_sector_raw_facts": False,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
+        "enable_market_env_raw_facts": True,
+        "enable_market_env_raw_breadth": False,
+        "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
+        "enable_execution_lot_context": True,
+        "enable_execution_quantity_context": True,
     },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
@@ -299,6 +318,7 @@ _OBSERVATION_PROFILE_MARKET_ENV_PLACEMENT = {
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE: "seat_global_once_v1",
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE: "seat_global_once_v1",
     RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE: "seat_global_once_v1",
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE: "seat_global_once_v1",
 }
 
 
@@ -696,6 +716,7 @@ def _build_runtime_observation_contract(
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
@@ -706,7 +727,7 @@ def _build_runtime_observation_contract(
     )
 
     env_family_effective = _normalize_env_family_id(env_family)
-    if enable_execution_lot_context and (
+    if (enable_execution_lot_context or enable_execution_quantity_context) and (
         env_family_effective != _SEAT_ENV_FAMILY_ID or enable_holding_age_context
         or not (enable_market_env_global_once and enable_market_env_features)
     ):
@@ -738,7 +759,7 @@ def _build_runtime_observation_contract(
         per_symbol_names = (
             list(feature_names) if isinstance(feature_names, list) else []
         ) + slot_position_context_names
-        if enable_execution_lot_context:
+        if enable_execution_lot_context or enable_execution_quantity_context:
             per_symbol_names.extend(_SEAT_SLOT_EXECUTION_LOT_FEATURE_NAMES)
         expanded_names: list[str] = []
         for idx in range(seat_slots):
@@ -800,12 +821,26 @@ def _build_runtime_observation_contract(
             out["holding_age_missing_policy"] = "zero_without_trusted_purchase_lot_date_v1"
         if enable_execution_lot_context:
             out["enable_execution_lot_context"] = True
+            out["enable_execution_quantity_context"] = False
             out["schema_version"] = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
             out["feature_set_id"] = f"{out['feature_set_id']}__executionlot1"
             counts = out["feature_group_counts"]
             if isinstance(counts, dict):
                 counts["seat_execution_lot_context"] = len(_SEAT_SLOT_EXECUTION_LOT_FEATURE_NAMES)
             out["execution_lot_semantics"] = "decision_raw_close_buy_lot_over_seat_nav_unclipped_v1"
+            out["execution_lot_missing_policy"] = "reject_invalid_active_price_or_nav_zero_empty_slots_v1"
+        if enable_execution_quantity_context:
+            out["enable_execution_lot_context"] = True
+            out["enable_execution_quantity_context"] = True
+            out["schema_version"] = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+            out["feature_set_id"] = (
+                f"{out['feature_set_id']}__executionqty1__{BUY_QUANTITY_CONTRACT_VERSION}"
+            )
+            counts = out["feature_group_counts"]
+            if isinstance(counts, dict):
+                counts["seat_execution_lot_context"] = len(_SEAT_SLOT_EXECUTION_LOT_FEATURE_NAMES)
+            out["execution_lot_semantics"] = "decision_raw_close_buy_quantity_rule_minimum_over_seat_nav_unclipped_v1"
+            out["buy_quantity_contract_version"] = BUY_QUANTITY_CONTRACT_VERSION
             out["execution_lot_missing_policy"] = "reject_invalid_active_price_or_nav_zero_empty_slots_v1"
         out["observation_builder_id"] = str(_SEAT_OBS_BUILDER_ID)
     else:
@@ -887,9 +922,14 @@ def _resolve_observation_profile(meta: Mapping[str, object] | None) -> JsonDict:
                 explicit_override_keys.append(str(key))
         else:
             requested_switches[key] = bool(expected_switches.get(key, False))
-    execution_lot_schema = requested == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    execution_lot_schema = requested in {
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+    }
     if (
         bool(requested_switches.get("enable_execution_lot_context")) != execution_lot_schema
+        or bool(requested_switches.get("enable_execution_quantity_context"))
+        != (requested == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE)
         or (execution_lot_schema and explicit_override_keys)
     ):
         raise ValueError("execution_lot_context_requires_exact_candidate_profile")

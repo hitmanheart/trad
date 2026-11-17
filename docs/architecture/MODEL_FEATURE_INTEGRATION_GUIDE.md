@@ -128,6 +128,11 @@
     - `StockBehaviorProvider` 日缓存
     - `fina_indicator PIT` 训练内增量 provider（人话：整轮训练只把季报原表读进来一次，后面按日期递增复用，不再每天全量重扫季度文件）
 
+- 训练输入身份
+  - 使用季度 `fina_indicator` 的训练，必须在同一 provider 中记录被解析的季度文件名、文件字节数和 SHA-256；摘要必须对应实际交给 CSV parser 的字节。
+  - 该身份进入现有 shared-scan checkpoint 和 LGBM training manifest。季度源变化时旧断点不得续用；仅补充来源可追溯性，不改变 PIT 选行、缺失特征语义、训练或晋级规则。
+  - 文件缺失、空文件或读取失败继续沿既有可选特征语义处理，但身份必须明确记录 missing/empty/partial，不能把“不知道来源”伪装成完整身份。
+
 - 现算（票级内存状态）
   - 适合：
     - 仅依赖当前单票滚动历史

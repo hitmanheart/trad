@@ -1213,10 +1213,11 @@ def refresh_market_env_daily_facts_for_model(
         if isinstance(item, dict)
     )
 
+    generated_at_utc = _utc_now_iso()
     last_payload = {
         "status": "ready" if overall_ready else "attention",
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
-        "generated_at_utc": _utc_now_iso(),
+        "generated_at_utc": generated_at_utc,
         "model_version_id": str(model_version_id),
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),
@@ -1238,6 +1239,7 @@ def refresh_market_env_daily_facts_for_model(
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
         "pointer_path": str(resolved_pointer_path).replace("\\", "/") if update_pointer else "",
         "pointer_updated": bool(update_pointer),
+        "pointer_generated_at": generated_at_utc if update_pointer else None,
         "model_version_id": str(model_version_id),
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),

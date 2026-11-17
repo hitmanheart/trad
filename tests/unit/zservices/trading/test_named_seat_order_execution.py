@@ -280,6 +280,22 @@ def test_identity_interpretation_classifies_v1_full_and_order_projection() -> No
     assert projected["status"] == "ok"
     assert projected["daily_scope"] == "order_projection"
 
+    current_identity = execution._build_execution_input_identity(
+        market_snapshot=snapshot,
+        parsed_orders=[{"symbol": SYMBOL, "side": "buy", "quantity": 100, "price": 10}],
+        plan_date=PLAN_DATE,
+        execution_date=EXECUTION_DATE,
+        commission=0.001,
+        slippage=0.0002,
+    )
+    current = execution.interpret_execution_input_identity(
+        current_identity,
+        market_snapshot=snapshot,
+        ordered_symbols=[SYMBOL],
+    )
+    assert current["status"] == "ok"
+    assert current["daily_scope"] == "full"
+
 
 def test_identity_interpretation_rejects_v2_order_digest_drift() -> None:
     snapshot = _snapshot()
@@ -301,6 +317,40 @@ def test_identity_interpretation_rejects_v2_order_digest_drift() -> None:
     assert result == {
         "status": "invalid",
         "reason": "identity_order_daily_digest_mismatch",
+        "scope": execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
+    }
+
+
+def test_identity_interpretation_rejects_v2_full_daily_digest_drift() -> None:
+    snapshot = _snapshot()
+    snapshot["daily_by_symbol"] = {
+        **_require_dict(snapshot["daily_by_symbol"]),
+        "000002.SZ": {
+            "symbol": "000002.SZ", "open": 20.0, "high": 20.2,
+            "low": 19.8, "close": 20.1, "volume": 200000.0,
+            "previous_close": 19.9,
+        },
+    }
+    identity = execution._build_execution_input_identity(
+        market_snapshot=snapshot,
+        parsed_orders=[{"symbol": SYMBOL, "side": "buy", "quantity": 100, "price": 10}],
+        plan_date=PLAN_DATE,
+        execution_date=EXECUTION_DATE,
+        commission=0.001,
+        slippage=0.0002,
+    )
+    identity["daily_digest"] = "0" * 64
+    identity_body = dict(identity)
+    identity_body.pop("digest")
+    identity["digest"] = execution._canonical_sha256(identity_body)
+
+    result = execution.interpret_execution_input_identity(
+        identity, market_snapshot=snapshot, ordered_symbols=[SYMBOL]
+    )
+
+    assert result == {
+        "status": "invalid",
+        "reason": "identity_daily_digest_mismatch",
         "scope": execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     }
 

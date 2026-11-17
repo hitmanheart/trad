@@ -1948,6 +1948,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                 "success": True,
                 "industry_code_map": {},
                 "config": {},
+                "fina_indicator_pit_source_identity": {
+                    "identity_scope": "fina_indicator_quarterly_source_bytes_v1",
+                    "status": "available",
+                    "digest": "quarterly-source-manifest-test",
+                },
                 "future_return_diagnostics": {
                     "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}, "60d": {"future_return_mean": 0.0, "future_return_count": 0}},
                     "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}, "60d": {"future_return_mean": 0.125, "future_return_count": 2}},
@@ -2024,6 +2029,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["fina_indicator_pit_source_identity"]["digest"] == "quarterly-source-manifest-test"
     assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert manifest["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
     assert manifest["style_fit_source_mode"] == "supervised"

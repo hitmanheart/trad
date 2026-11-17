@@ -1,5 +1,49 @@
 import datetime
+import hashlib
+import os
 import subprocess
+from pathlib import Path
+
+_PYTHON_RELEASE_TREE_EXCLUDED_ROOTS = {
+    "runtime_data",
+    "ai_trading/runtime",
+    "ai_trading/test",
+    "tmp",
+    "temp",
+    "backups",
+    "tests",
+}
+
+
+def fingerprint_python_release_tree(*, source_root: Path) -> tuple[str, int]:
+    """Fingerprint runtime Python source using the scheduler release-tree contract."""
+    root = Path(source_root)
+    digest = hashlib.sha256()
+    file_count = 0
+    source_paths: list[Path] = []
+    for directory, subdirectories, filenames in os.walk(root):
+        directory_path = Path(directory)
+        subdirectories[:] = [
+            name
+            for name in subdirectories
+            if name != "__pycache__"
+            and (directory_path / name).relative_to(root).as_posix()
+            not in _PYTHON_RELEASE_TREE_EXCLUDED_ROOTS
+        ]
+        source_paths.extend(
+            directory_path / name for name in filenames if name.endswith(".py")
+        )
+    for path in sorted(source_paths):
+        try:
+            relative = path.relative_to(root).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+            file_count += 1
+        except OSError:
+            continue
+    return digest.hexdigest(), file_count
 
 
 def get_git_commit_hash() -> str:

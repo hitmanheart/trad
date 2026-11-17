@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import importlib
 import json
 import os
@@ -28,6 +27,7 @@ from zoneinfo import ZoneInfo
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
+from zservices.governance.version_control import fingerprint_python_release_tree
 from zservices.training.training_activity_runtime import reconcile_orphan_training_run_manifests
 
 from . import DataUpdateSchedulerConfig
@@ -91,40 +91,7 @@ def _iso_utc_now() -> str:
 
 
 def _scheduler_source_fingerprint(*, source_root: Path = _SCHEDULER_SOURCE_ROOT) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    file_count = 0
-    # Runtime state, tests, and retirement copies are not scheduler runtime
-    # source and must not trigger a production reload.
-    excluded_roots = {
-        "runtime_data",
-        "ai_trading/runtime",
-        "ai_trading/test",
-        "tmp",
-        "temp",
-        "backups",
-        "tests",
-    }
-    source_paths: list[Path] = []
-    for directory, subdirectories, filenames in os.walk(source_root):
-        directory_path = Path(directory)
-        subdirectories[:] = [
-            name
-            for name in subdirectories
-            if name != "__pycache__"
-            and (directory_path / name).relative_to(source_root).as_posix() not in excluded_roots
-        ]
-        source_paths.extend(directory_path / name for name in filenames if name.endswith(".py"))
-    for path in sorted(source_paths):
-        try:
-            relative = path.relative_to(source_root).as_posix()
-            digest.update(relative.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(path.read_bytes())
-            digest.update(b"\0")
-            file_count += 1
-        except OSError:
-            continue
-    return digest.hexdigest(), file_count
+    return fingerprint_python_release_tree(source_root=source_root)
 
 
 def _has_active_workflow_tasks(*, scheduler: object, workflow_id: str) -> bool:

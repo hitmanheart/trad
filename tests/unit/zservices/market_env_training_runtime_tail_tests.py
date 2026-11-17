@@ -185,9 +185,11 @@ def test_market_env_refresh_publishes_complete_files_and_preserves_failed_target
     if update_pointer:
         published = _require_json_dict(json.loads(pointer.read_text(encoding="utf-8")))
         assert published["model_version_id"] == "fixture_version"
+        assert out["pointer_generated_at"] == published["generated_at_utc"]
         assert pointer_commit_checks and all(value == old_pointer for value in pointer_commit_checks)
     else:
         assert pointer.read_bytes() == old_pointer and not pointer_commit_checks
+        assert out["pointer_generated_at"] is None
     complete_csv = target.read_bytes()
     mid_write_reads.clear()
     assert refresh()["success"] is True

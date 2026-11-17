@@ -104,6 +104,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_policy_raw_qualification_facts,
     build_training_selection_identity as _build_selection_identity,
     extract_policy_raw_consensus_identity,
+    resolve_policy_raw_bound_market_env_digest,
     validate_cross_seed_training_input_identity,
     validate_formal_reference_paired_input_digests as _validate_formal_reference_paired_input_digests,
 )
@@ -3902,6 +3903,7 @@ def _evaluate_policy_raw_promotion_decision(
     challenger_artifact_id: str,
     policy_raw_compare: Mapping[str, object],
     relative_cross_seed_context: Mapping[str, object] | None,
+    validate_market_env_pit: bool = False,
 ) -> JsonDict:
     compare = dict(policy_raw_compare)
     incumbent_artifact_id = str(compare.get("incumbent_artifact_id") or "")
@@ -3915,7 +3917,15 @@ def _evaluate_policy_raw_promotion_decision(
     sector_digest = compare_identity.get("sector_calibration_content_digest")
     if not sector_digest:
         reasons.append("policy_raw_sector_calibration_identity_invalid")
-    if not market_env_digest:
+    pit_market_env_digest = (
+        resolve_policy_raw_bound_market_env_digest(
+            compare,
+            evaluation_window_start=compare_identity.get("window_start"),
+        )
+        if validate_market_env_pit
+        else market_env_digest
+    )
+    if not market_env_digest or pit_market_env_digest != market_env_digest:
         reasons.append("policy_raw_bound_market_env_identity_invalid")
     if not snapshot_digest:
         reasons.append("policy_raw_snapshot_input_receipt_invalid")
@@ -3970,6 +3980,14 @@ def _evaluate_policy_raw_promotion_decision(
         reasons.append("policy_raw_repeat_not_final")
     else:
         prior_compare_identity = extract_policy_raw_consensus_identity(prior_compare)
+        prior_pit_market_env_digest = (
+            resolve_policy_raw_bound_market_env_digest(
+                prior_compare,
+                evaluation_window_start=prior_compare_identity.get("window_start"),
+            )
+            if validate_market_env_pit
+            else prior_compare_identity.get("bound_market_env_content_digest")
+        )
         prior_identity = _dict_value(prior_context, "identity")
         if promotion_metric_scope == "recent_fair25d":
             if _resolve_recent_fair25d_freshness_status(prior_compare)[0] != "ok":
@@ -3977,7 +3995,13 @@ def _evaluate_policy_raw_promotion_decision(
         prior_market_env_digest = prior_compare_identity.get("bound_market_env_content_digest")
         if not sector_digest or prior_compare_identity.get("sector_calibration_content_digest") != sector_digest:
             reasons.append("policy_raw_cross_seed_sector_calibration_identity_mismatch")
-        if not market_env_digest or prior_market_env_digest != market_env_digest:
+        if (
+            not market_env_digest
+            or pit_market_env_digest != market_env_digest
+            or not prior_pit_market_env_digest
+            or prior_pit_market_env_digest != prior_market_env_digest
+            or prior_market_env_digest != market_env_digest
+        ):
             reasons.append("policy_raw_cross_seed_bound_market_env_identity_mismatch")
         prior_execution_digest = prior_compare_identity.get("shared_execution_condition_content_digest")
         if not snapshot_digest or prior_compare_identity.get("evaluation_snapshot_input_content_digest") != snapshot_digest:
@@ -4217,6 +4241,7 @@ def finalize_policy_raw_compare_after_artifact_ready(
             seed=seed,
             incumbent_candidate=compare_incumbent_candidate,
         ),
+        validate_market_env_pit=True,
     )
     promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
         promotion_decision=promotion_decision,
@@ -4683,6 +4708,7 @@ def run_post_training_eval_flow(
     enable_market_env_global_once: bool,
     enable_holding_age_context: bool,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
@@ -5120,6 +5146,7 @@ def run_post_training_eval_flow(
                 seed=int(seed),
                 incumbent_candidate=effective_compare_incumbent_candidate,
             ),
+            validate_market_env_pit=True,
         )
     challenger_compare_summary["policy_raw_compare"] = dict(policy_raw_compare_sidecar)
     raw_evaluation_alignment_review = challenger_compare_summary.get("evaluation_alignment_review")
@@ -5234,6 +5261,7 @@ def run_post_training_eval_flow(
             enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_holding_age_context=bool(enable_holding_age_context),
             enable_execution_lot_context=bool(enable_execution_lot_context),
+            enable_execution_quantity_context=bool(enable_execution_quantity_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
@@ -5391,6 +5419,7 @@ def run_post_training_eval_flow_from_runtime_context(
         enable_market_env_global_once=bool(runtime_context["enable_market_env_global_once"]),
         enable_holding_age_context=bool(runtime_context["enable_holding_age_context"]),
         enable_execution_lot_context=bool(runtime_context["enable_execution_lot_context"]),
+        enable_execution_quantity_context=bool(runtime_context.get("enable_execution_quantity_context")),
         enable_stock_behavior_features=bool(runtime_context["enable_stock_behavior_features"]),
         enable_distribution_risk_candidate_features=bool(runtime_context["enable_distribution_risk_candidate_features"]),
         fundamental_analyzer=runtime_context["fundamental_analyzer"],

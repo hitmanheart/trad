@@ -79,6 +79,7 @@ from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model  # noqa: F401 - legacy monkeypatch surface
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.governance.version_control import fingerprint_python_release_tree
 from zservices.training import rl_training_runtime_data as _runtime_data_helpers
 from zservices.training.rl_training_runtime_broad_attach_helpers import (
     attach_broad_feature_layers as _helper_attach_broad_feature_layers,
@@ -666,6 +667,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -695,6 +697,7 @@ def _build_latest_seat_shadow_observation(
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
         enable_execution_lot_context=enable_execution_lot_context,
+        enable_execution_quantity_context=enable_execution_quantity_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -730,6 +733,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None,
@@ -767,6 +771,7 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
         enable_execution_lot_context=enable_execution_lot_context,
+        enable_execution_quantity_context=enable_execution_quantity_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -834,6 +839,7 @@ def _build_training_env_kwargs(
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -881,6 +887,7 @@ def _build_training_env_kwargs(
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
         enable_execution_lot_context=enable_execution_lot_context,
+        enable_execution_quantity_context=enable_execution_quantity_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -958,6 +965,7 @@ def _build_training_env(
     enable_market_env_global_once: bool = False,
     enable_holding_age_context: bool = False,
     enable_execution_lot_context: bool = False,
+    enable_execution_quantity_context: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
@@ -1011,6 +1019,7 @@ def _build_training_env(
         enable_market_env_global_once=enable_market_env_global_once,
         enable_holding_age_context=enable_holding_age_context,
         enable_execution_lot_context=enable_execution_lot_context,
+        enable_execution_quantity_context=enable_execution_quantity_context,
         enable_stock_behavior_features=enable_stock_behavior_features,
         enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
@@ -1511,8 +1520,10 @@ def run_scheduled_trader_rl_training_job(
     meta["enable_market_env_global_once"] = bool(enable_market_env_global_once)
     enable_holding_age_context = bool(observation_profile_diag.get("enable_holding_age_context", False))
     enable_execution_lot_context = bool(observation_profile_diag.get("enable_execution_lot_context", False))
+    enable_execution_quantity_context = bool(observation_profile_diag.get("enable_execution_quantity_context", False))
     meta["enable_holding_age_context"] = bool(enable_holding_age_context)
     meta["enable_execution_lot_context"] = bool(enable_execution_lot_context)
+    meta["enable_execution_quantity_context"] = bool(enable_execution_quantity_context)
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
@@ -1526,6 +1537,7 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_global_once": bool(enable_market_env_global_once),
         "enable_holding_age_context": bool(enable_holding_age_context),
         "enable_execution_lot_context": bool(enable_execution_lot_context),
+        "enable_execution_quantity_context": bool(enable_execution_quantity_context),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
         "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
     }
@@ -1687,6 +1699,17 @@ def run_scheduled_trader_rl_training_job(
         git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(Path.cwd())).decode("utf-8").strip()
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         git_commit = None
+    runtime_source_root = Path(__file__).resolve().parents[2]
+    runtime_source_fingerprint, runtime_source_file_count = fingerprint_python_release_tree(
+        source_root=runtime_source_root,
+    )
+    meta["runtime_code_identity"] = {
+        "status": "ok" if runtime_source_file_count > 0 else "unavailable",
+        "algorithm": "python_release_tree_content_sha256_v6",
+        "source_root": str(runtime_source_root),
+        "sha256": runtime_source_fingerprint if runtime_source_file_count > 0 else "",
+        "python_file_count": runtime_source_file_count,
+    }
     run_total_started = time.perf_counter()
 
     run_context = _helper_initialize_training_run_context(
@@ -2333,6 +2356,7 @@ def run_scheduled_trader_rl_training_job(
         enable_market_env_global_once=bool(enable_market_env_global_once),
         enable_holding_age_context=bool(enable_holding_age_context),
         enable_execution_lot_context=bool(enable_execution_lot_context),
+        enable_execution_quantity_context=bool(enable_execution_quantity_context),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         universe_source=universe_source,
@@ -2658,6 +2682,7 @@ def run_scheduled_trader_rl_training_job(
             enable_market_env_global_once=bool(enable_market_env_global_once),
             enable_holding_age_context=bool(enable_holding_age_context),
             enable_execution_lot_context=bool(enable_execution_lot_context),
+            enable_execution_quantity_context=bool(enable_execution_quantity_context),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,

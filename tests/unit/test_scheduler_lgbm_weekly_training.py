@@ -633,6 +633,18 @@ def test_research_only_oos_formal_binding_uses_pit_model_before_persisting_ident
     assert captured["market_env_model_version_id"] == "market_env_pit_20261030"
     assert captured["market_env_input_binding"].identity == pit_identity
     assert len(resolved_kwargs) == 1
+    evidence_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selector_prequential_oos"
+        / "pit-run__prequential_oos"
+        / "prequential_oos_evidence.json"
+    )
+    persisted_evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert persisted_evidence["research_oos_binding"] == binding
+    training_metadata = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    nested_evidence = _require_json_dict(training_metadata["evidence"])
+    assert nested_evidence["research_oos_binding"] == binding
 
     changed_identity = {**pit_identity, "content_sha256": "1" * 64}
     monkeypatch.setattr(

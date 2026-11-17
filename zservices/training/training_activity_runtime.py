@@ -374,14 +374,12 @@ def reconcile_orphan_training_run_manifests(
                     continue
                 seen_paths.add(resolved)
                 manifest_paths.append(manifest_path)
-    if not manifest_paths:
-        return {"status": "ok", "recovered_count": 0, "skipped_count": 0, "recovered": [], "skipped": []}
-
     current = now or datetime.now(tz=timezone.utc)
     active_rows = list_active_training_tasks(path=active_tasks_path)
     active_text = json.dumps(active_rows, ensure_ascii=False, sort_keys=True)
     registry = _read_json_dict(registry_path)
     current_manifest_paths: set[str] = set()
+    current_run_ids: set[str] = set()
     incumbents = registry.get("incumbents")
     if isinstance(incumbents, dict):
         for node in incumbents.values():
@@ -392,6 +390,14 @@ def reconcile_orphan_training_run_manifests(
                 raw = raw[5:]
             if raw:
                 current_manifest_paths.add(raw.lstrip("./"))
+                current_run_ids.add(Path(raw).parent.name)
+
+    manifest_run_ids: set[str] = set()
+    for manifest_path in manifest_paths:
+        manifest_run_ids.add(manifest_path.parent.name)
+        run_id = str(_read_json_dict(manifest_path).get("run_id") or "").strip()
+        if run_id:
+            manifest_run_ids.add(run_id)
 
     recovered: JsonRows = []
     skipped: JsonRows = []
@@ -456,6 +462,73 @@ def reconcile_orphan_training_run_manifests(
             payload={"run_id": run_id, "trader_type": trader_type, "reason": reason, "recovered_at_utc": recovered_at},
         )
         recovered.append({"run_id": run_id, "manifest_path": rel_manifest, "receipt_path": receipt_path})
+
+    progress_paths = sorted(progress_root.glob("*.json")) if progress_root.is_dir() else []
+    for progress_path in progress_paths:
+        progress = _read_json_dict(progress_path)
+        if str(progress.get("status") or "").strip().lower() != "running":
+            continue
+        run_id = str(progress.get("run_id") or progress_path.stem).strip()
+        if not run_id or run_id != progress_path.stem:
+            skipped.append({"run_id": run_id or progress_path.stem, "reason": "progress_run_id_invalid"})
+            continue
+        if run_id in manifest_run_ids:
+            continue
+        trader_type = str(progress.get("trader_type") or "").strip()
+        if trader_type not in {"stable", "trend", "opportunistic", "explorer"}:
+            skipped.append({"run_id": run_id, "reason": "progress_trader_type_invalid"})
+            continue
+        declared_manifest = str(progress.get("manifest_path") or "").strip()
+        if declared_manifest and Path(declared_manifest).exists():
+            skipped.append({"run_id": run_id, "reason": "manifest_exists_outside_scanned_roots"})
+            continue
+        started_at = _task_activity_timestamp(progress)
+        if started_at is None:
+            try:
+                started_at = datetime.fromtimestamp(progress_path.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                skipped.append({"run_id": run_id, "reason": "progress_stat_failed"})
+                continue
+        if (current - started_at).total_seconds() < float(max(0, int(stale_running_grace_seconds))):
+            skipped.append({"run_id": run_id, "reason": "within_running_grace"})
+            continue
+        if run_id in active_text:
+            skipped.append({"run_id": run_id, "reason": "active_task_reference"})
+            continue
+        manifest_rel = str(Path(declared_manifest).as_posix()).lstrip("./") if declared_manifest else ""
+        if run_id in current_run_ids or (manifest_rel and manifest_rel in current_manifest_paths):
+            skipped.append({"run_id": run_id, "reason": "current_registry_reference"})
+            continue
+        if not _are_all_rl_batch_locks_free([trader_type]):
+            skipped.append({"run_id": run_id, "reason": "training_lock_held"})
+            continue
+
+        recovered_at = current.isoformat().replace("+00:00", "Z")
+        reason = "training_interrupted:orphaned_runtime_progress_without_manifest"
+        progress.update({
+            "status": "failed",
+            "stage": "interrupted",
+            "error": reason,
+            "finished_at_utc": recovered_at,
+        })
+        _write_json_dict(progress_path, progress)
+        if str(_read_json_dict(progress_path).get("status") or "").strip().lower() != "failed":
+            skipped.append({"run_id": run_id, "reason": "progress_write_unverified"})
+            continue
+        receipt_path = best_effort_write_run_receipt(
+            tool="training_activity_runtime",
+            kind="rl_training_run",
+            stage="exception",
+            receipt_id=f"orphaned_progress_{run_id}",
+            payload={
+                "run_id": run_id,
+                "trader_type": trader_type,
+                "reason": reason,
+                "recovered_at_utc": recovered_at,
+                "manifest_present": False,
+            },
+        )
+        recovered.append({"run_id": run_id, "progress_path": progress_path.as_posix(), "receipt_path": receipt_path})
 
     return {
         "status": "ok",

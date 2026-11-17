@@ -102,7 +102,19 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
         json.dumps({"incumbents": {"stable": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
-    dates = pd.date_range("2025-09-01", "2026-01-08", freq="D", name="trade_date")
+    calendar = pd.read_csv(
+        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
+    )
+    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
+    open_days = calendar.loc[
+        (calendar["is_open"].astype(str) == "1")
+        & (calendar_dates >= pd.Timestamp("2025-09-01"))
+        & (calendar_dates <= pd.Timestamp("2026-01-08")),
+        "cal_date",
+    ]
+    dates = pd.DatetimeIndex(
+        pd.to_datetime(open_days, format="%Y%m%d"), name="trade_date"
+    )
     frame = pd.DataFrame(
         {
             "market_env_model_version_id": "research_model_v1",

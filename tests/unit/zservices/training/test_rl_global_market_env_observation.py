@@ -16,6 +16,7 @@ import pytest
 from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -178,7 +179,9 @@ def test_direct_runtime_cannot_infer_algorithm_seed_research_permission_from_old
     assert not (tmp_path / "runtime/training_runs").exists()
 
 
-def _candidate_contract(*, enable_execution_lot_context: bool = False) -> dict[str, object]:
+def _candidate_contract(
+    *, enable_execution_lot_context: bool = False, enable_execution_quantity_context: bool = False,
+) -> dict[str, object]:
     from zservices.training.rl_training_runtime_observation import _build_runtime_observation_contract
 
     return _build_runtime_observation_contract(
@@ -193,6 +196,7 @@ def _candidate_contract(*, enable_execution_lot_context: bool = False) -> dict[s
         enable_distribution_risk_candidate_features=False,
         enable_market_env_global_once=True,
         enable_execution_lot_context=enable_execution_lot_context,
+        enable_execution_quantity_context=enable_execution_quantity_context,
         env_family="seat_portfolio_v1",
         seat_symbol_count=8,
         seat_target_position_buckets=[0.0, 0.25, 0.5, 0.75, 1.0],
@@ -639,6 +643,27 @@ def test_execution_lot_candidate_has_distinct_identity_despite_v12_same_dimensio
     assert new_signature["observation_feature_count"] == old_signature["observation_feature_count"]
 
 
+def test_execution_quantity_candidate_has_new_identity_and_shared_rule_semantics() -> None:
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zservices.training.rl_training_runtime_metadata import _build_model_compatibility_signature
+    from zservices.training.rl_training_runtime_observation import _resolve_observation_profile
+
+    v13 = _candidate_contract(enable_execution_lot_context=True)
+    v14 = _candidate_contract(enable_execution_quantity_context=True)
+    assert v13["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE
+    assert v14["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    assert v13["feature_count"] == v14["feature_count"] == 493
+    assert v13["feature_set_id"] != v14["feature_set_id"]
+    assert v14["buy_quantity_contract_version"] == BUY_QUANTITY_CONTRACT_VERSION
+    assert _resolve_observation_profile({"observation_schema_version": v14["schema_version"]})[
+        "enable_execution_quantity_context"
+    ] is True
+    kwargs = {"trader_type": "trend", "action_space_identity": {}, "algo_name": "PPO"}
+    assert _build_model_compatibility_signature(observation_contract=v13, **kwargs) != (
+        _build_model_compatibility_signature(observation_contract=v14, **kwargs)
+    )
+
+
 @pytest.mark.parametrize("balance", [10_000.0, 100_000.0])
 def test_execution_lot_candidate_preserves_v11_and_exposes_empty_seat_scale(balance: float) -> None:
     from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
@@ -675,6 +700,26 @@ def test_execution_lot_candidate_preserves_v11_and_exposes_empty_seat_scale(bala
     assert direct[-1] == viewed[-1] == pytest.approx(expected)
     original_again, _ = baseline.reset(seed=7, options=opts)
     assert original_again.tobytes() == original.tobytes()
+
+
+@pytest.mark.parametrize("symbol,minimum", [("000001.SZ", 100), ("688008.SH", 200), ("689009.SH", 200)])
+def test_execution_quantity_candidate_uses_shared_symbol_minimum(symbol: str, minimum: int) -> None:
+    from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
+
+    frame = _frame()
+    env = _SeatPortfolioEnv(
+        symbol_to_df={symbol: frame}, window_size=20, initial_balance=50_000.0,
+        trader_id="trend_lot_rule", seed=7, seat_symbol_count=1,
+        enable_market_env_features=True, enable_market_env_global_once=True,
+        enable_execution_quantity_context=True,
+    )
+    env.reset(seed=7, options={"fixed_active_symbols": [symbol]})
+    block = env._build_symbol_block(
+        symbol=symbol, env=env._get_or_create_symbol_env(symbol), current_step=0,
+        cash=50_000.0, total_portfolio_value=50_000.0,
+    )
+    expected = float(frame.iloc[19]["close"]) * minimum / 50_000.0
+    assert block[-1] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("price,nav,lot", [(0.0, 100.0, 100), (float("nan"), 100.0, 100),

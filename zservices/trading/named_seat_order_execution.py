@@ -467,6 +467,7 @@ def interpret_execution_input_identity(
     daily_scope = "unknown"
     if market_snapshot is not None:
         daily_by_symbol = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
+        full_daily_digest = _canonical_sha256(daily_by_symbol)
         symbols = sorted({str(symbol).strip() for symbol in ordered_symbols if str(symbol).strip()})
         if any(symbol not in daily_by_symbol for symbol in symbols):
             return {"status": "invalid", "reason": "identity_order_symbol_coverage_missing", "scope": scope}
@@ -476,9 +477,10 @@ def interpret_execution_input_identity(
         if scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
             if str(identity.get("order_daily_digest") or "") != order_daily_digest:
                 return {"status": "invalid", "reason": "identity_order_daily_digest_mismatch", "scope": scope}
-            daily_scope = "order_projection"
+            if str(identity.get("daily_digest") or "") != full_daily_digest:
+                return {"status": "invalid", "reason": "identity_daily_digest_mismatch", "scope": scope}
+            daily_scope = "full"
         else:
-            full_daily_digest = _canonical_sha256(daily_by_symbol)
             observed_daily_digest = str(identity.get("daily_digest") or "")
             if observed_daily_digest == full_daily_digest:
                 daily_scope = "full"

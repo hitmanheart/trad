@@ -94,6 +94,45 @@ def test_fina_indicator_pit_picks_latest_ann_date_for_same_period(tmp_path: Path
     assert float(row["roe"]) == 2.0
 
 
+def test_fina_provider_identity_tracks_exact_quarterly_source_bytes(tmp_path: Path) -> None:
+    from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+    source = _write_quarterly(
+        tmp_path,
+        period="20231231",
+        rows=[
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240315",
+                "end_date": "20231231",
+                "roe": 1.0,
+            }
+        ],
+    )
+    first = FinaIndicatorPitProvider(data_root=tmp_path)
+    first_snapshot = first.build_snapshot_frame(as_of_date="2024-04-01")
+    assert first.source_identity["status"] == "available"
+    assert first.source_identity["files"][0]["sha256"]
+
+    source.write_text(source.read_text(encoding="utf-8").replace("1.0", "2.0"), encoding="utf-8")
+    second = FinaIndicatorPitProvider(data_root=tmp_path)
+    second_snapshot = second.build_snapshot_frame(as_of_date="2024-04-01")
+
+    assert first.source_identity["digest"] != second.source_identity["digest"]
+    assert float(first_snapshot.iloc[0]["roe"]) == 1.0
+    assert float(second_snapshot.iloc[0]["roe"]) == 2.0
+
+
+def test_fina_provider_identity_marks_missing_or_injected_sources(tmp_path: Path) -> None:
+    from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+    assert FinaIndicatorPitProvider(data_root=tmp_path).source_identity["status"] == "missing"
+    assert FinaIndicatorPitProvider(quarterly_df=pd.DataFrame()).source_identity == {
+        "status": "unavailable",
+        "reason": "injected_frame",
+    }
+
+
 def test_fina_indicator_pit_returns_dataframe_when_cache_write_is_read_only(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

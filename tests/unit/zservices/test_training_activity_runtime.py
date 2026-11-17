@@ -98,6 +98,96 @@ def test_reconcile_orphan_training_run_manifest_closes_failed_runtime_only(
     assert progress["status"] == "failed"
 
 
+def test_reconcile_orphan_training_progress_without_manifest_closes_failed_runtime_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    progress_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_progress"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    run_id = "rl_trend_orphan_progress"
+    progress_path = progress_dir / f"{run_id}.json"
+    progress_path.write_text(
+        json.dumps({
+            "run_id": run_id,
+            "trader_type": "trend",
+            "status": "running",
+            "stage": "init",
+            "started_at_utc": "2026-03-23T00:00:00Z",
+            "manifest_path": str(tmp_path / "runtime_data" / "training_runs" / run_id / "manifest.json"),
+        }) + "\n",
+        encoding="utf-8",
+    )
+    receipts: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: targets == ["trend"],
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime.best_effort_write_run_receipt",
+        lambda **kwargs: receipts.append(kwargs) or "runtime_data/tmp/run_receipts/orphan.json",
+    )
+
+    result = reconcile_orphan_training_run_manifests(
+        now=datetime(2026, 3, 23, 1, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["recovered_count"] == 1
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert progress["status"] == "failed"
+    assert progress["stage"] == "interrupted"
+    assert progress["error"] == "training_interrupted:orphaned_runtime_progress_without_manifest"
+    assert receipts[0]["payload"]["manifest_present"] is False
+
+
+@pytest.mark.parametrize("blocker", ["active_task", "training_lock"])
+def test_reconcile_orphan_training_progress_without_manifest_preserves_ambiguous_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocker: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    progress_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_progress"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    run_id = "rl_trend_orphan_progress"
+    progress_path = progress_dir / f"{run_id}.json"
+    progress_path.write_text(
+        json.dumps({
+            "run_id": run_id,
+            "trader_type": "trend",
+            "status": "running",
+            "started_at_utc": "2026-03-23T00:00:00Z",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    active_path = tmp_path / "runtime_data" / "tmp" / "active_training_tasks.json"
+    if blocker == "active_task":
+        active_path.parent.mkdir(parents=True, exist_ok=True)
+        active_started_at = datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        active_path.write_text(
+            json.dumps({"tasks": {"rl_formal_training:" + run_id: {
+                "job_key": "rl_formal_training",
+                "task_id": run_id,
+                "status": "running",
+                "targets": ["trend"],
+                "started_at_utc": active_started_at,
+            }}}) + "\n",
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: blocker != "training_lock",
+    )
+
+    result = reconcile_orphan_training_run_manifests(
+        active_tasks_path=active_path,
+        now=datetime(2026, 3, 23, 1, 0, tzinfo=timezone.utc),
+    )
+
+    assert result["recovered_count"] == 0
+    assert json.loads(progress_path.read_text(encoding="utf-8"))["status"] == "running"
+
+
 def test_reconcile_orphan_training_run_manifest_preserves_current_registry_reference(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

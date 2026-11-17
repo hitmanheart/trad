@@ -14,6 +14,8 @@ from typing import SupportsFloat, SupportsIndex
 import numpy as np
 import pandas as pd
 
+from share.contracts.trading_signal_contracts import get_buy_quantity_rule
+
 JsonDict = dict[str, object]
 SymbolEnvGetter = Callable[[str], object]
 ObservationCallback = Callable[..., object]
@@ -358,6 +360,7 @@ def build_symbol_block(
     positions: dict[str, float],
     get_step_price_fn: ObservationCallback,
     execution_lot_size: int | None = None,
+    execution_quantity_rule: bool = False,
 ) -> np.ndarray:
     cache_key = (str(symbol), int(max(0, current_step)))
     market_state = market_state_cache.get(cache_key)
@@ -443,9 +446,14 @@ def build_symbol_block(
     )
     blocks = [market_state, np.asarray(portfolio_state, dtype=np.float32),
               np.asarray(slot_position_context, dtype=np.float32)]
-    if execution_lot_size is not None:
+    if execution_lot_size is not None or execution_quantity_rule:
+        reference_lot_size = (
+            get_buy_quantity_rule(str(symbol)).minimum
+            if execution_quantity_rule
+            else int(execution_lot_size or 0)
+        )
         blocks.append(np.asarray([build_reference_buy_lot_nav_ratio(
             current_price=close0, total_portfolio_value=total_portfolio_value,
-            lot_size=execution_lot_size,
+            lot_size=reference_lot_size,
         )], dtype=np.float32))
     return np.concatenate(blocks).astype(np.float32)

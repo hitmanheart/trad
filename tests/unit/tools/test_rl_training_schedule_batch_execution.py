@@ -27,6 +27,19 @@ from tools.run_rl_training_from_schedule import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _mock_market_env_registry_for_policy_raw_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provide PIT metadata for synthetic policy-RAW identities in this module."""
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_market_env_model_context",
+        lambda version_id: {
+            "status": "ready",
+            "model_version_id": version_id,
+            "model_training_sample_end_date": "2026-01-01",
+        },
+    )
+
+
 def _training_policy_snapshot():
     config = {"schema_version": 1, "stop_loss_policy": {"enabled": True}}
     encoded = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
@@ -111,7 +124,10 @@ def _sector_calibration_identity(trader: str = "trend"):
 
 
 def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
-    from zservices.training.rl_training_runtime_schedule import _apply_temporal_oos_qualification
+    from zservices.training.rl_training_runtime_schedule import (
+        _apply_temporal_oos_qualification,
+        build_policy_raw_qualification_facts,
+    )
 
     compare["promotion_metric_scope"] = "recent_fair25d"
     recent_facts = {
@@ -133,6 +149,13 @@ def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
         challenger_training_as_of_date=cutoff,
         compare_window_start=compare["compare_window_start"], compare_window_end=compare["compare_window_end"],
     )
+    compare["policy_raw_fairness_qualification"] = build_policy_raw_qualification_facts(
+        challenger_fairness=fairness,
+        incumbent_fairness={"can_be_used_for_replace_decision": True},
+        promotion_metric_scope="recent_fair25d",
+        recent_fair25d_status="ok",
+        recent_fair25d_reason="recent_fair25d_fresh_and_pre_registered",
+    )
     compare["compare_summary"] = {
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
@@ -150,8 +173,8 @@ def _bind_temporal_result_fixture(result, tmp_path: Path, *, cutoff="2026-06-10"
 
 
 @pytest.mark.parametrize("case", [
-    "valid", "scope_only", "missing_manifest", "invalid_manifest", "manifest_date_conflict",
-    "missing_cutoff", "training_after_window", "wrong_start", "wrong_end", "conflicting_qualification", "string_permission",
+    "valid", "canonical_only", "missing_manifest", "invalid_manifest", "manifest_date_conflict",
+    "missing_cutoff", "training_after_window", "wrong_start", "wrong_end", "legacy_conflict_ignored", "string_permission",
 ])
 def test_seed1_preliminary_binds_actual_oos_dates(case: str, tmp_path: Path) -> None:
     from copy import deepcopy
@@ -166,7 +189,8 @@ def test_seed1_preliminary_binds_actual_oos_dates(case: str, tmp_path: Path) -> 
     original = manifest.read_bytes()
     compare = result["promotion_decision"]["policy_raw_compare"]
     qualification = compare["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
-    if case == "scope_only":
+    expected = case in {"valid", "canonical_only", "legacy_conflict_ignored"}
+    if case == "canonical_only":
         compare.pop("compare_summary")
     elif case == "missing_manifest":
         result["manifest_path"] = str(tmp_path / "missing.json")
@@ -179,16 +203,23 @@ def test_seed1_preliminary_binds_actual_oos_dates(case: str, tmp_path: Path) -> 
     elif case == "training_after_window":
         manifest.write_text(json.dumps({"as_of_date": "2026-07-17", "metadata": {"as_of_date": "2026-07-17"}}), encoding="utf-8")
     elif case == "wrong_start":
-        qualification["compare_window_start"] = "2026-06-12"
+        compare["policy_raw_fairness_qualification"]["temporal_oos_qualification"][
+            "compare_window_start"
+        ] = "2026-06-12"
     elif case == "wrong_end":
-        qualification["compare_window_end"] = "2026-07-15"
-    elif case == "conflicting_qualification":
+        compare["policy_raw_fairness_qualification"]["temporal_oos_qualification"][
+            "compare_window_end"
+        ] = "2026-07-15"
+    elif case == "legacy_conflict_ignored":
         compare["compare_summary"]["temporal_oos_qualification"] = {**qualification, "status": "unavailable"}
     elif case == "string_permission":
         qualification["can_be_used_for_replace_decision"] = "true"
+        compare["policy_raw_fairness_qualification"]["challenger_fairness_window_qualification"][
+            "can_be_used_for_replace_decision"
+        ] = "true"
     before = manifest.read_bytes()
     for _attempt in range(2):
-        assert primary_policy_raw_repeat_preliminary_passed(result=result) is (case == "valid")
+        assert primary_policy_raw_repeat_preliminary_passed(result=result) is expected
     assert manifest.read_bytes() == before
     manifest.write_bytes(original)
     assert primary_policy_raw_repeat_preliminary_passed(result=valid) is True
@@ -1447,7 +1478,7 @@ def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tm
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {
             "ready": True,
             "status": "ready",
@@ -1583,7 +1614,7 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
     )
     monkeypatch.setattr(
@@ -1771,7 +1802,7 @@ def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
     )
     monkeypatch.setattr(
@@ -2473,7 +2504,7 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
     )
     monkeypatch.setattr(
@@ -2648,7 +2679,7 @@ def test_main_current_formal_baseline_align_repeat_stays_same_pool_but_does_not_
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
+        "ensure_pit_market_env_daily_facts_ready",
         lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
     )
     monkeypatch.setattr(
