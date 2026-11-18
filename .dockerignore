@@ -1,0 +1,126 @@
+# 备份文件 - 最大的空间占用者
+backups/
+*.backup
+*.bak
+
+# 日志文件
+logs/
+*.log
+
+# 缓存目录
+.mypy_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# 测试和覆盖率报告
+.coverage
+.pytest_cache/
+htmlcov/
+.tox/
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+reports/
+
+# 开发工具
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git
+.git/
+.gitignore
+
+# Docker相关
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# 环境文件
+.env
+.env.*
+
+# 临时文件
+tmp/
+temp/
+*.tmp
+
+# 大数据文件
+*.csv
+*.xlsx
+*.xls
+data/raw/
+data/processed/
+models/trained/
+*.pkl
+*.pickle
+
+# 文档
+docs/
+*.md
+README*
+
+# 结果和输出
+results/
+output/
+
+# Docker数据
+docker_data/
+runtime_data/
+ai_trading/runtime/
+ai_trading/test/
+cache/
+models/
+trad-old-backup/
+data_cache/
+
+# 本地数据目录（运行时走卷挂载/宿主机共享，不应进入镜像构建上下文）
+trad_data/unified/
+trad_data/backup/
+
+# 本地产物与诊断缓存（不参与镜像运行）
+serving_model_snapshots/
+test_models/
+hpo_results/
+.stash_patches/
+.import_linter_cache/
+codex-plan-repro-*/
+
+# 其他大文件
+# 压缩文件（通常是数据文件，较大）
+# 注意：保留Docker构建需要的文件
+*.zip
+!vader_lexicon.zip
+*.tar.gz
+!ta-lib-0.4.0-src.tar.gz
+*.tar.bz2
+*.tar
+*.rar
+*.7z
+
+# 防止本地伪包遮蔽真实依赖（不要带入Docker构建上下文）
+torch/
+stable_baselines3/

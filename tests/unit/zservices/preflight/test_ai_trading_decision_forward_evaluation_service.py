@@ -94,6 +94,32 @@ def _fixture_roots(tmp_path: Path) -> tuple[Path, Path, Path]:
     return project, research, formal
 
 
+def test_lane_metrics_preserves_unavailable_single_return_risk_metrics(tmp_path: Path) -> None:
+    snapshots = {
+        "2026-01-05": {
+            "current_portfolio_value": 100.0,
+            "positions": {},
+            "seats": {"stable": {"cash": 100.0, "positions": {}}},
+        },
+        "2026-01-06": {
+            "current_portfolio_value": 110.0,
+            "positions": {},
+            "seats": {"stable": {"cash": 110.0, "positions": {}}},
+        },
+    }
+
+    metrics = svc._lane_metrics(
+        snapshots=snapshots,
+        account_root=tmp_path,
+        dates=list(snapshots),
+        trader="stable",
+    )
+
+    assert metrics["total_return_after_fee"] == pytest.approx(0.1)
+    assert metrics["volatility"] is None
+    assert metrics["sharpe_ratio"] is None
+
+
 def test_period_before_a_seed_uses_stable_no_window_reason(tmp_path: Path) -> None:
     project, research, formal = _fixture_roots(tmp_path)
 

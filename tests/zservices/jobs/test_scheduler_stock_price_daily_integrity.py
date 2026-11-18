@@ -1197,6 +1197,42 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
     assert dc.get("success") is True
 
 
+def test_quarterly_repair_conflict_is_not_automatically_retried() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
+        DataUpdateSchedulerHandlersMixin,
+    )
+
+    task = DataUpdateTask(
+        task_id="t_quarterly_conflict",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={"period": "20260930"},
+        max_retries=5,
+    )
+    result = SimpleNamespace(
+        status=SimpleNamespace(value="failed"),
+        error_message="fina_indicator_conflicting_disclosure_identity",
+        metadata={"response_conflicting_identity_count": 34},
+    )
+    svc = SimpleNamespace(
+        facade=SimpleNamespace(
+            service=SimpleNamespace(core=SimpleNamespace(repair_period_snapshot=lambda **_: result))
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="fina_indicator_conflicting_disclosure_identity"):
+        DataUpdateSchedulerHandlersMixin()._handle_quarterly_repair_mode(
+            task=task,
+            svc=svc,
+            mode="quarterly_repair",
+        )
+
+    repair = _require_mapping(task.metadata.get("quarterly_repair"))
+    assert task.max_retries == 0
+    assert repair["retryable"] is False
+    assert repair["retry_blocked_reason"] == "deterministic_provider_response_conflict"
+
+
 def test_targeted_margin_repair_can_force_replace_partial_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

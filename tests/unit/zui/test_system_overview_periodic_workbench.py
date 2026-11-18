@@ -898,7 +898,15 @@ def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
                 "status": "success",
                 "run_id": "run_v5",
                 "metadata": {"observation_schema_version": "d1_observation_v5"},
-            }
+            },
+            {
+                "trainer": "trader_rl_runtime",
+                "trader_type": "trend",
+                "timestamp": "2026-11-18T11:00:00Z",
+                "status": "success",
+                "run_id": "run_v14",
+                "metadata": {"observation_schema_version": "d1_observation_v14_execution_quantity_candidate"},
+            },
         ],
     )
     monkeypatch.chdir(tmp_path)
@@ -912,6 +920,12 @@ def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
     assert metadata["observation_schema_version"] == "d1_observation_v5"
     assert metadata["observation_schema_lifecycle"] == "history_only"
     assert metadata["observation_schema_history_only"] is True
+
+    trend_entry = out["trend"]
+    trend_metadata = trend_entry["metadata"]
+    assert _is_json_dict(trend_metadata)
+    assert trend_metadata["observation_schema_lifecycle"] == "formal"
+    assert trend_metadata["observation_schema_history_only"] is False
 
 
 def test_load_latest_rl_manual_compat_training_report_prefers_newer_failed_formal_over_old_success(

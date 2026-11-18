@@ -2,13 +2,16 @@ name: 导入守则检查
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
 
 jobs:
   import-rules-check:
     runs-on: ubuntu-latest
+    env:
+      CI_COMPOSE: docker compose -p trad-ci-import-rules -f docker-compose.test.yml
+      CI_APP_SERVICE: app-test
 
     steps:
     - name: 检出代码
@@ -16,11 +19,11 @@ jobs:
 
     - name: Build image
       run: |
-        docker compose build
+        $CI_COMPOSE build "$CI_APP_SERVICE"
 
     - name: 导入守则检查（容器内，唯一官方路径）
       run: |
-        docker compose run --rm --no-deps app sh -lc 'lint-imports --config pyproject.toml'
+        $CI_COMPOSE run --rm --no-deps "$CI_APP_SERVICE" sh -lc 'lint-imports --config pyproject.toml'
 
     - name: 检查结果
       if: failure()
@@ -29,5 +32,4 @@ jobs:
         echo "💡 本仓库权威口径：pyproject.toml 的 [tool.importlinter]"
         echo "💡 本地复现（推荐）：make governance"
         echo "💡 等价命令（容器内）：docker compose exec app sh -lc \"cd /app && lint-imports --config pyproject.toml\""
-        echo "📘 修复方向与评估口径：jiagou.md"
         exit 1

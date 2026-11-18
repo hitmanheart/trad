@@ -50,6 +50,9 @@ SCHEDULER_DATA_DOWNLOAD_MODES = {
     "sector_snapshot",
     "global_snapshot",
 }
+NON_RETRYABLE_QUARTERLY_REPAIR_ERRORS = {
+    "fina_indicator_conflicting_disclosure_identity",
+}
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -781,8 +784,17 @@ class DataUpdateSchedulerHandlersMixin:
             }
         )
         if str(getattr(getattr(result, "status", None), "value", "")) != "completed":
+            error_message = str(getattr(result, "error_message", None) or "unknown")
+            if error_message in NON_RETRYABLE_QUARTERLY_REPAIR_ERRORS:
+                task.max_retries = 0
+                _metadata_section(task, "quarterly_repair").update(
+                    {
+                        "retryable": False,
+                        "retry_blocked_reason": "deterministic_provider_response_conflict",
+                    }
+                )
             raise RuntimeError(
-                f"quarterly_repair failed: {getattr(result, 'error_message', None) or 'unknown'}"
+                f"quarterly_repair failed: {error_message}"
             )
 
     def _handle_weekly_redownload_mode(

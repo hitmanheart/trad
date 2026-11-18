@@ -14,6 +14,7 @@ services:
       - TESTING=true
       - LOG_LEVEL=DEBUG
       - PYTHONPATH=/app
+      - E2E_PIPELINE_ENTRY=${E2E_PIPELINE_ENTRY:-}
       - TRAD_MONGO_URI=mongodb://admin:${MONGO_ROOT_PASSWORD:-testpass123}@mongo-test:27017/?authSource=admin
       - TRAD_MONGO_DB_NAME=trad_test
       - TRAD_REDIS_HOST=redis-test

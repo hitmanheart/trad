@@ -40,6 +40,22 @@ class _StubPeriodHandler:
         return self._df
 
 
+class _RecordingPeriodHandler(_StubPeriodHandler):
+    def __init__(self, df: pd.DataFrame) -> None:
+        super().__init__(df)
+        self.symbols: list[str] | None = None
+
+    def download_period_snapshot(
+        self,
+        *,
+        data_type: object,
+        period: str,
+        symbols: list[str] | None = None,
+    ) -> pd.DataFrame:
+        self.symbols = list(symbols or [])
+        return super().download_period_snapshot(data_type=data_type, period=period, symbols=symbols)
+
+
 def test_download_period_snapshot_writes_quarterly_file_and_normalizes_schema(tmp_path: Path) -> None:
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
@@ -281,6 +297,68 @@ def test_repair_period_snapshot_atomically_replaces_with_adequate_coverage(tmp_p
     written = pd.read_csv(tmp_path / rel)
     assert set(written["symbol"]) == {"000001.SZ", "000002.SZ"}
     assert not list((tmp_path / rel).parent.glob("*.csv.tmp"))
+
+
+def test_repair_period_snapshot_deduplicates_request_and_records_response_identity_diagnostics(
+    tmp_path: Path,
+) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    handler = _RecordingPeriodHandler(
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 1.0},
+                {"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 1.0},
+            ]
+        )
+    )
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = handler
+
+    result = core.repair_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20260331",
+        symbols=["000001.SZ", "000001.SZ", "000002.SZ"],
+    )
+
+    assert handler.symbols == ["000001.SZ", "000002.SZ"]
+    assert (result.metadata or {}).get("requested_symbol_duplicate_count") == 1
+    assert (result.metadata or {}).get("response_duplicate_identity_count") == 1
+    assert (result.metadata or {}).get("response_conflicting_identity_count") == 0
+
+
+def test_repair_period_snapshot_failure_records_conflicting_identity_sample(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 1.0},
+                {"ts_code": "000001.SZ", "end_date": "20260331", "ann_date": "20260401", "roe": 2.0},
+            ]
+        )
+    )
+
+    result = core.repair_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20260331",
+        symbols=["000001.SZ"],
+    )
+
+    assert str(getattr(result.status, "value", result.status)) == "failed"
+    assert (result.metadata or {}).get("response_conflicting_identity_count") == 1
+    assert (result.metadata or {}).get("response_conflict_identity_sample") == [
+        "000001.SZ|20260401|20260331"
+    ]
 
 
 def _make_period_case(

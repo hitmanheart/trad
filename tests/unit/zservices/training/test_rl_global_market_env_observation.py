@@ -572,7 +572,7 @@ def test_training_runtime_resolves_v11_lifecycle_with_explicit_trader_type() -> 
         trend_meta,
         trader_type="trend",
     )
-    assert trend_meta["observation_schema_lifecycle"] == "formal"
+    assert trend_meta["observation_schema_lifecycle"] == "candidate"
 
 
 def test_research_only_sidecar_can_load_candidate_observation_schema() -> None:
@@ -662,6 +662,162 @@ def test_execution_quantity_candidate_has_new_identity_and_shared_rule_semantics
     assert _build_model_compatibility_signature(observation_contract=v13, **kwargs) != (
         _build_model_compatibility_signature(observation_contract=v14, **kwargs)
     )
+
+
+@pytest.mark.parametrize(
+    "quantity_version",
+    [None, "obsolete_contract_v0"],
+)
+def test_execution_quantity_serving_requires_current_quantity_contract(
+    quantity_version: str | None,
+) -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _resolve_serving_observation_switches,
+    )
+
+    contract = _candidate_contract(enable_execution_quantity_context=True)
+    if quantity_version is None:
+        contract.pop("buy_quantity_contract_version", None)
+    else:
+        contract["buy_quantity_contract_version"] = quantity_version
+
+    with pytest.raises(TraderRlServingRuntimeError, match="signature_mismatch:buy_quantity_contract_version"):
+        _resolve_serving_observation_switches(
+            meta={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+            observation_contract=contract,
+        )
+
+
+def test_execution_quantity_serving_accepts_current_quantity_contract() -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zservices.training.rl_serving_runtime import _resolve_serving_observation_switches
+
+    contract = _candidate_contract(enable_execution_quantity_context=True)
+    assert contract["buy_quantity_contract_version"] == BUY_QUANTITY_CONTRACT_VERSION
+    switches = _resolve_serving_observation_switches(
+        meta={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+        observation_contract=contract,
+    )
+    assert switches["enable_execution_lot_context"] is True
+    assert switches["enable_execution_quantity_context"] is True
+
+
+def test_trend_v14_is_formal_and_v11_remains_serving_rollback() -> None:
+    from share.contracts.model_version_contracts import (
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    )
+    from zservices.training.rl_serving_runtime import (
+        TraderRlServingRuntimeError,
+        _validate_formal_serving_observation_schema,
+    )
+    from zservices.training.rl_training_runtime_metadata import build_training_release_metadata
+
+    trend_meta = build_training_release_metadata(
+        trader_type="trend",
+        metadata={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+        mode="formal",
+        batch_id="trend-v14-contract-test",
+    )
+    assert trend_meta["training_release_lane"] == "formal_challenger"
+    assert trend_meta["formal_observation_contract_required"] is True
+    assert trend_meta.get("research_only") is not True
+    assert trend_meta.get("registry_write_enabled") is not False
+
+    stable_meta = build_training_release_metadata(
+        trader_type="stable",
+        metadata={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+        mode="formal",
+        batch_id="stable-v14-contract-test",
+    )
+    assert stable_meta["training_release_lane"] == "research_only"
+    assert stable_meta["registry_write_enabled"] is False
+
+    for schema in (
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    ):
+        _validate_formal_serving_observation_schema(
+            signature_summary={"observation_schema_version": schema},
+            meta={"observation_schema_version": schema},
+            trader_type="trend",
+        )
+
+    with pytest.raises(TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+        _validate_formal_serving_observation_schema(
+            signature_summary={
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+            },
+            meta={
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+            },
+            trader_type="stable",
+        )
+
+
+@pytest.mark.parametrize("signature_version", [None, "obsolete_contract_v0"])
+def test_execution_quantity_serving_signature_rejects_missing_or_old_contract(
+    signature_version: str | None,
+) -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from zservices.training.rl_serving_runtime import TraderRlServingRuntimeError, _validate_serving_signature
+
+    signature = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        "feature_set_id": "execution_quantity_candidate_v1",
+    }
+    if signature_version is not None:
+        signature["buy_quantity_contract_version"] = signature_version
+
+    with pytest.raises(TraderRlServingRuntimeError, match="signature_mismatch:buy_quantity_contract_version"):
+        _validate_serving_signature(
+            registry_signature=signature,
+            manifest_signature=signature,
+            meta={},
+        )
+
+
+def test_execution_quantity_serving_signature_accepts_current_contract() -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zservices.training.rl_serving_runtime import _validate_serving_signature
+
+    signature = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        "feature_set_id": f"execution_quantity_candidate__{BUY_QUANTITY_CONTRACT_VERSION}",
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
+    }
+    resolved = _validate_serving_signature(
+        registry_signature=signature,
+        manifest_signature=signature,
+        meta={},
+    )
+    assert resolved["buy_quantity_contract_version"] == BUY_QUANTITY_CONTRACT_VERSION
+
+
+def test_execution_quantity_serving_signature_rejects_registry_manifest_version_mismatch() -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zservices.training.rl_serving_runtime import TraderRlServingRuntimeError, _validate_serving_signature
+
+    registry_signature = {
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+        "feature_set_id": f"execution_quantity_candidate__{BUY_QUANTITY_CONTRACT_VERSION}",
+        "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
+    }
+    manifest_signature = {
+        **registry_signature,
+        "buy_quantity_contract_version": "obsolete_contract_v0",
+    }
+    with pytest.raises(TraderRlServingRuntimeError, match="signature_mismatch:buy_quantity_contract_version"):
+        _validate_serving_signature(
+            registry_signature=registry_signature,
+            manifest_signature=manifest_signature,
+            meta={},
+        )
 
 
 @pytest.mark.parametrize("balance", [10_000.0, 100_000.0])

@@ -136,13 +136,13 @@ RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE = "d1_observation_v13_exec
 RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE = "d1_observation_v14_execution_quantity_candidate"
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER: dict[str, str] = {
     "stable": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
-    "trend": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
+    "trend": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     "opportunistic": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     "explorer": RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
 }
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL_ROLLBACK_BY_TRADER: dict[str, tuple[str, ...]] = {
     "stable": (),
-    "trend": (),
+    "trend": (RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,),
     "opportunistic": (),
     "explorer": (),
 }
@@ -545,6 +545,11 @@ def get_rl_observation_version_contract() -> JsonDict:
             (
                 "自 2026-07-30 起，四席正式 registry 与 serving 已统一使用 v11 输入结构；"
                 "v10.3 只保留为历史 artifact 解释来源，不属于正式回退或 serving 白名单。"
+            ),
+            (
+                "2026-11-18 工作区仅将 trend 的 formal observation 目标切到 v14 execution quantity，"
+                "并将 trend v11 保留为 serving rollback；其余三席仍以 v11 为 current。"
+                "正式 runner 发布及 v14 冠军替换均未由该契约声明自动完成。"
             ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"

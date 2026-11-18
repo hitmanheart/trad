@@ -574,7 +574,6 @@ def test_single_seat_snapshot_cannot_restore_inconsistent_holdings(fault: str) -
     (None, "formal-current", "policy_raw_seat_local"),
     ("production_aligned_replay", None, "policy_raw_seat_local"),
     ("production_aligned_replay", "historical-production", "policy_raw_seat_local"),
-    ("production_aligned_replay", "formal-current", "formal_current"),
 ])
 def test_explicit_frozen_report_rejects_modes_that_would_ignore_input(evidence, alignment, target):
     from zservices.trading import trading_plan_offline_evaluation_service as svc
@@ -583,6 +582,22 @@ def test_explicit_frozen_report_rejects_modes_that_would_ignore_input(evidence, 
         svc.generate_trading_plan_offline_evaluation_report(
             plan_root="nonexistent_isolated_root", evidence_mode=evidence, alignment_mode=alignment,
             evaluation_target_source=target, frozen_execution_market_snapshots={}, write=False,
+        )
+
+
+def test_explicit_frozen_report_allows_formal_current_order_replay(monkeypatch: pytest.MonkeyPatch):
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    # The formal-current lane must pass the frozen-snapshot contract guard;
+    # the synthetic root then fails for the expected missing-plan reason.
+    with pytest.raises(RuntimeError, match="No plan day directories found"):
+        svc.generate_trading_plan_offline_evaluation_report(
+            plan_root="nonexistent_isolated_root",
+            evidence_mode="production_aligned_replay",
+            alignment_mode="formal-current",
+            evaluation_target_source="formal_current",
+            frozen_execution_market_snapshots={},
+            write=False,
         )
 
 

@@ -2,13 +2,17 @@ from pathlib import Path
 
 import pytest
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+)
 from tests.fixtures.common import write_json_test_file
 from zui.services.rl_training_data_service import (
     _build_incumbent_rows,
     _build_offline_eval_rows,
     _build_rl_root_cause_rows,
     _build_rl_trader_hint_rows,
+    _load_latest_trader_rl_training_entries,
     build_rl_training_workspace_view_model,
 )
 
@@ -84,6 +88,37 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["训练晋级综合分（仅同trader横向比较）"] == "0.1234"
     assert trend["状态"] == "缺失"
 
+
+def test_training_history_lifecycle_is_resolved_per_trader(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    write_json_test_file(
+        runtime_root / "training_history.json",
+        [
+            {
+                "trainer": "trader_rl_runtime",
+                "trader_type": "trend",
+                "timestamp": "2026-11-18T00:00:00Z",
+                "metadata": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+            },
+            {
+                "trainer": "trader_rl_runtime",
+                "trader_type": "stable",
+                "timestamp": "2026-11-18T00:00:00Z",
+                "metadata": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE},
+            },
+        ],
+    )
+
+    entries = _load_latest_trader_rl_training_entries(runtime_root)
+    trend_meta = entries["trend"]["metadata"]
+    stable_meta = entries["stable"]["metadata"]
+
+    assert isinstance(trend_meta, dict)
+    assert trend_meta["observation_schema_lifecycle"] == "formal"
+    assert trend_meta["observation_schema_history_only"] is False
+    assert isinstance(stable_meta, dict)
+    assert stable_meta["observation_schema_lifecycle"] == "candidate"
+    assert stable_meta["observation_schema_history_only"] is False
 
 def test_build_offline_eval_rows_accepts_only_current_fair25d() -> None:
     rows = _build_offline_eval_rows(

@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pandas as pd
 import tushare as ts
 
+from config.path_manager import get_path_manager
 from trad_data.standard_data_format import StandardDataFormat
 from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging.log_config import get_logger
@@ -741,8 +742,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         ).get("daily_basic")
 
     def _unified_raw_stock_dir(self) -> Path:
-        # .../trad_data/sources/tushare/tushare_loader.py -> parents[2] == trad_data
-        return Path(__file__).resolve().parents[2] / "unified" / "raw" / "stock"
+        return get_path_manager().get_data_dir("raw/stock")
 
     def _pick_latest_daily_csv(self, *, dataset_dir: Path, suffix: str) -> Path | None:
         try:

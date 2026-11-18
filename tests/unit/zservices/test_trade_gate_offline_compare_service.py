@@ -53,6 +53,40 @@ def _require_number(value: object) -> float:
     return float(value)
 
 
+def test_compute_basic_metrics_marks_single_return_risk_metrics_unavailable() -> None:
+    from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
+
+    report = compute_basic_metrics(
+        {
+            "portfolio_history": [
+                {"portfolio_value": 100.0},
+                {"portfolio_value": 110.0},
+            ],
+            "trade_history": [],
+        }
+    )
+
+    assert report["success"] is True
+    assert report["total_return"] == pytest.approx(0.1)
+    assert report["volatility"] is None
+    assert report["sharpe_ratio"] is None
+    json.dumps(report, allow_nan=False)
+
+    multi_observation = compute_basic_metrics(
+        {
+            "portfolio_history": [
+                {"portfolio_value": 100.0},
+                {"portfolio_value": 110.0},
+                {"portfolio_value": 99.0},
+            ],
+            "trade_history": [],
+        }
+    )
+    assert isinstance(multi_observation["volatility"], float)
+    assert isinstance(multi_observation["sharpe_ratio"], float)
+    json.dumps(multi_observation, allow_nan=False)
+
+
 class _FakeEngine:
     def evaluate(self, req: _EvaluationRequest) -> object:
         # Minimal EvaluationResponse payload for compute_basic_metrics() and raw facts extraction.

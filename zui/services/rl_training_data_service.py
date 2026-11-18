@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
+from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle_for_trader
 from zservices.training.training_activity_runtime import list_active_training_tasks
 
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
@@ -173,7 +173,7 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, Jso
         enriched = dict(item)
         metadata = _as_dict(enriched.get("metadata"))
         schema_version = str(metadata.get("observation_schema_version") or "").strip() or None
-        lifecycle = get_rl_observation_schema_lifecycle(schema_version)
+        lifecycle = get_rl_observation_schema_lifecycle_for_trader(schema_version, trader_type=trader_type)
         metadata = dict(metadata)
         metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
         metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))

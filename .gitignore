@@ -314,6 +314,7 @@ diagnose_*.py
 *.log
 !requirements-dev.txt
 !ai_cuse/readme-cuse.txt
+!/fix-update-1.txt
 
 # ---------------------------
 # Large Files & Archives
@@ -330,7 +331,7 @@ vader_lexicon.zip
 # ---------------------------
 # Docker
 # ---------------------------
-.dockerignore
+!/.dockerignore
 *.dockerfile
 
 # ---------------------------

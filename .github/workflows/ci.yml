@@ -13,6 +13,7 @@ jobs:
     env:
       CI_COMPOSE: docker compose -p trad-ci-test -f docker-compose.test.yml
       CI_APP_SERVICE: app-test
+      E2E_PIPELINE_ENTRY: ${{ vars.E2E_PIPELINE_ENTRY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -101,12 +102,17 @@ jobs:
           BASH
 
       - name: E2E Tests
+        if: env.E2E_PIPELINE_ENTRY != ''
         run: |
           . tools/checks/ci_step_timer.sh
           ci_timed "E2E tests" bash <<'BASH'
           set -euo pipefail
           $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "pytest tests/e2e/ -q --tb=short"
           BASH
+
+      - name: E2E Not Configured
+        if: env.E2E_PIPELINE_ENTRY == ''
+        run: echo "::notice title=E2E not run::Set the E2E_PIPELINE_ENTRY repository variable to a real pipeline entry; no end-to-end validation ran."
 
       - name: Unit & Coverage Tests (pytest)
         run: |

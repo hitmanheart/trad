@@ -120,8 +120,10 @@
 
 ### 2.4 `rl_trader_training`
 
-- 状态：`formal`
-- 后续四席 challenger 统一正式 observation：`d1_observation_v11_global_market_env_candidate`
+- 状态：`formal`；trend 的 observation 生命周期迁移仅在当前工作区定义，尚未发布到正式 `/opt/trad_release`。
+- 工作区下一版正式 challenger observation：trend=`d1_observation_v14_execution_quantity_candidate`；stable、opportunistic、explorer=`d1_observation_v11_global_market_env_candidate`。
+- 工作区 rollback：trend 保留 `d1_observation_v11_global_market_env_candidate`；其他席位不增加 rollback。
+- Docker 当前 incumbent registry 实际仍为四席 v11；本次契约修改不改 registry、模型、latest 或账户，也不代表 v14 冠军已产生。
 - 当前冠军实际 observation：
   - `stable / trend / opportunistic / explorer`：`d1_observation_v11_global_market_env_candidate`
 - 上一正式历史版本：`d1_observation_v8_sector10`
@@ -132,7 +134,8 @@
 - 当前生产消费阶段：`phase2_trader_rl_incumbent_basket_serving`
 - 当前正式读法：
   - 新训练、新文档、新测试必须通过 trader-aware 正式版本解析；不得把某一席版本硬套给全部四席。
-  - 四席新正式训练与 serving 统一使用 v11。2026-07-30 已完成 stable、trend、explorer 的一次性确定性迁移；104 份同源计划业务字段及 fair25d 指标完全等价，正式 registry 与 serving 复验通过。
+  - 2026-07-30 stable、trend、explorer 的一次性 v10.3→v11 确定性迁移仍是历史事实；它不代表本次 trend v14 生命周期变更已发布。
+  - trend v14 的正式版本切换只有在候选 runner 发布、现有 v11 incumbent 仍可 serving、plan export 与双 seed recent F25D 入口均通过后才算运行时闭环；schema 映射变化本身不等于冠军替换或收益改善。
   - v10.3 源 artifact 只作不可被消费者索引的历史审计副本，不在 incumbent/bootstrap registry，也不在正式 serving 白名单。即使 registry 被误指回 v10.3 也必须 fail-closed；灾难恢复需要显式修改版本契约和 registry，不存在自动或静默回退。
   - 历史 run 不追改名；回放旧产物时按 manifest 原值解释。
   - `d1_observation_v6_market4_probe` 缺少股性字段，只可解释历史 probe。

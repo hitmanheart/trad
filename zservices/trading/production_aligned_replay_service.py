@@ -4508,9 +4508,13 @@ def _run_production_aligned_replay_impl(
                     evaluation_target_source=evaluation_target_source,
                     resume_execution_days=resume_execution_days,
                     replay_generation_base_config=replay_generation_base_config,
+                    # Every formal-current rebuild must generate plans from the
+                    # same frozen transition facts that identity validation
+                    # checks.  Restricting this to policy-RAW lets formal-current
+                    # rebuilds read the market source a second time and creates
+                    # self-inconsistent daily digests.
                     frozen_execution_market_snapshots=(frozen_execution_market_snapshots
                         if alignment_mode == "formal-current"
-                        and _is_policy_raw_evaluation_target_source(evaluation_target_source)
                         else None),
                     replay_market_env_evidence_by_date=replay_market_env_evidence_by_date,
                 )
@@ -4739,7 +4743,6 @@ def _run_production_aligned_replay_impl(
                         frozen_execution_market_snapshots=(frozen_execution_market_snapshots
                             if replay_mode == "rebuild_all_with_current_incumbents"
                             and alignment_mode == "formal-current"
-                            and _is_policy_raw_evaluation_target_source(evaluation_target_source)
                             else None),
                     )
                     report_artifacts = _dict_or_empty(report.get("artifacts"))

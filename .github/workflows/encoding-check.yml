@@ -2,13 +2,16 @@ name: UTF-8 编码检查
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
 
 jobs:
   encoding-check:
     runs-on: ubuntu-latest
+    env:
+      CI_COMPOSE: docker compose -p trad-ci-encoding -f docker-compose.test.yml
+      CI_APP_SERVICE: app-test
 
     steps:
     - name: 检出代码
@@ -16,11 +19,11 @@ jobs:
 
     - name: Build image
       run: |
-        docker compose build
+        $CI_COMPOSE build "$CI_APP_SERVICE"
 
     - name: UTF-8 编码检查（容器内，唯一官方路径）
       run: |
-        docker compose run --rm --no-deps app sh -lc '
+        $CI_COMPOSE run --rm --no-deps "$CI_APP_SERVICE" sh -lc '
           git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
             | xargs -0 python tools/checks/check_utf8_readonly.py
         '

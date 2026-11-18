@@ -8,8 +8,7 @@
   若发现 legacy 且 SSOT 缺失，必须 hard-error（强制数据目录收敛）。
 
 注意：
-- TushareLoader._unified_raw_stock_dir() 当前实现是基于包路径（/app/trad_data/...），
-  这里用 monkeypatch 覆盖到 tmp_path，避免触碰真实仓库/容器数据。
+- 路径由 PathManager 按 TRAD_DATA_DIR 和运行环境解析；测试只写入 tmp_path。
 """
 
 from __future__ import annotations
@@ -125,3 +124,31 @@ def test_tushare_loader_prefer_local_reads_ssot(
     assert df is not None
     assert not df.empty
     assert float(df["close"].iloc[0]) == 2.34
+
+
+def test_tushare_loader_uses_path_manager_data_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from config.path_manager import reset_path_manager
+    from trad_data.sources.tushare.tushare_config import TushareConfig
+    from trad_data.sources.tushare.tushare_loader import TushareLoader
+
+    data_root = tmp_path / "trad_data"
+    monkeypatch.setenv("TRAD_DATA_DIR", str(data_root))
+    monkeypatch.delenv("TEST_DATA_DIR", raising=False)
+    reset_path_manager()
+    try:
+        stock_root = data_root / "test_unified" / "raw" / "stock"
+        ssot = stock_root / "stock_daily" / "symbol" / "000001.SZ_stock_daily.csv"
+        _write_ssot_symbol_daily(ssot, close_value=3.45)
+
+        loader = TushareLoader(TushareConfig())
+        assert loader._unified_raw_stock_dir() == stock_root
+        df = loader.load_stock_daily("000001.SZ", "20260101", "20260131", prefer_local=True)
+
+        assert df is not None
+        assert not df.empty
+        assert float(df["close"].iloc[0]) == 3.45
+    finally:
+        reset_path_manager()

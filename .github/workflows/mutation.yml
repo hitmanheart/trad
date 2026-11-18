@@ -10,6 +10,9 @@ jobs:
   mutmut:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      CI_COMPOSE: docker compose -p trad-ci-mutation -f docker-compose.test.yml
+      CI_APP_SERVICE: app-test
     steps:
       - uses: actions/checkout@v4
 
@@ -28,22 +31,22 @@ jobs:
 
       - name: Build & start services
         run: |
-          docker compose build
-          docker compose up -d --no-build
+          $CI_COMPOSE build "$CI_APP_SERVICE"
+          $CI_COMPOSE up -d --no-build "$CI_APP_SERVICE"
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
       - name: Mutation testing (mutmut)
         run: |
-          docker compose exec -T app sh -lc \
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             'PROFILE_COMMAND="$(python tools/checks/quality_governance_gate.py --profile-command micro)" && \
             eval "$PROFILE_COMMAND"'
-          docker compose exec -T app sh -lc \
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             'mutmut results'
 
       - name: Enforce mutation test threshold
         run: |
-          docker compose exec -T app sh -lc 'python - <<"PY"
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc 'python - <<"PY"
           import subprocess
           result = subprocess.run(["mutmut", "results"], capture_output=True, text=True)
           output = result.stdout
@@ -68,7 +71,7 @@ jobs:
         if: always()
         run: |
           set -eux
-          docker compose down -v --remove-orphans || true
+          $CI_COMPOSE down -v --remove-orphans || true
           docker system prune -af --volumes || true
           docker builder prune -af || true
           df -h || true

@@ -1511,14 +1511,16 @@ def generate_trading_plan_offline_evaluation_report(
     trajectory_output_dir: str | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
 ) -> JsonDict:
+    # A frozen execution snapshot is valid for either current lane.  The
+    # target source determines which order replay semantics consume it; the
+    # two lanes must remain distinct and all other combinations stay closed.
     if frozen_execution_market_snapshots is not None and (
-        str(evaluation_target_source or "").strip().lower()
-        not in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}
-        or _resolve_order_ssot_replay_mode(
+        _resolve_order_ssot_replay_mode(
             evidence_mode=evidence_mode,
             alignment_mode=alignment_mode,
             evaluation_target_source=evaluation_target_source,
-        ) != POLICY_RAW_ORDER_REPLAY_MODE
+        )
+        not in {POLICY_RAW_ORDER_REPLAY_MODE, FORMAL_CURRENT_ORDER_REPLAY_MODE}
     ):
         raise ValueError("frozen_execution_market_requires_policy_raw_order_replay")
     if write_last or write_history:

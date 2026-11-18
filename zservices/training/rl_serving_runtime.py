@@ -30,6 +30,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
     get_rl_observation_schema_lifecycle_for_trader,
 )
+from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
 from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
 from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 from zservices.training.rl_serving_runtime_observation import (
@@ -69,6 +70,7 @@ from zservices.training.rl_training_runtime_seat_env import _SeatPortfolioEnv
 _STRICT_SIGNATURE_KEYS = (
     "observation_schema_version",
     "feature_set_id",
+    "buy_quantity_contract_version",
     "env_family",
     "action_space_family",
     "seat_symbol_count",
@@ -823,6 +825,13 @@ def _resolve_serving_observation_switches(
         raise TraderRlServingRuntimeError("execution_lot_context_requires_candidate_profile")
     if switches["enable_execution_quantity_context"] != bool(profile.get("enable_execution_quantity_context")):
         raise TraderRlServingRuntimeError("execution_quantity_context_requires_candidate_profile")
+    if switches["enable_execution_quantity_context"]:
+        contract_quantity_version = str(contract.get("buy_quantity_contract_version") or "").strip()
+        if contract_quantity_version != BUY_QUANTITY_CONTRACT_VERSION:
+            raise TraderRlServingRuntimeError(
+                "signature_mismatch:buy_quantity_contract_version:"
+                f"contract={contract_quantity_version or 'missing'}:runtime={BUY_QUANTITY_CONTRACT_VERSION}"
+            )
     contract_schema = str(contract.get("schema_version") or "").strip()
     expected_quantity_schema = (
         RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
@@ -871,6 +880,14 @@ def _validate_serving_signature(
             raise TraderRlServingRuntimeError(
                 f"signature_mismatch:{key}:registry={registry_value}:manifest={manifest_value}"
             )
+    if (
+        summary.get("observation_schema_version") == RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+        and summary.get("buy_quantity_contract_version") != BUY_QUANTITY_CONTRACT_VERSION
+    ):
+        raise TraderRlServingRuntimeError(
+            "signature_mismatch:buy_quantity_contract_version:"
+            f"signature={summary.get('buy_quantity_contract_version') or 'missing'}:runtime={BUY_QUANTITY_CONTRACT_VERSION}"
+        )
     for extra_key in ("action_space_version", "action_space_projection_mode", "algo", "policy_arch"):
         summary[str(extra_key)] = _normalize_signature_value(
             extra_key,

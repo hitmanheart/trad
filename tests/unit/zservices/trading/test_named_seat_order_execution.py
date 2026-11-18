@@ -236,6 +236,40 @@ def test_frozen_execution_input_identity_is_stable_and_binds_each_market_compone
         assert variant_identity["digest"] != first_identity["digest"]
 
 
+def test_v2_identity_keeps_full_snapshot_and_order_projection_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shared frozen snapshot may contain symbols with no order."""
+    _forbid_default_market_reads(monkeypatch)
+    frozen = _snapshot()
+    daily = _require_dict(frozen["daily_by_symbol"])
+    daily["000002.SZ"] = {
+        "symbol": "000002.SZ",
+        "open": 20.0,
+        "high": 20.2,
+        "low": 19.8,
+        "close": 20.1,
+        "volume": 200000.0,
+        "previous_close": 19.9,
+    }
+
+    identity = _require_dict(_execute(snapshot=frozen)["execution_input_identity"])
+    assert identity["identity_scope"] == execution.NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2
+    assert identity["daily_digest"] != identity["order_daily_digest"]
+    normalised = execution._normalise_execution_market_snapshot(
+        frozen,
+        required_symbols=[SYMBOL],
+        plan_date=PLAN_DATE,
+        execution_date=EXECUTION_DATE,
+    )
+    assert identity["daily_digest"] == execution._canonical_sha256(
+        _require_dict(normalised["daily_by_symbol"])
+    )
+    assert identity["order_daily_digest"] == execution._canonical_sha256(
+        {SYMBOL: _require_dict(normalised["daily_by_symbol"])[SYMBOL]}
+    )
+
+
 def test_identity_interpretation_classifies_v1_full_and_order_projection() -> None:
     snapshot = _snapshot()
     snapshot["daily_by_symbol"] = {

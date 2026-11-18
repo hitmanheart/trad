@@ -233,8 +233,13 @@ def compute_basic_metrics(results: object) -> JsonDict:
     s = pd.Series(values)
     rets = s.pct_change().dropna()
     total_return = (values[-1] / values[0]) - 1.0
-    vol = float(rets.std()) if not rets.empty else 0.0
-    sharpe = float(rets.mean() / rets.std() * (252**0.5)) if (not rets.empty and rets.std() != 0) else 0.0
+    return_count = int(len(rets))
+    vol = float(rets.std()) if return_count > 1 else None
+    sharpe = (
+        float(rets.mean() / rets.std() * (252**0.5))
+        if return_count > 1 and rets.std() != 0
+        else (0.0 if return_count > 1 else None)
+    )
     peak = s.cummax()
     dd = (s - peak) / peak
     max_drawdown = float(dd.min()) if len(dd) else 0.0
@@ -243,8 +248,8 @@ def compute_basic_metrics(results: object) -> JsonDict:
     return {
         "success": True,
         "total_return": float(total_return),
-        "sharpe_ratio": float(sharpe),
-        "volatility": float(vol),
+        "sharpe_ratio": sharpe,
+        "volatility": vol,
         "max_drawdown": float(max_drawdown),
         "win_rate": None,
         "profit_factor": None,

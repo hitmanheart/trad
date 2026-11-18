@@ -19,7 +19,7 @@ import pandas as pd
 import streamlit as st
 from pymongo.errors import PyMongoError
 
-from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
+from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle_for_trader
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
 from zui.pages.stock_selection_info_loaders import (
@@ -428,12 +428,13 @@ def _load_latest_trader_rl_training_entries() -> dict[str, JsonDict]:
             enriched = dict(item)
             metadata = _dict_or_empty(enriched.get("metadata"))
             schema_version = str(metadata.get("observation_schema_version") or "").strip() or None
-            lifecycle = get_rl_observation_schema_lifecycle(schema_version)
+            trader_type = str(item.get("trader_type") or "").strip().lower()
+            lifecycle = get_rl_observation_schema_lifecycle_for_trader(schema_version, trader_type=trader_type)
             metadata = dict(metadata)
             metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
             metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
             enriched["metadata"] = metadata
-            tt = str(item.get("trader_type") or "").strip().lower()
+            tt = trader_type
             if not tt:
                 continue
             prev = latest.get(tt)

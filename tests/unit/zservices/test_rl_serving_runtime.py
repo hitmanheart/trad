@@ -4010,7 +4010,7 @@ def test_execution_lot_serving_profile_and_contract_reach_real_environment(execu
         runtime._resolve_serving_observation_switches(meta=bundle["meta"], observation_contract=explicit_disabled)
 
 
-def test_execution_quantity_candidate_serving_is_research_only_and_uses_shared_rule(tmp_path, monkeypatch):
+def test_execution_quantity_trend_serving_uses_shared_rule(tmp_path, monkeypatch):
     from share.contracts.model_version_contracts import (
         RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
         RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER,
@@ -4019,10 +4019,17 @@ def test_execution_quantity_candidate_serving_is_research_only_and_uses_shared_r
     from zservices.training import rl_serving_runtime as runtime
 
     schema = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
-    assert set(RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER.values()) == {
-        "d1_observation_v11_global_market_env_candidate"
+    assert RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER["trend"] == schema
+    assert {
+        trader: version
+        for trader, version in RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER.items()
+        if trader != "trend"
+    } == {
+        "stable": "d1_observation_v11_global_market_env_candidate",
+        "opportunistic": "d1_observation_v11_global_market_env_candidate",
+        "explorer": "d1_observation_v11_global_market_env_candidate",
     }
-    assert get_rl_observation_schema_lifecycle_for_trader(schema, trader_type="trend")["lifecycle"] == "candidate"
+    assert get_rl_observation_schema_lifecycle_for_trader(schema, trader_type="trend")["lifecycle"] == "formal"
     meta = {
         "observation_schema_version": schema, "training_release_lane": "research_only",
         "registry_write_enabled": False, "observation_schema_lifecycle": "candidate",
@@ -4036,6 +4043,16 @@ def test_execution_quantity_candidate_serving_is_research_only_and_uses_shared_r
     switches = runtime._resolve_serving_observation_switches(meta=meta, observation_contract=contract)
     assert switches["enable_execution_quantity_context"] is True
     assert contract["buy_quantity_contract_version"]
+    with pytest.raises(runtime.TraderRlServingRuntimeError, match="execution_lot_context_requires_candidate_profile"):
+        runtime._resolve_serving_observation_switches(
+            meta=meta,
+            observation_contract={**contract, "enable_execution_lot_context": False},
+        )
+    with pytest.raises(runtime.TraderRlServingRuntimeError, match="signature_mismatch:observation_schema_version"):
+        runtime._resolve_serving_observation_switches(
+            meta=meta,
+            observation_contract={**contract, "schema_version": "d1_observation_v13_execution_lot_candidate"},
+        )
     symbol = "688008.SH"
     frame = _build_price_df([10.0] * 80)
     bundle = {
@@ -4059,19 +4076,18 @@ def test_execution_quantity_candidate_serving_is_research_only_and_uses_shared_r
         research_experiment_flags={"research_only_observation_schema_version": schema},
         trader_type="trend",
     )
-    with pytest.raises(runtime.TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
-        runtime._validate_formal_serving_observation_schema(
-            signature_summary={"observation_schema_version": schema}, meta=meta,
-            registry_path=tmp_path / "trader_rl_serving_registry.json",
-            research_experiment_flags={"research_only_observation_schema_version": schema},
-            trader_type="trend",
-        )
-    with pytest.raises(runtime.TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
-        runtime._validate_formal_serving_observation_schema(
-            signature_summary={"observation_schema_version": schema}, meta=meta,
-            registry_path=tmp_path / "trader_rl_serving_registry_override.json",
-            trader_type="trend",
-        )
+    runtime._validate_formal_serving_observation_schema(
+        signature_summary={"observation_schema_version": schema}, meta=meta,
+        registry_path=tmp_path / "trader_rl_serving_registry.json",
+        trader_type="trend",
+    )
+    for trader_type in ("stable", "opportunistic", "explorer"):
+        with pytest.raises(runtime.TraderRlServingRuntimeError, match="unsupported_formal_observation_schema_version"):
+            runtime._validate_formal_serving_observation_schema(
+                signature_summary={"observation_schema_version": schema}, meta=meta,
+                registry_path=tmp_path / "trader_rl_serving_registry.json",
+                trader_type=trader_type,
+            )
 
 
 @pytest.mark.parametrize("other_schema", ["d1_observation_v11_global_market_env_candidate", "d1_observation_v12_holding_age_candidate"])

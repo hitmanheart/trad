@@ -96,47 +96,39 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v10_3_formal(
     }
 
 
-def test_rl_observation_formal_schema_is_v11_for_all_traders_without_v10_rollback() -> None:
-    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        assert get_formal_rl_observation_schema_version(trader_type) == "d1_observation_v11_global_market_env_candidate"
+def test_rl_observation_formal_schema_migrates_trend_to_v14_with_v11_rollback() -> None:
+    v11 = "d1_observation_v11_global_market_env_candidate"
+    v14 = "d1_observation_v14_execution_quantity_candidate"
 
-    opportunistic_v11 = get_rl_observation_schema_lifecycle_for_trader(
-        "d1_observation_v11_global_market_env_candidate",
-        trader_type="opportunistic",
-    )
-    assert opportunistic_v11["is_formal"] is True
-    assert opportunistic_v11["formal_scope"] == "current"
+    assert get_formal_rl_observation_schema_version("trend") == v14
+    assert get_formal_rl_observation_schema_version("stable") == v11
+    assert get_formal_rl_observation_schema_version("opportunistic") == v11
+    assert get_formal_rl_observation_schema_version("explorer") == v11
 
-    opportunistic_v10_training = get_rl_observation_schema_lifecycle_for_trader(
-        "d1_observation_v10_3_raw_env_sector_facts",
-        trader_type="opportunistic",
-    )
-    assert opportunistic_v10_training["is_formal"] is False
-    assert opportunistic_v10_training["lifecycle"] == "formal_for_other_trader"
+    trend_v14 = get_rl_observation_schema_lifecycle_for_trader(v14, trader_type="trend")
+    assert trend_v14["is_formal"] is True
+    assert trend_v14["formal_scope"] == "current"
 
-    opportunistic_v10_serving = get_rl_observation_schema_lifecycle_for_trader(
-        "d1_observation_v10_3_raw_env_sector_facts",
-        trader_type="opportunistic",
+    trend_v11_training = get_rl_observation_schema_lifecycle_for_trader(v11, trader_type="trend")
+    assert trend_v11_training["is_formal"] is False
+    assert trend_v11_training["formal_scope"] == "not_formal_for_trader"
+
+    trend_v11_serving = get_rl_observation_schema_lifecycle_for_trader(
+        v11,
+        trader_type="trend",
         allow_formal_rollback=True,
     )
-    assert opportunistic_v10_serving["is_formal"] is False
-    assert opportunistic_v10_serving["formal_scope"] == "not_formal_for_trader"
+    assert trend_v11_serving["is_formal"] is True
+    assert trend_v11_serving["formal_scope"] == "rollback"
 
-    for trader_type in ("stable", "trend", "explorer"):
-        v11 = get_rl_observation_schema_lifecycle_for_trader(
-            "d1_observation_v11_global_market_env_candidate",
-            trader_type=trader_type,
-        )
-        assert v11["is_formal"] is True
-        assert v11["formal_scope"] == "current"
+    for trader_type in ("stable", "opportunistic", "explorer"):
+        v11_current = get_rl_observation_schema_lifecycle_for_trader(v11, trader_type=trader_type)
+        assert v11_current["is_formal"] is True
+        assert v11_current["formal_scope"] == "current"
 
-        v10_serving = get_rl_observation_schema_lifecycle_for_trader(
-            "d1_observation_v10_3_raw_env_sector_facts",
-            trader_type=trader_type,
-            allow_formal_rollback=True,
-        )
-        assert v10_serving["is_formal"] is False
-        assert v10_serving["formal_scope"] == "not_formal_for_trader"
+        v14_candidate = get_rl_observation_schema_lifecycle_for_trader(v14, trader_type=trader_type)
+        assert v14_candidate["is_formal"] is False
+        assert v14_candidate["lifecycle"] == "candidate"
 
 
 def test_rl_observation_version_contract_keeps_public_global_schema_alias() -> None:
@@ -144,6 +136,12 @@ def test_rl_observation_version_contract_keeps_public_global_schema_alias() -> N
 
     assert contract["formal_schema_version"] == contract["historical_global_schema_version"]
     assert contract["formal_schema_version_by_trader"]
+    assert contract["formal_schema_version_by_trader"]["trend"] == (
+        "d1_observation_v14_execution_quantity_candidate"
+    )
+    assert contract["formal_rollback_schema_versions_by_trader"]["trend"] == [
+        "d1_observation_v11_global_market_env_candidate"
+    ]
 
 
 def test_rl_observation_v12_holding_age_is_candidate_for_all_traders() -> None:

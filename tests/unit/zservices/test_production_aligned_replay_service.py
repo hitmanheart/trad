@@ -3243,12 +3243,12 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     }
     assert eval_calls[0]["plan_root"] == effective_plan_root
     frozen_for_score = eval_calls[0]["frozen_execution_market_snapshots"]
+    if target in {"formal_current", "policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
+        assert frozen_for_score is not None
     if target in {"policy_raw_seat_local", "policy_raw_seat_local_after_budget"}:
         assert sorted(frozen_for_score) == trading_days[1:]
         assert frozen_for_score["2026-01-06"]["plan_date"] == "2026-01-05"
         assert frozen_for_score["2026-01-07"]["execution_date"] == "2026-01-07"
-    else:
-        assert frozen_for_score is None
     assert backfill["offline_eval_horizon_override"] == 25
     assert backfill["evaluation_seat_allocation_mode"] == "equal_seat"
     assert report["evaluation_seat_allocation_mode"] == "equal_seat"

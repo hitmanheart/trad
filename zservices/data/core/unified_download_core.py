@@ -1109,18 +1109,37 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         rel_path = self._get_period_rel_path(data_type=data_type, period=period_yyyymmdd)
         full_path = self.data_root / rel_path
+        request_diagnostics: JsonDict = {}
+        response_diagnostics: JsonDict = {}
         try:
             requested_symbols = symbols
             if requested_symbols is None:
                 requested_symbols = self._get_symbols(data_type=data_type, use_full_market=True)
             requested_symbols = list(requested_symbols)
+            requested_symbols_raw = [str(item).strip() for item in requested_symbols]
+            requested_symbols = list(dict.fromkeys(item for item in requested_symbols_raw if item))
             requested_set = {str(item).strip() for item in requested_symbols if str(item).strip()}
+            duplicate_symbols: list[str] = []
+            seen_symbols: set[str] = set()
+            for item in requested_symbols_raw:
+                if item in seen_symbols:
+                    if item not in duplicate_symbols:
+                        duplicate_symbols.append(item)
+                else:
+                    seen_symbols.add(item)
+            request_diagnostics = {
+                "requested_symbol_count": len(requested_symbols_raw),
+                "requested_symbol_unique_count": len(requested_symbols),
+                "requested_symbol_duplicate_count": len(requested_symbols_raw) - len(requested_symbols),
+                "requested_symbol_duplicate_sample": duplicate_symbols[:10],
+            }
 
             df_raw = self.tushare_handler.download_period_snapshot(
                 data_type=data_type,
                 period=period_yyyymmdd,
                 symbols=requested_symbols,
             )
+            response_diagnostics = self._period_snapshot_response_diagnostics(df_raw)
             new_df = self._normalize_period_snapshot_df(
                 data_type=data_type,
                 df=df_raw,
@@ -1161,6 +1180,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         "record_count": existing_count,
                         "new_record_count": int(len(new_df)),
                         "coverage_ratio": coverage_ratio,
+                        **request_diagnostics,
+                        **response_diagnostics,
                     },
                 )
 
@@ -1191,6 +1212,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     "record_count": int(len(merged_df)),
                     "new_record_count": int(len(new_df)),
                     "coverage_ratio": coverage_ratio,
+                    **request_diagnostics,
+                    **response_diagnostics,
                 },
             )
         except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
@@ -1201,7 +1224,61 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 completed_symbols=0,
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
                 error_message=str(e),
+                metadata={
+                    **request_diagnostics,
+                    **response_diagnostics,
+                    "period": period_yyyymmdd,
+                    "repair": "failed_preserved_existing",
+                },
             )
+
+    @staticmethod
+    def _period_snapshot_response_diagnostics(df: pd.DataFrame | None) -> JsonDict:
+        """Return bounded identity diagnostics without changing the provider payload."""
+        if df is None or df.empty:
+            return {
+                "response_row_count": 0,
+                "response_symbol_count": 0,
+                "response_duplicate_identity_count": 0,
+                "response_conflicting_identity_count": 0,
+                "response_conflict_identity_sample": [],
+            }
+
+        work = df.copy()
+        symbol_column = "symbol" if "symbol" in work.columns else "ts_code"
+        identity_columns = [symbol_column, "ann_date", "end_date"]
+        if not all(column in work.columns for column in identity_columns):
+            return {
+                "response_row_count": int(len(work)),
+                "response_symbol_count": 0,
+                "response_duplicate_identity_count": 0,
+                "response_conflicting_identity_count": 0,
+                "response_conflict_identity_sample": [],
+            }
+
+        for column in identity_columns:
+            work[column] = work[column].astype("string").fillna("").str.strip()
+        grouped = work.groupby(identity_columns, dropna=False, sort=False)
+        duplicate_identity_count = 0
+        conflicting_identity_count = 0
+        conflict_sample: list[str] = []
+        value_columns = [column for column in work.columns if column not in identity_columns]
+        for identity, group in grouped:
+            if len(group) <= 1:
+                continue
+            duplicate_identity_count += 1
+            if value_columns and len(group[value_columns].drop_duplicates()) > 1:
+                conflicting_identity_count += 1
+                if len(conflict_sample) < 10:
+                    conflict_sample.append("|".join(str(value) for value in identity))
+
+        return {
+            "response_row_count": int(len(work)),
+            "response_symbol_count": int(work[symbol_column].nunique()),
+            "response_duplicate_identity_count": duplicate_identity_count,
+            "response_conflicting_identity_count": conflicting_identity_count,
+            "response_conflict_identity_sample": conflict_sample,
+        }
 
     @staticmethod
     def _get_period_snapshot_disclosure_deadline(*, data_type: DataType, period_yyyymmdd: str) -> datetime | None:
