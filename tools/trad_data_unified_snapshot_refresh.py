@@ -7,7 +7,7 @@
 设计约束（必须遵守）：
 - 不改变业务语义：只做工程层 I/O 提效准备，不改回测/评估口径，不改任何交易逻辑。
 - facts-only：回执属于运行期证据，不作为 SSOT，不参与任何训练/交易决策。
-- 显式快照：禁止“暗同步”。长跑前必须人为触发，避免跑到一半输入数据更新导致结果漂移。
+- 日更可自动同步快照。本命令用于按需恢复快照，刷新须遵守研究任务的读租约。
 """
 
 from __future__ import annotations
@@ -33,6 +33,11 @@ def _parse_args() -> argparse.Namespace:
         help="快照卷挂载点（默认：/snapshot_unified；由 docker-compose snapshotter 提供）。",
     )
     p.add_argument(
+        "--end-date",
+        default=None,
+        help="本次研究所需的截止日（YYYY-MM-DD；默认取宿主股票与指数共同覆盖的最新日）。",
+    )
+    p.add_argument(
         "--force",
         action="store_true",
         help="允许清空 dest 后重建快照（只影响快照卷，不影响宿主机 SSOT）。",
@@ -49,12 +54,12 @@ def main() -> int:
     out = ensure_snapshot_ready(
         host_root=src,
         snapshot_root=dst,
-        required_end_date=None,
+        required_end_date=args.end_date,
         refresh_reason="manual_cli_refresh",
         force_refresh=True,
     )
     status = str(out.get("status") or "")
-    if status not in {"ready", "ready_after_wait", "ready_after_refresh"}:
+    if status != "ready_after_refresh":
         print(f"blocked: unified snapshot refresh status={status or 'unknown'}")
         return 2
     snapshot = out.get("snapshot")

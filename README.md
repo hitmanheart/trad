@@ -106,13 +106,12 @@
     - 最小验证命令仍以现有 trader / seat / held / 页面测试子集为准，详细命令不再在 README 展开，按现有测试文件集合执行。
 ## 1) 快速开始
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
-  - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
+  - 后台调度器（常驻，负责 daily_workflow 等）：恢复既有容器和重建发布的命令见 [容器路由](docs/architecture/TRAINING_CONTAINER_ROUTING.md#6-当前可用命令口径)。
     - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现已经过去的交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会先补并复核目标交易日必需原始快照，再按正式 `MarketEnv -> stock_behavior -> stock_selection -> trader_plan_export` handler 口径补最近缺口并刷新 `trading_plan_brief`。当天始终交给唯一 `daily_workflow` 或其既有 startup recovery，缺口扫描不得在主链完成前抢跑生成空候选计划；当天若最终失败，过零点后自然进入历史缺口修复范围。必需快照仍缺失时会明确停止，不生成输入不完整的计划。该启动恢复旁路直接复用业务 handler，不经过标准 task runner/history 生命周期；是否成功以补洞 metadata 与业务产物共同判断，不把它伪装成标准 task history。若恢复工作流已经创建但进程再次重启，scheduler 仅在当前已无该 workflow 的活跃内存任务时使用原 workflow ID 幂等重建未完成 DAG，不创建第二个恢复链。current-incumbents policy RAW fair25d、formal-current downstream fair25d、promotion evidence 与 RL compare 有各自指纹化重建入口，不随启动补洞隐式刷新。
     - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
     - 代码加载保护：正式 `scheduler` 从镜像内 `/opt/trad_release` 加载代码；宿主工作区仍挂载到 `/app`，只用于保持既有相对/绝对 SSOT 路径与业务产物持久化。启动命令使用 `python -P`，且正式 `PYTHONPATH` 只包含 `/opt/trad_release`，禁止从可变工作区误导入代码。启动前会执行正式计划关键导入契约检查，失败即非零退出并由 Docker 重启，不进入任务调度。运行中心跳只读比较已加载镜像源码与宿主候选源码指纹；发现宿主已有未发布变更时显示 `reload_required`，但宿主源码不会被导入，也不会自动强杀正在执行的正式任务。发布完成后应在任务空闲时重建并受控重启唯一 `scheduler` 容器；若本轮代码也会在 `scheduler_iofast` 执行，必须使用同一新镜像重建该空闲容器后再启动长跑。`scheduler_iofast` 支持通过 `TRAD_SCHEDULER_IOFAST_IMAGE` 显式指定独立候选镜像；未设置时仍使用 `trad-scheduler:latest`，不改变正式 `scheduler` 的镜像来源。
     - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
-      - 用途：给宿主机计划任务调用；若 `scheduler` 没在跑，则尝试启动，最多 2 次，失败写告警事实
-      - 注意：这是宿主机补强，不是容器内自启动；容器没起来时，只能靠宿主机调度器拉起它
+      - 可选宿主机保活入口，仅启动原容器，最多 2 次。容器缺失或无法唯一识别时写失败回执，交由发布流程确认镜像和挂载。
   - Web/UI（按需）：`docker compose up -d app`
 - Web/UI（Streamlit）
   - http://localhost:8501
@@ -132,7 +131,7 @@
   - 交易日：默认只拉"今天"；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
   - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。过披露期季报半成品不走该覆盖式路径，必须通过 scheduler 的单期 `quarterly_repair` 有界修复入口。
   - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在“下一交易日早盘后才稳定可得”的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现“空返回/空表”或交易所覆盖不完整，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空/不完整，再在同一早盘追加一次 `+1h` follow-up。下载器不会发布或覆盖交易所不完整的 partial 快照，已有 partial 会继续触发重试；请求中的 `YYYYMMDD` 日期会先规范为 ISO 再判断交易日。人话：不把上游半成品当成完整数据，等数据真正齐全后再发布。
-  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 状态检查与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链；调度器不会自动复制整卷，研究批次需显式调用 snapshotter 刷新。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
+  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `50` 分钟（3000 秒）的任务超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 状态检查与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链；完整日更和股性刷新成功后，scheduler 在后台尝试同步快盘。定向补缺只恢复宿主行情。研究任务先检查目标日期和卷代次，需要恢复时按[快照手册](docs/howto/trad_data_snapshot_runner.md)显式刷新。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
   - 失败重试：若本次结果明确写出完整且合法的 `blocking_failed_types`（非空、无重复、均属于本次 `selected_data_types`），下一次 retry 只请求这些类型并强制重新下载，避免单一缺口重跑全部日更；若失败发生在下载结果形成前、类型清单缺失/异常或集合无法确认，则保守执行原全量重试。非 `margin` 定向重试成功后仍执行必要的快照复验、股性刷新和资产索引收尾；`margin`-only 延迟补拉保持原有隔离语义。
   - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
@@ -257,8 +256,8 @@
   - Schema v2（canonical；必须）
     - `stock_selection_by_trader.<trader>.selected_symbols: list[str]`
     - `stock_selection_by_trader.<trader>.scores: list[float]`（与 `selected_symbols` 按索引一一对齐）
-  - 若出现 `snapshot_scores_schema_legacy_unmigrated`，说明本地历史快照仍是旧 schema，需要迁移（迁移时会自动备份到 `temp/stock_selection_history_legacy_backup/*/`；目录可能尚不存在）
-    - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
+  - 若出现 `snapshot_scores_schema_legacy_unmigrated`，先只读检查本地旧快照。仅当源快照包含完整原始评分时才可迁移，写入会备份原件到 `temp/stock_selection_history_legacy_backup/*/`。缺评分的快照保留原件，待从原始来源恢复
+    - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py --dry-run"`
 - StockSelector 配置（生产读取入口；只读展示于 `数据 -> 选股信息` 页）
   - 基础配置（SSOT）：`config/config.json`（字段：`stock_selector`）
   - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json`（字段：`current.config`）
@@ -333,7 +332,7 @@
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`cache/data/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”，旧 `data_cache/data_update_history/` 不是当前读取根。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 旧的周日 04:10 历史生产计划回放已退役：它混入历史 selector / RL 冠军，不能作为当前 fair25d。通用回测器只保留给 current-incumbents 读板、下游执行归因和显式研究；RL 冠军晋级只读 run 内 paired policy RAW compare。
-    - current fair25d 能力读板补洞（tue-sat 03:05）：`scheduler` 仅创建隔离研究任务；新鲜度（是否落后最新完成交易日超过 3 个交易日）及 prospective selector 窗口检查在显式领取后执行，入队本身不代表已检查或已刷新。当前 `scheduler_iofast` 默认只待命，**不会自动领取**；经长跑确认后，须在该容器内用既有 `tools/run_research_iofast_runner.py --job-id <job_id>` 显式执行。任务只补 `research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。当前混合 selector 未积累 26 个严格晚于 registry 启用日的计划日时，执行预检只报告等待 prospective 窗口，不倒放历史日期。
+    - current fair25d 能力读板补洞（tue-sat 03:05）：`scheduler` 仅创建隔离研究任务；新鲜度（是否落后最新完成交易日超过 3 个交易日）及 prospective selector 窗口检查在显式领取后执行，入队本身不代表已检查或已刷新。当前 `scheduler_iofast` 默认只待命，**不会自动领取**；经长跑确认后，按[研究任务领取入口](docs/architecture/TRAINING_CONTAINER_ROUTING.md#6-当前可用命令口径)显式执行。任务只补 `research_current_incumbents_policy_raw_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式资金、订单、冠军或旧历史回放产物。当前混合 selector 未积累 26 个严格晚于 registry 启用日的计划日时，执行预检只报告等待 prospective 窗口，不倒放历史日期。
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物：默认 cron 已停止；仅人工/研究显式触发时刷新 `runtime_data/weekly_governance_review_last.json`（+ history）
@@ -348,8 +347,8 @@
       - 路径：`runtime_data/tmp/run_receipts/`
     - 第 2 步：若本次准备用 `scheduler_iofast` 跑新的长任务，先确认研究批次快照已按实际输入生成，再做 snapshot freshness check（快照新鲜度检查，意思是"是不是拿旧数据在跑新结论"）
       - 入口文档：`docs/howto/trad_data_snapshot_runner.md`
-      - 推荐命令：`docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
-      - 人话：如果快照里的最新交易日比本次 `end_date` 更早，就先别跑；同一研究批次可复用同一代快照，日常数据更新不要求每天重建
+      - 推荐命令：`docker compose exec -T scheduler_iofast python -P -m tools.trad_data_unified_snapshot_check --end-date <YYYY-MM-DD>`
+      - 行情共同覆盖、日历和已发布代次须达到本次 `end_date`，同一研究批次复用同一代快照。
     - 第 3 步：看统一快照状态（facts-only）
       - 路径：`runtime_data/tmp/trad_data_snapshot_status_last.json`
       - 人话：这里回答"本次研究所需数据是否完成、快照卷到哪天、对应哪一代 generation"；scheduler 的后台补刷只是便利，不能替代开跑前检查
@@ -386,6 +385,7 @@
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 数据采集；完整 coverage 报告与 baseline 门禁由 CI 显式生成。小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - GitHub 主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑质量门禁，隔离测试数据与测试 Mongo/Redis；人工本地正式验收仍优先使用 Docker/app 口径，避免把测试容器误当正式业务入口。
+- 通用端到端用例由 `E2E_PIPELINE_ENTRY` 指定真实入口。未配置时，pytest 在全量结果中记录 `skip`，通用端到端验证状态为 `unavailable`。计划、执行和账本恢复分别由现有交易链测试覆盖，验证范围以各用例实际执行的链路为准。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / next-day-plan / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈。`next-day-plan` 是次日计划核心回归，不替代 `pytest -q`；正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。

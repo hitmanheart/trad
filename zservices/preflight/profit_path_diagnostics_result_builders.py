@@ -452,7 +452,6 @@ def _build_seat_capacity_pressure(
 def _build_buy_path_dilution(
     plan_payload: JsonMapping | None,
     *,
-    execution_facts_by_symbol: Mapping[str, list[JsonObject]] | None,
     resolve_intended_target_for_diagnostics: SignalResolver,
     is_number: NumberPredicate,
     f: FloatParser,
@@ -483,10 +482,6 @@ def _build_buy_path_dilution(
         if scheduled_today is None:
             scheduled_today = f(diag.get("scheduled_target_today"))
         current_position = f(item.get("current_position"))
-        execution_facts: list[JsonObject] = []
-        if execution_facts_by_symbol is not None:
-            execution_facts = execution_facts_by_symbol.get(symbol) or []
-        execution_gap = "execution_fact_found" if execution_facts else "missing_execution_fact"
         rows.append(
             {
                 "symbol": symbol,
@@ -506,10 +501,10 @@ def _build_buy_path_dilution(
                 "schedule_dilution": round(_float_value(scheduled_today) - _float_value(final_target), 6)
                 if is_number(scheduled_today) and is_number(final_target)
                 else None,
-                "execution_gap": execution_gap,
-                "execution_fact_count": int(len(execution_facts)),
-                "execution_fact_source": "paper_trading_last.trade_history" if execution_facts else "",
-                "execution_fact_sample": execution_facts[:3],
+                "execution_gap": "missing_execution_fact",
+                "execution_fact_count": 0,
+                "execution_fact_source": "",
+                "execution_fact_sample": [],
                 "target_position_source": str(diag.get("target_position_source") or ""),
                 "local_urgency_source": str(diag.get("local_urgency_source") or ""),
             }
@@ -531,18 +526,17 @@ def _build_buy_path_dilution(
             node["team_or_upstream_gap_abs_sum"] += abs(float(row.get("team_dilution") or 0.0))
         if is_number(row.get("schedule_dilution")):
             node["sizing_gap_abs_sum"] += abs(float(row.get("schedule_dilution") or 0.0))
-        if str(row.get("execution_gap") or "") == "missing_execution_fact":
-            node["execution_missing_count"] += 1
+        node["execution_missing_count"] += 1
     aggregate: BuyPathDilutionAggregate = {
         "symbol_count": int(len(rows)),
         "team_or_upstream_gap_abs_sum": sum_abs([row.get("team_dilution") for row in rows]),
         "sizing_gap_abs_sum": sum_abs([row.get("schedule_dilution") for row in rows]),
-        "execution_missing_count": sum(1 for row in rows if str(row.get("execution_gap") or "") == "missing_execution_fact"),
-        "execution_fact_found_count": sum(1 for row in rows if str(row.get("execution_gap") or "") == "execution_fact_found"),
+        "execution_missing_count": len(rows),
+        "execution_fact_found_count": 0,
     }
     return {
         "status": "ready" if rows else "missing",
-        "headline": f"已汇总 {len(rows)} 条 symbol 的意图→仓位→执行推进链。"
+        "headline": f"已汇总 {len(rows)} 条标的从意图到计划仓位的变化。"
         if rows
         else "缺少正式团队计划信号，暂时无法判断买入路径稀释。",
         "aggregate": aggregate,

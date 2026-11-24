@@ -1510,6 +1510,7 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     trajectory_output_dir: str | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
+    frozen_execution_cost_model: _ResolvedCostModelLike | None = None,
 ) -> JsonDict:
     # A frozen execution snapshot is valid for either current lane.  The
     # target source determines which order replay semantics consume it; the
@@ -1575,12 +1576,14 @@ def generate_trading_plan_offline_evaluation_report(
     ue = UnifiedTrainingEvaluator()
     run_id = uuid.uuid4().hex[:12]
     generated_at = _svc_helper("_utc_now_iso")()
-    cost = _svc_helper("_resolve_cost_model_for_report")(
-        plan_root=plan_root_path,
-        window_end_day=window_end_day,
-        commission=commission,
-        slippage=slippage,
-    )
+    cost = frozen_execution_cost_model
+    if cost is None:
+        cost = _svc_helper("_resolve_cost_model_for_report")(
+            plan_root=plan_root_path,
+            window_end_day=window_end_day,
+            commission=commission,
+            slippage=slippage,
+        )
 
     inputs: JsonDict = {
         "plan_root": str(plan_root_path).replace("\\", "/"),

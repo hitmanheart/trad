@@ -10,6 +10,8 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 
 def _write(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -88,7 +90,8 @@ def test_invalid_declared_window_date_is_rejected(tmp_path: Path) -> None:
 def test_legacy_global_latest_is_rejected_even_when_explicit(tmp_path: Path) -> None:
     from zservices.trading.research_evidence_resolver import resolve_calibration_for_window
 
-    path = Path(__file__).resolve().parents[3] / "runtime_data" / "score_return_calibration_last.json"
+    path = tmp_path / "runtime_data" / "score_return_calibration_last.json"
+    _write(path, {"inputs": {"as_of_date": "2026-03-01"}})
     result = resolve_calibration_for_window(
         window_end="2026-03-02", explicit_path=path
     )
@@ -96,11 +99,38 @@ def test_legacy_global_latest_is_rejected_even_when_explicit(tmp_path: Path) -> 
     assert result["reason"] == "legacy_global_latest_rejected"
 
 
-def test_parent_path_to_project_legacy_global_latest_is_rejected() -> None:
+@pytest.mark.parametrize(
+    ("kind", "dirname", "payload"),
+    [
+        ("calibration", "score_return_calibration_history", {"inputs": {"as_of_date": "2026-03-01"}}),
+        ("posterior", "position_sizing_posterior_history", {"governed": {"window_end_latest": "2026-03-01"}}),
+    ],
+)
+def test_global_history_is_rejected_and_run_history_is_kept(
+    tmp_path: Path, kind: str, dirname: str, payload: Mapping[str, object]
+) -> None:
+    from zservices.trading.research_evidence_resolver import resolve_research_evidence
+
+    runtime = tmp_path / "runtime_data"
+    old_report = runtime / dirname / "2026-03-01_report.json"
+    isolated_report = runtime / "research" / "one-run" / dirname / old_report.name
+    _write(old_report, payload)
+    _write(isolated_report, payload)
+    old = resolve_research_evidence(kind=kind, as_of_date="2026-03-02", explicit_path=old_report)
+    assert old["status"] == "missing"
+    assert old["reason"] == "legacy_global_history_rejected"
+    isolated = resolve_research_evidence(kind=kind, as_of_date="2026-03-02", explicit_path=isolated_report)
+    assert isolated["status"] == "ok"
+
+
+def test_parent_path_to_project_legacy_global_latest_is_rejected(tmp_path: Path) -> None:
     from zservices.trading.research_evidence_resolver import resolve_calibration_for_window
 
-    project_root = Path(__file__).resolve().parents[3]
-    path = project_root / "zservices" / "trading" / ".." / ".." / "runtime_data" / "score_return_calibration_last.json"
+    resolved_path = tmp_path / "runtime_data" / "score_return_calibration_last.json"
+    _write(resolved_path, {"inputs": {"as_of_date": "2026-03-01"}})
+    subdir = tmp_path / "zservices" / "trading"
+    subdir.mkdir(parents=True)
+    path = subdir / ".." / ".." / resolved_path.relative_to(tmp_path)
     result = resolve_calibration_for_window(
         window_end="2026-03-04", explicit_path=path
     )

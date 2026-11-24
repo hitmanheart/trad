@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -409,6 +411,47 @@ def test_health_request_stops_after_retry3_failure(monkeypatch: pytest.MonkeyPat
     assert status == "retry_limit_reached"
 
 
+@pytest.mark.parametrize("non_retryable", [True, False])
+def test_quarterly_health_repair_respects_scheduler_retryability(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, non_retryable: bool
+) -> None:
+    from zservices.jobs.data_update_scheduler import task_request_inbox as inbox
+
+    monkeypatch.chdir(tmp_path)
+    paths = inbox.TaskRequestPaths(base_dir=tmp_path / "requests")
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    paths.receipts_dir.mkdir(parents=True)
+    monkeypatch.setattr(inbox.TaskRequestPaths, "default", classmethod(lambda cls: paths))
+    monkeypatch.setattr(inbox, "_resolve_task_history_dir", lambda: history_dir)
+    base_id = "ai-data-health-weekly-fina-indicator-20260930-repair"
+    (paths.receipts_dir / f"{base_id}.json").write_text(
+        json.dumps({"request_id": base_id, "status": "accepted", "created_task_ids": ["quarterly-task"]}),
+        encoding="utf-8",
+    )
+    quarterly_result: dict[str, object] = {"status": "failed"}
+    if non_retryable:
+        quarterly_result["retryable"] = False
+    history_path = history_dir / "quarterly-task.json"
+    history_path.write_text(
+        json.dumps({"status": "failed", "metadata": {"quarterly_repair": quarterly_result}}),
+        encoding="utf-8",
+    )
+    original_history = history_path.read_bytes()
+
+    result = health._submit_fina_indicator_repair(mode="weekly", period="20260930")
+
+    retry_path = paths.inbox_dir / f"{base_id}-retry2.json"
+    if non_retryable:
+        assert result["status"] == "already_terminal"
+        assert not retry_path.exists()
+    else:
+        assert result["status"] == "submitted"
+        assert result["request_id"] == f"{base_id}-retry2"
+        assert retry_path.is_file()
+    assert history_path.read_bytes() == original_history
+
+
 def test_fina_indicator_repair_uses_bounded_retry_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -436,6 +479,109 @@ def test_fina_indicator_repair_uses_bounded_retry_identity(
     payload = submitted[0]["payload"]
     assert isinstance(payload, dict)
     assert payload["extra_metadata"]["health_request_attempt"] == 2
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected_status", "expected_exit_code"),
+    [
+        (None, "failed", 2),
+        (2, "partial", 0),
+        (0, "success", 0),
+    ],
+)
+def test_health_command_reports_required_repair_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    missing: int | None,
+    expected_status: str,
+    expected_exit_code: int,
+) -> None:
+    from types import SimpleNamespace
+
+    receipt = tmp_path / "data_health_last.json"
+    monkeypatch.setattr(health, "RECEIPT_PATH", receipt)
+    monkeypatch.setattr(health, "try_acquire_process_lock", lambda *, path: SimpleNamespace(release=lambda: None))
+    monkeypatch.setattr("bootstrap_app_services.register_di_lifecycle_services", lambda _container: None)
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {"status": "success", "summary": {"missing_required_total": missing, "missing_required_tail5_total": missing}},
+    )
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: SimpleNamespace(),
+    )
+    monkeypatch.setattr(health, "_active_download_status", lambda service: {"has_active_download": False})
+    monkeypatch.setattr(health, "_deferred_margin_days", lambda **kwargs: set())
+    monkeypatch.setattr(health, "_shutdown_health_check_services", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["run_ai_data_health_check.py", "--end-day", "20261120"])
+
+    monkeypatch.setattr(
+        health,
+        "_submit_required_snapshot_repair",
+        lambda *, allow_initial=True, **_: {"status": "submitted" if allow_initial else "not_needed"},
+    )
+
+    exit_code = health.main()
+    stdout = json.loads(capsys.readouterr().out)
+    saved = json.loads(receipt.read_text(encoding="utf-8"))
+
+    assert saved == stdout
+    assert saved["repair"]["status"] == {None: "failed", 0: "not_needed", 2: "submitted"}[missing]
+    assert (saved["status"], exit_code) == (expected_status, expected_exit_code)
+
+
+@pytest.mark.parametrize(
+    ("active_states", "reason"),
+    [
+        ([False, True], "formal_download_active"),
+        ([False, None], "formal_download_status_unavailable"),
+        ([None], "formal_download_status_unavailable"),
+    ],
+)
+def test_health_defers_direct_repair_without_current_idle_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    active_states: list[bool | None],
+    reason: str,
+) -> None:
+    from types import SimpleNamespace
+
+    calls: list[str] = []
+    states = iter(active_states)
+
+    def active_status(service: object) -> dict[str, object]:
+        calls.append("active_status")
+        return {"has_active_download": next(states)}
+
+    def audit(**kwargs: object) -> dict[str, object]:
+        calls.append("audit")
+        return {"status": "success"}
+
+    def unexpected_repair(**kwargs: object) -> dict[str, object]:
+        pytest.fail("direct repair requires current idle evidence")
+
+    monkeypatch.setattr(health, "RECEIPT_PATH", tmp_path / "data_health_last.json")
+    monkeypatch.setattr(health, "try_acquire_process_lock", lambda *, path: SimpleNamespace(release=lambda: None))
+    monkeypatch.setattr("bootstrap_app_services.register_di_lifecycle_services", lambda _container: None)
+    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: object())
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: SimpleNamespace(repair_recent_required_open_day_snapshot_gaps=unexpected_repair),
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report", audit
+    )
+    monkeypatch.setattr(health, "_active_download_status", active_status)
+    monkeypatch.setattr(health, "_deferred_margin_days", lambda **kwargs: set())
+    monkeypatch.setattr(health, "_shutdown_health_check_services", lambda: None)
+
+    result = health.run(mode="daily", end_day="20261120", max_repair_days=3, dry_run=False)
+
+    assert result["status"] == "deferred"
+    assert result["repair"] == {"status": "deferred", "reason": reason}
+    assert calls == ["active_status", "audit"] + ["active_status"] * (len(active_states) - 1)
 
 
 def test_dry_run_does_not_write_operational_audit_or_receipt(monkeypatch: pytest.MonkeyPatch) -> None:

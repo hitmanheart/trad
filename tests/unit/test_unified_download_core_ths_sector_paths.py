@@ -7,12 +7,18 @@
 from __future__ import annotations
 
 import importlib
-from datetime import datetime as _real_datetime
+from datetime import UTC, datetime as _real_datetime
+from hashlib import file_digest
+from pathlib import Path
 from typing import Any, cast
+from unittest.mock import Mock
 
+import pandas as pd
 import pytest
 
 from share.types import DataType
+from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
 
 def test_global_versioned_ths_index_path_uses_sector_subdir_and_prefix_date_csv(
@@ -67,3 +73,37 @@ def test_snapshot_scan_spec_matches_ths_daily_snapshot_contract() -> None:
     rel_dir, pat = mod.UnifiedDataDownloadCore._get_snapshot_scan_spec(DataType.THS_DAILY)
     assert rel_dir == "sector/ths_daily/daily"
     assert pat.match("20260228_ths_daily.csv")
+
+
+@pytest.mark.parametrize("kind", [DataType.THS_INDEX, DataType.THS_MEMBER])
+def test_board_publication_matches_persisted_csv_and_survives_reuse(
+    kind: DataType,
+    tmp_path: Path,
+) -> None:
+    version = "20260228"
+    rel_path = f"sector/{kind.value}/{kind.value}_{version}.csv"
+    metadata_root = tmp_path / "metadata"
+    core = object.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(str(metadata_root))
+    provider = Mock()
+    provider.download.return_value = pd.DataFrame([{"ts_code": "885001.TI", "con_code": "000001.SZ"}])
+    core.tushare_handler = provider
+    core._get_global_versioned_rel_path = Mock(return_value=rel_path)
+
+    started = _real_datetime.now(UTC)
+    assert core.download_global_versioned(kind).status.value == "completed"
+    entry = MetadataManager(str(metadata_root)).get_metadata(kind, version)
+    assert entry is not None
+    assert entry["file_path"] == rel_path
+    publication = entry["snapshot_publication"]
+    with (tmp_path / rel_path).open("rb") as csv_file:
+        assert publication["sha256"] == file_digest(csv_file, "sha256").hexdigest()
+    committed_at = _real_datetime.fromisoformat(publication["committed_at_utc"])
+    assert started <= committed_at <= _real_datetime.now(UTC)
+
+    assert core.download_global_versioned(kind).status.value == "completed"
+    reused = MetadataManager(str(metadata_root)).get_metadata(kind, version)
+    assert reused is not None
+    assert reused["snapshot_publication"] == publication
+    assert provider.download.call_count == 1

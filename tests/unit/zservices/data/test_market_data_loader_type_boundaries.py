@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/data/test_market_data_loader_type_boundaries.py
 文件名：test_market_data_loader_type_boundaries.py
-主要功能/职责：验证 scheduler market snapshot helper 的 typed data manager 边界。
+主要功能/职责：验证已弃用的行情快照兼容接口及其数据管理器类型边界。
 """
 
 from __future__ import annotations

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from importlib import import_module
 from pathlib import Path
@@ -83,7 +83,7 @@ JsonDict = dict[str, object]
 SignalsBySymbol = dict[str, JsonDict]
 
 if TYPE_CHECKING:  # pragma: no cover
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service import SharedSeatExit, TradingPlanGenerationConfig
     from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
 
     _attach_held_add_experiment_runtime_diagnostics: Callable[..., object]
@@ -462,6 +462,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
     policy_override_source: str | None,
     try_load_local_ohlcv: Callable[..., pd.DataFrame | None],
     get_unified_data_manager: Callable[..., object],
+    shared_seat_exits: Mapping[str, SharedSeatExit] | None = None,
 ) -> tuple[SignalsBySymbol, JsonDict]:
     try:
         from zservices.trading.trading_policy_service import apply_trading_policy
@@ -484,6 +485,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
             plan_context="default_team_canonical",
             per_name_cap=_resolve_per_name_cap_from_risk_hard_limits(risk_hard_limits),
             policy_config_override=policy_override,
+            explicit_seat_exit_weight={s: exit_plan.exit_weight for s, exit_plan in (shared_seat_exits or {}).items()},
         )
         return adjusted_signals, _attach_apply_mode_diagnostics(
             plan_diagnostics=plan_diagnostics,
@@ -499,6 +501,35 @@ def _apply_trading_policy_to_canonical_default_team_signals(
             "reason": f"policy_error:{exc}",
         }
         return dict(signals or {}), out
+
+
+def _policy_gross_exposure_cap(plan_diagnostics: Mapping[str, object] | None) -> float | None:
+    policy = _dict_or_empty((plan_diagnostics or {}).get("trading_policy"))
+    if policy.get("status") != "success":
+        return None
+    budgets = _dict_or_empty(policy.get("budgets"))
+    cap = _safe_float(budgets.get("target_gross_exposure_after_policy_cash"), -1.0)
+    return cap if 0.0 <= cap <= 1.0 else None
+
+
+def _attach_shared_seat_sell_targets(
+    signals_list: Sequence[object],
+    shared_exits: Mapping[str, SharedSeatExit],
+) -> None:
+    for signal in signals_list:
+        if not isinstance(signal, dict):
+            continue
+        shared_exit = shared_exits.get(str(signal.get("symbol") or ""))
+        if shared_exit is not None and shared_exit.seat_targets:
+            signal["seat_sell_targets"] = dict(shared_exit.seat_targets)
+
+
+def _shared_exit_order_inputs(
+    exits: Mapping[str, SharedSeatExit], plan_diagnostics: Mapping[str, object] | None
+) -> dict[str, object]:
+    if not exits:
+        return {}
+    return {"shared_seat_exits": exits, "policy_gross_exposure_cap": _policy_gross_exposure_cap(plan_diagnostics)}
 
 
 def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
@@ -1044,6 +1075,36 @@ def generate_trading_plan_for_date(
             )
         )
 
+        shared_seat_exits: dict[str, SharedSeatExit] = {}
+
+        def project_seat_exits(
+            rows: SignalsBySymbol,
+            portfolio_payload: Mapping[str, object] = portfolio,
+            limits: Mapping[str, object] | None = risk_hard_limits,
+        ) -> tuple[SignalsBySymbol, dict[str, SharedSeatExit]]:
+            from zservices.trading.trading_plan_generation_service import (
+                project_shared_seat_exits,
+                try_get_exact_plan_close,
+            )
+
+            def read_close(symbol: str) -> float | None:
+                try:
+                    return try_get_exact_plan_close(
+                        data_manager=_get_unified_data_manager(), symbol=symbol, as_of_date=str(as_of_date),
+                    )
+                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+                    return None
+
+            return project_shared_seat_exits(
+                as_of_date=str(as_of_date),
+                get_plan_date_close=read_close,
+                signals=rows,
+                account_positions=_dict_or_empty(_dict_or_empty(account_config).get("positions")),
+                portfolio=portfolio_payload,
+                shares_by_symbol=shares_by_symbol,
+                risk_hard_limits=limits,
+            )
+
         # Phase B: CandidatePool is NOT an order list.
         # - Per-trader plan: bounded and derived from that trader's scores.
         # - Default plan: fused team plan (Phase B1 deterministic baseline).
@@ -1088,6 +1149,7 @@ def generate_trading_plan_for_date(
                     trading_plan = _trading_plan_from_result(result)
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
+                    signals, shared_seat_exits = project_seat_exits(signals)
                     signals, plan_diagnostics = _apply_trading_policy_to_canonical_default_team_signals(
                         as_of_date=str(as_of_date),
                         cfg_effective=cfg_effective,
@@ -1100,6 +1162,7 @@ def generate_trading_plan_for_date(
                         plan_diagnostics=plan_diagnostics,
                         policy_override=policy_override_cfg,
                         policy_override_source=policy_override_src,
+                        shared_seat_exits=shared_seat_exits,
                         try_load_local_ohlcv=_try_load_local_ohlcv,
                         get_unified_data_manager=_get_unified_data_manager,
                     )
@@ -1162,6 +1225,7 @@ def generate_trading_plan_for_date(
                             seat_state_snapshot=seat_state_snapshot,
                             risk_hard_limits=risk_hard_limits,
                             enable_rebalance=True,
+                            **_shared_exit_order_inputs(shared_seat_exits, plan_diagnostics),
                         )
                     )
                     plan_diagnostics = _surface_rebalance_scheduler_diagnostics(
@@ -1274,6 +1338,7 @@ def generate_trading_plan_for_date(
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
                     if _is_canonical_default_team_plan(tr_type):
+                        signals, shared_seat_exits = project_seat_exits(signals)
                         signals, plan_diagnostics = _apply_trading_policy_to_canonical_default_team_signals(
                             as_of_date=str(as_of_date),
                             cfg_effective=cfg_effective,
@@ -1286,6 +1351,7 @@ def generate_trading_plan_for_date(
                             plan_diagnostics=plan_diagnostics,
                             policy_override=policy_override_cfg,
                             policy_override_source=policy_override_src,
+                            shared_seat_exits=shared_seat_exits,
                             try_load_local_ohlcv=_try_load_local_ohlcv,
                             get_unified_data_manager=_get_unified_data_manager,
                         )
@@ -1349,6 +1415,7 @@ def generate_trading_plan_for_date(
                             seat_state_snapshot=seat_state_snapshot,
                             risk_hard_limits=risk_hard_limits,
                             enable_rebalance=(str(tr_type) == "default"),
+                            **_shared_exit_order_inputs(shared_seat_exits, plan_diagnostics),
                         )
                     )
                     if _is_canonical_default_team_plan(tr_type):
@@ -1393,6 +1460,10 @@ def generate_trading_plan_for_date(
             build_executable_orders_summary=_build_executable_orders_summary,
         )
 
+        # Blocked plans skip projection and still serialize their signal rows.
+        for row in signals.values():
+            row.pop("seat_sell_targets", None)
+
         post_plan_diagnostics = _attach_post_plan_facts_only_diagnostics(
             plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
             signals=dict(signals or {}),
@@ -1423,6 +1494,7 @@ def generate_trading_plan_for_date(
         )
         plan_diagnostics = dict(post_plan_diagnostics.get("plan_diagnostics") or {})
         signals_list = list(post_plan_diagnostics.get("signals_list") or [])
+        _attach_shared_seat_sell_targets(signals_list, shared_seat_exits)
         trade_gate = post_plan_diagnostics.get("trade_gate")
 
         # Phase B3: MarketEnv may suggest a conservative cap_factor for governed artifacts.
@@ -1723,6 +1795,7 @@ def generate_trading_plan_for_date(
                             ),
                             risk_hard_limits=risk_hard_limits,
                             enable_rebalance=(tr_type is None),
+                            **_shared_exit_order_inputs(shared_seat_exits, gov_plan_diagnostics),
                         )
                     )
                     if not gov_orders:
@@ -1761,6 +1834,7 @@ def generate_trading_plan_for_date(
                 ),
             )
             gov_signals_list = list(governed_diagnostics.get("signals_list") or [])
+            _attach_shared_seat_sell_targets(gov_signals_list, shared_seat_exits)
             gov_plan_diagnostics = dict(governed_diagnostics.get("plan_diagnostics") or {})
 
             governed_full_plan = _build_governed_full_plan(

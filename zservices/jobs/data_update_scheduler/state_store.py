@@ -53,5 +53,14 @@ class DataUpdateTask:
             and str(result.get("status") or "") == "stale_claim"
         )
 
+    @property
+    def timed_out(self) -> bool:
+        record = self.metadata.get("scheduler_timeout")
+        return isinstance(record, Mapping) and bool(record.get("timed_out"))
+
+    def check_timeout(self) -> None:
+        if self.timed_out:
+            raise TimeoutError(self.error_message or f"scheduler_task_timeout:{self.task_id}")
+
 
 __all__ = ["DataUpdateTask"]

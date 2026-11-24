@@ -2,9 +2,7 @@
 """
 文件路径：zservices/jobs/unified_data_download_job.py
 文件名：unified_data_download_job.py
-文件职责：统一数据下载任务入口，供工作流和手工按钮共同调用。
-
-这个模块只是对已有功能的简单包装，让定时任务和手工按钮使用同一套代码。
+文件职责：保留旧同步下载入口，包装已有缺口分析和下载核心。
 """
 
 from __future__ import annotations
@@ -259,9 +257,7 @@ def execute_daily_data_update(
 ) -> JsonDict:
     """执行每日数据更新（增量更新10种数据类型）
 
-    这是统一的入口函数，可被以下方式调用：
-    1. 定时任务（每日17:30）
-    2. 手工按钮（UI触发）
+    正式 17:30 日更由数据更新调度器执行。本函数保留旧同步下载接口。
 
     Args:
         data_types: 要更新的数据类型列表，None表示更新所有10种类型
@@ -272,7 +268,7 @@ def execute_daily_data_update(
         {
             "success": True,
             "analysis": { ... },      # 缺口分析结果
-            "download": { ... },      # 下载结果（暂未实现）
+            "download": { ... },      # 下载和未完成项
             "duration_minutes": 45.5,
             "timestamp": "2025-10-15T12:00:00",
         }
@@ -346,8 +342,12 @@ def execute_daily_data_update(
             _float_value(summary.get("total_estimated_time_minutes")),
         )
 
-        # 如果没有缺口，直接返回
-        if _int_value(summary.get("total_gaps")) == 0:
+        analysis_results = _json_dict(analysis_result.get("analysis_results"))
+        # 分析失败的类型不会计入汇总缺口数，需要逐类确认才能判定完整。
+        if _int_value(summary.get("total_gaps")) == 0 and all(
+            _is_gap_result_like(result) and result.total_gaps == 0
+            for result in analysis_results.values()
+        ):
             logger.info("[%s] 所有数据完整，无需下载", trace_id)
             _update_mongodb_task_status(
                 mongodb_task_id,
@@ -381,18 +381,12 @@ def execute_daily_data_update(
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
         from zservices.data.gap_analysis_service import get_gap_analysis_service
 
-        download_core = UnifiedDataDownloadCore(
-            name="daily_download_core",
-            gap_analysis_service=get_gap_analysis_service(),
-        )
-        download_core.initialize()
-
+        download_core: UnifiedDataDownloadCore | None = None
         total_downloaded = 0
         total_failed = 0
         download_details: dict[str, JsonDict] = {}
 
         # ✅ 初始化进度跟踪
-        analysis_results = _json_dict(analysis_result.get("analysis_results"))
         total_data_types = len(analysis_results)
         completed_data_types = 0
 
@@ -462,6 +456,13 @@ def execute_daily_data_update(
                 }
                 total_failed += len(confirmed_gaps)
                 continue
+
+            if download_core is None:
+                download_core = UnifiedDataDownloadCore(
+                    name="daily_download_core",
+                    gap_analysis_service=get_gap_analysis_service(),
+                )
+                download_core.initialize()
 
             # 执行下载
             try:

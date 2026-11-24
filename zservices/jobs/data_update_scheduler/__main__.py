@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from share.types import TaskStatus
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
@@ -34,6 +35,7 @@ from . import DataUpdateSchedulerConfig
 from .defaults import resolve_history_dir
 from .runner import _LegacySchedulerRunnerHost, _retry_task
 from .scheduler import DataUpdateScheduler
+from .scheduler_workflow_factory import DailyWorkflowResumeHistoryInvalid
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
@@ -405,17 +407,28 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
 
 
 def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: str) -> int:
-    """Close formal task records whose in-memory workers died with the prior scheduler."""
+    """Close interrupted workers and unstarted required snapshot requests at boot."""
     if not history_dir.is_dir():
         return 0
     recovered = 0
     for path in history_dir.glob("*.json"):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(payload, dict) or str(payload.get("status") or "") != "running":
+            if not isinstance(payload, dict):
                 continue
+            status = payload.get("status")
             metadata = payload.get("metadata")
             metadata_dict = dict(metadata) if isinstance(metadata, dict) else {}
+            request_id = metadata_dict.get("request_id")
+            pending_required_repair = (
+                status == "pending"
+                and payload.get("task_type") == DataUpdateTaskType.STOCK_PRICE.value
+                and metadata_dict.get("download_mode") == "required_snapshot_repair"
+                and isinstance(request_id, str)
+                and bool(request_id.strip())
+            )
+            if status != "running" and not pending_required_repair:
+                continue
             if str(metadata_dict.get("execution_lane") or "").strip() == "research_iofast":
                 # This task is owned by the independent scheduler_iofast runner.
                 continue
@@ -426,7 +439,11 @@ def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: 
             payload["metadata"] = metadata_dict
             payload["status"] = "failed"
             payload["completed_at"] = str(recovered_at_utc)
-            payload["error_message"] = "scheduler_interrupted_before_task_completion"
+            payload["error_message"] = (
+                "scheduler_interrupted_before_required_snapshot_repair_dispatch"
+                if pending_required_repair
+                else "scheduler_interrupted_before_task_completion"
+            )
             AtomicFileWriter.write_text(
                 path,
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -474,6 +491,8 @@ def _recover_scheduled_task_retries(
     else:
         current = current.astimezone(timezone.utc)
 
+    business_day = current.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    daily_prefix = f"daily_workflow_{business_day:%Y%m%d}"
     recovered = 0
     for path in sorted(history_dir.glob("*.json")):
         try:
@@ -521,7 +540,9 @@ def _recover_scheduled_task_retries(
             or type(retry_count) is not int
             or type(max_retries) is not int
             or retry_count < 0
-            or max_retries <= retry_count
+            or max_retries <= 0
+            # The runner increments the count when it schedules the retry.
+            or retry_count > max_retries
             or depends_on is None
             or dependent_tasks is None
         ):
@@ -563,6 +584,30 @@ def _recover_scheduled_task_retries(
             depends_on=depends_on,
             dependent_tasks=dependent_tasks,
         )
+        workflow_id = str(metadata.get("workflow_id") or "")
+        if (
+            task_type == DataUpdateTaskType.STOCK_PRICE
+            and workflow_id in (daily_prefix, f"{daily_prefix}_startup_recovery")
+            and task_id == f"{workflow_id}_data_collection"
+        ):
+            if (
+                retry_count == 0 or metadata.get("date") != business_day.isoformat()
+                or metadata.get("download_mode") != "daily"
+            ):
+                logger.warning("scheduler retry recovery skipped invalid daily collection history: %s", path.name)
+                continue
+            if f"{workflow_id}_market_env_daily_facts" in scheduler.pending_workflow_tasks:
+                continue
+            try:
+                restored_workflow_id = scheduler._get_workflow_factory().create_daily_workflow(
+                    as_of_date=business_day.isoformat(), workflow_id=workflow_id,
+                    force=True, retry_collection=task,
+                )
+            except DailyWorkflowResumeHistoryInvalid:
+                logger.warning("scheduler retry recovery skipped inconsistent daily dependencies: %s", path.name)
+                continue
+            if restored_workflow_id != workflow_id:
+                continue
         delay_seconds = max(0.0, (retry_at - current).total_seconds())
         if delay_seconds == 0:
             _retry_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
@@ -574,6 +619,84 @@ def _recover_scheduled_task_retries(
             ).start()
         recovered += 1
     return recovered
+
+
+def _read_completed_daily_collection(
+    *, payload: dict[str, object], workflow_id: str, day: str,
+) -> DataUpdateTask | None:
+    metadata = payload.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    collection = metadata.get("data_collection")
+    if (
+        payload.get("task_id") != f"{workflow_id}_data_collection"
+        or payload.get("task_type") != "stock_price"
+        or payload.get("status") != "completed"
+        or payload.get("error_message")
+        or metadata.get("workflow_id") != workflow_id
+        or metadata.get("date") != day
+        or metadata.get("download_mode") != "daily"
+        or metadata.get("skip_downstream")
+        or not isinstance(collection, dict)
+        or collection.get("success") is not True
+        or collection.get("date") != day
+        or collection.get("skipped")
+    ):
+        return None
+    timestamps: dict[str, datetime | None] = {}
+    try:
+        for field in ("created_at", "started_at", "completed_at", "scheduled_at"):
+            value = payload.get(field)
+            if value is None and field == "scheduled_at":
+                timestamps[field] = None
+            elif isinstance(value, str):
+                timestamps[field] = datetime.fromisoformat(value)
+            else:
+                return None
+        priority = TaskPriority(str(payload.get("priority") or ""))
+    except ValueError:
+        return None
+
+    created_at = timestamps["created_at"]
+    retry_count = payload.get("retry_count")
+    max_retries = payload.get("max_retries")
+    dependent_tasks = _string_list(payload.get("dependent_tasks"))
+    if (
+        created_at is None
+        or type(retry_count) is not int
+        or type(max_retries) is not int
+        or payload.get("depends_on") != []
+        or dependent_tasks != [f"{workflow_id}_market_env_daily_facts"]
+    ):
+        return None
+
+    return DataUpdateTask(
+        task_id=f"{workflow_id}_data_collection",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=priority,
+        status=TaskStatus.COMPLETED,
+        created_at=created_at,
+        started_at=timestamps["started_at"],
+        completed_at=timestamps["completed_at"],
+        scheduled_at=timestamps["scheduled_at"],
+        metadata=dict(metadata),
+        retry_count=retry_count,
+        max_retries=max_retries,
+        dependent_tasks=dependent_tasks,
+    )
+
+
+def _daily_collection_inputs_still_ready(day: str) -> bool:
+    from zservices.data.stock_behavior_runtime import ensure_stock_behavior_ready
+    from zservices.preflight.raw_snapshot_coverage_audit_service import has_required_snapshot_coverage_for_day
+
+    try:
+        return (
+            has_required_snapshot_coverage_for_day(trade_date=day)
+            and ensure_stock_behavior_ready(required_end_date=day, allow_refresh=False).get("success") is True
+        )
+    except (OSError, UnicodeError, ValueError):
+        return False
 
 
 def _recover_missed_daily_workflow(
@@ -603,7 +726,11 @@ def _recover_missed_daily_workflow(
     prefix = f"daily_workflow_{current:%Y%m%d}"
     recovery_id = f"{prefix}_startup_recovery"
     completed_export = False
+    matching_completed_export = False
     recovery_already_created = False
+    normal_collection = None
+    has_other_daily_history = False
+    downstream_history: dict[str, dict[str, object]] = {}
     if history_dir.is_dir():
         for path in history_dir.glob("*.json"):
             try:
@@ -620,10 +747,43 @@ def _recover_missed_daily_workflow(
             if not workflow_id.startswith(prefix):
                 continue
             task_id = str(payload.get("task_id") or "")
+            if workflow_id == prefix and path.stem == task_id:
+                if task_id == f"{prefix}_data_collection":
+                    normal_collection = _read_completed_daily_collection(payload=payload, workflow_id=prefix, day=day)
+                else:
+                    downstream_history[task_id] = payload
+            else:
+                has_other_daily_history = True
             if task_id.endswith("_trader_plan_export") and str(payload.get("status") or "") == "completed":
                 completed_export = True
-                break
+                if (
+                    workflow_id == prefix
+                    and task_id == f"{prefix}_trader_plan_export"
+                    and payload.get("task_type") == "trader_plan_export"
+                    and metadata_dict.get("as_of_date") == day
+                ):
+                    matching_completed_export = True
     if completed_export:
+        if matching_completed_export and normal_collection is not None:
+            sync = normal_collection.metadata.get("trad_data_snapshot_sync")
+            finished = (
+                isinstance(sync, dict)
+                and sync.get("status") in ("ready", "ready_after_refresh", "ready_after_wait")
+                and sync.get("required_end_date") == day
+            )
+            if (
+                not finished
+                and normal_collection.task_id not in scheduler.completed_tasks
+                and _daily_collection_inputs_still_ready(day)
+            ):
+                with scheduler.lock:
+                    dispatch = normal_collection.task_id not in scheduler.completed_tasks
+                    if dispatch:
+                        scheduler.completed_tasks[normal_collection.task_id] = normal_collection
+                if dispatch:
+                    scheduler._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
+                        task=normal_collection, today=day,
+                    )
         return None
     if recovery_already_created and _has_active_workflow_tasks(
         scheduler=scheduler,
@@ -634,6 +794,14 @@ def _recover_missed_daily_workflow(
             recovery_id,
         )
         return None
+    if normal_collection is not None and not has_other_daily_history and _daily_collection_inputs_still_ready(day):
+        try:
+            return scheduler._get_workflow_factory().create_daily_workflow(
+                as_of_date=day, workflow_id=prefix, force=True,
+                completed_collection=normal_collection, downstream_history=downstream_history,
+            )
+        except DailyWorkflowResumeHistoryInvalid as exc:
+            logger.warning("daily workflow resume history invalid: %s", exc)
     created = scheduler.create_daily_workflow(
         as_of_date=day,
         workflow_id=recovery_id,

@@ -161,11 +161,14 @@ def _build_order_facts(
     calendar_path: Path,
     daily_root: Path,
     trader_types: Sequence[str],
+    last_plan_day: date | None,
 ) -> tuple[JsonRows, JsonDict]:
     open_days = _read_open_days(calendar_path)
     daily_cache: dict[str, dict[str, Mapping[str, object]]] = {}
     rows: JsonRows = []
     plan_days = _list_plan_days(plan_root)
+    if last_plan_day is not None:
+        plan_days = [day for day in plan_days if day <= last_plan_day]
     orders_total = 0
     orders_with_missing_execution_day = 0
 
@@ -197,10 +200,9 @@ def _build_order_facts(
                     row["market_data_status"] = "symbol_missing"
                     rows.append(row)
                     continue
-                by_day = daily_cache.setdefault(
-                    symbol,
-                    _load_daily_rows(daily_root / f"{symbol}_stock_daily.csv"),
-                )
+                if symbol not in daily_cache:
+                    daily_cache[symbol] = _load_daily_rows(daily_root / f"{symbol}_stock_daily.csv")
+                by_day = daily_cache[symbol]
                 market = _as_mapping(by_day.get(execution_day.isoformat()))
                 if not market:
                     row["market_data_status"] = "t_plus_1_daily_bar_missing"
@@ -362,11 +364,22 @@ def build_cost_sensitivity_report(
 ) -> JsonDict:
     """Return only in-memory facts; callers own stdout or any isolated destination."""
     root = Path(plan_root)
+    if window_end is None:
+        from zservices.trading.trading_plan_offline_evaluation_service import get_latest_plan_window_end
+
+        window_end = get_latest_plan_window_end(plan_root=root.as_posix())
+        if window_end is None:
+            raise RuntimeError(f"No trading plan day available under: {root}")
+    last_plan_day = _date_or_none(window_end)
+    if last_plan_day is None:
+        raise ValueError(f"Invalid window_end: {window_end}")
+    window_end = last_plan_day.isoformat()
     order_rows, inventory = _build_order_facts(
         plan_root=root,
         calendar_path=Path(calendar_path),
         daily_root=Path(daily_root),
         trader_types=trader_types,
+        last_plan_day=last_plan_day,
     )
     if evaluator is None:
         from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -394,11 +407,13 @@ def build_cost_sensitivity_report(
         extracted = _extract_candidate_metrics(report)
         result_rows = _as_rows(extracted.get("results"))
         valid_results: set[tuple[str, int]] = set()
+        same_window = _date_or_none(extracted.get("window_end")) == last_plan_day
         for row in result_rows:
             metrics = _as_mapping(row.get("metrics"))
             horizon = row.get("horizon")
             if (
-                metrics.get("success") is True
+                same_window
+                and metrics.get("success") is True
                 and _float_or_none(metrics.get("total_return")) is not None
                 and _float_or_none(metrics.get("max_drawdown")) is not None
                 and isinstance(horizon, int)
@@ -424,10 +439,12 @@ def build_cost_sensitivity_report(
     sensitivity_supported = all_evaluations_valid and len(set(slippage_bps)) >= 2
     supported = ["计划订单相对 T+1 日线成交量、成交额与日内振幅的覆盖和分布。"]
     unsupported = [
+        "同一批正式账本成交的纯费用影响。",
         "真实成交偏差、盘口深度、冲击成本或任何滑点参数已校准。",
+        "计划在执行日开盘前可用，或历史补出计划构成正式 F/A 前瞻证据。",
         "策略 alpha、资金决策或正式滑点模型变更。",
     ]
-    sensitivity_claim = "同一正式 offline_eval 语义下，不同恒定滑点假设对回测指标的敏感性。"
+    sensitivity_claim = "按同一批计划目标信号重新模拟撮合，比较不同恒定滑点假设对回测指标的影响。"
     if sensitivity_supported:
         supported.append(sensitivity_claim)
     else:

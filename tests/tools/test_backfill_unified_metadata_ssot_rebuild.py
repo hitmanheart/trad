@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -86,22 +87,39 @@ def test_backfill_rebuilds_wrong_storage_mode_to_ssot(
     assert entry.get("downloaded") is True
 
 
+@pytest.mark.parametrize("proof_matches", [None, True, False])
 def test_backfill_preserves_margin_exchange_coverage_metadata(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    proof_matches: bool | None,
 ) -> None:
     raw_root = tmp_path / "raw"
     meta_root = tmp_path / "meta"
     daily_dir = raw_root / "stock" / "margin" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     meta_root.mkdir(parents=True, exist_ok=True)
-    (daily_dir / "margin_20260201.csv").write_text(
+    raw_file = daily_dir / "margin_20260201.csv"
+    raw_file.write_text(
         "trade_date,symbol\n"
         "20260201,000001.SH\n"
         "20260201,000002.SZ\n"
         "20260201,920001.BJ\n",
         encoding="utf-8",
     )
+    meta_file = meta_root / "margin.meta.json"
+    publication = {
+        "sha256": sha256(raw_file.read_bytes()).hexdigest() if proof_matches else "0" * 64,
+        "committed_at_utc": "2026-02-02T01:45:00+00:00",
+    }
+    if proof_matches is not None:
+        meta_file.write_text(json.dumps({
+            "data_type": "margin",
+            "storage_mode": "date_based",
+            "date_index": {"20260201": {
+                "file_path": raw_file.relative_to(raw_root).as_posix(),
+                "snapshot_publication": publication,
+            }},
+        }), encoding="utf-8")
 
     monkeypatch.setattr(
         sys,
@@ -120,10 +138,11 @@ def test_backfill_preserves_margin_exchange_coverage_metadata(
     )
     assert tool.main() == 0
 
-    fixed = json.loads((meta_root / "margin.meta.json").read_text(encoding="utf-8"))
+    fixed = json.loads(meta_file.read_text(encoding="utf-8"))
     entry = (fixed.get("date_index") or {}).get("20260201")
     assert isinstance(entry, dict)
     assert entry.get("exchange_coverage") == ["BJ", "SH", "SZ"]
     assert entry.get("expected_exchanges") == ["SH", "SZ", "BJ"]
     assert entry.get("missing_exchanges") == []
     assert entry.get("coverage_status") == "complete"
+    assert entry.get("snapshot_publication") == (publication if proof_matches else None)

@@ -28,6 +28,7 @@ from zservices.training.rl_training_runtime_tradability_helpers import (
 )
 
 JsonDict = dict[str, object]
+ReplayServingProfile = tuple[Mapping[str, object], Mapping[str, bool]]
 
 _PREPARED_FRAME_DIGEST_CONTRACT_VERSION = "pandas_hash_pandas_object_le_u64_active_basket_warmup_v2"
 
@@ -43,21 +44,16 @@ def hold_training_snapshot_read_lease() -> Iterator[None]:
             yield
 
 
-def bind_policy_raw_snapshot_input_receipt(*, request_path: Path, request_payload: JsonDict) -> JsonDict:
-    """Bind a sidecar's first snapshot generation; never adopt old replay output."""
+def read_policy_raw_snapshot_input_receipt(*, start_date: str, end_date: str) -> JsonDict:
+    """Read the current evaluation snapshot identity while holding a reader lease."""
     from config.path_manager import get_path_manager
-    from zinfra.utils.atomic_file_writer import AtomicFileWriter
     from zservices.data.trad_data_snapshot_runtime import (
         SNAPSHOT_GENERATION_MARKER_NAME,
         SnapshotInputFileRequirement,
         build_snapshot_input_receipt,
+        has_snapshot_daily_market_files,
     )
 
-    field = "evaluation_snapshot_input_receipt"
-    if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != "research_iofast":
-        if field in request_payload:
-            raise ValueError("policy_raw_snapshot_receipt_requires_iofast")
-        return {}
     root = Path(get_path_manager().get_data_dir())
     marker = json.loads((root / SNAPSHOT_GENERATION_MARKER_NAME).read_text(encoding="utf-8"))
     if not isinstance(marker, dict) or not isinstance(marker.get("generation_id"), str) or not marker["generation_id"].strip():
@@ -68,7 +64,9 @@ def bind_policy_raw_snapshot_input_receipt(*, request_path: Path, request_payloa
     coverage_day = date.fromisoformat(coverage)
     if coverage_day.strftime("%Y%m%d") != coverage:
         raise ValueError("policy_raw_snapshot_generation_coverage_invalid")
-    if coverage_day < date.fromisoformat(str(request_payload.get("end_date") or "")):
+    if coverage_day < date.fromisoformat(end_date) or not has_snapshot_daily_market_files(
+        unified_root=root, trade_date=end_date,
+    ):
         raise ValueError("policy_raw_snapshot_generation_coverage_missing")
     receipt = build_snapshot_input_receipt(
         unified_root=root,
@@ -76,11 +74,27 @@ def bind_policy_raw_snapshot_input_receipt(*, request_path: Path, request_payloa
             family="snapshot_generation", relative_path=SNAPSHOT_GENERATION_MARKER_NAME,
             expected_json_values=(("schema_version", "trad_data_snapshot_generation_v1"), ("status", "ready")),
         )],
-        coverage_start_date=str(request_payload.get("start_date") or ""),
-        coverage_end_date=str(request_payload.get("end_date") or ""),
+        coverage_start_date=start_date,
+        coverage_end_date=end_date,
     )
     if receipt.get("status") != "ready":
         raise ValueError("policy_raw_snapshot_generation_not_ready")
+    return receipt
+
+
+def bind_policy_raw_snapshot_input_receipt(*, request_path: Path, request_payload: JsonDict) -> JsonDict:
+    """Bind a sidecar's first snapshot generation; never adopt old replay output."""
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+    field = "evaluation_snapshot_input_receipt"
+    if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() != "research_iofast":
+        if field in request_payload:
+            raise ValueError("policy_raw_snapshot_receipt_requires_iofast")
+        return {}
+    receipt = read_policy_raw_snapshot_input_receipt(
+        start_date=str(request_payload.get("start_date") or ""),
+        end_date=str(request_payload.get("end_date") or ""),
+    )
     if field in request_payload:
         if request_payload[field] != receipt:
             raise ValueError("policy_raw_snapshot_generation_changed_recheck_required")
@@ -183,7 +197,7 @@ def bind_policy_raw_lane_identity(
 
     validate = resolve_policy_raw_sector_calibration_digest if field == "sector_calibration" else resolve_policy_raw_bound_market_env_digest
     binding = deepcopy(dict(identities))
-    if not validate({field: binding}):
+    if not validate({**request_payload, field: binding}):
         raise ValueError(f"policy_raw_{field}_identity_invalid")
     lock = acquire_process_lock(path=str(request_path.with_suffix(".risk.lock")))
     try:
@@ -202,10 +216,54 @@ def bind_policy_raw_lane_identity(
         lock.release()
 
 
+def resolve_policy_raw_sidecar_cost_model_snapshot(
+    *, request_path: Path, prior: Mapping[str, object] | None, frozen: Mapping[str, object] | None = None,
+) -> JsonDict:
+    """Use the start or existing cost snapshot, or inherit verified seed-1 costs."""
+    from zservices.trading.replay.index_service import resolve_replay_cost_model_snapshot
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_execution_condition_digest
+
+    field = "evaluation_cost_model_snapshot"
+    existing = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
+    if not isinstance(existing, dict):
+        raise ValueError("policy_raw_existing_request_invalid")
+    saved = existing.get(field)
+    if field in existing and not isinstance(saved, Mapping):
+        raise ValueError("policy_raw_existing_cost_model_snapshot_invalid")
+    if field not in existing:
+        paths = [request_path.parent / folder / lane for folder in ("generated_plans", "trajectories")
+                 for lane in ("challenger", "incumbent")]
+        paths.extend(Path(value) for key in ("generated_plan_root_base", "incumbent_generated_plan_root_base",
+                     "trajectory_output_dir", "incumbent_trajectory_output_dir")
+                     if isinstance(value := existing.get(key), str) and value)
+        if any(path.exists() and any(path.iterdir()) for path in paths):
+            raise ValueError("policy_raw_legacy_outputs_without_cost_model_snapshot")
+    if prior is None:
+        if frozen is None:
+            return resolve_replay_cost_model_snapshot(saved)
+        expected = resolve_replay_cost_model_snapshot(frozen)
+        if field in existing and resolve_replay_cost_model_snapshot(saved) != expected:
+            raise ValueError("policy_raw_existing_cost_model_snapshot_mismatch")
+        return expected
+    compare = _dict_or_empty(prior.get("policy_raw_compare"))
+    identity = _dict_or_empty(compare.get("shared_execution_condition_identity"))
+    if not resolve_policy_raw_execution_condition_digest(identity):
+        raise ValueError("policy_raw_prior_cost_model_identity_invalid")
+    inherited = resolve_replay_cost_model_snapshot({
+        "commission": identity.get("commission"),
+        "slippage": identity.get("slippage"),
+        "model_id": identity.get("cost_model_id"),
+    })
+    if field in existing and resolve_replay_cost_model_snapshot(saved) != inherited:
+        raise ValueError("policy_raw_existing_cost_model_snapshot_mismatch")
+    return inherited
+
+
 def resolve_policy_raw_sidecar_risk_snapshot(
     *, request_path: Path, prior: Mapping[str, object] | None, kind: Literal["risk", "policy"] = "risk",
+    frozen: Mapping[str, object] | None = None,
 ) -> JsonDict:
-    """Preserve actual evaluation risk input before a request can be rewritten."""
+    """Resolve the input already bound by the run, request, or prior seed."""
     from zservices.training.rl_training_runtime_schedule import (
         resolve_policy_raw_execution_condition_digest,
         validate_evaluation_risk_config_snapshot,
@@ -237,6 +295,12 @@ def resolve_policy_raw_sidecar_risk_snapshot(
         if field in existing and snapshot != prior_snapshot:
             raise ValueError(f"policy_raw_existing_{kind}_snapshot_mismatch")
         snapshot = prior_snapshot
+    elif frozen is not None:
+        config = validate(frozen)
+        binding = {"schema_version": 1, "config_sha256": frozen["config_sha256"], "config": config}
+        if field in existing and snapshot != binding:
+            raise ValueError(f"policy_raw_existing_{kind}_snapshot_mismatch")
+        return binding
     if snapshot is None and field not in existing:
         return {}
     config = validate(snapshot)
@@ -437,23 +501,22 @@ def freeze_replay_bound_market_env_inputs(
 ) -> Iterator[dict[str, JsonDict]]:
     """Preload both lanes before replay; serving and identities share these frames."""
     from zservices.market_env.daily_facts_runtime import use_bound_market_env_daily_facts_frames
+    from zservices.training.rl_training_runtime_market_env import use_bound_raw_market_index
 
     frames: dict[tuple[str, str], pd.DataFrame] = {}
-    traders, dates = list(trader_types), list(plan_dates)
+    raw_index_frames: dict[str, pd.DataFrame] = {}
     paths = list(dict.fromkeys(registry_paths))
     if any(not path.strip() for path in paths):
         raise ValueError("replay_market_env_registry_path_missing")
-    identities = {
-        path: build_replay_bound_market_env_identity(
-            registry_path=path,
-            trader_types=traders,
-            plan_dates=dates,
-            bound_frames=frames,
-            allow_research_bound_facts=allow_research_bound_facts,
-        )
-        for path in paths
-    }
-    with use_bound_market_env_daily_facts_frames(frames=frames):
+    identities = _build_replay_bound_market_env_identities(
+        registry_paths=paths,
+        trader_types=trader_types,
+        plan_dates=plan_dates,
+        bound_frames=frames,
+        allow_research_bound_facts=allow_research_bound_facts,
+        raw_index_frames=raw_index_frames,
+    ) if paths else {}
+    with use_bound_market_env_daily_facts_frames(frames=frames), use_bound_raw_market_index(raw_index_frames):
         yield identities
 
 
@@ -463,8 +526,6 @@ def _load_replay_serving_input_profile(*, registry_path: str, trader: str) -> tu
         _load_incumbent_entry,
         _read_json_dict,
         _resolve_host_path,
-        _resolve_observation_contract,
-        _resolve_serving_observation_switches,
     )
 
     entry = _load_incumbent_entry(trader_type=trader, registry_path=Path(registry_path))
@@ -474,27 +535,56 @@ def _load_replay_serving_input_profile(*, registry_path: str, trader: str) -> tu
         raise ValueError(f"replay_market_env_manifest_missing_or_invalid:{trader}")
     meta = _dict_or_empty(manifest.get("metadata"))
     signature = _dict_or_empty(meta.get("model_compatibility_signature")) or _dict_or_empty(entry.get("signature"))
-    contract = _resolve_observation_contract(meta=meta, signature=signature)
-    return meta, _resolve_serving_observation_switches(meta=meta, observation_contract=contract)
+    return meta, resolve_replay_serving_switches(metadata=meta, signature=signature)
+
+
+def resolve_replay_serving_switches(
+    *, metadata: Mapping[str, object], signature: Mapping[str, object],
+) -> dict[str, bool]:
+    from zservices.training.rl_serving_runtime import (
+        _resolve_observation_contract,
+        _resolve_serving_observation_switches,
+    )
+
+    contract = _resolve_observation_contract(meta=metadata, signature=signature)
+    return _resolve_serving_observation_switches(meta=metadata, observation_contract=contract)
+
+
+def resolve_replay_sector_calibration_profile(
+    *, metadata: Mapping[str, object], switches: Mapping[str, object],
+) -> JsonDict:
+    """Describe the sector calibration consumed by one observation profile."""
+    from strategies.ai_traders.trader_stable_observation import resolve_d1_sector_feature_names
+    from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding
+
+    names = resolve_d1_sector_feature_names(
+        enable_sector_weak_moneyflow_features=bool(switches.get("enable_sector_weak_moneyflow_features")),
+        enable_sector_raw_facts=bool(switches.get("enable_sector_raw_facts")),
+    )
+    if not switches.get("enable_sector_features") or "sector_heat_level_code" not in names:
+        return {"status": "unused"}
+    return dict(resolve_rl_sector_calibration_binding(metadata))
 
 
 def build_replay_sector_calibration_identity(*, registry_path: str, trader_types: Iterable[str]) -> JsonDict:
     """Bind only calibration values consumed by each lane's observation."""
-    from strategies.ai_traders.trader_stable_observation import resolve_d1_sector_feature_names
-    from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding
-
     identities: JsonDict = {}
     for trader in sorted(set(trader_types)):
         meta, switches = _load_replay_serving_input_profile(registry_path=registry_path, trader=trader)
-        names = resolve_d1_sector_feature_names(
-            enable_sector_weak_moneyflow_features=bool(switches.get("enable_sector_weak_moneyflow_features")),
-            enable_sector_raw_facts=bool(switches.get("enable_sector_raw_facts")),
-        )
-        if not switches.get("enable_sector_features") or "sector_heat_level_code" not in names:
-            identities[trader] = {"status": "unused"}
-            continue
-        identities[trader] = dict(resolve_rl_sector_calibration_binding(meta))
+        identities[trader] = resolve_replay_sector_calibration_profile(metadata=meta, switches=switches)
     return identities
+
+
+def resolve_replay_market_env_version(
+    *, metadata: Mapping[str, object], observation_switches: Mapping[str, bool],
+) -> str | None:
+    """Return None when disabled and an empty string when the required version is missing."""
+    contract = _dict_or_empty(metadata.get("observation_contract"))
+    counts = _dict_or_empty(contract.get("feature_group_counts"))
+    declared = metadata.get("enable_market_env_features") is True or _int_or_default(counts.get("market_env"), 0) > 0
+    if not observation_switches.get("enable_market_env_features") or not declared:
+        return None
+    return str(metadata.get("market_env_model_version_id") or "").strip()
 
 
 def build_replay_bound_market_env_identity(
@@ -502,19 +592,55 @@ def build_replay_bound_market_env_identity(
     bound_frames: dict[tuple[str, str], pd.DataFrame] | None = None,
     allow_research_bound_facts: bool = False,
 ) -> JsonDict:
-    """Bind lane-local probability/probe inputs before a replay can resume plans."""
+    """Bind MarketEnv inputs for a single replay lane."""
+    return _build_replay_bound_market_env_identities(
+        registry_paths=[registry_path],
+        trader_types=trader_types,
+        plan_dates=plan_dates,
+        bound_frames=bound_frames if bound_frames is not None else {},
+        allow_research_bound_facts=allow_research_bound_facts,
+    )[registry_path]
+
+
+def _build_replay_bound_market_env_identities(
+    *, registry_paths: list[str], trader_types: Iterable[str], plan_dates: Iterable[str],
+    bound_frames: dict[tuple[str, str], pd.DataFrame], allow_research_bound_facts: bool,
+    raw_index_frames: dict[str, pd.DataFrame] | None = None,
+) -> dict[str, JsonDict]:
+    traders = sorted(set(trader_types))
+    return build_replay_bound_market_env_identities_from_profiles(
+        lane_profiles={
+            path: {trader: _load_replay_serving_input_profile(registry_path=path, trader=trader) for trader in traders}
+            for path in registry_paths
+        },
+        plan_dates=plan_dates,
+        bound_frames=bound_frames,
+        allow_research_bound_facts=allow_research_bound_facts,
+        raw_index_frames=raw_index_frames,
+    )
+
+
+def build_replay_bound_market_env_identities_from_profiles(
+    *, lane_profiles: Mapping[str, Mapping[str, ReplayServingProfile]], plan_dates: Iterable[str],
+    bound_frames: dict[tuple[str, str], pd.DataFrame], allow_research_bound_facts: bool,
+    raw_index_frames: dict[str, pd.DataFrame] | None = None,
+) -> dict[str, JsonDict]:
+    """Plan the shared read ranges before slicing a frame for each lane's digest."""
     # These lazy imports reuse serving interpretation without loading a model or
     # importing the replay/serving dependency graph during training module setup.
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
     from zservices.market_env.daily_facts_runtime import (
         _validate_market_env_trade_date_coverage,
         build_market_env_daily_facts_frame_for_model_version,
+        is_bound_market_env_coverage_missing_tail,
         load_bound_market_env_daily_facts_frame,
     )
     from zservices.trading.replay.index_service import _load_replay_generation_base_config
-    from zservices.training.rl_serving_runtime import _required_market_env_feature_names_for_serving
+    from zservices.training.rl_serving_runtime_observation import required_market_env_feature_names_for_serving
     from zservices.training.rl_training_runtime_market_env import (
         _ensure_market_env_probability_feature_columns,
+        _load_raw_market_index_frame,
         resolve_market_env_feature_range_start,
     )
 
@@ -524,68 +650,96 @@ def build_replay_bound_market_env_identity(
     cfg = _load_replay_generation_base_config()
     candidate_start = dates[0] - timedelta(days=cfg.candidate_ohlcv_lookback_days)
     end = dates[-1]
-    identities: JsonDict = {}
-    profiles: list[tuple[str, JsonDict, dict[str, bool], str, str]] = []
-    required_start_by_key: dict[tuple[str, str], date] = {}
-    for trader in sorted(set(trader_types)):
-        meta, switches = _load_replay_serving_input_profile(registry_path=registry_path, trader=trader)
-        counts = _dict_or_empty(_dict_or_empty(meta.get("observation_contract")).get("feature_group_counts"))
-        declared = meta.get("enable_market_env_features") is True or _int_or_default(counts.get("market_env"), 0) > 0
-        if not switches.get("enable_market_env_features") or not declared:
-            identities[trader] = {"status": "disabled"}
-            continue
-        features = _dict_or_empty(meta.get("market_env_features"))
-        version = str(meta.get("market_env_model_version_id") or "").strip()
-        index = str(features.get("index_symbol") or "").strip()
-        lookback_days = _int_or_default(features.get("lookback_days"), 0)
-        if lookback_days <= 0:
-            raise ValueError(f"replay_market_env_lookback_days_invalid:{trader}")
-        key = (index, version)
-        market_env_start = resolve_market_env_feature_range_start(
-            dates[0], lookback_days
-        ).date()
-        required_start = min(candidate_start, market_env_start)
-        prior_start = required_start_by_key.get(key)
-        if prior_start is None or required_start < prior_start:
-            required_start_by_key[key] = required_start
-        profiles.append((trader, meta, switches, index, version))
+    identities: dict[str, JsonDict] = {lane: {} for lane in lane_profiles}
+    profiles: list[tuple[str, str, Mapping[str, object], Mapping[str, bool], tuple[str, str]]] = []
+    lane_start: dict[tuple[str, tuple[str, str]], date] = {}
+    shared_start: dict[tuple[str, str], date] = {}
+    shared_lookbacks: dict[tuple[str, str], set[int]] = {}
+    raw_starts: dict[str, date] = {}
+    for path, traders in lane_profiles.items():
+        for trader, (meta, switches) in sorted(traders.items()):
+            version = resolve_replay_market_env_version(metadata=meta, observation_switches=switches)
+            if version is None:
+                identities[path][trader] = {"status": "disabled"}
+                continue
+            features = _dict_or_empty(meta.get("market_env_features"))
+            index = str(features.get("index_symbol") or "").strip()
+            lookback_days = _int_or_default(features.get("lookback_days"), 0)
+            if lookback_days <= 0:
+                raise ValueError(f"replay_market_env_lookback_days_invalid:{trader}")
+            key = (index, version)
+            market_env_start = resolve_market_env_feature_range_start(dates[0], lookback_days).date()
+            if switches.get("enable_market_env_raw_facts") or switches.get("enable_market_env_raw_breadth"):
+                raw_starts[index] = min(raw_starts.get(index, market_env_start), market_env_start)
+            start = min(candidate_start, market_env_start)
+            lane_key = (path, key)
+            lane_start[lane_key] = min(lane_start.get(lane_key, start), start)
+            shared_start[key] = min(shared_start.get(key, start), start)
+            shared_lookbacks.setdefault(key, set()).add(max(20, lookback_days))
+            profiles.append((path, trader, meta, switches, key))
 
-    for trader, meta, switches, index, version in profiles:
-        start = required_start_by_key[(index, version)]
-        frame = bound_frames.get((index, version)) if bound_frames is not None else None
+    raw_frames = raw_index_frames if raw_index_frames is not None else {}
+    for index, start in raw_starts.items():
+        raw_index = _load_raw_market_index_frame(
+            data_manager=get_local_unified_data_manager(), index_symbol=index,
+            start_date=start.isoformat(), end_date=end.isoformat(),
+        )
+        coverage = _validate_market_env_trade_date_coverage(
+            raw_index.index, required_start_date=start.isoformat(), required_end_date=end.isoformat(),
+        )
+        if coverage.get("status") != "ready":
+            raise ValueError(
+                f"replay_raw_market_index_unavailable:{index}:{coverage.get('status')}:"
+                f"{coverage.get('missing_days', [])}"
+            )
+        if not {"close", "volume"}.issubset(raw_index.columns):
+            raise ValueError(f"replay_raw_market_index_columns_missing:{index}")
+        raw_frames[index] = raw_index.loc[:, ["close", "volume"]].copy()
+
+    required_end = pd.Timestamp(end)
+    for path, trader, meta, switches, key in profiles:
+        index, version = key
+        start = lane_start[(path, key)]
+        frame = bound_frames.get(key)
         if frame is None:
             source_frame, diag = load_bound_market_env_daily_facts_frame(
                 index_symbol=index,
                 model_version_id=version,
-                required_start_date=str(start),
+                required_start_date=str(shared_start[key]),
                 required_end_date=str(end),
                 validate_trade_date_coverage=True,
                 # Validate the immutable source before slicing.  A previously
                 # sliced frame cannot prove that its first row covered the
                 # requested calendar boundary when that boundary is a weekend.
             )
-            required_end = pd.Timestamp(end).normalize()
             source_status = str(diag.get("status") or "")
             source_end = (
                 pd.Timestamp(source_frame.index.max()).normalize()
                 if not source_frame.empty
                 else None
             )
+            missing_tail_only = is_bound_market_env_coverage_missing_tail(diag)
             if (
                 allow_research_bound_facts
-                and source_status in {
-                    "ready",
-                    "bound_data_file_missing",
-                    "bound_data_file_empty",
-                    "bound_range_not_covered_end",
-                }
+                and (
+                    missing_tail_only
+                    or source_status in {
+                        "ready",
+                        "bound_data_file_missing",
+                        "bound_data_file_empty",
+                        "bound_range_not_covered_end",
+                    }
+                )
                 and (source_end is None or source_end < required_end)
             ):
+                lookbacks = shared_lookbacks[key]
+                if len(lookbacks) != 1:
+                    raise ValueError(f"replay_bound_market_env_rebuild_lookback_conflict:{index}:{version}")
                 source_frame, research_diag = build_market_env_daily_facts_frame_for_model_version(
                     model_version_id=version,
                     index_symbol=index,
                     as_of_date=str(required_end.date()),
-                    lookback_days=lookback_days,
+                    lookback_days=next(iter(lookbacks)),
                 )
                 diag = research_diag
             if source_frame.empty:
@@ -593,10 +747,8 @@ def build_replay_bound_market_env_identity(
             # Keep all historical rows needed by any serving lookback, while
             # excluding rows after the frozen evaluation window.
             frame = source_frame.loc[source_frame.index <= required_end].copy(deep=True)
-            if bound_frames is not None:
-                bound_frames[(index, version)] = frame.copy(deep=True)
+            bound_frames[key] = frame
         required_start = pd.Timestamp(start).normalize()
-        required_end = pd.Timestamp(end).normalize()
         coverage = _validate_market_env_trade_date_coverage(
             frame.index,
             required_start_date=str(required_start.date()),
@@ -607,7 +759,7 @@ def build_replay_bound_market_env_identity(
                 f"replay_bound_market_env_unavailable:{trader}:bound_trade_date_coverage_invalid"
             )
         frame = _ensure_market_env_probability_feature_columns(frame)
-        required = _required_market_env_feature_names_for_serving(meta=meta, observation_switches=switches)
+        required = required_market_env_feature_names_for_serving(meta=meta, observation_switches=switches)
         probe_meta = _dict_or_empty(meta.get("market_env_probe_features"))
         probes = probe_meta.get("feature_names")
         probe_names = {str(value).strip() for value in probes} if isinstance(probes, list) and switches.get("enable_market_env_probe_features") else set()
@@ -616,7 +768,13 @@ def build_replay_bound_market_env_identity(
         if missing:
             raise ValueError(f"replay_bound_market_env_features_missing:{trader}:{','.join(missing)}")
         selected = frame.loc[(frame.index >= pd.Timestamp(start)) & (frame.index <= pd.Timestamp(end)), names]
-        identities[trader] = {
+        if switches.get("enable_market_env_raw_facts") or switches.get("enable_market_env_raw_breadth"):
+            features = _dict_or_empty(meta.get("market_env_features"))
+            lookback = _int_or_default(features.get("lookback_days"), 0)
+            raw_start = resolve_market_env_feature_range_start(dates[0], lookback)
+            quotes = raw_frames[index].loc[raw_start:required_end]
+            selected = selected.join(quotes.add_prefix("raw_index_"))
+        identities[path][trader] = {
             "model_version_id": version, "index_symbol": index,
             "range_start": start.isoformat(), "range_end": end.isoformat(),
             "frame": _build_symbol_frame_map_content_digest({index: selected}, stage="replay_bound_market_env"),

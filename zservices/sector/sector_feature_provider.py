@@ -34,6 +34,7 @@ _SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 2
 SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV = "SECTOR_FEATURE_PROVIDER_CACHE_ROOT"
 JsonDict = dict[str, object]
 _CALIBRATION_SNAPSHOT: ContextVar[Mapping[Path, JsonDict] | None] = ContextVar("sector_calibration_snapshot", default=None)
+SECTOR_CALIBRATION_FRAME_ATTR = "sector_heat_calibration_source"
 
 
 def _resolve_sector_feature_provider_cache_root() -> Path:
@@ -150,10 +151,12 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> Js
 
 
 @contextmanager
-def freeze_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> Iterator[JsonDict]:
-    """Freeze the existing loader within one run; nested scopes reuse its value."""
+def freeze_sector_env_calibration_snapshot(
+    *, last_path: Path | None = None, bound_snapshot: Mapping[str, object] | None = None,
+) -> Iterator[JsonDict]:
+    """Reuse the frozen loader, or scope a verified replay input to one plan."""
     path = last_path or (Path("runtime_data") / "sector_env_model_last.json")
-    snapshot = load_sector_env_calibration_snapshot(last_path=path)
+    snapshot = load_sector_env_calibration_snapshot(last_path=path) if bound_snapshot is None else dict(bound_snapshot)
     token = _CALIBRATION_SNAPSHOT.set({**(_CALIBRATION_SNAPSHOT.get() or {}), path.resolve(): deepcopy(snapshot)})
     try:
         yield deepcopy(snapshot)
@@ -446,7 +449,7 @@ def _build_sector_summary_frame(
         )
 
     out = df.groupby("date", sort=True).apply(_summarize_day).sort_index()
-    if out.empty:
+    if not isinstance(out, pd.DataFrame) or out.empty:
         return pd.DataFrame()
     out["sector_heat_persistence"] = (
         out["sector_heat_strength"].rolling(window=5, min_periods=1).mean().clip(-1.0, 1.0)
@@ -666,6 +669,7 @@ class SectorFeatureProvider:
         self._range_summary_cache_path: Path | None = None
         self._range_input_digest = ""
         self._range_calibration: JsonDict = {}
+        self._range_calibration_version = ""
         self._stock_feature_frame_mem_cache: dict[tuple[str, str, str, str], pd.DataFrame] = {}
         # Facts-only diagnostics (not SSOT): record member snapshot coverage gaps.
         self._member_snapshot_fallback_used: bool = False
@@ -894,8 +898,15 @@ class SectorFeatureProvider:
         self._sector_type_map = _build_sector_type_map(self._sector_index_df)
         self._industry_moneyflow_df = _normalize_sector_moneyflow_df(self._industry_moneyflow_df)
         self._concept_moneyflow_df = _normalize_sector_moneyflow_df(self._concept_moneyflow_df)
-        self._range_calibration = (deepcopy(self._calibration_override) if self._calibration_override is not None
-                                   else _dict_value(load_sector_env_calibration_snapshot().get("calibration")))
+        self._range_calibration_version = ""
+        if self._calibration_override is not None:
+            self._range_calibration = deepcopy(self._calibration_override)
+        else:
+            snapshot = load_sector_env_calibration_snapshot()
+            self._range_calibration = _dict_value(snapshot.get("calibration"))
+            version = snapshot.get("model_version_id")
+            if snapshot.get("ready") is True and isinstance(version, str):
+                self._range_calibration_version = version
         digest = hashlib.sha256()
         digest.update(b"frozen_effective_thresholds" if self._calibration_override is not None else b"legacy_threshold_defaults")
         digest.update(json.dumps(self._range_calibration, sort_keys=True, ensure_ascii=True).encode("utf-8"))
@@ -1115,6 +1126,7 @@ class SectorFeatureProvider:
             member_date=member_date or end_s,
         )
         df = stock_df.copy()
+        df.attrs.pop(SECTOR_CALIBRATION_FRAME_ATTR, None)
         if feat is None or feat.empty:
             # Ensure columns exist to stabilize observation schema.
             for c in (
@@ -1157,6 +1169,9 @@ class SectorFeatureProvider:
         ]
         join_cols = [c for c in cols if c in feat2.columns]
         out = df.join(feat2[join_cols], how="left")
+        if "sector_heat_level_code" in join_cols and self._range_calibration_version:
+            high, low = resolve_sector_heat_thresholds(self._range_calibration)
+            out.attrs[SECTOR_CALIBRATION_FRAME_ATTR] = (self._range_calibration_version, high, low)
         # Restore original index values to keep caller invariants.
         try:
             if len(out.index) == len(orig_index):

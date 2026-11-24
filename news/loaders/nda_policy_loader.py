@@ -1,10 +1,9 @@
-"""国家发改委(NDA)政策解读爬虫"""
+"""历史 NDA 政策查询接口。"""
 
 import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-import akshare as ak
 import requests
 
 from news.loaders.base_news_loader import NewsItem, NewsRows
@@ -47,7 +46,7 @@ def _float_or_default(value: object, default: float) -> float:
 
 
 class NDAPolicyLoader:
-    """国家发改委(NDA)政策解读爬虫"""
+    """历史 NDA 政策查询接口。"""
 
     def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化NDA政策解读爬虫
@@ -71,65 +70,9 @@ class NDAPolicyLoader:
         end_date: str | None = None,
         limit: int = 100,
     ) -> NewsRows:
-        """获取政策解读/新闻公告 - 使用AkShare获取最新的政策新闻
-        :param start_date: 开始日期(YYYY-MM-DD)
-        :param end_date: 结束日期(YYYY-MM-DD)
-        :param limit: 返回数量
-        :return: 政策解读数据列表
-        """
-        try:
-            # 使用AkShare获取政策相关新闻
-            # 首先尝试央视新闻获取
-            news_df = None
-            try:
-                news_df = ak.news_cctv(
-                    date=start_date.replace("-", "")
-                    if start_date
-                    else datetime.now().strftime("%Y%m%d"),
-                )
-            except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
-                logger.warning("央视新闻获取失败: %s, 使用东方财富", e)
-                try:
-                    # 备选东方财富
-                    news_df = ak.stock_info_global_em()
-                except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e2:
-                    logger.error("东方财富获取也失败: %s", e2)
-                    return []
-
-            if news_df is None or news_df.empty:
-                return []
-
-            policy_list: NewsRows = []
-            # 获取limit条新闻作为政策相关新闻
-            for i, (_, row) in enumerate(news_df.head(limit).iterrows()):
-                date_col = "日期" if "日期" in row else "pub_time" if "pub_time" in row else None
-                title_col = (
-                    "新闻标题" if "新闻标题" in row else "title" if "title" in row else "标题"
-                )
-                content_col = (
-                    "新闻内容" if "新闻内容" in row else "digest" if "digest" in row else "内容"
-                )
-
-                publish_date = row.get(date_col, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
-                if isinstance(publish_date, datetime):
-                    publish_date = publish_date.strftime("%Y-%m-%d %H:%M:%S")
-
-                policy_item: NewsItem = {
-                    "date": publish_date,
-                    "title": row.get(title_col, "标题"),
-                    "content": row.get(content_col, "内容"),
-                    "source": "国家发改委",
-                    "policy_id": str(row.get("id", "")) if "id" in row else str(i),
-                    "category": "政策解读",
-                }
-                policy_list.append(policy_item)
-
-            logger.info("Successfully fetched %s policy interpretations", len(policy_list))
-            return policy_list
-
-        except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
-            logger.error("Failed to fetch policy interpretations: %s", e)
-            return []
+        """保留旧列表入口。缺少已核验的政策来源时返回空列表。"""
+        logger.warning("NDA 政策列表入口已停用，无已核验政策数据")
+        return []
 
     def fetch_policy_by_id(self, policy_id: str) -> NewsItem | None:
         """根据ID获取特定政策解读

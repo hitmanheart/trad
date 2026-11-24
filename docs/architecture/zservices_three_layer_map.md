@@ -260,8 +260,9 @@
   - `sector_moneyflow_feature_research_service.py`
   - `style_fit_shadow_training_service.py`
 - `integration_impl`
-  - `model_evaluator_impl.py`
   - `news_feature_provider_impl.py`
+- `deprecated / retained`
+  - `model_evaluator_impl.py` 提供早期可注入评估适配器。正式离线评估继续走 `UnifiedTrainingEvaluator`，新调用方使用现有评估入口。类型门禁仍覆盖该文件，引用和恢复核验见 fix-update-1 的 P6。
 - `mixed_unclear`
   - `__init__.py`
 - 本轮治理结论：
@@ -355,7 +356,7 @@
   - `core/gap_detector.py`
   - `data_baseline_service.py`
   - `unified_symbol_service.py`
-  - `market_data_loader.py`
+  - `market_data_loader.py`（deprecated/retained。正式选股和选股快照回放使用注入的 UnifiedDataManager.load_equity_market_data。旧接口保留用于兼容，待确认仓外消费者。）
 - `readout_diagnostics`
   - `accurate_coverage_analyzer.py`
   - `download_status_manager.py`

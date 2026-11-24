@@ -50,6 +50,8 @@
   - 只要任务是纯读取、长时运行、重 I/O，优先走 `scheduler_iofast`。
   - `app` / `api` 不能作为正式训练结果的验收口径。
 
+- RL 调度、OOS 复核和并行批次从调用方所在的源码树启动统一 CLI。发布镜像使用 `/opt/trad_release` 中的脚本，配置、数据及产物仍按原运行目录解析。
+
 - 判断规则
   - 会"补数据 / 刷数据 / 落正式派生文件"的任务走 `scheduler`
   - 只会"吃已经准备好的数据，慢慢训练 / 回测 / compare"的任务走 `scheduler_iofast`
@@ -112,20 +114,28 @@
 
 - `research_iofast` 显式任务领取
   - 前提：任务必须由正式 `scheduler` 的定时入口或正式 request inbox 创建；不得向 `runtime_data/research_runner/jobs/` 直接写入 job。
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_research_iofast_runner.py --job-id <job_id>"`
+  - 定时 Fair25D 第一次领取前按原窗口末日核对快盘。需要重建但快盘尚未就绪时，领取命令返回 `waiting` 和非零退出码，任务继续待领、尝试次数保留。快盘就绪后可领取同一任务。已领取任务仍由原回放读口核验完整窗口。
+  - Fair25D 基线预检按任务截止日从交易日历确定窗口末日。显式指定 `as_of_date` 时取该日或之前的最后交易日，定时任务缺省取执行日前的最后交易日。判断基线新鲜度只使用截止于该窗口末日或更早的报告。
+  - 统一读口选择通过身份和覆盖校验的最新报告截止日。同一截止日按运行记录的完成时点优先，实际文件修改时间不参与选择。
+  - `docker compose exec -T scheduler_iofast python -P -m tools.run_research_iofast_runner --job-id <job_id>`
   - `--next` 只领取一个当前可领取 job；`--rerun-job-id <job_id>` 只创建带新 nonce 的显式重跑 job，不直接执行。
   - 任务状态只看 `runtime_data/research_runner/jobs/<job_id>.json`：`ready`（可领取）、`leased`（runner 持有）、`retry_wait`（等待退避）、`succeeded`、`failed`、`superseded`（被更新或过期的定时任务替代）。这是 runner 的持久状态，不是正式 request inbox，也不是新的正式消费者。
   - 领取后若 scheduler 装配失败，原 job 立即记为 `failed` 并解除租约，记录失败阶段与异常类型，不自动重试；未开始执行的任务不得留作运行中的 `leased`。此规则不接管已经开始执行的任务中断或超时。
+  - 受时限监管的子进程被信号终止时，仍存活的父进程先收尾子进程组，再按原租约归属记 `failed`。仅达到实际时限才记录超时并适用已授权的超时续跑。
   - 同一任务语义按稳定幂等键去重；定时 fair25d 在同一调度本地日期继续复用既有 job。跨调度日的未领取 `ready/retry_wait` job 会在新任务提交或领取检查时，按 canonical 交易日历和 `max_stale_trading_days` 复核；超过期限的 job 保留审计记录并标记 `superseded`，避免旧任务无限阻塞。正在执行的 `leased` job 不被并发打断；显式 request/rerun 保留各自身份。该定时入口只入队，不自动运行长回放。可重试失败依次等待 5、15、60 分钟，最多 3 次。租约超过 6 小时会在下次领取时恢复为可重试。不要手工删 job 来“重试”；需要重新发起时先执行 `--rerun-job-id`，再用返回的新 `job_id` 执行 `--job-id`。
 
 - `RL` / 长跑训练
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <RL正式命令>"`
 
 - 快照新鲜度检查
-  - `docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
+  - 刷新前、复制后和研究读口统一检查截止日股票与指数文件，两份都必须是非空普通文件。窗口覆盖和内容校验仍由原消费者负责。
+  - `docker compose exec -T scheduler_iofast python -P -m tools.trad_data_unified_snapshot_check --end-date <YYYY-MM-DD>`
 
 - 后台调度器启动
-  - `docker compose up -d scheduler`
+  - 恢复已有容器时，用 `docker compose ps --all --quiet <service>` 确认唯一容器 ID，再用 `docker start <container-id>` 启动原容器。`<service>` 为 `scheduler` 或 `scheduler_iofast`。
+  - 首次创建或确需重建时，使用现有 `docker-compose.yml` 和已验收版本的镜像选择。临时发布配置可以通过 `-f` 叠加，只设置目标角色的 `image`，挂载和启动方式仍由主配置提供。用 `docker image inspect` 核对本地镜像 ID，再以 `--dry-run up -d --no-deps --no-build --pull never <service>` 预演，确认操作范围为目标角色。默认 `up` 会按当前配置重建容器，可能换掉在用的发布镜像。
+  - 这台机器在 `runtime_data/trad_scheduler_release.compose.yml` 保存两个已验收的本地镜像摘要。容器丢失时用 `docker compose -f docker-compose.yml -f runtime_data/trad_scheduler_release.compose.yml` 加上面的参数预演，逐个角色恢复。每次发布验收后只更新该角色的摘要，回退时使用先前已验收的摘要。镜像也丢失时须先找回该发布镜像。
+  - 需要把上述两个发布镜像迁到另一台机器时，用对应两个完整镜像 ID 执行 `docker image save --output trad-runners.tar <scheduler-image-id> <iofast-image-id>`。记录 TAR 的 SHA-256。目标机校验文件后用 `docker image load --input trad-runners.tar` 导入，再用 `docker image inspect` 确认备份所列两个 ID 都能解析且平台可运行，然后做 Compose 预演。按平台裁剪可能改变镜像索引 ID。容器根文件系统归档缺少 Compose 指向的镜像身份。
 
 ## 6.1 重 I/O 存储分层治理（慢盘/快盘）
 
@@ -239,6 +249,7 @@
   - 先搬最重的机器，不搬整间办公室。
 
 - 当前 `tmpfs` 试点约束（2026-04-17，北京时间）
+  - `docker compose exec` 中的进程共享容器级内存边界。内存盘已写入的内容计入该边界，目录的容量上限只约束该目录。衡量实际峰值时读取容器 cgroup 的 `memory.peak`，并结合 `memory.events` 判断是否触限或发生 OOM。一次性研究验证可使用同一发布镜像和只读快照，在容器启动时以相同的 `--memory` 和 `--memory-swap` 值设置内存上限并禁用容器交换空间。正式长跑的容量应根据完整运行峰值和并发任务测定。
   - 当前正式语义
     - 只把最值得提速、且失败可重建的两条缓存目录放到内存盘，验证提速收益，不把整个 `/tmp` 一锅端进内存。
     - `shared_dataset_build_cache`、`rl_training_prepared` 能在容器内显示为 `tmpfs`，同类任务耗时下降，同时没有出现内存顶满或训练异常中断。

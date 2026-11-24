@@ -814,7 +814,10 @@ def test_resolver_never_uses_previous_date_history(tmp_path: Path) -> None:
     assert result["blockers"] == ["ai_exact_date_history_missing"]
 
 
-def test_resolver_reports_prepared_but_unsealed_fallback(tmp_path: Path) -> None:
+@pytest.mark.parametrize("unreadable_selection_date", [None, "2026-08-26", "2026-08-27"])
+def test_resolver_reports_prepared_but_unsealed_fallback(
+    tmp_path: Path, unreadable_selection_date: str | None,
+) -> None:
     policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
     research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
     _write_json(
@@ -849,27 +852,37 @@ def test_resolver_reports_prepared_but_unsealed_fallback(tmp_path: Path) -> None
         "enabled": True,
         "policy_version": "policy-v1",
     }
+    outbox = {
+        "request_id": REQUEST_ID,
+        "policy": frozen_policy,
+        "policy_sha256": _digest(frozen_policy),
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": "2026-08-27",
+            }
+        },
+    }
     _write_json(
         research_root / "outbox" / f"{REQUEST_ID}.json",
-        {
-            "request_id": REQUEST_ID,
-            "policy": frozen_policy,
-            "policy_sha256": _digest(frozen_policy),
-            "compact_request": {
-                "decision_clock": {
-                    "as_of_date": AS_OF_DATE,
-                    "execution_date": "2026-08-27",
-                }
-            },
-        },
+        {**outbox, "outbox_sha256": _digest(outbox)},
     )
+
+    if unreadable_selection_date is not None:
+        selection = research_root / "execution_selections" / "A" / f"{unreadable_selection_date}.json"
+        selection.parent.mkdir(parents=True)
+        selection.write_text("{", encoding="utf-8")
 
     result = _resolve(tmp_path)
 
-    assert result["status"] == "prepared_unsealed"
     assert result["execution_date"] == "2026-08-27"
-    assert result["blockers"] == ["ai_fallback_prepared_selection_unsealed"]
     assert "selected_plan" not in result
+    if unreadable_selection_date == "2026-08-27":
+        assert result["status"] == "unavailable"
+        assert result["blockers"] == ["ai_execution_selection_missing_or_invalid"]
+    else:
+        assert result["status"] == "prepared_unsealed"
+        assert result["blockers"] == ["ai_fallback_prepared_selection_unsealed"]
 
 
 def test_resolver_accepts_legacy_snapshot_epoch_selection(tmp_path: Path) -> None:
@@ -895,7 +908,10 @@ def test_resolver_accepts_legacy_snapshot_epoch_selection(tmp_path: Path) -> Non
     assert "ai_execution_selection_account_epoch_mismatch" not in _strings(result.get("blockers", []))
 
 
-def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Path) -> None:
+@pytest.mark.parametrize("invalid_latest_digest", [False, True])
+def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(
+    tmp_path: Path, invalid_latest_digest: bool,
+) -> None:
     policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
     research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
     _write_json(
@@ -946,16 +962,23 @@ def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(tmp_path: Pa
     second = json.loads(json.dumps(first))
     second["request_id"] = second_id
     second["compact_request"]["decision_clock"]["decision_cutoff"] = "2026-08-26T20:00:00+08:00"
+    first["outbox_sha256"] = _digest(first)
+    second["outbox_sha256"] = first["outbox_sha256"] if invalid_latest_digest else _digest(second)
     _write_json(research_root / "outbox" / f"{REQUEST_ID}.json", first)
     _write_json(research_root / "outbox" / f"{second_id}.json", second)
 
     result = _resolve(tmp_path)
 
     assert result["status"] == "prepared_unsealed"
-    assert result["request_id"] == second_id
     audit = {row["request_id"]: row for row in _rows(result["same_day_outbox_audit"])}
-    assert audit[second_id]["selected_for_diagnostic"] is True
-    assert audit[REQUEST_ID]["selected_for_diagnostic"] is False
+    if invalid_latest_digest:
+        assert result["request_id"] == REQUEST_ID
+        assert set(audit) == {REQUEST_ID}
+        assert audit[REQUEST_ID]["selected_for_diagnostic"] is True
+    else:
+        assert result["request_id"] == second_id
+        assert audit[second_id]["selected_for_diagnostic"] is True
+        assert audit[REQUEST_ID]["selected_for_diagnostic"] is False
 
 
 def test_resolver_ignores_same_day_unsealed_outbox_from_stale_policy(
@@ -990,20 +1013,21 @@ def test_resolver_ignores_same_day_unsealed_outbox_from_stale_policy(
     )
     stale_policy = dict(current_policy)
     stale_policy["policy_version"] = "policy-v1"
+    outbox = {
+        "request_id": REQUEST_ID,
+        "policy": stale_policy,
+        "policy_sha256": _digest(stale_policy),
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": "2026-08-27",
+                "decision_cutoff": "2026-08-26T20:00:00+08:00",
+            }
+        },
+    }
     _write_json(
         research_root / "outbox" / f"{REQUEST_ID}.json",
-        {
-            "request_id": REQUEST_ID,
-            "policy": stale_policy,
-            "policy_sha256": _digest(stale_policy),
-            "compact_request": {
-                "decision_clock": {
-                    "as_of_date": AS_OF_DATE,
-                    "execution_date": "2026-08-27",
-                    "decision_cutoff": "2026-08-26T20:00:00+08:00",
-                }
-            },
-        },
+        {**outbox, "outbox_sha256": _digest(outbox)},
     )
 
     result = _resolve(tmp_path)
@@ -1054,6 +1078,7 @@ def test_resolver_keeps_equal_cutoff_outboxes_fail_closed(tmp_path: Path) -> Non
     for request_id in (REQUEST_ID, "atd_" + "c" * 32):
         item = json.loads(json.dumps(payload))
         item["request_id"] = request_id
+        item["outbox_sha256"] = _digest(item)
         _write_json(research_root / "outbox" / f"{request_id}.json", item)
 
     result = _resolve(tmp_path)
@@ -1085,18 +1110,22 @@ def test_resolver_ignores_outbox_with_non_future_execution_date(tmp_path: Path) 
             "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
         },
     )
+    policy = _dict(json.loads(policy_path.read_text(encoding="utf-8")))
+    outbox = {
+        "request_id": REQUEST_ID,
+        "policy": policy,
+        "policy_sha256": _digest(policy),
+        "compact_request": {
+            "decision_clock": {
+                "as_of_date": AS_OF_DATE,
+                "execution_date": AS_OF_DATE,
+                "decision_cutoff": "2026-08-26T19:00:00+08:00",
+            }
+        },
+    }
     _write_json(
         research_root / "outbox" / f"{REQUEST_ID}.json",
-        {
-            "request_id": REQUEST_ID,
-            "compact_request": {
-                "decision_clock": {
-                    "as_of_date": AS_OF_DATE,
-                    "execution_date": AS_OF_DATE,
-                    "decision_cutoff": "2026-08-26T19:00:00+08:00",
-                }
-            },
-        },
+        {**outbox, "outbox_sha256": _digest(outbox)},
     )
 
     result = _resolve(tmp_path)
@@ -1128,8 +1157,11 @@ def test_resolver_keeps_mismatched_execution_dates_fail_closed(tmp_path: Path) -
             "trading_plan": {"source": "f_raw_unified_a_account_projection_v1", "orders": []},
         },
     )
+    policy = _dict(json.loads(policy_path.read_text(encoding="utf-8")))
     first = {
         "request_id": REQUEST_ID,
+        "policy": policy,
+        "policy_sha256": _digest(policy),
         "compact_request": {
             "decision_clock": {
                 "as_of_date": AS_OF_DATE,
@@ -1143,6 +1175,8 @@ def test_resolver_keeps_mismatched_execution_dates_fail_closed(tmp_path: Path) -
     second["request_id"] = second_id
     second["compact_request"]["decision_clock"]["execution_date"] = "2026-08-28"
     second["compact_request"]["decision_clock"]["decision_cutoff"] = "2026-08-26T20:00:00+08:00"
+    first["outbox_sha256"] = _digest(first)
+    second["outbox_sha256"] = _digest(second)
     _write_json(research_root / "outbox" / f"{REQUEST_ID}.json", first)
     _write_json(research_root / "outbox" / f"{second_id}.json", second)
 

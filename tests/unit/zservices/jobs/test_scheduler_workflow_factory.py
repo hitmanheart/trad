@@ -88,7 +88,6 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     assert root_task.metadata["data_types"] == [
         "stock",
         "stock_fundamental",
-        "stock_technical",
         "share_capital",
         "fund_data",
         "enhanced_money_flow",

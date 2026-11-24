@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
-
 import talib
+
 from indicators.base import BaseIndicator
 
 

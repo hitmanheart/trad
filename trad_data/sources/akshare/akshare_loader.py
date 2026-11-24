@@ -8,6 +8,9 @@ from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
 
+# AkShare renamed the same Eastmoney history endpoint in newer releases.
+_stock_history = getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist", None)
+
 
 class AkshareLoader(BaseDataLoader):
     """Data loader using Akshare library."""
@@ -97,11 +100,9 @@ class AkshareLoader(BaseDataLoader):
             # 转换symbol为akshare所需的6位数字格式
             akshare_symbol = symbol.split(".")[0] if "." in symbol else symbol
 
-            # Fetch historical data
-            if period == "daily":
-                data = ak.stock_zh_a_hist(symbol=akshare_symbol, period="daily")
-            else:
-                data = ak.stock_zh_a_hist(symbol=akshare_symbol, period=period)
+            if not callable(_stock_history):
+                raise AttributeError("AkShare Eastmoney stock history endpoint is unavailable")
+            data = _stock_history(symbol=akshare_symbol, period=period)
 
             # 添加完整格式的symbol字段到返回数据中
             if not data.empty:

@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""UnifiedDataDownloader 治理适配器
-将现有的UnifiedDataDownloader包装为符合ServiceGovernanceBase标准的治理服务
-提供统一的配置管理、审计日志和健康检查能力
+"""为市场数据下载门面 DataDownloadFacade 提供配置、审计和健康检查。
 
-设计原则:
-1. 最小入侵: 不修改原有UnifiedDataDownloader代码
-2. 向后兼容: 保持原有接口不变
-3. 治理增强: 添加标准化的治理能力
-4. 性能优化: 避免重复初始化和资源浪费
+沿用服务名 unified_data_downloader，供现有治理注册和配置读取使用。
 """
 
 from datetime import datetime
@@ -47,13 +41,7 @@ ADAPTER_OPERATION_EXCEPTIONS = (
 
 
 class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
-    """UnifiedDataDownloader 治理适配器
-    将UnifiedDataDownloader包装为标准化的治理服务, 提供:
-    - 统一配置管理
-    - 标准化审计日志
-    - 健康状态监控
-    - 服务生命周期管理
-    """
+    """负责 DataDownloadFacade 的治理和生命周期。"""
 
     def __init__(
         self,

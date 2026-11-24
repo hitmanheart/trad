@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
@@ -25,7 +27,9 @@ import pandas as pd
 from share.contracts.model_version_contracts import RL_TRAINING_CALENDAR_VERSION
 from zservices.market_env.daily_facts_runtime import (
     MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    _validate_market_env_trade_date_coverage,
     build_market_env_daily_facts_frame_for_model_version,
+    is_bound_market_env_coverage_missing_tail,
     load_bound_market_env_daily_facts_frame,
     load_market_env_daily_facts_frame,
     resolve_active_market_env_model_context,
@@ -47,6 +51,9 @@ READONLY_MARKET_ENV_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_BOUND_RAW_MARKET_INDEX: ContextVar[Mapping[str, pd.DataFrame] | None] = ContextVar(
+    "bound_raw_market_index", default=None,
+)
 
 
 def resolve_market_env_feature_range_start(
@@ -382,6 +389,7 @@ def _resolve_fine_market_env_feature_frame(
     market_env_model_version_id: str = "",
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
+    allow_bound_facts_tail_rebuild: bool = False,
 ) -> tuple[pd.DataFrame | None, JsonDict]:
     fine_frame = broad_market_env_frame
     fine_frame_diag: JsonDict = {"reused_broad_frame": False}
@@ -407,6 +415,7 @@ def _resolve_fine_market_env_feature_frame(
         market_env_model_version_id=str(market_env_model_version_id),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+        allow_bound_facts_tail_rebuild=allow_bound_facts_tail_rebuild,
     )
 
 
@@ -668,13 +677,25 @@ def _attach_raw_breadth_features(
     return out
 
 
-def _load_raw_market_feature_frame(
+@contextmanager
+def use_bound_raw_market_index(frames: Mapping[str, pd.DataFrame]) -> Iterator[None]:
+    token = _BOUND_RAW_MARKET_INDEX.set({**(_BOUND_RAW_MARKET_INDEX.get() or {}), **frames})
+    try:
+        yield
+    finally:
+        _BOUND_RAW_MARKET_INDEX.reset(token)
+
+
+def _load_raw_market_index_frame(
     *,
     data_manager: _MarketEnvDataManagerLike,
     index_symbol: str,
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame:
+    bound = (_BOUND_RAW_MARKET_INDEX.get() or {}).get(index_symbol)
+    if bound is not None:
+        return bound.loc[start_date:end_date].copy()
     idx = data_manager.load_index_data(
         str(index_symbol),
         start_date=str(start_date),
@@ -692,7 +713,19 @@ def _load_raw_market_feature_frame(
     work = work.sort_values("__trade_date__").drop_duplicates(subset="__trade_date__", keep="last")
     work = work.set_index(pd.to_datetime(work["__trade_date__"], errors="coerce").dt.normalize()).sort_index()
     work = work.loc[work.index.notna()].copy()
-    return _ensure_raw_market_feature_columns(work)
+    return work
+
+
+def _load_raw_market_feature_frame(
+    *,
+    data_manager: _MarketEnvDataManagerLike,
+    index_symbol: str,
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
+    return _ensure_raw_market_feature_columns(_load_raw_market_index_frame(
+        data_manager=data_manager, index_symbol=index_symbol, start_date=start_date, end_date=end_date,
+    ))
 
 
 def _attach_raw_market_features(
@@ -1071,6 +1104,7 @@ def _build_market_env_feature_frame_for_symbol_map(
     enable_market_env_raw_breadth: bool = False,
     required_start_date: str | None = None,
     required_end_date: str | None = None,
+    allow_bound_facts_tail_rebuild: bool = False,
 ) -> tuple[pd.DataFrame, JsonDict]:
     data_manager_typed = cast(_MarketEnvDataManagerLike, data_manager)
     market_env_service_typed = cast(_MarketEnvServiceLike, market_env_service)
@@ -1179,7 +1213,10 @@ def _build_market_env_feature_frame_for_symbol_map(
         if bound_version_id:
             # Missing or end-incomplete bound facts can use the canonical builder.
             # Empty, corrupt, mismatched, or start-incomplete data stays fail-closed.
-            if str(cache_diag.get("status") or "") in {
+            recover_bound_tail = (
+                allow_bound_facts_tail_rebuild and is_bound_market_env_coverage_missing_tail(cache_diag)
+            )
+            if recover_bound_tail or str(cache_diag.get("status") or "") in {
                 "bound_data_file_missing",
                 "bound_range_not_covered_end",
             }:
@@ -1225,7 +1262,20 @@ def _build_market_env_feature_frame_for_symbol_map(
                         isinstance(version_column, pd.Series)
                         and version_column.astype(str).eq(str(resolved_version_id)).all()
                     )
-                    if rebuilt_min <= required_min and rebuilt_max == required_max and version_matches:
+                    complete_bound_range = (
+                        not recover_bound_tail
+                        or _validate_market_env_trade_date_coverage(
+                            rebuilt_frame.index,
+                            required_start_date=start_date,
+                            required_end_date=end_date,
+                        ).get("status") == "ready"
+                    )
+                    if (
+                        rebuilt_min <= required_min
+                        and rebuilt_max == required_max
+                        and version_matches
+                        and complete_bound_range
+                    ):
                         rebuilt_frame = rebuilt_frame.loc[
                             (rebuilt_frame.index >= required_min)
                             & (rebuilt_frame.index <= required_max)

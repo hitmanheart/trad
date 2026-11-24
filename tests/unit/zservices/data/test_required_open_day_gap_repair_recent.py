@@ -36,8 +36,13 @@ def _stub_gap_analysis_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("previous_end_day", ["20260209", "2026-02-10", "20260211"])
+@pytest.mark.parametrize(
+    ("post_audit", "expected_status"),
+    [("repaired", "success"), ("publish_error", "success"), ("still_missing", "partial"), ("error", "failed"), ("exception", "failed")],
+)
+def test_repair_required_open_day_snapshot_gaps_reports_verified_result(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, post_audit: str, expected_status: str, previous_end_day: str
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zservices.data.data_download_web_service.is_offline_mode", lambda: False)
@@ -51,7 +56,7 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
         if calls["n"] == 1:
             return {
                 "status": "success",
-                "generated_at": "2026-02-16T00:00:00Z",
+                "generated_at": "2026-02-10T20:00:00Z",
                 "summary": {"missing_required_total": 1},
                 "datasets": [
                     {
@@ -61,15 +66,20 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
                     }
                 ],
             }
+        if post_audit == "exception":
+            raise OSError("coverage audit unavailable")
+        if post_audit == "error":
+            return {"status": "error", "error": "calendar SSOT unavailable"}
+        remaining = ["20260210"] if post_audit == "still_missing" else []
         return {
             "status": "success",
-            "generated_at": "2026-02-16T00:00:01Z",
-            "summary": {"missing_required_total": 0},
+            "generated_at": "2026-02-10T20:00:01Z",
+            "summary": {"missing_required_total": len(remaining)},
             "datasets": [
                 {
                     "key": "stock_fundamental_snapshot",
                     "required_each_open_day": True,
-                    "missing_tail_sample": [],
+                    "missing_tail_sample": remaining,
                 }
             ],
         }
@@ -105,26 +115,47 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
 
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
 
+    receipt_path = tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json"
+    receipt_path.parent.mkdir()
+    previous_receipt = json.dumps({"status": "success", "end_day": previous_end_day})
+    receipt_path.write_text(previous_receipt, encoding="utf-8")
+    if post_audit == "publish_error":
+        def fail_replace(*args: object, **kwargs: object) -> None:
+            raise OSError("receipt AtomicFileWriter failure")
+
+        monkeypatch.setattr("zinfra.utils.atomic_file_writer.AtomicFileWriter.write_text", fail_replace)
+
     diag = svc.repair_recent_required_open_day_snapshot_gaps(
-        end_date="2026-02-15",
+        end_date="2026-02-10",
         lookback_years=0.2,
         max_repair_days=5,
         force=False,
         write_alerts=False,
     )
 
-    assert diag["status"] == "success"
-    missing_before = diag.get("missing_required_total_before") or 0
-    missing_after = diag.get("missing_required_total_after") or 0
-    assert isinstance(missing_before, (str, int, float))
-    assert isinstance(missing_after, (str, int, float))
-    assert int(missing_before) == 1
-    assert int(missing_after) == 0
-    assert diag.get("missing_required_end_day_keys") == []
+    assert diag["status"] == expected_status
+    assert diag["missing_required_total_before"] == 1
     assert ("stock_fundamental", "20260210", False) in core_calls
-    assert diag["ssot_write"]["ok"] is True
-    persisted = json.loads((tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json").read_text())
-    assert persisted["ssot_write"]["ok"] is True
+    if expected_status == "failed":
+        assert diag["missing_required_total_after"] is None
+        assert receipt_path.read_text(encoding="utf-8") == previous_receipt
+    else:
+        expected_missing = ["stock_fundamental_snapshot"] if expected_status == "partial" else []
+        assert diag["missing_required_total_after"] == len(expected_missing)
+        assert diag["missing_required_end_day_keys"] == expected_missing
+        if previous_end_day == "20260211":
+            from zservices.trading.promotion_evidence_service import _read_required_open_day_gap_repair_gate
+
+            assert receipt_path.read_text(encoding="utf-8") == previous_receipt
+            assert diag["ssot_write"]["status"] == "skipped_older_as_of"
+            gate = _read_required_open_day_gap_repair_gate(path=receipt_path, offline_eval_window_end="2026-02-11")
+            assert gate["window_end_matches"] and not gate["current_window_end_missing_required"]
+        elif post_audit == "publish_error":
+            assert receipt_path.read_text(encoding="utf-8") == previous_receipt
+            assert diag["ssot_write"]["status"] == "failed" and not diag["ssot_write"]["ok"]
+        else:
+            persisted = json.loads(receipt_path.read_text(encoding="utf-8"))
+            assert persisted == diag
 
 
 def test_repair_required_open_day_snapshot_gaps_offline_mode_skips(
@@ -169,37 +200,51 @@ def test_repair_required_open_day_snapshot_gaps_offline_mode_skips(
     assert diag["offline_mode"] is True
 
 
-def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_snapshots(
+def test_repair_required_open_day_snapshot_gaps_caps_days_without_dropping_datasets(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zservices.data.data_download_web_service.is_offline_mode", lambda: False)
     monkeypatch.setattr("zservices.data.data_download_web_service.write_alert_fact", lambda **_: None)
 
+    expected_keys = {
+        "adj_factor_snapshot",
+        "cyq_perf_snapshot",
+        "enhanced_moneyflow_snapshot",
+        "fund_flow_snapshot",
+        "index_daily_snapshot",
+        "share_capital_snapshot",
+        "stk_limit_snapshot",
+        "stock_daily_snapshot",
+        "stock_fundamental_snapshot",
+        "suspend_snapshot",
+        "ths_concept_moneyflow_snapshot",
+        "ths_daily_snapshot",
+        "ths_industry_moneyflow_snapshot",
+    }
+    older_gap = {
+        "key": "suspend_snapshot",
+        "required_each_open_day": True,
+        "missing_tail_sample": ["20260311"],
+    }
     calls = {"n": 0}
 
-    def _audit_stub(*, end_day: str, lookback_years: float, write: bool, **kwargs: object):  # noqa: ARG001
+    def _audit_stub(*, end_day: str, lookback_years: float, write: bool, **kwargs: object):
         calls["n"] += 1
+        datasets = [older_gap]
         if calls["n"] == 1:
-            return {
-                "status": "success",
-                "generated_at": "2026-03-13T00:00:00Z",
-                "summary": {"missing_required_total": 6},
-                "datasets": [
-                    {"key": "ths_daily_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "ths_industry_moneyflow_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "ths_concept_moneyflow_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "stk_limit_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "suspend_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "adj_factor_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                    {"key": "cyq_perf_snapshot", "required_each_open_day": True, "missing_tail_sample": ["20260312"]},
-                ],
-            }
+            datasets = [
+                {
+                    "key": key,
+                    "required_each_open_day": True,
+                    "missing_tail_sample": ["20260311", "20260312"] if key == older_gap["key"] else ["20260312"],
+                }
+                for key in sorted(expected_keys)
+            ]
         return {
             "status": "success",
-            "generated_at": "2026-03-13T00:00:05Z",
-            "summary": {"missing_required_total": 0},
-            "datasets": [],
+            "summary": {"missing_required_total": len(expected_keys) + 1 if calls["n"] == 1 else 1},
+            "datasets": datasets,
         }
 
     monkeypatch.setattr(
@@ -234,16 +279,19 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
     diag = svc.repair_recent_required_open_day_snapshot_gaps(
         end_date="2026-03-12",
         lookback_years=0.2,
-        max_repair_days=5,
+        max_repair_days=1,
         force=False,
         write_alerts=False,
     )
 
     assert diag["status"] == "success"
-    assert ("ths_daily", "20260312", False) in core_calls
-    assert ("moneyflow_ind_ths", "20260312", False) in core_calls
-    assert ("moneyflow_cnt_ths", "20260312", False) in core_calls
-    assert ("stk_limit", "20260312", False) in core_calls
-    assert ("suspend", "20260312", False) in core_calls
-    assert ("adj_factor", "20260312", False) in core_calls
-    assert ("cyq_perf", "20260312", False) in core_calls
+    assert diag["missing_required_total_after"] == 1
+    assert diag["missing_required_end_day_keys"] == []
+    assert len(diag["planned_repairs"]) == len(expected_keys)
+    assert {row["dataset_key"] for row in diag["planned_repairs"]} == expected_keys
+    assert len(core_calls) == len(expected_keys)
+    assert {(day, force) for _, day, force in core_calls} == {("20260312", False)}
+    assert core_calls[:2] == [
+        ("stock_fundamental", "20260312", False),
+        ("share_capital", "20260312", False),
+    ]

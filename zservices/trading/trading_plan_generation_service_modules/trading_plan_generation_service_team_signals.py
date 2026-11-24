@@ -1932,4 +1932,18 @@ def _build_team_signals_from_trader_models(
             for sym, mx, cnt, sm in ranked
         ],
     }
+
+    # Preserve each accepted seat's target before symbol-level aggregation loses it.
+    # Values use account NAV units, already converted by the seat serving path.
+    for symbol in forced_sell_symbols | reduce_symbols:
+        seat_targets = {
+            seat: 0.0 for seat, _score, _weight in sell_contribs.get(symbol, [])
+        }
+        for seat, _score, _weight in reduce_contribs.get(symbol, []):
+            row = per_trader_signals[seat][symbol]
+            target = _safe_float(row.get("target_position"), -1.0)
+            if 0.0 < target <= 1.0:
+                seat_targets[seat] = target
+        if seat_targets and symbol in signals:
+            signals[symbol]["seat_sell_targets"] = seat_targets
     return signals, diagnostics

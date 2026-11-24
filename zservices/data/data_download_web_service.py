@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from json import JSONDecodeError
 from pathlib import Path
 from threading import RLock
-from typing import Protocol, cast
+from typing import Protocol, TypedDict, cast
 
 try:
     from pymongo.errors import PyMongoError as _PyMongoError
@@ -31,6 +31,7 @@ from config.data_download_config import (
     MONTHLY_UPDATE_DATA_TYPES,
     QUARTERLY_UPDATE_DATA_TYPES,
     STORAGE_MODE_CONFIG,
+    is_full_daily_download_scope,
 )
 from share.types import DataType
 from share.utils.json_mapping import as_json_dict as _json_dict
@@ -71,6 +72,8 @@ class _Closable(Protocol):
     def close(self) -> None: ...
 
 
+class _CancellationOptions(TypedDict, total=False):
+    check_cancelled: Callable[[], None]
 
 
 def _json_rows(raw: object) -> JsonRows:
@@ -138,7 +141,11 @@ def _is_non_blocking_margin_failure(row: JsonDict) -> bool:
     if str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value:
         return False
     error = str(row.get("error") or "").strip().lower()
-    return _is_empty_provider_failure(row) or "incomplete exchange coverage" in error
+    return (
+        _is_empty_provider_failure(row)
+        or "incomplete exchange coverage" in error
+        or "margin_snapshot_trade_date_mismatch:" in error
+    )
 
 
 def _normalize_alert_level(value: object) -> AlertLevel:
@@ -382,6 +389,7 @@ class DataDownloadWebService:
         trade_date: str,
         symbols: list[str],
         force: bool = False,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict:
         """对基础池里本地尚未建档的 cyq 标的做一次历史补齐。"""
         diag: JsonDict = {
@@ -413,6 +421,7 @@ class DataDownloadWebService:
                 symbols=list(plan_symbols),
                 date_range=(start_dt, trade_dt),
                 force=force,
+                check_cancelled=check_cancelled,
             )
             raw_status = getattr(getattr(result, "status", None), "value", getattr(result, "status", None))
             diag["status"] = "success" if str(raw_status) == "completed" else "failed"
@@ -1018,20 +1027,24 @@ class DataDownloadWebService:
                 )
                 results.append(_json_dict(result))
 
-                day_ok = all(
-                    r.get("status") == "success" for r in _json_rows(result.get("results"))
+                day_rows = _json_rows(result.get("results"))
+                day_ok = (
+                    result.get("status") == "completed"
+                    and bool(day_rows)
+                    and all(row.get("status") == "success" for row in day_rows)
                 )
                 if day_ok:
                     success_count += 1
 
             failed_count = total_days - success_count
+            daily_range_complete = total_days > 0 and failed_count == 0
 
             # A failed day must not feed the derived symbol store. Waiting for
             # a complete range keeps a stale snapshot from looking like a fresh
             # symbol-level success; the next retry can convert the whole range.
             start_s = start_date.strftime("%Y-%m-%d")
             end_s = end_date.strftime("%Y-%m-%d")
-            if failed_count == 0:
+            if daily_range_complete:
                 for dual_type in (
                     DataType.STOCK,
                     DataType.STOCK_FUNDAMENTAL,
@@ -1045,6 +1058,7 @@ class DataDownloadWebService:
                             dual_type,
                             start_date=start_s,
                             end_date=end_s,
+                            trade_dates=trading_days,
                         )
 
             # Plan B: emit a single alert for this initial download range if any failures exist.
@@ -1055,14 +1069,14 @@ class DataDownloadWebService:
                 failed_symbol_range = [
                     r for r in symbol_range_results if isinstance(r, dict) and r.get("status") != "success"
                 ]
-                if failed_count > 0 or failed_global or failed_symbol_range:
+                if not daily_range_complete or failed_global or failed_symbol_range:
                     write_alert_fact(
                         level="error",
                         source="data_download.initial.range",
                         title="\u521d\u59cb\u6570\u636e\u4e0b\u8f7d\u5b58\u5728\u5931\u8d25",
                         message=(
                             f"range={start_s}..{end_s}; total_days={total_days}; "
-                            f"failed_days={failed_count}; failed_global={len(failed_global)}; "
+                            f"no_trading_days={total_days == 0}; failed_days={failed_count}; failed_global={len(failed_global)}; "
                             f"failed_symbol_range={len(failed_symbol_range)}"
                         ),
                         dedupe_key=f"initial_range:{start_s}:{end_s}",
@@ -1088,7 +1102,7 @@ class DataDownloadWebService:
                 r for r in symbol_range_results if isinstance(r, dict) and r.get("status") != "success"
             ]
             initial_success = not (
-                failed_count > 0 or failed_global or failed_period or failed_symbol_range
+                not daily_range_complete or failed_global or failed_period or failed_symbol_range
             )
             return {
                 "status": "success" if initial_success else "failed",
@@ -1096,6 +1110,7 @@ class DataDownloadWebService:
                 if initial_success
                 else (
                     "initial_download_incomplete:"
+                        f" no_trading_days={total_days == 0};"
                     f" failed_days={failed_count};"
                     f" failed_global={len(failed_global)};"
                     f" failed_period={len(failed_period)};"
@@ -1370,6 +1385,7 @@ class DataDownloadWebService:
         post_process_symbol: bool = True,
         *,
         post_process_daily: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict:
         """下载单日数据
 
@@ -1379,12 +1395,16 @@ class DataDownloadWebService:
             force: 强制下载（覆盖已有）
             post_process_symbol: 是否执行"日期快照 -> symbol 派生"后处理
             post_process_daily: 是否执行日更历史准备和全局收尾；独立定向请求关闭
+            check_cancelled: 由调度任务提供的中断检查，超时后抛出异常。
 
         Returns:
             下载结果
         """
         _ensure_formal_write_lane()
         requested_data_types = data_types
+        cancellation_options: _CancellationOptions = {}
+        if check_cancelled is not None:
+            cancellation_options["check_cancelled"] = check_cancelled
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES
 
@@ -1435,6 +1455,8 @@ class DataDownloadWebService:
         daily_update_completed = False
         try:
             for data_type in data_types:
+                if check_cancelled is not None:
+                    check_cancelled()
                 current_data_type = data_type
                 history_bootstrap_diag: JsonDict | None = None
                 try:
@@ -1464,6 +1486,7 @@ class DataDownloadWebService:
                                     trade_date=str(date),
                                     symbols=list(cyq_symbols),
                                     force=force,
+                                    **cancellation_options,
                                 )
                             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
                                 history_bootstrap_diag = {
@@ -1471,13 +1494,18 @@ class DataDownloadWebService:
                                     "trade_date": str(date),
                                     "error": str(exc),
                                 }
+                            if check_cancelled is not None:
+                                check_cancelled()
 
                         download_result = self.facade.service.core.download_date_snapshot(
                             data_type=DataType.CYQ_PERF,
                             trade_date=trade_date_yyyymmdd,
                             force=force,
                             expected_symbols=list(cyq_symbols),
+                            **cancellation_options,
                         )
+                        if check_cancelled is not None:
+                            check_cancelled()
                         download_status = getattr(
                             getattr(download_result, "status", None),
                             "value",
@@ -1487,6 +1515,7 @@ class DataDownloadWebService:
                             self.facade.service.core.convert_date_snapshot_to_symbol_store(
                                 DataType.CYQ_PERF,
                                 trade_date=trade_date_yyyymmdd,
+                                **cancellation_options,
                             )
                     else:
                         resolved_symbols = self.resolve_symbols_for_data_type(
@@ -1499,19 +1528,19 @@ class DataDownloadWebService:
                                 data_type=data_type,
                                 trade_date=effective_trade_date_yyyymmdd,
                                 force=force,
+                                **cancellation_options,
                             )
-
-                            if post_process_symbol and data_type in dual_storage_types:
-                                self.facade.service.core.convert_date_snapshot_to_symbol_store(
-                                    data_type,
-                                    trade_date=trade_date_yyyymmdd,
-                                )
+                            if check_cancelled is not None:
+                                check_cancelled()
 
                         elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
                             download_result = self.facade.service.core.download_global_versioned(
                                 data_type=data_type,
                                 force=force,
+                                **cancellation_options,
                             )
+                            if check_cancelled is not None:
+                                check_cancelled()
                         else:
                             if resolved_symbols is None:
                                 raise ValueError(
@@ -1522,7 +1551,7 @@ class DataDownloadWebService:
                             if data_type == DataType.STOCK_TECHNICAL:
                                 # 技术指标消费者需要约 252 个交易日；按有界
                                 # symbol scope 重拉最近一年并增量合并，既能
-                                # 修复历史缺口，也不会把全市场 5k 标的带入日更。
+                                # 修复历史缺口，范围仍限定为已有标的池。
                                 range_start -= timedelta(days=365)
                             download_result = self.facade.service.core.download_data(
                                 data_type=data_type,
@@ -1531,7 +1560,10 @@ class DataDownloadWebService:
                                     range_start,
                                     datetime.strptime(date, "%Y-%m-%d"),
                                 ),
+                                **cancellation_options,
                             )
+                            if check_cancelled is not None:
+                                check_cancelled()
 
                             # 指数：额外维护 date snapshot（双存储持续更新）
                             if data_type == DataType.INDEX_DAILY:
@@ -1539,12 +1571,16 @@ class DataDownloadWebService:
                                     data_type=DataType.INDEX_DAILY,
                                     trade_date=trade_date_yyyymmdd,
                                     force=force,
+                                    **cancellation_options,
                                 )
+                                if check_cancelled is not None:
+                                    check_cancelled()
                                 if getattr(getattr(snap, "status", None), "value", None) == "failed":
                                     raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
                                 self.facade.service.core.convert_date_snapshot_to_symbol_store(
                                     DataType.INDEX_DAILY,
                                     trade_date=trade_date_yyyymmdd,
+                                    **cancellation_options,
                                 )
 
                     # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
@@ -1555,6 +1591,13 @@ class DataDownloadWebService:
                         raise RuntimeError(
                             f"download_result.failed: data_type={data_type.value} date={date} "
                             f"error={getattr(download_result, 'error_message', '')}"
+                        )
+
+                    if post_process_symbol and data_type in dual_storage_types and str(dr_status_value) == "completed":
+                        self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                            data_type,
+                            trade_date=effective_trade_date_yyyymmdd,
+                            **cancellation_options,
                         )
 
                     record_count = 0
@@ -1585,6 +1628,8 @@ class DataDownloadWebService:
                     current_data_type = None
 
                 except DOWNLOAD_SINGLE_TYPE_EXCEPTIONS as e:
+                    if check_cancelled is not None:
+                        check_cancelled()
                     self.status_manager.record_download_attempt(
                         date=date,
                         data_type=data_type,
@@ -1611,6 +1656,8 @@ class DataDownloadWebService:
                     results.append(fail_row)
                     current_data_type = None
 
+            if check_cancelled is not None:
+                check_cancelled()
             failed_rows = [
                 row
                 for row in results
@@ -1619,7 +1666,9 @@ class DataDownloadWebService:
             non_blocking_values = {dt.value for dt in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES}
             default_daily_values = {dt.value for dt in DAILY_UPDATE_DATA_TYPES}
             selected_values = {dt.value for dt in data_types}
-            default_daily_request = requested_data_types is None or selected_values == default_daily_values
+            default_daily_request = requested_data_types is None or is_full_daily_download_scope(
+                selected_values, default_daily_values,
+            )
             non_blocking_failed_rows = [
                 row
                 for row in failed_rows
@@ -1800,6 +1849,7 @@ class DataDownloadWebService:
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict:
         """Best-effort: 补齐最近 N 个交易日缺失的 STOCK 日线 date snapshot（不改变落盘口径）。
 
@@ -1927,6 +1977,8 @@ class DataDownloadWebService:
 
         repaired: list[str] = []
         for d in attempted:
+            if check_cancelled is not None:
+                check_cancelled()
             try:
                 td = _yyyymmdd(d)
                 if core is None:
@@ -1936,13 +1988,20 @@ class DataDownloadWebService:
                     data_type=DataType.STOCK,
                     trade_date=td,
                     force=bool(force),
+                    **({"check_cancelled": check_cancelled} if check_cancelled is not None else {}),
                 )
+                if check_cancelled is not None:
+                    check_cancelled()
                 st = getattr(getattr(dr, "status", None), "value", getattr(dr, "status", None))
                 if str(st) == "failed":
                     raise RuntimeError(getattr(dr, "error_message", "") or "download_date_snapshot failed")
 
                 # Keep symbol-store derived data aligned with snapshot store.
-                core.convert_date_snapshot_to_symbol_store(DataType.STOCK, trade_date=td)
+                core.convert_date_snapshot_to_symbol_store(
+                    DataType.STOCK,
+                    trade_date=td,
+                    **({"check_cancelled": check_cancelled} if check_cancelled is not None else {}),
+                )
 
                 if _snap_path(d).exists():
                     repaired.append(d)
@@ -1952,6 +2011,8 @@ class DataDownloadWebService:
                 if isinstance(repair_errors_raw, list):
                     repair_errors_raw.append({"date": d, "error": str(exc)})
 
+        if check_cancelled is not None:
+            check_cancelled()
         diag["repaired_days"] = list(repaired)
 
         still_missing = [d for d in missing if not _snap_path(d).exists()]
@@ -2003,6 +2064,10 @@ class DataDownloadWebService:
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
+        end_day_only: bool = False,
+        resume_plan: JsonRows | None = None,
+        record_plan: Callable[[JsonRows], None] | None = None,
     ) -> JsonDict:
         """Best-effort: 基于 raw_snapshot_coverage_audit 修复"required_each_open_day"数据集的近期缺口。
 
@@ -2146,33 +2211,36 @@ class DataDownloadWebService:
         except (TypeError, ValueError):
             diag["missing_required_total_before"] = None
 
-        if not isinstance(audit, dict) or not audit:
+        if audit is None or audit.get("status") != "success":
             diag["status"] = "failed"
-            diag["error"] = "audit_missing_or_invalid"
+            audit_error = audit.get("error") if audit is not None else None
+            diag["error"] = f"audit_before_unavailable:{audit_error or 'coverage_audit_failed'}"
             return diag
 
         missing_by_key = _extract_required_missing_tail_days(audit)
-        # Focus on "tail" missing days and cap the number of distinct repair days overall.
-        planned: list[tuple[str, str]] = []
-        for key, days in sorted(missing_by_key.items()):
-            dt = key_to_dt.get(key)
-            if dt is None:
-                continue
-            # Take only a few most-recent missing days per dataset to stay bounded.
-            for d in list(days)[-mr:]:
-                if len(d) == 8 and d.isdigit():
-                    planned.append((key, d))
-
-        # De-duplicate while preserving order.
-        seen = set()
-        planned2: list[tuple[str, str]] = []
-        for key, d in planned:
-            k = (key, d)
-            if k in seen:
-                continue
-            seen.add(k)
-            planned2.append((key, d))
-        planned2 = planned2[-(mr * 10) :]  # still bounded (<= 200)
+        # Bound distinct days, keeping all mapped gaps on each selected day.
+        repair_pairs = {
+            (key, day)
+            for key, days in missing_by_key.items()
+            if key in key_to_dt
+            for day in days
+            if len(day) == 8 and day.isdigit() and (not end_day_only or day == end_day)
+        }
+        if resume_plan is not None:
+            repair_pairs = set()
+            for row in resume_plan:
+                key = str(row.get("dataset_key") or "")
+                day = str(row.get("day") or "")
+                if (
+                    key not in key_to_dt
+                    or row.get("data_type") != key_to_dt[key].value
+                    or len(day) != 8 or not day.isdigit() or day > end_day
+                ):
+                    raise ValueError("invalid_required_snapshot_resume_plan")
+                repair_pairs.add((key, day))
+            if len({day for _, day in repair_pairs}) > mr:
+                raise ValueError("required_snapshot_resume_plan_exceeds_budget")
+        repair_days = set(sorted({day for _, day in repair_pairs})[-mr:])
 
         # Dependency ordering: share_capital snapshot is derived from stock_fundamental snapshot,
         # so always attempt fundamental first for the same trade day when both are planned.
@@ -2183,23 +2251,27 @@ class DataDownloadWebService:
                 return 1
             return 2
 
-        try:
-            planned2 = sorted(planned2, key=lambda kv: (str(kv[1]), _prio(str(kv[0]))))
-        except (TypeError, ValueError):
-            pass
+        repair_plan = sorted(
+            ((key, day) for key, day in repair_pairs if day in repair_days),
+            key=lambda pair: (pair[1], _prio(pair[0]), pair[0]),
+        )
         planned_repairs[:] = [
-            {"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2
+            {"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in repair_plan
         ]
+
+        remaining_repairs = planned_repairs.copy()
+        if record_plan is not None:
+            record_plan(remaining_repairs.copy())
 
         # Step-2: attempt repairs via the core downloader.
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
         from zservices.data.gap_analysis_service import get_gap_analysis_service
 
         core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
-        for key, d in planned2:
-            dt = key_to_dt.get(key)
-            if dt is None:
-                continue
+        for position, (key, d) in enumerate(repair_plan):
+            if check_cancelled is not None:
+                check_cancelled()
+            dt = key_to_dt[key]
             try:
                 if dt == DataType.CYQ_PERF:
                     res = core.download_date_snapshot(
@@ -2207,13 +2279,18 @@ class DataDownloadWebService:
                         trade_date=str(d),
                         force=bool(force),
                         expected_symbols=expected_symbols,
+                        **({"check_cancelled": check_cancelled} if check_cancelled is not None else {}),
                     )
                 else:
                     res = core.download_date_snapshot(
                         dt,
                         trade_date=str(d),
                         force=bool(force),
+                        expected_symbols=None,
+                        **({"check_cancelled": check_cancelled} if check_cancelled is not None else {}),
                     )
+                if check_cancelled is not None:
+                    check_cancelled()
                 meta = getattr(res, "metadata", None) or {}
                 attempt: JsonDict = {
                     "dataset_key": str(key),
@@ -2229,7 +2306,11 @@ class DataDownloadWebService:
                 try:
                     status = str(attempt.get("status") or "")
                     if status == "completed":
-                        conv = core.convert_date_snapshot_to_symbol_store(dt, trade_date=str(d))
+                        conv = core.convert_date_snapshot_to_symbol_store(
+                            dt,
+                            trade_date=str(d),
+                            **({"check_cancelled": check_cancelled} if check_cancelled is not None else {}),
+                        )
                         attempt["symbol_store_update"] = conv if isinstance(conv, dict) else {"status": "unknown"}
                     else:
                         attempt["symbol_store_update"] = {"status": "skipped", "reason": "snapshot_not_completed"}
@@ -2245,7 +2326,21 @@ class DataDownloadWebService:
                 repair_errors.append(
                     {"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)}
                 )
+                continue
 
+            if check_cancelled is not None:
+                check_cancelled()
+            if (
+                record_plan is not None
+                and attempt["status"] == "completed"
+                and _json_dict(attempt.get("symbol_store_update")).get("status") in {"success", "skipped"}
+            ):
+                # Persist only after the raw snapshot and its symbol projection finish.
+                remaining_repairs.remove(planned_repairs[position])
+                record_plan(remaining_repairs.copy())
+
+        if check_cancelled is not None:
+            check_cancelled()
         # Step-3: re-audit to determine if end_day is still missing (hard signal).
         audit2: JsonDict | None = None
         try:
@@ -2264,55 +2359,66 @@ class DataDownloadWebService:
             warnings.append(f"audit_after_failed:{exc}")
             diag["warnings"] = warnings
 
-        diag["audit_after"] = _summarize_audit(audit2) if isinstance(audit2, dict) else None
+        if check_cancelled is not None:
+            check_cancelled()
+        diag["audit_after"] = _summarize_audit(audit2)
+        if audit2 is None or audit2.get("status") != "success":
+            # Keep the last verified repair receipt on disk when the new audit fails.
+            diag["status"] = "failed"
+            audit_error = audit2.get("error") if audit2 is not None else None
+            diag["error"] = f"audit_after_unavailable:{audit_error or 'coverage_audit_failed'}"
+            return diag
+
         try:
             diag["missing_required_total_after"] = _int_value(
-                _json_dict((audit2 or {}).get("summary")).get("missing_required_total", 0)
+                _json_dict(audit2.get("summary")).get("missing_required_total", 0)
             )
         except (TypeError, ValueError):
             diag["missing_required_total_after"] = None
 
-        missing_end_keys: list[str] = []
-        if isinstance(audit2, dict) and audit2:
-            missing2 = _extract_required_missing_tail_days(audit2)
-            for key, days in missing2.items():
-                if str(end_day) in set(str(x) for x in (days or [])):
-                    missing_end_keys.append(str(key))
-        missing_required_end_day_keys[:] = sorted(list({k for k in missing_end_keys if k}))
+        missing_after = _extract_required_missing_tail_days(audit2)
+        missing_required_end_day_keys[:] = sorted(key for key, days in missing_after.items() if end_day in days)
+        diag["status"] = "partial" if missing_required_end_day_keys else "success"
+        # A queued health repair owns the entire frozen plan, including the
+        # symbol-store writes. Raw coverage alone cannot prove it completed.
+        if record_plan is not None and (repair_errors or any(
+            row.get("status") != "completed"
+            or _json_dict(row.get("symbol_store_update")).get("status") not in {"success", "skipped"}
+            for row in attempted_repairs
+        )):
+            diag["status"] = "partial"
+            diag["error"] = "required_snapshot_repair_attempt_failed"
 
-        # Best-effort SSOT for audit/debug (not a dependency for business logic).
-        ssot_write: JsonDict = {}
+
+        # Serialize the check and replace so a queued older run cannot rewind latest.
+        out = Path("runtime_data") / "required_open_day_snapshot_gap_repair_last.json"
+        ssot_write: JsonDict = {"attempted": False, "path": out.as_posix(), "ok": False, "error": None}
         diag["ssot_write"] = ssot_write
         try:
-            out = Path("runtime_data") / "required_open_day_snapshot_gap_repair_last.json"
-            ssot_write.update({
-                "attempted": True,
-                "path": str(out).replace("\\", "/"),
-                # Serialize the optimistic success state so the persisted diagnostic
-                # agrees with the normal successful write path.  The existence check
-                # below still narrows the in-memory result after the write.
-                "ok": True,
-                "error": None,
-            })
-            out.parent.mkdir(parents=True, exist_ok=True)
-            # Diagnostics SSOT must never fail to write due to non-JSON-serializable values
-            # (e.g. numpy scalars inside audit payload). Use default=str as a last-resort.
-            payload = json.dumps(diag, ensure_ascii=False, indent=2, default=str) + "\n"
+            from zinfra.utils.process_lock import acquire_process_lock
+
+            lock_path = out.parent / "tmp" / "locks" / f"{out.name}.lock"
+            lock = acquire_process_lock(path=str(lock_path), timeout_seconds=5.0)
             try:
-                AtomicFileWriter.write_text(
-                    out,
-                    payload,
-                    encoding="utf-8",
-                    backup=False,
-                )
-            except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
-                out.write_text(payload, encoding="utf-8")
-            ssot_write["ok"] = bool(out.exists() and out.stat().st_size > 0)
-        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover
-            try:
-                ssot_write["error"] = str(exc)
-            except (RuntimeError, TypeError, ValueError, KeyError):
-                pass
+                if check_cancelled is not None:
+                    check_cancelled()
+                try:
+                    current = _json_dict(json.loads(out.read_text(encoding="utf-8")))
+                except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+                    current = {}
+                current_end = _normalize_day_token(current.get("end_day") or current.get("end_date"))
+                if current_end and current_end > end_day:
+                    ssot_write.update(status="skipped_older_as_of", retained_end_day=current_end)
+                else:
+                    ssot_write.update(attempted=True, ok=True, status="written")
+                    payload = json.dumps(diag, ensure_ascii=False, indent=2, default=str) + "\n"
+                    AtomicFileWriter.write_text(out, payload, encoding="utf-8", backup=False)
+            finally:
+                lock.release()
+        except TimeoutError:
+            raise
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            ssot_write.update(ok=False, status="failed", error=str(exc))
 
         if write_alerts and missing_required_end_day_keys:
             try:
@@ -2330,8 +2436,6 @@ class DataDownloadWebService:
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover
                 pass
 
-        # Status: success if no end_day required missing; otherwise partial (still actionable).
-        diag["status"] = "success" if not diag["missing_required_end_day_keys"] else "partial"
         return diag
 
     # NOTE: 旧的"检测/补充缺失数据（<=10天）"通用入口已删除（避免第二套缺口语义）。

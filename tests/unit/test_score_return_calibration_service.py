@@ -29,6 +29,19 @@ def test_score_return_calibration_rejects_retired_global_history() -> None:
         )
 
 
+def test_score_return_calibration_rejects_retired_global_write() -> None:
+    from zservices.trading.score_return_calibration_service import (
+        ScoreReturnCalibrationInputs,
+        generate_score_return_calibration_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_global_score_return_calibration_write_retired"):
+        generate_score_return_calibration_report(
+            inputs=ScoreReturnCalibrationInputs(offline_eval_history_dir="isolated"),
+            write=True,
+        )
+
+
 class _FakeCalendar:
     def get_trading_dates(self, start_date: str, end_date: str):  # noqa: ANN001
         # Treat every day as a trading day to keep tests deterministic.
@@ -171,10 +184,6 @@ def _required_float(value: object) -> float:
 def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import score_return_calibration_service as m
 
-    # Redirect SSOT outputs into tmp_path (avoid polluting runtime_data).
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
-
     # Stub input dirs.
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
@@ -202,7 +211,7 @@ def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: p
             min_samples_per_bucket=1,
             max_age_days=9999,
         ),
-        write=True,
+        write=False,
         calendar=_FakeCalendar(),
         data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
     )
@@ -226,17 +235,10 @@ def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: p
     assert abs(_required_float(b_hi.get("expected_net_return_mean")) - 0.10) < 1e-9
     assert abs(_required_float(b_lo.get("expected_net_return_mean")) - (-0.10)) < 1e-9
 
-    # SSOT writes: last + history.
-    assert (tmp_path / "score_return_calibration_last.json").exists()
-    assert (tmp_path / "score_return_calibration_history").exists()
-
 
 def test_score_return_calibration_as_of_date_excludes_future_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """防偷看未来：当 as_of_date 提前时，不得把更晚的 window_end 证据混进校准。"""
     from zservices.trading import score_return_calibration_service as m
-
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
 
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
@@ -286,9 +288,6 @@ def test_score_return_calibration_supports_datetime_index_df(tmp_path: Path, mon
     """Regression: unified data manager often returns DatetimeIndex(trade_date) without a date column."""
     from zservices.trading import score_return_calibration_service as m
 
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
-
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
@@ -329,9 +328,6 @@ def test_score_return_calibration_uses_governed_history_plan_root_only(
 ) -> None:
     """RL 减负/Bayes 证据：history 绑定 reset_archive 计划根时，只读该正式根。"""
     from zservices.trading import score_return_calibration_service as m
-
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
 
     hist_dir = tmp_path / "offline_eval_history"
     fallback_root = tmp_path / "reports" / "trader_plans"
@@ -393,9 +389,6 @@ def test_score_return_calibration_accepts_final_only_for_formal_identity(
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
 
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
-
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(
@@ -442,9 +435,6 @@ def test_score_return_calibration_rejects_non_formal_history_for_governed(
     artifact_identity: str | None,
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
-
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
 
     hist_dir = tmp_path / "offline_eval_history"
     fallback_root = tmp_path / "reports" / "trader_plans"
@@ -493,9 +483,6 @@ def test_score_return_calibration_rejects_non_formal_history_for_governed(
 def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import score_return_calibration_service as m
 
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
-
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
@@ -535,9 +522,6 @@ def test_score_return_calibration_paper_threshold_does_not_relax_governed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
-
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
 
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
@@ -586,9 +570,6 @@ def test_score_return_calibration_ready_uses_mature_horizon_not_global_total(
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
 
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
-
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)
     _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01", plan_root=str(plan_root))
@@ -635,9 +616,6 @@ def test_score_return_calibration_excludes_policy_hold_carry_forward_without_sco
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading import score_return_calibration_service as m
-
-    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
-    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
 
     hist_dir = tmp_path / "offline_eval_history"
     plan_root = _official_plan_root(tmp_path)

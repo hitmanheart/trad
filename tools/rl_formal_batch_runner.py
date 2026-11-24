@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+_RL_TRAINING_COMMAND_PREFIX = "python tools/run_rl_training_from_schedule.py"
 RECOVERABLE_BATCH_RUNNER_EXCEPTIONS = (
     OSError,
     UnicodeDecodeError,
@@ -87,10 +89,19 @@ def list_residual_processes(
             continue
         cmdline_path = item / "cmdline"
         try:
-            raw = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+            argv = cmdline_path.read_bytes().decode("utf-8", errors="ignore").rstrip("\x00").split("\x00")
         except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
             continue
-        if raw.startswith(str(command_prefix)):
+        raw = " ".join(argv).strip()
+        if command_prefix == _RL_TRAINING_COMMAND_PREFIX:
+            matches = (
+                len(argv) >= 2
+                and Path(argv[0]).name in {"python", Path(sys.executable).name}
+                and Path(argv[1]).parts[-2:] == ("tools", "run_rl_training_from_schedule.py")
+            )
+        else:
+            matches = raw.startswith(command_prefix)
+        if matches:
             residuals.append({"pid": int(item.name), "cmdline": raw})
     return sorted(residuals, key=lambda node: int(node.get("pid") or 0))
 
@@ -103,7 +114,7 @@ def list_residual_training_processes(
     return list_residual_processes(
         proc_root=proc_root,
         ignore_pids=ignore_pids,
-        command_prefix="python tools/run_rl_training_from_schedule.py",
+        command_prefix=_RL_TRAINING_COMMAND_PREFIX,
     )
 
 
@@ -131,7 +142,7 @@ def ensure_clean_training_room(
     return ensure_clean_process_room(
         proc_root=proc_root,
         ignore_pids=ignore_pids,
-        command_prefix="python tools/run_rl_training_from_schedule.py",
+        command_prefix=_RL_TRAINING_COMMAND_PREFIX,
     )
 
 
@@ -277,7 +288,7 @@ def run_trader_batches(
     progress_callback: Any = None,
     ignore_pids: set[int] | None = None,
     trader_arg: str = "--trader-types",
-    residual_process_prefix: str = "python tools/run_rl_training_from_schedule.py",
+    residual_process_prefix: str = _RL_TRAINING_COMMAND_PREFIX,
     command_builder: Any = None,
     logs_root: Path | None = None,
 ) -> dict[str, Any]:
@@ -285,7 +296,7 @@ def run_trader_batches(
         requested=int(max_parallel_traders),
         trader_count=len(list(traders or [])),
     )
-    if str(residual_process_prefix) == "python tools/run_rl_training_from_schedule.py":
+    if str(residual_process_prefix) == _RL_TRAINING_COMMAND_PREFIX:
         residuals_before = ensure_clean_training_room(ignore_pids=ignore_pids)
     else:
         residuals_before = ensure_clean_process_room(
@@ -427,7 +438,7 @@ def run_trader_batches(
         if any(int((results_by_trader.get(str(trader)) or {}).get("returncode") or 0) != 0 for trader in wave_traders):
             break
 
-    if str(residual_process_prefix) == "python tools/run_rl_training_from_schedule.py":
+    if str(residual_process_prefix) == _RL_TRAINING_COMMAND_PREFIX:
         residuals_after = list_residual_training_processes(ignore_pids=ignore_pids)
     else:
         residuals_after = list_residual_processes(

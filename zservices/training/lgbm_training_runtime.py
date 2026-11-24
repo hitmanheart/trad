@@ -398,23 +398,41 @@ def _prequential_oos_collect_artifact_paths(value: object, *, key_hint: str = ""
     return sorted(set(paths))
 
 
-def _prequential_oos_checkpoint_phase_valid(phase: Mapping[str, object]) -> bool:
+def _prequential_oos_phase_artifact_paths(
+    result: Mapping[str, object],
+    *,
+    require_dataset_cache: bool,
+    indexed_paths: object = None,
+) -> list[str]:
+    paths: set[str] = set()
+    if isinstance(indexed_paths, list):
+        paths.update(str(path) for path in indexed_paths if str(path).strip())
+    if require_dataset_cache:
+        paths.update(_prequential_oos_collect_artifact_paths(result))
+    else:
+        # A finished fold consumes its saved metrics. Its cache hits and writes
+        # describe how it ran, including cache keys that may never have existed.
+        paths.difference_update(_prequential_oos_collect_artifact_paths(result.get("shared_dataset_build_reuse")))
+        durable_result = {key: value for key, value in result.items() if key != "shared_dataset_build_reuse"}
+        paths.update(_prequential_oos_collect_artifact_paths(durable_result))
+    return sorted(paths)
+
+
+def _prequential_oos_checkpoint_result(
+    phase: Mapping[str, object], *, expected_job_id: str, require_dataset_cache: bool = True,
+) -> JsonDict | None:
     if not bool(phase.get("success", phase.get("completed", False))):
-        return False
-    raw_paths = phase.get("artifact_paths")
-    if not isinstance(raw_paths, list):
-        return True
-    return all(Path(str(path)).is_file() for path in raw_paths if str(path).strip())
-
-
-def _prequential_oos_checkpoint_result(phase: Mapping[str, object]) -> JsonDict | None:
-    if not _prequential_oos_checkpoint_phase_valid(phase):
         return None
     result_path = str(phase.get("result_path") or "").strip()
     if not result_path:
         return None
     result = _prequential_oos_read_checkpoint(Path(result_path))
-    if not result or not bool(result.get("success")):
+    if not result or result.get("job_id") != expected_job_id or not bool(result.get("success")):
+        return None
+    paths = _prequential_oos_phase_artifact_paths(
+        result, require_dataset_cache=require_dataset_cache, indexed_paths=phase.get("artifact_paths"),
+    )
+    if any(not Path(path).is_file() for path in paths):
         return None
     return result
 
@@ -2087,22 +2105,21 @@ def build_prequential_weekly_oos_evidence(
         *,
         result: Mapping[str, object],
         result_path: Path,
+        require_dataset_cache: bool,
     ) -> JsonDict:
         payload = _dict_or_empty(result)
         if not bool(payload.get("success")):
             return payload
         _prequential_oos_write_checkpoint(result_path, payload)
-        artifact_paths = [str(result_path)]
-        artifact_paths.extend(_prequential_oos_collect_artifact_paths(payload))
+        artifact_paths = _prequential_oos_phase_artifact_paths(
+            payload, require_dataset_cache=require_dataset_cache, indexed_paths=[str(result_path)],
+        )
         return {
             "success": True,
             "completed": True,
             "result_path": str(result_path.as_posix()),
-            "artifact_paths": sorted(set(artifact_paths)),
+            "artifact_paths": artifact_paths,
         }
-
-    def _checkpoint_phase_result(phase: Mapping[str, object]) -> JsonDict | None:
-        return _prequential_oos_checkpoint_result(phase)
 
     def _run_prequential_phase(**kwargs: object) -> JsonDict:
         try:
@@ -2134,7 +2151,9 @@ def build_prequential_weekly_oos_evidence(
         fact_cache_state = _dict_or_empty(
             _dict_or_empty(checkpoint.get("fact_cache_seed")).get(recipe_role)
         )
-        fact_cache_seed_result = _checkpoint_phase_result(fact_cache_state)
+        fact_cache_seed_result = _prequential_oos_checkpoint_result(
+            fact_cache_state, expected_job_id=fact_cache_seed_run_id,
+        )
         resumed_from_checkpoint = fact_cache_seed_result is not None
         if fact_cache_seed_result is None:
             fact_cache_seed_result = _run_prequential_phase(
@@ -2161,6 +2180,7 @@ def build_prequential_weekly_oos_evidence(
                 phase = _persist_runner_result(
                     result=fact_cache_seed_result,
                     result_path=evidence_root / f"fact_cache_seed_{recipe_role}_result.json",
+                    require_dataset_cache=True,
                 )
                 fact_cache_states = checkpoint.setdefault("fact_cache_seed", {})
                 if isinstance(fact_cache_states, dict):
@@ -2250,13 +2270,17 @@ def build_prequential_weekly_oos_evidence(
         }
         fold_states = checkpoint.setdefault("folds", {})
         fold_state = _dict_or_empty(fold_states.get(str(fold_number))) if isinstance(fold_states, dict) else {}
-        incumbent_result = _checkpoint_phase_result(_dict_or_empty(fold_state.get("incumbent")))
+        incumbent_job_id = f"{evidence_id}__fold_{fold_number:02d}__incumbent"
+        incumbent_result = _prequential_oos_checkpoint_result(
+            _dict_or_empty(fold_state.get("incumbent")), expected_job_id=incumbent_job_id,
+            require_dataset_cache=False,
+        )
         incumbent_resumed = incumbent_result is not None
         if incumbent_result is None:
             incumbent_result = _run_prequential_phase(
                 runtime_dir=fold_root / "incumbent_runtime",
                 model_dir=fold_root / "incumbent_models",
-                job_id=f"{evidence_id}__fold_{fold_number:02d}__incumbent",
+                job_id=incumbent_job_id,
                 **shared,
                 exact_split_date_ranges=dict(incumbent_split_ranges),
                 shared_dataset_cache_run_id=shared_dataset_cache_run_id,
@@ -2272,6 +2296,7 @@ def build_prequential_weekly_oos_evidence(
                 incumbent_phase = _persist_runner_result(
                     result=incumbent_result,
                     result_path=fold_root / "incumbent_result.json",
+                    require_dataset_cache=False,
                 )
                 if isinstance(fold_states, dict):
                     fold_state["incumbent"] = incumbent_phase
@@ -2293,13 +2318,17 @@ def build_prequential_weekly_oos_evidence(
                 "checkpoint_path": str(checkpoint_path.as_posix()),
                 "scope": "selector_raw_posterior_only",
             }
-        candidate_result = _checkpoint_phase_result(_dict_or_empty(fold_state.get("candidate")))
+        candidate_job_id = f"{evidence_id}__fold_{fold_number:02d}__candidate"
+        candidate_result = _prequential_oos_checkpoint_result(
+            _dict_or_empty(fold_state.get("candidate")), expected_job_id=candidate_job_id,
+            require_dataset_cache=False,
+        )
         candidate_resumed = candidate_result is not None
         if candidate_result is None:
             candidate_result = _run_prequential_phase(
                 runtime_dir=fold_root / "candidate_runtime",
                 model_dir=fold_root / "candidate_models",
-                job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
+                job_id=candidate_job_id,
                 **shared,
                 exact_split_date_ranges=dict(candidate_split_ranges),
                 shared_dataset_cache_run_id=shared_dataset_cache_run_id,
@@ -2315,6 +2344,7 @@ def build_prequential_weekly_oos_evidence(
                 candidate_phase = _persist_runner_result(
                     result=candidate_result,
                     result_path=fold_root / "candidate_result.json",
+                    require_dataset_cache=False,
                 )
                 if isinstance(fold_states, dict):
                     fold_state["candidate"] = candidate_phase

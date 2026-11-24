@@ -337,6 +337,26 @@ def build_named_seat_execution_market_snapshot(
     )
 
 
+def _plan_set_digest(parsed_orders: Sequence[Mapping[str, object]]) -> str:
+    return _canonical_sha256([
+        {
+            "source_index": int(_float_or_zero(row.get("source_index"))),
+            "symbol": str(row.get("symbol") or ""),
+            "side": str(row.get("side") or ""),
+            "seat_id": str(row.get("seat_id") or ""),
+            "owner_trader": str(row.get("owner_trader") or ""),
+            "quantity": float(_float_or_zero(row.get("quantity"))),
+            "planned_price": float(_float_or_zero(row.get("price"))),
+        }
+        for row in parsed_orders
+    ])
+
+
+def build_named_seat_plan_set_digest(orders: Sequence[Mapping[str, object]]) -> str:
+    """Compute the same order identity as the executor without loading market data."""
+    return _plan_set_digest(_parse_execution_orders(orders))
+
+
 def _build_execution_input_identity(
     *,
     market_snapshot: Mapping[str, object],
@@ -358,22 +378,10 @@ def _build_execution_input_identity(
     limits = _dict_or_empty(market_snapshot.get("limits"))
     suspended_symbols = _list_of_strings(market_snapshot.get("suspended_symbols"))
     calendar = _dict_or_empty(market_snapshot.get("calendar"))
-    execution_orders = [
-        {
-            "source_index": int(_float_or_zero(row.get("source_index"))),
-            "symbol": str(row.get("symbol") or ""),
-            "side": str(row.get("side") or ""),
-            "seat_id": str(row.get("seat_id") or ""),
-            "owner_trader": str(row.get("owner_trader") or ""),
-            "quantity": float(_float_or_zero(row.get("quantity"))),
-            "planned_price": float(_float_or_zero(row.get("price"))),
-        }
-        for row in parsed_orders
-    ]
     ordered_symbols = sorted(
         {
             str(row.get("symbol") or "").strip()
-            for row in execution_orders
+            for row in parsed_orders
             if str(row.get("symbol") or "").strip()
         }
     )
@@ -395,7 +403,7 @@ def _build_execution_input_identity(
         "suspend_digest": _canonical_sha256(suspended_symbols),
         "calendar_digest": _canonical_sha256(calendar),
         "market_snapshot_digest": _canonical_sha256(market_snapshot),
-        "plan_set_digest": _canonical_sha256(execution_orders),
+        "plan_set_digest": _plan_set_digest(parsed_orders),
     }
     if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2:
         identity["order_daily_digest"] = _canonical_sha256(ordered_daily_by_symbol)
@@ -617,26 +625,7 @@ def _build_account_state(
     }
 
 
-def execute_named_seat_orders_at_open(
-    *,
-    prior_snapshot: Mapping[str, object],
-    orders: Sequence[Mapping[str, object]],
-    plan_date: str,
-    execution_date: str,
-    commission: float,
-    slippage: float,
-    execution_market_snapshot: Mapping[str, object] | None = None,
-    execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
-    require_research_provenance: bool = False,
-) -> JsonDict:
-    """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue.
-
-    ``require_research_provenance`` is used by replay callers to fail before
-    execution when an order does not carry the six source fields required for
-    attributable research accounting.  Formal execution keeps its existing
-    input contract and supplies official provenance when ledger events are
-    materialized.
-    """
+def _parse_execution_orders(orders: Sequence[Mapping[str, object]]) -> JsonRows:
     parsed_orders: JsonRows = []
     for index, row_raw in enumerate(orders):
         row = dict(row_raw)
@@ -657,6 +646,30 @@ def execute_named_seat_orders_at_open(
                 "source_index": int(index),
             }
         )
+    return parsed_orders
+
+
+def execute_named_seat_orders_at_open(
+    *,
+    prior_snapshot: Mapping[str, object],
+    orders: Sequence[Mapping[str, object]],
+    plan_date: str,
+    execution_date: str,
+    commission: float,
+    slippage: float,
+    execution_market_snapshot: Mapping[str, object] | None = None,
+    execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
+    require_research_provenance: bool = False,
+) -> JsonDict:
+    """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue.
+
+    ``require_research_provenance`` is used by replay callers to fail before
+    execution when an order does not carry the six source fields required for
+    attributable research accounting.  Formal execution keeps its existing
+    input contract and supplies official provenance when ledger events are
+    materialized.
+    """
+    parsed_orders = _parse_execution_orders(orders)
 
     if require_research_provenance:
         required = (

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -55,9 +56,17 @@ def _make_market_data() -> pd.DataFrame:
     )
 
 
-@pytest.fixture(autouse=True)
-def configure_backtest_composition_root() -> object:
+@pytest.fixture
+def configure_backtest_composition_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> object:
     """Supply the DI-owned trading calendar required by the evaluator."""
+    calendar_path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar_path.parent.mkdir(parents=True)
+    calendar_path.write_text(
+        "trade_date\n20240102\n20240103\n20240104\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
     register_di_lifecycle_services(Container())
     try:
         yield
@@ -65,7 +74,7 @@ def configure_backtest_composition_root() -> object:
         clear_configured_calendar_service_for_tests()
 
 
-def test_unified_backtest_engine_facts_min_keys_present() -> None:
+def test_unified_backtest_engine_facts_min_keys_present(configure_backtest_composition_root: object) -> None:
     symbol = "000001.SZ"
     cfg = EvaluationConfig(
         evaluator_type=EvaluatorType.BACKTEST,

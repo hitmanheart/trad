@@ -26,6 +26,7 @@ from zservices.trading.named_seat_order_execution import (
     _build_execution_input_identity,
     _normalise_execution_market_snapshot,
     build_named_seat_execution_market_snapshot,
+    build_named_seat_plan_set_digest,
     execute_named_seat_orders_at_open,
     interpret_execution_input_identity,
 )
@@ -1313,6 +1314,45 @@ def build_account_config_from_rolling_snapshot(
     }
 
 
+def _research_plan_orders(
+    orders: Sequence[object], *, default_owner: str, unified_a_execution: bool = False,
+) -> list[JsonDict]:
+    return [
+        {
+            **row,
+            "owner_trader": "A" if unified_a_execution else str(row.get("owner_trader") or default_owner),
+            "seat_id": "A" if unified_a_execution else str(row.get("seat_id") or row.get("owner_trader") or default_owner),
+        }
+        for row in orders
+        if isinstance(row, dict)
+    ]
+
+
+def _read_named_seat_replay_plans(
+    *, plan_day_root: Path, trader_types: Sequence[str],
+) -> list[tuple[Path, JsonDict, list[JsonDict]]]:
+    plan_inputs: list[tuple[Path, JsonDict, list[JsonDict]]] = []
+    for trader_type in trader_types:
+        if trader_type == "default":
+            continue
+        plan_path = plan_day_root / f"trading_plan_{trader_type}.json"
+        payload = _read_json_dict(plan_path)
+        if not payload:
+            raise ValueError(f"rolling_research_resume_plan_missing:{plan_day_root.name}:{trader_type}")
+        orders = _dict_or_empty(payload.get("trading_plan")).get("orders")
+        if not isinstance(orders, list) or any(not isinstance(order, dict) for order in orders):
+            raise ValueError(f"rolling_research_plan_orders_invalid:{plan_day_root.name}:{trader_type}")
+        rows = _research_plan_orders(orders, default_owner=trader_type)
+        plan_inputs.append((plan_path, payload, rows))
+    return plan_inputs
+
+
+def read_named_seat_replay_plan_set_digest(*, plan_day_root: Path, trader_types: Sequence[str]) -> str:
+    """Read the F/R replay orders in the same order and seat scope as execution."""
+    inputs = _read_named_seat_replay_plans(plan_day_root=plan_day_root, trader_types=trader_types)
+    return build_named_seat_plan_set_digest([order for _, _, rows in inputs for order in rows])
+
+
 def append_prior_plan_fills_and_build_next_account_config(
     *,
     account_root: Path,
@@ -1345,16 +1385,11 @@ def append_prior_plan_fills_and_build_next_account_config(
     frozen_a_final_payload: JsonDict = {}
     frozen_a_final_sha256 = ""
 
-    def append_plan_orders(orders: list[object], plan_path: Path, plan_sha256: str,
-                           default_owner: str) -> None:
+    def append_plan_orders(orders: list[JsonDict], plan_path: Path, plan_sha256: str) -> None:
         for row in orders:
-            if not isinstance(row, dict):
-                continue
             canonical_orders.append(
                 {
-                    **dict(row),
-                    "owner_trader": "A" if unified_a_execution else str(row.get("owner_trader") or default_owner),
-                    "seat_id": "A" if unified_a_execution else str(row.get("seat_id") or row.get("owner_trader") or default_owner),
+                    **row,
                     "source_scope": "research_track_plan",
                     "source_epoch_id": str(research_identity.get("epoch_id") or ""),
                     "source_plan_date": str(prior_snapshot_date),
@@ -1378,7 +1413,9 @@ def append_prior_plan_fills_and_build_next_account_config(
             orders = trading_plan.get("orders")
             if isinstance(orders, list):
                 plan_sha256 = frozen_a_final_sha256
-                append_plan_orders(orders, plan_path, plan_sha256, "A")
+                append_plan_orders(
+                    _research_plan_orders(orders, default_owner="A", unified_a_execution=True), plan_path, plan_sha256,
+                )
         else:
             # Bootstrap compatibility for an empty pre-cutover seed: older
             # fixtures may only contain per-seat plan files.  Once an A epoch
@@ -1395,25 +1432,20 @@ def append_prior_plan_fills_and_build_next_account_config(
                     continue
                 plan_sha256 = _file_sha256(legacy_path)
                 plan_payloads.append(legacy_payload)
-                append_plan_orders(legacy_orders, legacy_path, plan_sha256, "A")
+                append_plan_orders(
+                    _research_plan_orders(legacy_orders, default_owner="A", unified_a_execution=True),
+                    legacy_path, plan_sha256,
+                )
         # Legacy four-seat A snapshots are read-only inputs.  The account
         # snapshot reducer aggregates their events/lots into A below; no
         # history is rewritten or duplicated.
     else:
-        for trader_type in trader_types:
-            if str(trader_type) == "default":
-                continue
-            plan_path = prior_plan_day_root / f"trading_plan_{trader_type}.json"
-            plan_payload = _read_json_dict(plan_path)
-            if not plan_payload:
-                continue
+        for plan_path, plan_payload, orders in _read_named_seat_replay_plans(
+            plan_day_root=prior_plan_day_root, trader_types=trader_types,
+        ):
             plan_sha256 = _file_sha256(plan_path)
             plan_payloads.append(plan_payload)
-            trading_plan = _dict_or_empty(plan_payload.get("trading_plan"))
-            orders = trading_plan.get("orders")
-            if not isinstance(orders, list):
-                continue
-            append_plan_orders(orders, plan_path, plan_sha256, str(trader_type))
+            append_plan_orders(orders, plan_path, plan_sha256)
 
     commission, slippage = _resolve_plan_cost_model(plan_payloads)
     final_payload = frozen_a_final_payload
@@ -1543,6 +1575,8 @@ def append_prior_plan_fills_and_build_next_account_config(
         )
     # Validate the complete batch before appending any event, so a later
     # invalid source reference cannot leave an earlier fill persisted.
+    execution_identity = _dict_or_empty(execution.get("execution_input_identity"))
+    execution_input_digest = str(execution_identity.get("digest") or "")
     ledger_events: list[JsonDict] = []
     for fill in fills:
         ledger_events.append(
@@ -1570,17 +1604,16 @@ def append_prior_plan_fills_and_build_next_account_config(
                     "source_execution_date": str(execution_date),
                     "source_plan_path": str(fill.get("source_plan_path") or ""),
                     "source_plan_sha256": str(fill.get("source_plan_sha256") or ""),
-                    "execution_input_digest": str(
-                        _dict_or_empty(execution.get("execution_input_identity")).get(
-                            "digest"
-                        )
-                        or ""
-                    ),
+                    "execution_input_digest": execution_input_digest,
                     "planned_price": _float_or_zero(fill.get("planned_price")),
                 },
             }
         )
     rejected_orders = [row for row in order_results if str(row.get("status") or "").upper() == "REJECTED"]
+    persisted_snapshot_path = _snapshot_history_dir(account_root) / (
+        f"{execution_date}_account_snapshot.json"
+    )
+    settled_zero_snapshot: JsonDict | None = None
     if receipt_enabled and receipt is None:
         receipt_payload: JsonDict = {
             "source_scope": "research_track_plan",
@@ -1627,6 +1660,46 @@ def append_prior_plan_fills_and_build_next_account_config(
             account_root=account_root, plan_root=prior_plan_day_root,
             plan_date=prior_snapshot_date, execution_date=execution_date,
         )
+    elif not unified_a_execution:
+        # A retry may produce no fills or use different event IDs. Check the
+        # durable fills for the day before appending or rebuilding its snapshot.
+        replayed_fill_ids = {str(event["event_id"]) for event in ledger_events}
+        persisted_fill_ids: set[str] = set()
+        for event in ledger.load_events():
+            if event.get("type") != "fill":
+                continue
+            payload = _dict_or_empty(event.get("payload"))
+            if (payload.get("source_execution_date") != execution_date
+                    and str(event.get("event_time") or "")[:10] != execution_date):
+                continue
+            event_id = str(event["event_id"])
+            if (not execution_input_digest
+                    or payload.get("execution_input_digest") != execution_input_digest
+                    or event_id not in replayed_fill_ids):
+                raise ValueError(f"rolling_research_resume_execution_input_mismatch:{execution_date}")
+            persisted_fill_ids.add(event_id)
+        existing_snapshot = _read_json_dict(persisted_snapshot_path)
+        if existing_snapshot.get("status") == "ok":
+            if replayed_fill_ids != persisted_fill_ids:
+                raise ValueError(f"rolling_research_resume_execution_input_mismatch:{execution_date}")
+            if not persisted_fill_ids:
+                evidence = _dict_or_empty(existing_snapshot.get("evidence"))
+                original_digest = evidence.get("execution_input_digest")
+                if not original_digest:
+                    raise ValueError(f"rolling_research_resume_execution_input_unavailable:{execution_date}")
+                if original_digest != execution_input_digest:
+                    raise ValueError(f"rolling_research_resume_execution_input_mismatch:{execution_date}")
+                failure = validate_rolling_research_account_snapshot_provenance(
+                    account_root=account_root, snapshot=existing_snapshot,
+                    as_of_date=execution_date, lane_id=lane_id,
+                )
+                if failure:
+                    raise ValueError(f"rolling_research_account_snapshot_provenance_invalid:{failure}")
+                settled_zero_snapshot = existing_snapshot
+        if not ledger_events and not execution_input_digest:
+            raise ValueError(f"rolling_research_resume_execution_input_unavailable:{execution_date}")
+        if ledger_events:
+            appended_fill_count = ledger.append_events_atomically(ledger_events)
     elif not receipt_enabled:
         for event in ledger_events:
             appended_fill_count += ledger.append_event(event)
@@ -1637,7 +1710,11 @@ def append_prior_plan_fills_and_build_next_account_config(
         seat_ids=("A",) if unified_a_execution else None,
         aggregate_to_seat_id="A" if unified_a_execution else None,
     )
-    if valuation_prices is None:
+    if settled_zero_snapshot is not None:
+        account_config = snapshot_service.build_account_config_from_snapshot(
+            snapshot=settled_zero_snapshot, as_of_date=execution_date,
+        )
+    elif valuation_prices is None:
         account_config = snapshot_service.try_build_account_config(as_of_date=str(execution_date))
     else:
         account_config = snapshot_service.try_build_account_config(
@@ -1659,23 +1736,25 @@ def append_prior_plan_fills_and_build_next_account_config(
     # top-level cash maps.  This research lane also needs the enriched per-seat
     # projection on the persisted rolling snapshot so the next day reads the
     # same seat-level contract as the current account config.
-    persisted_snapshot_path = _snapshot_history_dir(account_root) / (
-        f"{execution_date}_account_snapshot.json"
-    )
-    persisted_snapshot = _read_json_dict(persisted_snapshot_path)
-    if str(persisted_snapshot.get("status") or "").strip().lower() != "ok":
-        raise ValueError("rolling_research_account_next_snapshot_not_persisted")
-    persisted_snapshot["seats"] = build_replay_account_seats(account_config)
-    persisted_snapshot = _apply_research_snapshot_identity(
-        account_root=account_root,
-        snapshot=persisted_snapshot,
-        research_identity=research_identity,
-    )
-    _write_research_snapshot_once(
-        path=persisted_snapshot_path,
-        payload=persisted_snapshot,
-        lane_id=lane_id,
-    )
+    if settled_zero_snapshot is None:
+        persisted_snapshot = _read_json_dict(persisted_snapshot_path)
+        if str(persisted_snapshot.get("status") or "").strip().lower() != "ok":
+            raise ValueError("rolling_research_account_next_snapshot_not_persisted")
+        persisted_snapshot["seats"] = build_replay_account_seats(account_config)
+        persisted_snapshot = _apply_research_snapshot_identity(
+            account_root=account_root,
+            snapshot=persisted_snapshot,
+            research_identity=research_identity,
+        )
+        if not unified_a_execution and not ledger_events:
+            evidence = _dict_or_empty(persisted_snapshot.get("evidence"))
+            evidence["execution_input_digest"] = execution_input_digest
+            persisted_snapshot["evidence"] = evidence
+        _write_research_snapshot_once(
+            path=persisted_snapshot_path,
+            payload=persisted_snapshot,
+            lane_id=lane_id,
+        )
     account_snapshot = _apply_research_snapshot_identity(
         account_root=account_root,
         snapshot=account_snapshot,
@@ -1695,9 +1774,7 @@ def append_prior_plan_fills_and_build_next_account_config(
     return next_account_config, {
         "execution_date": str(execution_date),
         "execution_semantics": str(execution.get("execution_semantics") or ""),
-        "execution_input_identity": _dict_or_empty(
-            execution.get("execution_input_identity")
-        ),
+        "execution_input_identity": execution_identity,
         "appended_fill_count": appended_fill_count,
         "blocked_buy_count": int(
             sum(1 for row in rejected_orders if str(row.get("side") or "").lower() == "buy")

@@ -24,6 +24,24 @@ FormalUniverseRestrictor = Callable[..., tuple[list[str], Mapping[str, object]]]
 SymbolDataLoader = Callable[..., tuple[list[str], dict[str, pd.DataFrame], Mapping[str, object]]]
 
 
+class TrainingCyqHistoryUnavailable(RuntimeError):
+    """The selected input pool has no symbols with local CYQ history."""
+
+    def __init__(self, pool: str) -> None:
+        super().__init__(f"data_readiness:training_cyq_history_missing:{pool}")
+
+
+class FrozenSelectionOutsideFormalStockPool(RuntimeError):
+    """The current stock pool cannot accept the complete frozen selection."""
+
+
+def _require_cyq_history_for_nonempty_pool(pool_filters: Mapping[str, object], pool: str) -> None:
+    stats = _json_dict(pool_filters.get(pool))
+    input_count = stats.get("input_count")
+    if isinstance(input_count, int) and input_count > 0 and stats.get("removed_missing_cyq_count") == input_count:
+        raise TrainingCyqHistoryUnavailable(pool)
+
+
 class SelectionAndBroadLoadResult(TypedDict):
     selection_reuse_run_id: str
     selection_mode: str
@@ -201,6 +219,8 @@ def resolve_selection_and_broad_load(
     )
     if selection_reuse_run_id and selection_reuse_effective_path is None:
         raise RuntimeError("selection_reuse_artifact_missing")
+    if selection_reuse_effective_path is None:
+        _require_cyq_history_for_nonempty_pool(pool_filters, "candidate")
     if selection_reuse_effective_path is not None:
         raw_selection_artifact = read_json_dict_fn(selection_reuse_effective_path)
         if not isinstance(raw_selection_artifact, Mapping):
@@ -235,33 +255,25 @@ def resolve_selection_and_broad_load(
         broad_symbols_src = [
             str(s).strip() for s in _list_value(selection_artifact_obj.get("broad_symbols")) if str(s).strip()
         ]
-        if stock_pool_symbols:
-            broad_symbols_src, reuse_broad_diag = restrict_symbols_to_formal_universe_fn(
-                symbols=broad_symbols_src,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_broad_formal_stock_pool",
+        if not stock_pool_symbols:
+            raise FrozenSelectionOutsideFormalStockPool("selection_artifact_formal_stock_pool_unavailable")
+        frozen_symbols = list(dict.fromkeys(
+            broad_symbols_src
+            + selection_requested_holdout_symbols
+            + selection_requested_broad_train_symbols
+            + selection_requested_fine_symbols
+        ))
+        allowed_frozen_symbols, reuse_diag = restrict_symbols_to_formal_universe_fn(
+            symbols=frozen_symbols,
+            allowed_symbols=stock_pool_symbols,
+            label="reused_selection_formal_stock_pool",
+        )
+        if len(allowed_frozen_symbols) != len(frozen_symbols):
+            raise FrozenSelectionOutsideFormalStockPool(
+                "selection_artifact_outside_formal_stock_pool:"
+                f"removed_count={len(frozen_symbols) - len(allowed_frozen_symbols)}"
             )
-            pool_filters["reused_broad_formal_stock_pool"] = _json_dict(reuse_broad_diag)
-            selection_requested_holdout_symbols, reuse_holdout_diag = restrict_symbols_to_formal_universe_fn(
-                symbols=selection_requested_holdout_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_holdout_formal_stock_pool",
-            )
-            pool_filters["reused_holdout_formal_stock_pool"] = _json_dict(reuse_holdout_diag)
-            selection_requested_broad_train_symbols, reuse_broad_train_diag = (
-                restrict_symbols_to_formal_universe_fn(
-                    symbols=selection_requested_broad_train_symbols,
-                    allowed_symbols=stock_pool_symbols,
-                    label="reused_broad_train_formal_stock_pool",
-                )
-            )
-            pool_filters["reused_broad_train_formal_stock_pool"] = _json_dict(reuse_broad_train_diag)
-            selection_requested_fine_symbols, reuse_fine_diag = restrict_symbols_to_formal_universe_fn(
-                symbols=selection_requested_fine_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_fine_formal_stock_pool",
-            )
-            pool_filters["reused_fine_formal_stock_pool"] = _json_dict(reuse_fine_diag)
+        pool_filters["reused_selection_formal_stock_pool"] = _json_dict(reuse_diag)
         if not broad_symbols_src:
             raise RuntimeError("selection_artifact_missing_broad_symbols")
         broad_symbols, broad_map, broad_stats = load_fixed_symbols_with_data_fn(
@@ -299,6 +311,7 @@ def resolve_selection_and_broad_load(
             backfill_shuffle=False,
         )
     else:
+        _require_cyq_history_for_nonempty_pool(pool_filters, "universe")
         broad_symbols, broad_map, broad_stats = pick_symbols_with_data_fn(
             pool=universe_symbols,
             max_loaded=max_broad,

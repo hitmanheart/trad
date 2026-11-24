@@ -98,6 +98,10 @@
 - **统一导入自检**
   - `tools/pytest/testing/verify_imports_in_docker.sh`
     - 用途：在 Docker 内快速确认接口/类型收口后，正式导入链仍然正常
+  - `tools/pytest/testing/verify_all_fixes.sh` 已弃用，运行时退出 2。导入契约沿用 CI 的 `lint-imports --config pyproject.toml`。
+- **本地开发检查**
+  - `tools/dev/dev.sh` 已停用并保留原路径，运行时退出 2，并打印现行 Docker 检查命令。完整质量检查步骤见 `.github/workflows/ci.yml`。
+  - `tools/pytest/testing/run_pytest.py` 已停用并保留原路径，运行时退出 2。定向测试请在仓库根目录运行 `docker compose exec -T app python -m pytest <测试路径>`。
 - **核心类型权威检查**
   - `tools/checks/check_type_authority.py`
     - 用途：确认核心类型的正式权威路径，并显式列出不得扩展的历史兼容定义
@@ -282,10 +286,9 @@
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.sector_env_validation`
     - 参考文档：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`README.md`
   - `tools/diagnostics/archive_sector_snapshot_once.py`
-    - 用途：手工归档一次最新 `ths_index / ths_member` 快照，防止未来继续扩大板块成员历史证据缺口
-    - 推荐容器：`scheduler_iofast`
-    - 结果：在 `trad_data/unified/raw/sector/ths_index/`、`trad_data/unified/raw/sector/ths_member/` 新增当天版本快照
-    - 重要边界：只归档"当前快照"，不伪造旧历史
+    - 状态为 deprecated/retained，旧脚本保留供追溯。
+    - 定时归档沿用正式 scheduler 的 `weekly_sector_snapshot_update`。获准手工刷新时，在数据管理的初始下载中仅选 `ths_index` 和 `ths_member`，由正式 scheduler 受理并下载当前版本的两类全量快照。
+    - 数据管理页的收件回执可用于定位调度任务。以任务终态中 `data_collection.global_results` 列表里两类数据各自成功、对应日期的版本文件可读为准。旧脚本的摘要无法解析这份列表。
   - `tools/diagnostics/build_market_env_rootcause_report.py`
     - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答"为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音"
     - 推荐容器：`scheduler_iofast`
@@ -305,7 +308,7 @@
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
     - 用途：生成"赚钱链条诊断"只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
-  - 旧职责迁移 / Step C / H3 阶段卡工具已退役，不再生成运行产物；模型晋级看训练后 paired policy RAW OOS，当前 fair25d 只作适应性诊断，formal profit-path 只看下游效果，selector 单独看 selector quality。
+  - 旧职责迁移 / Step C / H3 阶段卡工具已退役。首次晋级按 [RL 训练治理](../docs/architecture/RL_TRAINING_GOVERNANCE.md) 使用合格的双 seed `recent_fair25d` paired policy RAW。训练后 OOS 用于晋级后监测和回退。formal profit-path 看下游效果，current-incumbents 基线和 selector quality 各用于自身诊断。
   - `tools/diagnostics/build_context_hub_manifest.py`
     - 用途：训练 / paper / review / 治理 / 账户 / 市场 的统一资产目录
   - `tools/diagnostics/build_cognitive_asset_manifest.py`
@@ -405,7 +408,7 @@
 - **推荐命令**：
   - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source stock_selection_history_live"`
   - 训练域全特征快照：
-    - 先刷快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
+    - 先按 [快照运行指南](../docs/howto/trad_data_snapshot_runner.md) 核对目标日期和已发布代次，再决定是否刷新。
     - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
   - 若只想保留历史、不覆盖 latest：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest --history-only"`
 - **查看命令**：

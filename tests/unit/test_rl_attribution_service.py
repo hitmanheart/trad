@@ -37,8 +37,12 @@ def test_formal_evidence_summary_uses_current_resolver_payload_without_reopening
     from zservices.preflight import formal_evidence_summary_service
 
     monkeypatch.chdir(tmp_path)
-    artifact_path = Path("runtime_data/trading_plan_offline_eval_history/current.json")
+    artifact_path = Path("runtime_data/replay/offline_eval_reports/current.json")
     _write_json(artifact_path, {"identity": "changed-after-validation"})
+    _write_json(
+        Path("runtime_data/trading_plan_offline_eval_last.json"),
+        {"identity": "retired_global"},
+    )
     validated_payload = {"identity": "validated", "window_end": "2026-02-06"}
     monkeypatch.setattr(
         "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
@@ -49,10 +53,10 @@ def test_formal_evidence_summary_uses_current_resolver_payload_without_reopening
         },
     )
 
-    paths, raw_inputs = formal_evidence_summary_service._load_formal_evidence_summary_inputs("runtime_data")
-
-    assert paths["trading_plan_offline_eval"] == artifact_path
-    assert raw_inputs["offline_eval"] == validated_payload
+    for input_root in (Path("runtime_data"), tmp_path / "runtime_data"):
+        paths, raw_inputs = formal_evidence_summary_service._load_formal_evidence_summary_inputs(input_root)
+        assert paths["trading_plan_offline_eval"] == artifact_path
+        assert raw_inputs["offline_eval"] == validated_payload
 
 
 def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_path: Path) -> None:

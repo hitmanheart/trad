@@ -288,7 +288,10 @@ def _shared_execution_identity():
     def digest(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
-    days = [(date(2026, 6, 10) + timedelta(days=index)).isoformat() for index in range(26)]
+    first_plan = date(2026, 6, 10)
+    last_execution = date(2026, 7, 16)
+    calendar = [first_plan + timedelta(days=index) for index in range((last_execution - first_plan).days + 1)]
+    days = [day.isoformat() for day in calendar if day.weekday() < 5 and day != date(2026, 6, 19)]
     from dataclasses import asdict
 
     from config.unified_schema import RiskManagementConfig

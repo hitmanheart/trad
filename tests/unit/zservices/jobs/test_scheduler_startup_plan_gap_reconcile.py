@@ -9,8 +9,11 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Mapping
+from concurrent.futures import Future
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, TypeGuard
 
 import pytest
@@ -249,6 +252,37 @@ def test_scheduler_startup_gap_repair_prefers_live_host_date_over_frozen_snapsho
     assert captured == ["2026-09-04"]
 
 
+@pytest.mark.parametrize("has_host_diagnostic", [True, False])
+def test_scheduler_gap_repair_distinguishes_empty_host_date_from_missing_diagnostic(
+    monkeypatch: pytest.MonkeyPatch, has_host_diagnostic: bool,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    scheduler = object.__new__(m.DataUpdateSchedulerCoreMixin)
+    scanned: list[str] = []
+
+    def record_scan(*, latest_common_trade_date: str, recent_trading_days: int) -> list[dict[str, object]]:
+        scanned.append(latest_common_trade_date)
+        return []
+
+    monkeypatch.setattr(scheduler, "_collect_recent_formal_plan_gap_days_on_startup", record_scan)
+    reconcile: dict[str, object] = {"snapshot": {"latest_common_trade_date": "20260323"}}
+    if has_host_diagnostic:
+        reconcile["host"] = {"latest_common_trade_date": ""}
+
+    result = scheduler._repair_recent_trading_plan_chain_gaps_on_startup(
+        snapshot_reconcile=reconcile,
+    )
+
+    assert result["status"] == "skipped"
+    if has_host_diagnostic:
+        assert result["reason"] == "missing_latest_common_trade_date"
+        assert scanned == []
+    else:
+        assert result["latest_common_trade_date_source"] == "snapshot_fallback"
+        assert scanned == ["20260323"]
+
+
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -385,6 +419,12 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_
     selection_called = False
 
     class _Host(m.DataUpdateSchedulerCoreMixin):
+        @staticmethod
+        def _repair_required_open_day_snapshots_for_plan_gap(
+            *, as_of_date: str, trace_id: str
+        ) -> dict[str, object]:
+            return {"status": "success", "missing_required_end_day_keys": []}
+
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
             task.error_message = "bound_market_env_daily_facts_refresh_failed"
@@ -415,9 +455,15 @@ def test_scheduler_startup_gap_repair_stops_before_selection_when_market_env_is_
     ]
 
 
+@pytest.mark.parametrize(
+    ("status", "missing_keys"),
+    [("partial", ["ths_industry_moneyflow_snapshot"]), ("failed", [])],
+)
 def test_scheduler_startup_gap_repair_stops_before_market_env_when_required_data_is_not_ready(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    missing_keys: list[str],
 ) -> None:
     import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
 
@@ -438,8 +484,8 @@ def test_scheduler_startup_gap_repair_stops_before_market_env_when_required_data
         ) -> dict[str, object]:
             _ = (as_of_date, trace_id)
             return {
-                "status": "partial",
-                "missing_required_end_day_keys": ["ths_industry_moneyflow_snapshot"],
+                "status": status,
+                "missing_required_end_day_keys": missing_keys,
             }
 
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -469,10 +515,7 @@ def test_scheduler_startup_gap_repair_stops_before_market_env_when_required_data
         {
             "as_of_date": "2026-08-05",
             "stage": "required_open_day_data_readiness",
-            "error": (
-                "status=partial; missing_required_end_day_keys="
-                "['ths_industry_moneyflow_snapshot']"
-            ),
+            "error": f"status={status}; missing_required_end_day_keys={missing_keys}",
         }
     ]
 
@@ -497,6 +540,72 @@ def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch
     host._create_scheduled_task("trading_plan_gap_repair")
 
     assert called == ["cron"]
+
+
+def test_plan_gap_waits_for_download_worker_and_retries_days_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+    days = ["2026-11-19", "2026-11-20"]
+    downloads: list[str] = []
+    exports: list[str] = []
+    completed_worker: Future[object] = Future()
+    completed_worker.set_running_or_notify_cancel()
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _collect_recent_formal_plan_gap_days_on_startup(self, **_kwargs: object) -> list[dict[str, object]]:
+            return [{"as_of_date": day} for day in days]
+
+        @staticmethod
+        def _startup_gap_account_epoch_reset_day() -> None:
+            return None
+
+        def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+            return True
+
+        def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
+            _write_stock_selection_snapshot(tmp_path, task)
+            return True
+
+        def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+            exports.append(str(task.metadata["as_of_date"]))
+            return True
+
+        def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> dict[str, object]:
+            return {"as_of_date": latest_repaired_day}
+
+    host = object.__new__(_Host)
+    host.lock = threading.Lock()
+    host._stock_price_worker = completed_worker
+
+    def _repair(*, end_date: str, **_kwargs: object) -> dict[str, object]:
+        assert host._stock_price_worker is not None and not host._stock_price_worker.done()
+        assert host.lock.acquire(blocking=False)
+        host.lock.release()
+        downloads.append(end_date)
+        return {"status": "success", "missing_required_end_day_keys": []}
+
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service.get_web_service",
+        lambda: SimpleNamespace(repair_recent_required_open_day_snapshot_gaps=_repair),
+    )
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
+        lambda **_kwargs: {"success": True},
+    )
+    snapshot = {"host": {"latest_common_trade_date": days[-1]}}
+    waiting = host._repair_recent_trading_plan_chain_gaps_on_startup(snapshot_reconcile=snapshot)
+    assert (waiting["status"], waiting["reason"]) == ("waiting", "stock_price_worker_busy")
+    assert waiting["failed_days"] == [] and waiting["repaired_days"] == []
+    assert downloads == [] and exports == []
+
+    completed_worker.set_result(None)
+    repaired = host._repair_recent_trading_plan_chain_gaps_on_startup(snapshot_reconcile=snapshot)
+    assert repaired["status"] == "ok"
+    assert downloads == exports == repaired["repaired_days"] == days
+    assert host._stock_price_worker is not None and host._stock_price_worker.done()
 
 
 def test_trading_plan_gap_repair_cycle_returns_error_when_repair_raises(

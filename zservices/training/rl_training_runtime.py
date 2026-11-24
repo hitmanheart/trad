@@ -29,6 +29,7 @@ import time
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import SupportsIndex, SupportsInt, cast
 
@@ -129,7 +130,10 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
 )
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    _resolve_formal_reference_replay_trading_days,
+    _resolve_formal_reference_trading_days,
     finalize_policy_raw_compare_after_artifact_ready as _finalize_policy_raw_compare_after_artifact_ready,  # noqa: F401 - passed through runtime_context
+    prepare_formal_repeat_recent_fair25d_window,
     run_post_training_eval_flow_from_runtime_context as _helper_run_post_training_eval_flow_from_runtime_context,
     validate_explicit_formal_reference_selector_snapshot,
 )
@@ -287,6 +291,8 @@ from zservices.training.rl_training_runtime_schedule import (
 )
 from zservices.training.rl_training_runtime_selection_helpers import (
     TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
+    FrozenSelectionOutsideFormalStockPool,
+    TrainingCyqHistoryUnavailable,
     apply_training_symbol_holdout_scope as _helper_apply_training_symbol_holdout_scope,
     resolve_selection_and_broad_load as _helper_resolve_selection_and_broad_load,
     resolve_training_symbol_holdout_scope as _helper_resolve_training_symbol_holdout_scope,
@@ -302,6 +308,7 @@ from zservices.training.rl_training_runtime_step_helpers import (
     normalize_buy_execution_projection_mode as _normalize_buy_execution_projection_mode,
 )
 from zservices.training.rl_training_runtime_training_flow_helpers import (
+    resolve_formal_repeat_market_env_version,
     run_training_flow as _helper_run_training_flow,
 )
 from zservices.training.rl_training_runtime_training_setup_helpers import (
@@ -1501,7 +1508,16 @@ def run_scheduled_trader_rl_training_job(
         market_env_judge=market_env_judge,
     )
     market_env_binding_version_id = str(meta.get("market_env_model_version_id") or "").strip()
-    if bool(enable_market_env_features) and not market_env_binding_version_id:
+    prior_market_env_version = (
+        resolve_formal_repeat_market_env_version(meta=meta) if enable_market_env_features else ""
+    )
+    if prior_market_env_version:
+        if market_env_binding_version_id and market_env_binding_version_id != prior_market_env_version:
+            return preflight_failure("formal_repeat_training_market_env_version_mismatch")
+        market_env_binding_version_id = prior_market_env_version
+        meta["market_env_model_version_id"] = market_env_binding_version_id
+        meta["market_env_model_version_binding_source"] = "formal_repeat_prior"
+    elif bool(enable_market_env_features) and not market_env_binding_version_id:
         market_env_binding_version_id = _resolve_active_market_env_version_id(as_of_date=str(as_of_date))
         meta["market_env_model_version_id"] = str(market_env_binding_version_id)
         meta["market_env_model_version_binding_source"] = "pit_registry_as_of_date"
@@ -1758,6 +1774,56 @@ def run_scheduled_trader_rl_training_job(
         diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
 
+    def finalize_preparation_failure(exc: Exception) -> JsonDict:
+        manifest = TraderRLTrainingRunManifest(
+            run_id=run_id,
+            created_at_utc=started_at,
+            finished_at_utc=None,
+            status="running",
+            trader_type=tt,
+            as_of_date=as_of_date,
+            window_days=int(window),
+            seed=int(seed),
+            git_commit=git_commit,
+            trigger_source=trigger,
+            stages={},
+            selection={},
+            strategy_registry_snapshot=dict(strategy_snapshot),
+            metrics={},
+            error=None,
+            metadata=meta,
+            warm_start={
+                "enabled": False,
+                "source": "none",
+                "disabled_reason": "not_evaluated_yet",
+            },
+        )
+        return _finalize_failed_training_run(
+            exc=exc,
+            manifest=manifest,
+            runtime_metadata=meta,
+            runtime_timing=runtime_timing,
+            record_timing=_record_timing,
+            run_total_started=run_total_started,
+            started_at_dt=started_at_dt,
+            started_at_utc=started_at,
+            run_id=run_id,
+            trader_type=tt,
+            window_days=int(window),
+            as_of_date=as_of_date,
+            run_dir=run_dir,
+            history_path=runtime_dir / "training_history.json",
+            selection_fact={},
+            receipt_id=receipt_id,
+            progress_path=progress_path,
+            write_progress=_best_effort_write_progress,
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            artifact_id="",
+            update_artifact_metadata_fn=None,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
+
     selection_pools = _resolve_training_selection_pools(
         meta=meta,
         runtime_dir=runtime_dir,
@@ -1789,30 +1855,33 @@ def run_scheduled_trader_rl_training_job(
             binding_snapshot_path=str(stage2_binding.get("candidate_snapshot_path") or ""),
         )
     selection_total_started = time.perf_counter()
-    selection_runtime = _helper_resolve_selection_and_broad_load(
-        trader_type=tt,
-        meta=meta,
-        runtime_dir=runtime_dir,
-        stock_pool_symbols=stock_pool_symbols,
-        universe_symbols=universe_symbols,
-        candidate_symbols_full=candidate_symbols_full,
-        candidate_snapshot_kind=str(candidate_snapshot_facts.get("candidate_snapshot_kind") or ""),
-        max_broad=int(max_broad),
-        max_fine=int(max_fine),
-        seed=int(seed),
-        min_rows_required=int(min_rows_required),
-        data_root=data_root,
-        window_days=int(window),
-        as_of_date=as_of_date,
-        pool_filters=pool_filters,
-        resolve_fine_selection_policy_fn=_metadata_resolve_fine_selection_policy,
-        build_session_ohlcv_window_loader_fn=_build_session_ohlcv_window_loader,
-        resolve_selection_artifact_path_fn=_resolve_selection_artifact_path,
-        read_json_dict_fn=read_json_dict,
-        restrict_symbols_to_formal_universe_fn=_restrict_symbols_to_formal_universe,
-        load_fixed_symbols_with_data_fn=_load_fixed_symbols_with_data,
-        pick_symbols_with_data_fn=_pick_symbols_with_data,
-    )
+    try:
+        selection_runtime = _helper_resolve_selection_and_broad_load(
+            trader_type=tt,
+            meta=meta,
+            runtime_dir=runtime_dir,
+            stock_pool_symbols=stock_pool_symbols,
+            universe_symbols=universe_symbols,
+            candidate_symbols_full=candidate_symbols_full,
+            candidate_snapshot_kind=str(candidate_snapshot_facts.get("candidate_snapshot_kind") or ""),
+            max_broad=int(max_broad),
+            max_fine=int(max_fine),
+            seed=int(seed),
+            min_rows_required=int(min_rows_required),
+            data_root=data_root,
+            window_days=int(window),
+            as_of_date=as_of_date,
+            pool_filters=pool_filters,
+            resolve_fine_selection_policy_fn=_metadata_resolve_fine_selection_policy,
+            build_session_ohlcv_window_loader_fn=_build_session_ohlcv_window_loader,
+            resolve_selection_artifact_path_fn=_resolve_selection_artifact_path,
+            read_json_dict_fn=read_json_dict,
+            restrict_symbols_to_formal_universe_fn=_restrict_symbols_to_formal_universe,
+            load_fixed_symbols_with_data_fn=_load_fixed_symbols_with_data,
+            pick_symbols_with_data_fn=_pick_symbols_with_data,
+        )
+    except (FrozenSelectionOutsideFormalStockPool, TrainingCyqHistoryUnavailable) as exc:
+        return finalize_preparation_failure(exc)
     selection_reuse_run_id = str(selection_runtime["selection_reuse_run_id"])
     selection_mode = str(selection_runtime["selection_mode"])
     selection_reuse_effective_path = selection_runtime["selection_reuse_effective_path"]
@@ -1883,6 +1952,10 @@ def run_scheduled_trader_rl_training_job(
     if str(broad_calendar_alignment.get("status") or "") != "aligned":
         raise RuntimeError(f"broad_training_calendar_alignment_blocked:{str(broad_calendar_alignment.get('reason') or 'unknown')}")
 
+    allow_bound_facts_tail_rebuild = training_release_lane == "formal_challenger" or (
+        training_release_lane == "research_only"
+        and meta.get("market_env_model_version_binding_source") == "explicit_training_metadata"
+    )
     broad_attach_result = _helper_attach_broad_feature_layers(
         broad_map=dict(broad_map),
         meta=meta,
@@ -1905,7 +1978,10 @@ def run_scheduled_trader_rl_training_job(
         distribution_risk_feature_provider=distribution_risk_feature_provider,
         build_nonnull_coverage_payload_fn=_metadata_build_nonnull_coverage_payload,
         build_market_env_preflight_summary_fn=_build_market_env_preflight_summary,
-        build_market_env_feature_frame_for_symbol_map_fn=_build_market_env_feature_frame_for_symbol_map,
+        build_market_env_feature_frame_for_symbol_map_fn=partial(
+            _build_market_env_feature_frame_for_symbol_map,
+            allow_bound_facts_tail_rebuild=allow_bound_facts_tail_rebuild,
+        ),
         attach_market_env_feature_frame_to_symbol_map_fn=_attach_market_env_feature_frame_to_symbol_map,
         reconcile_market_env_preflight_effective_state_fn=_reconcile_market_env_preflight_effective_state,
         attach_sector_features_to_fine_map_fn=_metadata_attach_sector_features_to_fine_map,
@@ -2148,7 +2224,10 @@ def run_scheduled_trader_rl_training_job(
         build_nonnull_coverage_payload_fn=_metadata_build_nonnull_coverage_payload,
         attach_sector_features_to_fine_map_fn=_metadata_attach_sector_features_to_fine_map,
         attach_cyq_features_to_fine_map_fn=_metadata_attach_cyq_features_to_fine_map,
-        resolve_fine_market_env_feature_frame_fn=_market_env_resolve_fine_market_env_feature_frame,
+        resolve_fine_market_env_feature_frame_fn=partial(
+            _market_env_resolve_fine_market_env_feature_frame,
+            allow_bound_facts_tail_rebuild=allow_bound_facts_tail_rebuild,
+        ),
         attach_market_env_feature_frame_to_symbol_map_fn=_attach_market_env_feature_frame_to_symbol_map,
         diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
         record_timing_fn=_record_timing,
@@ -2180,15 +2259,14 @@ def run_scheduled_trader_rl_training_job(
             try:
                 latest_data_source_date = resolve_latest_date_based_complete_trade_date()
                 if latest_data_source_date:
-                    from zservices.trading.calendar_service import get_calendar_service
-
-                    calendar_end = pd.Timestamp(latest_data_source_date)
-                    calendar_start = calendar_end - pd.Timedelta(days=90)
-                    recent_dates = get_calendar_service().get_trading_dates(
-                        start_date=calendar_start.strftime("%Y-%m-%d"),
-                        end_date=calendar_end.strftime("%Y-%m-%d"),
-                    )[-25:]
-                    if len(recent_dates) != 25:
+                    evaluation_days = _resolve_formal_reference_trading_days(
+                        as_of_date=latest_data_source_date,
+                        horizon_days=25,
+                    )
+                    recent_dates = _resolve_formal_reference_replay_trading_days(
+                        evaluation_trading_days=evaluation_days,
+                    )
+                    if len(recent_dates) != 26:
                         raise RuntimeError("recent_fair25d_calendar_window_unavailable")
                     recent_preflight = run_d1_observation_preflight(
                         symbols=obs_symbols,
@@ -2201,7 +2279,7 @@ def run_scheduled_trader_rl_training_job(
                     meta["recent_latest_complete_trade_date"] = (
                         latest_complete if latest_complete == latest_data_source_date else ""
                     )
-                    if latest_complete != latest_data_source_date:
+                    if recent_preflight.get("status") == "success" and latest_complete != latest_data_source_date:
                         meta["recent_fair25d_preflight"] = {
                             **dict(recent_preflight),
                             "status": "blocked",
@@ -2237,54 +2315,7 @@ def run_scheduled_trader_rl_training_job(
                 }
             if not isinstance(meta.get("recent_latest_complete_trade_date"), str):
                 meta["recent_latest_complete_trade_date"] = ""
-            manifest = TraderRLTrainingRunManifest(
-                run_id=run_id,
-                created_at_utc=started_at,
-                finished_at_utc=None,
-                status="running",
-                trader_type=tt,
-                as_of_date=as_of_date,
-                window_days=int(window),
-                seed=int(seed),
-                git_commit=git_commit,
-                trigger_source=trigger,
-                stages={},
-                selection={},
-                strategy_registry_snapshot=dict(strategy_snapshot),
-                metrics={},
-                error=None,
-                metadata=meta,
-                warm_start={
-                    "enabled": False,
-                    "source": "none",
-                    "disabled_reason": "not_evaluated_yet",
-                },
-            )
-            return _finalize_failed_training_run(
-                exc=exc,
-                manifest=manifest,
-                runtime_metadata=meta,
-                runtime_timing=runtime_timing,
-                record_timing=_record_timing,
-                run_total_started=run_total_started,
-                started_at_dt=started_at_dt,
-                started_at_utc=started_at,
-                run_id=run_id,
-                trader_type=tt,
-                window_days=int(window),
-                as_of_date=as_of_date,
-                run_dir=run_dir,
-                history_path=runtime_dir / "training_history.json",
-                selection_fact={},
-                receipt_id=receipt_id,
-                progress_path=progress_path,
-                write_progress=_best_effort_write_progress,
-                stage1_steps=int(stage1_steps),
-                stage2_steps=int(stage2_steps),
-                artifact_id="",
-                update_artifact_metadata_fn=None,
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
+            return finalize_preparation_failure(exc)
         finally:
             _record_timing("observation_preflight", preflight_started, selection_mode=str(selection_mode))
     _record_timing(
@@ -2486,6 +2517,14 @@ def run_scheduled_trader_rl_training_job(
     final_artifact_metadata: JsonDict = {}
 
     try:
+        recent_market_env_error, frozen_recent_window = prepare_formal_repeat_recent_fair25d_window(
+            metadata=meta, trader_type=tt, challenger_market_env_enabled=bool(enable_market_env_features),
+            runtime_dir=runtime_dir,
+        )
+        if recent_market_env_error:
+            raise RuntimeError(recent_market_env_error)
+        if frozen_recent_window is not None and frozen_recent_window.cost_model_snapshot is not None:
+            meta["evaluation_cost_model_snapshot"] = dict(frozen_recent_window.cost_model_snapshot)
         # Persist the initial manifest only after the unified failure finalizer is armed.
         # A termination during preflight must not leave an unfinalizable ``running`` file.
         _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")

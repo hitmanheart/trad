@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.unit.trading_plan_briefing_test_helpers import write_json
+from zservices.preflight import trading_plan_briefing_service
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
 
@@ -28,6 +29,42 @@ def _required_dict_rows(value: object) -> list[dict[str, object]]:
     rows = _required_list(value)
     assert all(isinstance(row, dict) for row in rows)
     return [row for row in rows if isinstance(row, dict)]
+
+
+def test_briefing_offline_eval_keeps_formal_and_isolated_sources_separate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-03-03"
+    write_json(
+        Path("reports/trader_plans") / as_of / "trading_plan_final.json",
+        {"trading_plan": {"orders": [], "status": "ok"}},
+    )
+    legacy_name = "trading_plan_offline_eval_last.json"
+    retired_global = Path("runtime_data") / legacy_name
+    write_json(retired_global, {"status": "ok", "source": "retired_global"})
+    original = retired_global.read_bytes()
+    current_report = Path("runtime_data/replay/offline_eval_reports/scorecard.json")
+    monkeypatch.setattr(
+        trading_plan_briefing_service,
+        "_load_current_fair25d_for_briefing",
+        lambda: ({"status": "ok"}, current_report),
+    )
+
+    for formal_root in (Path("runtime_data"), tmp_path / "runtime_data"):
+        report = generate_trading_plan_briefing_report(as_of_date=as_of, output_root=formal_root)
+        assert _required_dict(report["input_sources"])["trading_plan_offline_eval"] == current_report.as_posix()
+
+    isolated_root = tmp_path / "replay" / "runtime_data"
+    report = generate_trading_plan_briefing_report(as_of_date=as_of, output_root=isolated_root)
+    assert _required_dict(report["input_sources"])["trading_plan_offline_eval"] is None
+
+    isolated_history = isolated_root / legacy_name
+    write_json(isolated_history, {"status": "ok", "source": "isolated_history"})
+    report = generate_trading_plan_briefing_report(as_of_date=as_of, output_root=isolated_root)
+    assert _required_dict(report["input_sources"])["trading_plan_offline_eval"] == isolated_history.as_posix()
+    assert retired_global.read_bytes() == original
 
 
 @pytest.mark.parametrize(

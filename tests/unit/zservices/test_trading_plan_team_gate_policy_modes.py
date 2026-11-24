@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -281,6 +282,71 @@ def test_current_policy_raw_fair25d_resolver_ignores_noncanonical_runtime_channe
         "reason": "research_current_incumbents_policy_raw_fair25d_missing",
         "evaluation_target_source": "policy_raw_seat_local",
     }
+
+
+def test_current_fair25d_prefers_validated_window_over_runtime_recency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stock_selector_config_registry, "resolve_current_stock_selector_activation", lambda: {"status": "ok"})
+    monkeypatch.setattr(weights_service, "_current_research_fair25d_request_fingerprint", lambda **_: "frozen")
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.validate_stock_selection_snapshot_time_alignment",
+        lambda **_: {"status": "ok"},
+    )
+    monkeypatch.setattr(weights_service, "validate_research_fair25d_plan_contracts", lambda **_: {"status": "ok"})
+    qualification = {"status": "ok", "can_be_used_for_replace_decision": True}
+    for day, finished_at, modified in (("09", "16", 2), ("13", "14", 1)):
+        window_end = f"2026-11-{day}"
+        channel = f"research_current_incumbents_policy_raw_fair25d_202611{day}_200kacct"
+        runtime = Path("runtime_data") / f"production_aligned_replay_runtime__{channel}.json"
+        replay_path = tmp_path / f"replay-{day}.json"
+        scorecard_path = tmp_path / f"scorecard-{day}.json"
+        identity = {"runtime_channel": channel, "request_fingerprint": "frozen", "run_id": f"run-{day}"}
+        _write_json(runtime, {
+            **identity, "status": "ok", "phase": "finished", "alignment_mode": "formal-current",
+            "finished_at": f"2026-11-{finished_at}T04:00:00+08:00",
+            "report_last_path": str(replay_path),
+            "request": {
+                "evaluation_target_source": "policy_raw_seat_local",
+                "evaluation_seat_allocation_mode": "equal_seat",
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "horizons": [25], "end_date": window_end, "account_snapshot_root": f"account-{day}",
+            },
+        })
+        os.utime(runtime, (modified, modified))
+        _write_json(replay_path, {**identity, "status": "ok", "results": {
+            "replay_window_coverage_facts": qualification,
+            "current_incumbents_plan_alignment": qualification,
+            "backfill": {"rolling_research_account": {"status": "ok", "execution_day_count": 25}},
+            "effective_plan_root": str(tmp_path / "plans"),
+            "lane_comparability_evidence": {"lane_id": "R", "actual_execution_alignment": {
+                "status": "ok", "checked_execution_day_count": 25,
+                "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+            }},
+            "offline_eval_replay": {"items": [{
+                "status": "ok", "window_end": window_end,
+                "artifacts": {"research_snapshot": str(scorecard_path)},
+            }]},
+        }})
+        _write_json(scorecard_path, {
+            "inputs": {"artifact_identity": "research_policy_raw_protected"},
+            "results": {"stable__25": {"effective_25d_evidence": {"status": "ok"}, "candidate": {
+                "execution_semantics": weights_service.FORMAL_CURRENT_EXECUTION_SEMANTICS,
+                "replay_mode": "policy_raw_order_based_v1",
+                "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
+            }}},
+        })
+
+    def resolve(as_of_date: str) -> dict[str, object]:
+        return weights_service.resolve_current_research_fair25d_evidence(
+            as_of_date=as_of_date, trader_types=["stable"], evaluation_target_source="policy_raw_seat_local",
+        )
+
+    assert resolve("2026-11-20")["window_end"] == "2026-11-13"
+    assert resolve("2026-11-12")["window_end"] == "2026-11-09"
+    _write_json(tmp_path / "scorecard-13.json", {"inputs": {"artifact_identity": "unknown"}})
+    assert resolve("2026-11-20")["window_end"] == "2026-11-09"
 
 
 def test_research_replay_reader_uses_bound_history_when_last_is_overwritten(tmp_path: Path) -> None:

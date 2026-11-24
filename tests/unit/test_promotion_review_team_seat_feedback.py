@@ -121,6 +121,7 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
                                 "missing_sell_order_count": 1,
                                 "explicit_sell_bypass_count": 0,
                                 "execution_reason_code": "no_orders",
+                                "execution_reason_human": "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单",
                             },
                             "reduce_summary": {
                                 "facts_only": True,
@@ -224,14 +225,14 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
     assert explicit_sell_summary.get("sell_order_count") == 0
     assert explicit_sell_summary.get("missing_sell_order_count") == 1
     assert explicit_sell_summary.get("execution_reason_code") == "no_orders"
-    assert explicit_sell_summary.get("execution_reason_human") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
+    assert explicit_sell_summary.get("execution_reason_human") == "计划未生成对应卖单，原因待核实"
     reduce_summary = _dict_value(out, "reduce_summary")
     assert reduce_summary.get("reduce_signal_count") == 2
     assert reduce_summary.get("reduce_order_count") == 1
     assert reduce_summary.get("missing_reduce_order_count") == 1
     assert reduce_summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}, {"symbol": "000002.SZ", "target_position": 0.05}]
     assert reduce_summary.get("execution_reason_code") == "buy_and_sell"
-    assert reduce_summary.get("execution_reason_human") == "当天同时生成了买卖单，但减仓今天只有部分真正落成卖单"
+    assert reduce_summary.get("execution_reason_human") == "部分意图已生成卖单，未生成的原因待核实。成交以执行回执为准"
     order_scope = _dict_value(out, "order_policy_scope_summary")
     assert _int_field(order_scope, "seat_count") == 1
     assert _int_field(order_scope, "global_count") == 1

@@ -8,9 +8,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import pickle
-from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Protocol, TypeGuard, cast
 
@@ -19,6 +23,7 @@ import pandas as pd
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_ADJUSTED_PRICE_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_DEFAULT_MARKET_ENV_INDEX_SYMBOL,
     STOCK_SELECTION_PRICE_ADJUSTMENT_EXACT_ADJ_FACTOR,
     STOCK_SELECTION_PRICE_ADJUSTMENT_RAW,
     get_stock_selection_feature_set_lifecycle,
@@ -40,6 +45,23 @@ from strategies.stock_selector_lgbm_feature_sets import (
 )
 
 DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
+_FROZEN_MARGIN_INPUTS: ContextVar[Mapping[str, Mapping[str, bytes | None]] | None] = (
+    ContextVar("selector_frozen_margin_inputs", default=None)
+)
+
+
+@contextmanager
+def freeze_selector_margin_inputs(
+    by_decision_day: Mapping[str, Mapping[str, bytes | None]],
+) -> Iterator[None]:
+    """Bind verified margin bytes and explicit gaps to the replay score calls."""
+    token = _FROZEN_MARGIN_INPUTS.set(by_decision_day)
+    try:
+        yield
+    finally:
+        _FROZEN_MARGIN_INPUTS.reset(token)
+
+
 MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
 STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION = "lgbm_ranker_style_fit_formal_blend_v1"
 LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS = (TypeError, ValueError, OverflowError)
@@ -729,29 +751,70 @@ def score_candidates_with_lgbm_ranker(
 
         # Margin snapshots: today balance + 5d change of margin_buy (6 trading days).
         margin_dir = Path("trad_data") / "unified" / "raw" / "stock" / "margin" / "daily"
-        if margin_dir.exists():
-            mpath = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
-            df_m0 = _try_load_csv(mpath, usecols=["symbol", "margin_balance", "margin_buy"])
-            if not df_m0.empty and "symbol" in df_m0.columns:
-                df_m0 = df_m0.copy()
-                df_m0["symbol"] = df_m0["symbol"].astype(str)
-                margin_today = _dict_records_by_str_key(df_m0.set_index("symbol", drop=True).to_dict(orient="index"))
+        frozen_margin = _FROZEN_MARGIN_INPUTS.get()
+        margin_for_day = None if frozen_margin is None else frozen_margin[as_of_yyyymmdd]
+        margin_reads: list[JsonDict] = []
 
-            hist_days = _resolve_last_n_trading_days_yyyymmdd(n=6)
-            for ymd in hist_days:
-                mp = margin_dir / f"{ymd}_margin.csv"
-                df_m = _try_load_csv(mp, usecols=["symbol", "margin_buy"])
-                if df_m.empty or "symbol" not in df_m.columns:
-                    continue
-                df_m = df_m.copy()
-                df_m["symbol"] = df_m["symbol"].astype(str)
+        def _load_margin_csv(ymd: str, usecols: list[str], *, purpose: str) -> pd.DataFrame:
+            if margin_for_day is None:
+                path = margin_dir / f"{ymd}_margin.csv"
+                observation: JsonDict = {"file_trade_date": ymd, "purpose": purpose}
+                margin_reads.append(observation)
                 try:
-                    mb_map = _dict_float_by_str_key(
-                        df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()
-                    )
-                except LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS:
-                    mb_map = {}
-                margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
+                    contents = path.read_bytes()
+                except FileNotFoundError:
+                    observation["status"] = "missing"
+                    return pd.DataFrame()
+                except OSError:
+                    observation["status"] = "read_error"
+                    return pd.DataFrame()
+                finally:
+                    observation["read_at_utc"] = datetime.now(UTC).isoformat()
+                observation["sha256"] = hashlib.sha256(contents).hexdigest()
+            else:
+                contents = margin_for_day.get(ymd)
+                observation = {}
+            if contents is None:
+                return pd.DataFrame()
+            try:
+                frame = pd.read_csv(BytesIO(contents), usecols=usecols)
+            except pd.errors.EmptyDataError:
+                observation["status"] = "empty"
+                return pd.DataFrame()
+            except LGBM_RANKER_READONLY_CSV_EXCEPTIONS:
+                observation["status"] = "invalid_csv"
+                return pd.DataFrame()
+            observation["status"] = "empty" if frame.empty else "read"
+            return frame
+
+        df_m0 = _load_margin_csv(
+            as_of_yyyymmdd, ["symbol", "margin_balance", "margin_buy"], purpose="balance",
+        )
+        if not df_m0.empty and "symbol" in df_m0.columns:
+            df_m0 = df_m0.copy()
+            df_m0["symbol"] = df_m0["symbol"].astype(str)
+            margin_today = _dict_records_by_str_key(df_m0.set_index("symbol", drop=True).to_dict(orient="index"))
+
+        hist_days = (
+            sorted(margin_for_day)
+            if margin_for_day is not None
+            else _resolve_last_n_trading_days_yyyymmdd(n=6)
+        )
+        for ymd in hist_days:
+            df_m = _load_margin_csv(ymd, ["symbol", "margin_buy"], purpose="buy_history")
+            if df_m.empty or "symbol" not in df_m.columns:
+                continue
+            df_m = df_m.copy()
+            df_m["symbol"] = df_m["symbol"].astype(str)
+            try:
+                mb_map = _dict_float_by_str_key(
+                    df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()
+                )
+            except LGBM_RANKER_FRAME_TO_DICT_EXCEPTIONS:
+                mb_map = {}
+            margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
+        if margin_reads:
+            diag["margin_input_reads"] = margin_reads
 
         fina_pit_map: dict[str, JsonDict] = {}
     if uses_fina_pit:
@@ -769,7 +832,7 @@ def score_candidates_with_lgbm_ranker(
     if uses_market_env_and_behavior:
         try:
             market_env_index_symbol = str(
-                payload.get("market_env_index_symbol") or "000001.SH"
+                payload.get("market_env_index_symbol") or STOCK_SELECTION_LGBM_DEFAULT_MARKET_ENV_INDEX_SYMBOL
             )
             market_env_lookback_days = _positive_int(
                 payload.get("market_env_lookback_days"),

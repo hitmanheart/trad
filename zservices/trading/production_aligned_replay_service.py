@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 import uuid
 from collections.abc import Mapping, MutableMapping, Sequence
@@ -20,6 +21,8 @@ from contextlib import ExitStack, nullcontext
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import cast
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION,
@@ -56,6 +59,7 @@ from zservices.trading.production_aligned_replay_account_timeline import (
     build_replay_account_seats,
     inspect_static_research_seed_account_root,
     prepare_rolling_research_account,
+    read_named_seat_replay_plan_set_digest,
 )
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 from zservices.trading.trading_plan_backfill_service import (
@@ -77,6 +81,7 @@ from zservices.trading.trading_plan_generation_shared import (
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
     ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS,
+    ResolvedCostModel,
     generate_trading_plan_offline_evaluation_report,
 )
 
@@ -92,6 +97,8 @@ REPLAY_OFFLINE_EVAL_SEED_RELATIVE_PATH = Path("research_inputs") / "fair25d_evid
 REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS = "replay_bound_pit_only_v1"
 REPLAY_SELECTOR_INPUT_FREEZE_SEMANTICS = "run_local_selector_snapshot_copy_v1"
 REPLAY_SECTOR_INPUT_FREEZE_SEMANTICS = "run_scoped_sector_calibration_v1"
+# Preserve the recorded valuation identity for downstream equal-seat replays.
+_FORMAL_CURRENT_EQUAL_SEAT_NAV_SEMANTICS = "policy_raw_equal_seat_200k_four_50k_nav_v2"
 REPLAY_BOUND_MARKET_ENV_INPUT_FREEZE_SEMANTICS = "run_scoped_bound_market_env_csv_v1"
 RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
 # Replay emits immutable input/evidence facts under this name.  The old
@@ -779,6 +786,7 @@ def _replace_generated_plan_orders_with_policy_raw(
     account_config: Mapping[str, object],
     generation_config: TradingPlanGenerationConfig,
     evaluation_target_source: str = "policy_raw_seat_local",
+    sector_calibration_manifest_sha256: str = "",
 ) -> JsonDict:
     target_field = _policy_raw_target_field(evaluation_target_source)
     payload = _read_json_dict(plan_path)
@@ -863,6 +871,8 @@ def _replace_generated_plan_orders_with_policy_raw(
         "order_count": int(len(orders)),
         "position_coverage": dict(position_coverage),
         "seat_status_semantic": "equal_seat_pre_downstream_status_v1",
+        **({"sector_calibration_manifest_sha256": sector_calibration_manifest_sha256}
+           if sector_calibration_manifest_sha256 else {}),
         "excluded_layers": (
             [
                 "position_sizing",
@@ -1040,6 +1050,38 @@ def _load_replay_generation_base_config() -> TradingPlanGenerationConfig:
         return try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return TradingPlanGenerationConfig()
+
+
+def resolve_replay_cost_model_snapshot(snapshot: object = None) -> JsonDict:
+    """Normalise the three effective cost parameters used by replay."""
+    raw = build_cost_model_snapshot(_load_replay_generation_base_config()) if snapshot is None else snapshot
+    if not isinstance(raw, Mapping):
+        raise ValueError("replay_cost_model_snapshot_invalid")
+    commission = _float_or_none(raw.get("commission"))
+    slippage = _float_or_none(raw.get("slippage"))
+    model_id = raw.get("model_id")
+    if (commission is None or not math.isfinite(commission) or commission < 0
+        or slippage is None or not math.isfinite(slippage) or slippage < 0
+        or not isinstance(model_id, str) or not model_id.strip()):
+        raise ValueError("replay_cost_model_snapshot_invalid")
+    return {"commission": commission, "slippage": slippage, "model_id": model_id.strip()}
+
+
+def replay_cost_model_snapshot_matches_execution(
+    snapshot: object, execution_identity: object,
+) -> bool:
+    """Compare an explicit frozen request with the effective replay cost."""
+    if not isinstance(snapshot, Mapping) or not isinstance(execution_identity, Mapping):
+        return False
+    try:
+        expected = resolve_replay_cost_model_snapshot(snapshot)
+    except ValueError:
+        return False
+    return expected == {
+        "commission": execution_identity.get("commission"),
+        "slippage": execution_identity.get("slippage"),
+        "model_id": execution_identity.get("cost_model_id"),
+    }
 
 
 def _seed_replay_offline_eval_report(
@@ -2348,11 +2390,14 @@ def build_request_fingerprint(
     request_payload: Mapping[str, object],
     current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> str:
-    research_nav_semantics = (
-        POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
-        if str(request_payload.get("evaluation_seat_allocation_mode") or "") == "equal_seat"
-        else ""
-    )
+    target_source = str(request_payload.get("evaluation_target_source") or "")
+    research_nav_semantics = ""
+    if request_payload.get("evaluation_seat_allocation_mode") == "equal_seat":
+        research_nav_semantics = (
+            POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
+            if _is_policy_raw_evaluation_target_source(target_source)
+            else _FORMAL_CURRENT_EQUAL_SEAT_NAV_SEMANTICS
+        )
     compact_request = {
         "account_valuation_semantics": (
             f"{ACCOUNT_VALUATION_SEMANTICS}:{ORDER_REPLAY_INITIAL_ACCOUNT_SEMANTICS}"
@@ -2411,10 +2456,10 @@ def build_request_fingerprint(
             request_payload,
             "shared_execution_condition_identity",
         ),
-        "evaluation_target_source": str(request_payload.get("evaluation_target_source") or ""),
+        "evaluation_target_source": target_source,
     }
     if (
-        str(request_payload.get("evaluation_target_source") or "formal_current") == "formal_current"
+        (target_source or "formal_current") == "formal_current"
         and str(request_payload.get("replay_mode") or "") == "rebuild_all_with_current_incumbents"
     ):
         compact_request["market_env_evidence_semantics"] = REPLAY_MARKET_ENV_EVIDENCE_SEMANTICS
@@ -2991,7 +3036,7 @@ def _validate_policy_raw_equal_seat_account_seed(*, account_snapshot_root: Path)
             payload = _read_json_dict(path)
             seats = _dict_or_empty(payload.get("seats"))
             seat_cash = {
-                str(seat_id): _to_float(_dict_or_empty(seat).get("cash"))
+                str(seat_id): _float_or_none(_dict_or_empty(seat).get("cash"))
                 for seat_id, seat in seats.items()
                 if str(seat_id)
             }
@@ -2999,11 +3044,17 @@ def _validate_policy_raw_equal_seat_account_seed(*, account_snapshot_root: Path)
                 issues.append(f"seat_identity_mismatch:{path.name}")
                 continue
             for seat_id in expected_seats:
-                value = _float_or_none(seat_cash.get(seat_id))
-                if value is None or abs(value - expected_per_seat) > 1e-6:
+                value = seat_cash[seat_id]
+                if value is None or not math.isfinite(value) or abs(value - expected_per_seat) > 1e-6:
                     issues.append(f"seat_initial_capital_mismatch:{path.name}:{seat_id}")
+            projected_seats = build_replay_account_seats(payload)
+            for seat_id in expected_seats:
+                seat = _dict_or_empty(projected_seats.get(seat_id))
+                usable = _float_or_none(seat.get("deployable_cash"))
+                if usable is None or not math.isfinite(usable) or abs(usable - expected_per_seat) > 1e-6:
+                    issues.append(f"seat_initial_deployable_cash_mismatch:{path.name}:{seat_id}")
             cash = _float_or_none(payload.get("cash"))
-            if cash is None or abs(cash - POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL) > 1e-6:
+            if cash is None or not math.isfinite(cash) or abs(cash - POLICY_RAW_EQUAL_SEAT_TOTAL_CAPITAL) > 1e-6:
                 issues.append(f"team_initial_capital_mismatch:{path.name}")
             if _dict_or_empty(payload.get("positions")):
                 issues.append(f"seed_positions_not_empty:{path.name}")
@@ -3259,6 +3310,7 @@ def _load_resume_items(
     history_dir: Path | None = None,
     require_complete_effective_25d_evidence: bool = False,
     trader_types: list[str] | None = None,
+    expected_cost_snapshot: Mapping[str, object] | None = None,
 ) -> dict[str, JsonDict]:
     source_dir = history_dir or OUT_HIST_DIR
     if not source_dir.exists():
@@ -3285,6 +3337,11 @@ def _load_resume_items(
             status = str(item.get("status") or "").lower().strip()
             if status == "error":
                 continue
+            if expected_cost_snapshot is not None:
+                artifacts = _dict_value_or_empty(item, "artifacts")
+                _, scorecard, _ = resolve_offline_eval_artifact_path(artifacts, view="active")
+                if not replay_cost_model_snapshot_matches_execution(expected_cost_snapshot, scorecard.get("config")):
+                    continue
             if require_complete_effective_25d_evidence:
                 evidence = _load_effective_25d_evidence_from_replay_item(
                     replay_item=item,
@@ -3353,6 +3410,153 @@ def _load_resume_execution_days(
     return []
 
 
+
+
+def _read_replay_sector_calibration_archive(*, version: str, day: str) -> JsonDict:
+    from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+    from zservices.sector.sector_feature_provider import resolve_sector_heat_thresholds
+
+    if re.fullmatch(r"sector_env_calibration_[0-9_]+", version) is None:
+        raise ValueError(f"policy_raw_sector_calibration_version_invalid:{day}")
+    zone = ZoneInfo("Asia/Shanghai")
+    history_root = Path(resolve_history_dir())
+    path = RUNTIME_DIR / "sector_env_training_runs" / version / "manifest.json"
+    source = path.read_bytes()
+    archive = json.loads(source)
+    if not isinstance(archive, dict) or archive.get("job_id") != version or archive.get("status") != "completed":
+        raise ValueError(f"policy_raw_sector_calibration_archive_invalid:{day}")
+    task_id = _dict_value_or_empty(archive, "metadata").get("data_update_task_id")
+    if not isinstance(task_id, str) or re.fullmatch(r"[A-Za-z0-9_-]+", task_id) is None:
+        raise ValueError(f"policy_raw_sector_calibration_receipt_missing:{day}")
+    receipt = _read_json_dict(history_root / f"{task_id}.json")
+    result = _dict_value_or_empty(_dict_value_or_empty(receipt, "metadata"), "market_env_training")
+    calibration = _dict_value_or_empty(archive, "calibration")
+    if (receipt.get("status") != "completed" or result.get("success") is not True
+            or result.get("model_version_id") != version or result.get("calibration") != calibration
+            or result.get("artifact_path") != path.as_posix()
+            or not {"heat_strength_high", "heat_strength_low"} <= set(calibration)):
+        raise ValueError(f"policy_raw_sector_calibration_receipt_mismatch:{day}")
+    published = datetime.fromisoformat(str(receipt.get("completed_at") or ""))
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=zone)
+    high, low = resolve_sector_heat_thresholds(calibration)
+    if not math.isfinite(high) or not math.isfinite(low):
+        raise ValueError(f"policy_raw_sector_calibration_thresholds_invalid:{day}")
+    return {
+        "ready": True, "status": "ready", "artifact_path": path.as_posix(), "calibration": calibration,
+        "created_at_utc": archive.get("created_at_utc"),
+        "identity": {"model_version_id": version, "manifest_sha256": hashlib.sha256(source).hexdigest(),
+                     "fit_end": archive.get("data_end_date"), "published_at": published.isoformat(),
+                     "heat_strength_high": high, "heat_strength_low": low},
+    }
+
+
+def build_replay_sector_calibration_timeline(*, plan_dates: Sequence[str]) -> dict[str, JsonDict]:
+    """Resolve the latest archive with a completed, ordered publication before each plan date."""
+    payload = json.loads((RUNTIME_DIR / "sector_env_training_history.json").read_bytes())
+    if not isinstance(payload, list) or not plan_dates:
+        raise ValueError("policy_raw_sector_calibration_history_unavailable")
+    zone = ZoneInfo("Asia/Shanghai")
+    catalog: list[tuple[datetime, str]] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            raise ValueError("policy_raw_sector_calibration_history_invalid")
+        created = datetime.fromisoformat(str(entry.get("created_at_utc") or ""))
+        version = entry.get("model_version_id")
+        if created.tzinfo is None or not isinstance(version, str) or not version:
+            raise ValueError("policy_raw_sector_calibration_history_invalid")
+        catalog.append((created, version))
+    catalog.sort(reverse=True)
+    timeline: dict[str, JsonDict] = {}
+    archives: dict[str, tuple[datetime, JsonDict]] = {}
+
+    def read_archive(*, created: datetime, version: str, day: str) -> tuple[datetime, JsonDict]:
+        if version not in archives:
+            archive = _read_replay_sector_calibration_archive(version=version, day=day)
+            archive_created = datetime.fromisoformat(str(archive.get("created_at_utc") or ""))
+            observed = _dict_value_or_empty(archive, "identity")
+            completed = datetime.fromisoformat(str(observed["published_at"]))
+            if archive_created != created or completed < created:
+                raise ValueError(f"policy_raw_sector_calibration_publication_invalid:{day}")
+            archives[version] = completed, observed
+        return archives[version]
+
+    for day in plan_dates:
+        cutoff = date.fromisoformat(day)
+        for index, (created, version) in enumerate(catalog):
+            if created.astimezone(zone).date() >= cutoff:
+                continue
+            completed, observed = read_archive(created=created, version=version, day=day)
+            # The pointer is written between archive creation and task completion.
+            # If that interval crosses the cutoff, the older archive is not a safe fallback.
+            if completed.astimezone(zone).date() >= cutoff:
+                raise ValueError(f"policy_raw_sector_calibration_publication_crosses_cutoff:{day}")
+            if index + 1 < len(catalog):
+                prev_created, prev_version = catalog[index + 1]
+                prev_completed, _ = read_archive(created=prev_created, version=prev_version, day=day)
+                if prev_completed >= created:
+                    raise ValueError(f"policy_raw_sector_calibration_publications_overlap:{day}")
+            if date.fromisoformat(str(observed["fit_end"])) > cutoff:
+                raise ValueError(f"policy_raw_sector_calibration_fit_after_plan:{day}")
+            timeline[day] = observed
+            break
+        if day not in timeline:
+            raise ValueError(f"policy_raw_sector_calibration_no_archive_before_plan:{day}")
+    return timeline
+
+
+def resolve_replay_sector_calibration_inputs(
+    *, identity: Mapping[str, object], plan_dates: Sequence[str],
+) -> tuple[set[str], dict[str, JsonDict]]:
+    """Read each selected archive once before plan generation or reuse."""
+    seats: set[str] = set()
+    timeline: JsonDict = {}
+    for trader, value in identity.items():
+        if not isinstance(value, Mapping) or value.get("binding_version") != "legacy_runtime_plan_date_v1":
+            continue
+        by_date = _dict_value_or_empty(value, "by_plan_date")
+        if set(value) != {"binding_version", "by_plan_date"} or set(by_date) != set(plan_dates):
+            raise ValueError("policy_raw_sector_calibration_plan_axis_mismatch")
+        if timeline and timeline != by_date:
+            raise ValueError("policy_raw_sector_calibration_plan_sources_mismatch")
+        seats.add(trader)
+        timeline = by_date
+    if not seats:
+        return seats, {}
+
+    snapshots: dict[str, JsonDict] = {}
+    archives: dict[str, JsonDict] = {}
+    zone = ZoneInfo("Asia/Shanghai")
+    for day in plan_dates:
+        row = _dict_value_or_empty(timeline, day)
+        version = row.get("model_version_id")
+        if not isinstance(version, str) or re.fullmatch(r"sector_env_calibration_[0-9_]+", version) is None:
+            raise ValueError(f"policy_raw_sector_calibration_version_invalid:{day}")
+        if version not in archives:
+            archives[version] = _read_replay_sector_calibration_archive(version=version, day=day)
+        snapshot = archives[version]
+        observed = _dict_value_or_empty(snapshot, "identity")
+        if (row != observed or datetime.fromisoformat(str(row["published_at"])).astimezone(zone).date() >= date.fromisoformat(day)
+                or date.fromisoformat(str(row["fit_end"])) > date.fromisoformat(day)):
+            raise ValueError(f"policy_raw_sector_calibration_archive_mismatch:{day}")
+        snapshots[day] = {**snapshot, "model_version_id": version}
+    return seats, snapshots
+
+
+def _verify_replay_plan_sector_source(
+    *, plan_path: Path, snapshot: Mapping[str, object], require_manifest_digest: bool,
+) -> None:
+    diagnostics = _dict_value_or_empty(_read_json_dict(plan_path), "diagnostics")
+    serving = _dict_value_or_empty(_dict_value_or_empty(diagnostics, "trader"), "rl_serving_summary")
+    actual = _dict_value_or_empty(serving, "sector_calibration_binding")
+    expected = _dict_value_or_empty(snapshot, "identity")
+    common = ("model_version_id", "heat_strength_high", "heat_strength_low")
+    adapter = _dict_value_or_empty(diagnostics, "policy_raw_order_adapter")
+    if (any(actual.get(key) != expected[key] for key in common)
+            or (require_manifest_digest and adapter.get("sector_calibration_manifest_sha256") != expected["manifest_sha256"])):
+        raise ValueError(f"policy_raw_replay_plan_sector_source_mismatch:{plan_path.parent.name}:{plan_path.name}")
+
+
 def _rebuild_all_plans_with_current_incumbents(
     *,
     plan_root: Path,
@@ -3376,7 +3580,24 @@ def _rebuild_all_plans_with_current_incumbents(
     replay_generation_base_config: TradingPlanGenerationConfig | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
     replay_market_env_evidence_by_date: Mapping[str, Mapping[str, object]] | None = None,
+    replay_sector_calibration_seats: set[str] | None = None,
+    replay_sector_calibration_by_date: Mapping[str, JsonDict] | None = None,
 ) -> JsonDict:
+    from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+
+    sector_seats = replay_sector_calibration_seats or set()
+    sector_dates = replay_sector_calibration_by_date or {}
+    if sector_seats and (not sector_seats <= set(trader_types) or set(sector_dates) != set(trading_days)
+                         or not _is_policy_raw_evaluation_target_source(evaluation_target_source)):
+        raise ValueError("policy_raw_sector_calibration_rebuild_scope_invalid")
+    if sector_seats and use_resume:
+        for plan_date in trading_days:
+            for trader in sorted(sector_seats):
+                plan_path = plan_path_for(plan_root=plan_root, as_of=date.fromisoformat(plan_date), trader_type=trader)
+                if plan_path.exists():
+                    _verify_replay_plan_sector_source(
+                        plan_path=plan_path, snapshot=sector_dates[plan_date], require_manifest_digest=True,
+                    )
     research_lane_id = (
         "R" if _is_policy_raw_evaluation_target_source(evaluation_target_source) else "F"
     )
@@ -3395,6 +3616,16 @@ def _rebuild_all_plans_with_current_incumbents(
         for item in (resume_execution_days or [])
         if str(item.get("execution_date") or "").strip()
     }
+    for plan_day, execution_day in zip(trading_days[:-1], trading_days[1:], strict=True):
+        resumed_day = rolling_execution_days_by_date.get(execution_day)
+        if resumed_day is None:
+            continue
+        identity = _dict_or_empty(resumed_day.get("execution_input_identity"))
+        plan_set_digest = read_named_seat_replay_plan_set_digest(
+            plan_day_root=plan_root / plan_day, trader_types=trader_types,
+        )
+        if identity.get("plan_set_digest") != plan_set_digest:
+            raise ValueError(f"rolling_research_resume_plan_set_mismatch:{execution_day}")
     policy_raw_adapter_days: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         offline_eval_horizon_override=offline_eval_horizon_override,
@@ -3538,34 +3769,43 @@ def _rebuild_all_plans_with_current_incumbents(
             # inputs are present.  Missing snapshots/accounts must not leave an
             # empty directory that looks like a generated research day.
             day_dir.mkdir(parents=True, exist_ok=True)
-            generate_trading_plan_for_date(
-                as_of_date=day.isoformat(),
-                trader_types=list(trader_types),
-                account_config=account_config,
-                output_dir=str(day_dir).replace("\\", "/"),
-                plan_inputs=build_plan_inputs_for_snapshot(
-                    snapshot_path,
-                    trader_types,
-                    research_experiment_flags={
-                        **(
-                            dict(research_experiment_flags)
-                            if isinstance(research_experiment_flags, Mapping)
-                            else {}
-                        ),
-                        "evaluation_target_source": str(evaluation_target_source),
-                    },
-                ),
-                config=day_replay_plan_generation_config,
-                prefer_governed_output=False,
-                policy_config_override=(
-                    dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
-                ),
-                policy_config_override_source=(
-                    str(trading_policy_override_source or "")
-                    if trading_policy_override is not None
-                    else None
-                ),
-            )
+            day_calibration = sector_dates.get(str(trading_day))
+            with (freeze_sector_env_calibration_snapshot(bound_snapshot=day_calibration)
+                  if day_calibration is not None else nullcontext()):
+                generate_trading_plan_for_date(
+                    as_of_date=day.isoformat(),
+                    trader_types=list(trader_types),
+                    account_config=account_config,
+                    output_dir=str(day_dir).replace("\\", "/"),
+                    plan_inputs=build_plan_inputs_for_snapshot(
+                        snapshot_path,
+                        trader_types,
+                        research_experiment_flags={
+                            **(
+                                dict(research_experiment_flags)
+                                if isinstance(research_experiment_flags, Mapping)
+                                else {}
+                            ),
+                            "evaluation_target_source": str(evaluation_target_source),
+                        },
+                    ),
+                    config=day_replay_plan_generation_config,
+                    prefer_governed_output=False,
+                    policy_config_override=(
+                        dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
+                    ),
+                    policy_config_override_source=(
+                        str(trading_policy_override_source or "")
+                        if trading_policy_override is not None
+                        else None
+                    ),
+                )
+            if day_calibration is not None:
+                for trader in sorted(sector_seats):
+                    _verify_replay_plan_sector_source(
+                        plan_path=plan_path_for(plan_root=plan_root, as_of=day, trader_type=trader),
+                        snapshot=day_calibration, require_manifest_digest=False,
+                    )
             if _is_policy_raw_evaluation_target_source(evaluation_target_source):
                 for trader_type in trader_types:
                     if str(trader_type) == "default":
@@ -3582,6 +3822,10 @@ def _rebuild_all_plans_with_current_incumbents(
                             account_config=account_config,
                             generation_config=day_replay_plan_generation_config,
                             evaluation_target_source=evaluation_target_source,
+                            sector_calibration_manifest_sha256=(
+                                str(_dict_value_or_empty(day_calibration, "identity")["manifest_sha256"])
+                                if day_calibration is not None and trader_type in sector_seats else ""
+                            ),
                         )
                     )
             generated_days += 1
@@ -3710,6 +3954,7 @@ class ProductionAlignedReplayRequest:
     current_incumbents_snapshot_override_path: str | None = None
     trader_rl_serving_registry_override_path: str | None = None
     trajectory_output_dir: str | None = None
+    evaluation_cost_model_snapshot: JsonDict | None = None
     trace_id: str = ""
     parent_trace_id: str = ""
 
@@ -4107,8 +4352,12 @@ def _run_production_aligned_replay_impl(
     request_payload["account_seed_content_digest"] = str(account_seed_digest.get("content_digest") or "")
     results_payload["frozen_replay_input_digests"] = dict(frozen_input_digests)
     replay_generation_base_config: TradingPlanGenerationConfig | None = None
+    frozen_cost_snapshot: JsonDict | None = None
+    frozen_execution_cost_model: ResolvedCostModel | None = None
     frozen_execution_market_snapshots: dict[str, JsonDict] = {}
     replay_market_env_evidence_by_date: dict[str, JsonDict] = {}
+    replay_sector_calibration_seats: set[str] = set()
+    replay_sector_calibration_by_date: dict[str, JsonDict] = {}
     # The selector identity is only validated for formal-current rebuilds, but
     # fairness qualification is assembled for every replay mode below. Keep an
     # explicit facts-only sentinel so historical/off-lane replays cannot reach
@@ -4137,6 +4386,20 @@ def _run_production_aligned_replay_impl(
             frozen_execution_market_snapshots = {}
         else:
             replay_generation_base_config = _load_replay_generation_base_config()
+            if request.evaluation_cost_model_snapshot is not None:
+                frozen_cost_snapshot = resolve_replay_cost_model_snapshot(request.evaluation_cost_model_snapshot)
+                frozen_execution_cost_model = ResolvedCostModel(
+                    commission=cast(float, frozen_cost_snapshot["commission"]),
+                    slippage=cast(float, frozen_cost_snapshot["slippage"]),
+                    model_id=cast(str, frozen_cost_snapshot["model_id"]),
+                    source="frozen_replay_request",
+                )
+                replay_generation_base_config = replace(
+                    replay_generation_base_config,
+                    commission=frozen_execution_cost_model.commission,
+                    slippage=frozen_execution_cost_model.slippage,
+                    cost_model_id=frozen_execution_cost_model.model_id,
+                )
             (
                 shared_execution_condition_identity,
                 frozen_execution_market_snapshots,
@@ -4177,9 +4440,27 @@ def _run_production_aligned_replay_impl(
 
         selection_identity = _dict_value_or_empty(request_payload, "selection_identity")
         try:
-            sector_identity = build_replay_sector_calibration_identity(
-                registry_path=str(serving_registry_path), trader_types=trader_types,
+            from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+
+            requested_sector = _dict_value_or_empty(selection_identity, "sector_calibration")
+            replay_sector_calibration_seats, replay_sector_calibration_by_date = resolve_replay_sector_calibration_inputs(
+                identity=requested_sector, plan_dates=trading_days,
             )
+            first_calibration = replay_sector_calibration_by_date.get(trading_days[0]) if trading_days else None
+            with (freeze_sector_env_calibration_snapshot(bound_snapshot=first_calibration)
+                  if first_calibration is not None else nullcontext()):
+                sector_identity = build_replay_sector_calibration_identity(
+                    registry_path=str(serving_registry_path), trader_types=trader_types,
+                )
+            if replay_sector_calibration_seats:
+                legacy_seats = {
+                    seat for seat, value in sector_identity.items()
+                    if isinstance(value, Mapping) and value.get("binding_version") == "legacy_runtime_snapshot"
+                }
+                if replay_sector_calibration_seats != legacy_seats:
+                    raise ValueError("policy_raw_sector_calibration_seats_mismatch")
+                for seat in legacy_seats:
+                    sector_identity[seat] = requested_sector[seat]
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             out["status"] = "error"
             out["reason"] = "policy_raw_sector_calibration_identity_unavailable"
@@ -4517,6 +4798,8 @@ def _run_production_aligned_replay_impl(
                         if alignment_mode == "formal-current"
                         else None),
                     replay_market_env_evidence_by_date=replay_market_env_evidence_by_date,
+                    replay_sector_calibration_seats=replay_sector_calibration_seats,
+                    replay_sector_calibration_by_date=replay_sector_calibration_by_date,
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -4684,6 +4967,7 @@ def _run_production_aligned_replay_impl(
                         and 25 in horizons
                     ),
                     trader_types=list(trader_types),
+                    expected_cost_snapshot=frozen_cost_snapshot,
                 )
                 if bool(request.use_resume)
                 else {}
@@ -4740,6 +5024,7 @@ def _run_production_aligned_replay_impl(
                         alignment_mode=str(alignment_mode),
                         evaluation_target_source=str(evaluation_target_source),
                         trajectory_output_dir=trajectory_output_dir or None,
+                        frozen_execution_cost_model=frozen_execution_cost_model,
                         frozen_execution_market_snapshots=(frozen_execution_market_snapshots
                             if replay_mode == "rebuild_all_with_current_incumbents"
                             and alignment_mode == "formal-current"
@@ -5007,6 +5292,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         alignment_mode=_kwargs_str(kwargs, "alignment_mode", "historical-baseline"),
         research_experiment_flags=_kwargs_optional_dict(kwargs, "research_experiment_flags"),
         selection_identity=_kwargs_optional_dict(kwargs, "selection_identity"),
+        evaluation_cost_model_snapshot=_kwargs_optional_dict(kwargs, "evaluation_cost_model_snapshot"),
         trading_policy_override_path=_kwargs_optional_str(kwargs, "trading_policy_override_path"),
         offline_eval_report_override_path=_kwargs_optional_str(kwargs, "offline_eval_report_override_path"),
         offline_eval_horizon_override=(

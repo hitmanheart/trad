@@ -9,9 +9,9 @@ logs/
 
 # 缓存目录
 .mypy_cache/
-__pycache__/
-*.pyc
-*.pyo
+**/__pycache__/
+**/*.pyc
+**/*.pyo
 *.pyd
 .Python
 build/
@@ -60,8 +60,8 @@ docker-compose*.yml
 .dockerignore
 
 # 环境文件
-.env
-.env.*
+**/.env
+**/.env.*
 
 # 临时文件
 tmp/
@@ -115,7 +115,7 @@ codex-plan-repro-*/
 *.zip
 !vader_lexicon.zip
 *.tar.gz
-!ta-lib-0.4.0-src.tar.gz
+**/ta-lib-0.4.0-src.tar.gz
 *.tar.bz2
 *.tar
 *.rar

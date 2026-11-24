@@ -13,6 +13,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -601,7 +602,7 @@ def resolve_current_research_fair25d_evidence(
             "selector_activation": selector_activation,
         }
 
-    candidate_mtimes: dict[Path, float] = {}
+    runtime_candidates: dict[Path, tuple[float, JsonDict]] = {}
     patterns = (
         (
             "production_aligned_replay_runtime__research_current_incumbents_policy_raw_fair25d_*_200kacct.json",
@@ -620,16 +621,31 @@ def resolve_current_research_fair25d_evidence(
                     target_source=target_source,
                 ):
                     continue
-                candidate_mtimes[item] = item.stat().st_mtime
+                payload = _read_json_dict_readonly(item)
+                if not payload:
+                    continue
+                finished_at = str(payload.get("finished_at") or "").strip()
+                finished_timestamp = float("-inf")
+                if finished_at:
+                    try:
+                        finished = datetime.fromisoformat(finished_at)
+                        if finished.utcoffset() is not None:
+                            finished_timestamp = finished.timestamp()
+                    except (ValueError, OverflowError, OSError):
+                        pass
+                runtime_candidates[item] = (finished_timestamp, payload)
         except (OSError, ValueError):
             continue
 
     as_of_ymd = _as_yyyymmdd(as_of_date)
     first_rejection: JsonDict | None = None
-    for runtime_path in sorted(candidate_mtimes, key=lambda item: candidate_mtimes[item], reverse=True):
-        runtime_payload = _read_json_dict_readonly(runtime_path)
-        if not runtime_payload:
-            continue
+    selected: JsonDict | None = None
+    selected_window_ymd = ""
+    # Within one evaluated window prefer the recorded completion time. Path
+    # order breaks the remaining tie even after a backup or a copy.
+    for runtime_path, (_, runtime_payload) in sorted(
+        runtime_candidates.items(), key=lambda item: (item[1][0], item[0].as_posix()), reverse=True,
+    ):
         if str(runtime_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
             continue
         if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
@@ -649,6 +665,21 @@ def resolve_current_research_fair25d_evidence(
             continue
         account_root = str(request.get("account_snapshot_root") or "").replace("\\", "/")
         if not account_root:
+            continue
+        bound_replay = _read_bound_research_replay_report(runtime_payload)
+        replay_results = _dict_or_empty(bound_replay[1].get("results")) if bound_replay else {}
+        raw_items = _dict_or_empty(replay_results.get("offline_eval_replay")).get("items")
+        eligible_items: list[tuple[str, JsonDict]] = []
+        if isinstance(raw_items, list):
+            for item in raw_items:
+                row = _dict_or_empty(item)
+                if str(row.get("status") or "").strip().lower() not in {"ok", "success"}:
+                    continue
+                window_ymd = _as_yyyymmdd(row.get("window_end"))
+                if window_ymd > selected_window_ymd and (not as_of_ymd or window_ymd <= as_of_ymd):
+                    eligible_items.append((window_ymd, row))
+        # After a result qualifies, examine only reports that could improve its window.
+        if selected is not None and not eligible_items:
             continue
         recorded_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
         expected_fingerprint = _current_research_fair25d_request_fingerprint(request=request)
@@ -695,7 +726,6 @@ def resolve_current_research_fair25d_evidence(
                     "candidate_pool_time_alignment": candidate_alignment,
                 }
             continue
-        bound_replay = _read_bound_research_replay_report(runtime_payload)
         if bound_replay is None:
             if first_rejection is None:
                 first_rejection = {
@@ -718,7 +748,6 @@ def resolve_current_research_fair25d_evidence(
                     "replay_report_path": replay_path.as_posix(),
                 }
             continue
-        replay_results = _dict_or_empty(replay_payload.get("results"))
         from zservices.trading.replay.index_service import (
             resolve_replay_window_coverage_facts,
         )
@@ -738,18 +767,11 @@ def resolve_current_research_fair25d_evidence(
             required_execution_days=max(0, int(horizon) - 1),
         ):
             continue
-        raw_items = _dict_or_empty(replay_results.get("offline_eval_replay")).get("items")
-        items = list(raw_items) if isinstance(raw_items, list) else []
         effective_plan_root = str(replay_results.get("effective_plan_root") or "").strip()
         if not effective_plan_root:
             continue
-        for item in reversed(items):
-            row = _dict_or_empty(item)
-            if str(row.get("status") or "").strip().lower() not in {"ok", "success"}:
-                continue
+        for window_ymd, row in sorted(eligible_items, key=lambda item: item[0], reverse=True):
             window_end = str(row.get("window_end") or "").strip()
-            if as_of_ymd and _as_yyyymmdd(window_end) > as_of_ymd:
-                continue
             artifacts = _dict_or_empty(row.get("artifacts"))
             report_path_text, report_payload, artifact_view = resolve_offline_eval_artifact_path(
                 artifacts, view="active"
@@ -839,7 +861,7 @@ def resolve_current_research_fair25d_evidence(
             )
             if str(plan_contract.get("status") or "") != "ok":
                 continue
-            return {
+            selected = {
                 "status": "ok",
                 "primary_reason": str(primary_reason),
                 "runtime_path": runtime_path.as_posix(),
@@ -858,6 +880,10 @@ def resolve_current_research_fair25d_evidence(
                 "replay_window_coverage_facts": dict(qualification),
                 "request_fingerprint": recorded_fingerprint,
             }
+            selected_window_ymd = window_ymd
+            break
+    if selected is not None:
+        return selected
     missing_reason = "research_current_incumbents_policy_raw_fair25d_missing" if target_source == POLICY_RAW_TARGET_SOURCE else "research_current_incumbents_fair25d_missing"
     return first_rejection or {
         "status": "missing",

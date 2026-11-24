@@ -628,11 +628,11 @@ def _humanize_market_environment_label(value: object, *, status: object = None) 
     return "未知"
 
 
-def _build_formal_execution_empty_message(*, plan_day: object, snapshot_day: object, order_count: int) -> str:
-    plan_day_text = str(plan_day or "").strip()[:10]
+def _build_formal_execution_empty_message(*, execution_day: object, snapshot_day: object, order_count: int) -> str:
+    execution_day_text = str(execution_day or "").strip()[:10]
     snapshot_day_text = str(snapshot_day or "").strip()[:10]
-    if order_count > 0 and plan_day_text and plan_day_text == snapshot_day_text:
-        return f"{_format_cn_date_label(plan_day_text)}正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
+    if order_count > 0 and snapshot_day_text and execution_day_text > snapshot_day_text:
+        return f"当前账本读取到{_format_cn_date_label(snapshot_day_text)}，预计执行日的成交结果待账本确认。"
     return f"{snapshot_day_text or '当前账户状态日'}没有正式成交。"
 
 
@@ -2940,7 +2940,7 @@ class TradingPlanPage(ZBasePage):
         execution_day = full_plan.get("display_date") or snapshot_day
         snapshot_date_label = _format_cn_date_label(snapshot_day)
         execution_date_label = _format_cn_date_label(execution_day)
-        st.markdown("### 🧩 当前持仓和今日交易计划")
+        st.markdown("### 🧩 当前持仓和所选交易计划")
 
         left, right = st.columns(2)
         with left:
@@ -2968,9 +2968,10 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"来源：`{holdings.get('source_path') or ''}`")
 
         with right:
-            st.markdown(f"#### 今日计划订单（预计执行日） {execution_date_label}")
+            st.markdown(f"#### 计划订单（预计执行日） {execution_date_label}")
             st.caption(
-                f"计划快照日：{snapshot_date_label}。这张表是项目内正式模拟交易指令；将在预计执行日数据就绪后的正式主链节点自动撮合，执行结果写入账户账本。"
+                f"计划快照日：{snapshot_date_label}。本表列出计划中的正式模拟交易指令，实际成交以对应执行日的正式账户账本为准。"
+                "盘后补生成的计划用于账务恢复，前瞻评价需核验盘前证据。"
             )
             if order_rows:
                 display_rows = [
@@ -3036,31 +3037,31 @@ class TradingPlanPage(ZBasePage):
                             if str(prompt).strip():
                                 st.warning(f"{row.get('symbol') or '未知股票'}：{prompt}")
             else:
-                st.info("今天最终订单为空：不买、不卖、不调仓。")
+                st.info("这份计划无买卖订单。")
 
         candidate_snapshot = _resolve_plan_stock_selection_snapshot(full_plan)
         self._render_trader_top3_candidates_summary(
             as_of_date=str(candidate_snapshot.get("as_of_date") or "").strip()
         )
 
-        st.markdown("#### 当日正式成交")
+        fills_day = str(fills.get("execution_date") or "").strip()
+        st.markdown("#### 当前账户正式成交")
         fill_rows = _as_dict_rows(fills.get("rows"))
         if str(fills.get("status") or "") != "ok":
             st.warning(f"正式成交账本不可用：{fills.get('error') or fills.get('status') or 'unknown'}")
         elif fill_rows:
-            st.caption(f"后台正式账本已记录 {len(fill_rows)} 笔成交；逐笔明细默认折叠，展开后查看。")
+            st.caption(f"账本成交日：{_format_cn_date_label(fills_day)}。共 {len(fill_rows)} 笔成交。")
         else:
-            snapshot_day = str(fills.get("execution_date") or "").strip()
             st.caption(
                 "后台正式账本当前没有成交明细："
                 + _build_formal_execution_empty_message(
-                    plan_day=execution_day,
-                    snapshot_day=snapshot_day,
+                    execution_day=execution_day,
+                    snapshot_day=fills_day,
                     order_count=len(order_rows),
                 )
             )
         if fill_rows:
-            with st.expander("查看当日正式成交明细", expanded=False):
+            with st.expander("查看正式成交明细", expanded=False):
                 st.dataframe(
                     [
                         {
@@ -3346,7 +3347,7 @@ class TradingPlanPage(ZBasePage):
             "显示开盘前总览和低频诊断",
             value=False,
             key=f"trading_plan_show_low_priority_sections_{self._plan_section_key_suffix(full_plan)}",
-            help="默认先显示当前持仓、今日最终订单和候选摘要；勾选后再渲染开盘前总览、长期记忆、仓位原因和只读证据。",
+            help="默认先显示当前持仓、计划订单和候选摘要；勾选后再渲染开盘前总览、长期记忆、仓位原因和只读证据。",
         )
         if show_low_priority_sections is True:
             self._render_low_priority_plan_sections(full_plan)

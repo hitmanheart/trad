@@ -28,9 +28,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
-from typing import Protocol, TypedDict, cast
+from math import isfinite
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
+        SharedSeatExit as SharedSeatExit,
+    )
 
 from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
@@ -42,6 +48,7 @@ from zservices.trading.trading_plan_generation_service_modules.trading_plan_gene
     ExecutableOrderRow,
     ExecutableOrdersDiagnostics,
     ExecutableOrdersSummary,
+    project_shared_seat_exits as project_shared_seat_exits,
 )
 from zservices.trading.trading_plan_generation_shared import (
     attach_contract_validation,
@@ -918,11 +925,18 @@ def try_load_local_ohlcv(
         end_date=str(end_date),
         df=df,
     )
-    df = _try_attach_cyq_features_best_effort(
+    enriched = _try_attach_cyq_features_best_effort(
         data_manager=data_manager,
         symbol=str(symbol),
         df=df,
     )
+    if enriched is not df:
+        # The CYQ join can drop attrs without changing the sector columns.
+        from zservices.sector.sector_feature_provider import SECTOR_CALIBRATION_FRAME_ATTR
+
+        if SECTOR_CALIBRATION_FRAME_ATTR in df.attrs:
+            enriched.attrs[SECTOR_CALIBRATION_FRAME_ATTR] = df.attrs[SECTOR_CALIBRATION_FRAME_ATTR]
+    df = enriched
     if df is not None and not getattr(df, "empty", True):
         _set_cached_local_ohlcv(
             data_manager=data_manager,
@@ -971,6 +985,30 @@ def try_get_last_close_price(
     return None
 
 
+def try_get_exact_plan_close(
+    *, data_manager: object, symbol: str, as_of_date: str,
+) -> float | None:
+    """Accept exactly one local daily row with the requested plan identity."""
+    try:
+        frame = cast(_LocalStockDataManagerLike, data_manager).get_stock_data(
+            symbol, start_date=as_of_date, end_date=as_of_date, with_indicators=False,
+        )
+        if not isinstance(frame, pd.DataFrame) or len(frame) != 1 or "close" not in frame.columns:
+            return None
+        requested = as_of_date.replace("-", "")
+        dates = [_as_yyyymmdd(frame[key].iloc[0]) for key in ("date", "trade_date") if key in frame.columns]
+        if "symbol" in frame.columns and str(frame["symbol"].iloc[0]) != symbol:
+            return None
+        if isinstance(frame.index, pd.DatetimeIndex):
+            dates.append(_as_yyyymmdd(frame.index[0]))
+        if not dates or any(value != requested for value in dates):
+            return None
+        value = float(frame["close"].iloc[0])
+        return value if isfinite(value) and value > 0.0 else None
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
+        return None
+
+
 def build_portfolio_snapshot(
     *,
     cfg: TradingPlanGenerationConfig,
@@ -997,6 +1035,8 @@ def build_executable_orders_from_signals(
     risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
     frozen_price_by_symbol: Mapping[str, object] | None = None,
+    shared_seat_exits: Mapping[str, SharedSeatExit] | None = None,
+    policy_gross_exposure_cap: float | None = None,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_order_builder import (
@@ -1012,6 +1052,8 @@ def build_executable_orders_from_signals(
         seat_state_snapshot=dict(seat_state_snapshot) if isinstance(seat_state_snapshot, Mapping) else None,
         risk_hard_limits=dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None,
         enable_rebalance=enable_rebalance,
+        shared_seat_exits=shared_seat_exits,
+        policy_gross_exposure_cap=policy_gross_exposure_cap,
         frozen_price_by_symbol=(
             dict(frozen_price_by_symbol)
             if isinstance(frozen_price_by_symbol, Mapping)

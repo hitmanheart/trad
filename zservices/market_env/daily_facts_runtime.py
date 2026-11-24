@@ -110,6 +110,21 @@ def _validate_market_env_trade_date_coverage(
     }
 
 
+def is_bound_market_env_coverage_missing_tail(diagnostics: Mapping[str, object]) -> bool:
+    """Recognize a nonempty missing suffix of an otherwise valid bound facts read."""
+    missing_days = diagnostics.get("missing_days")
+    actual_end_date = diagnostics.get("actual_end_date")
+    return (
+        diagnostics.get("status") == "bound_trade_date_coverage_invalid"
+        and diagnostics.get("duplicate_days") == 0
+        and diagnostics.get("unexpected_days") == []
+        and isinstance(actual_end_date, str)
+        and isinstance(missing_days, list)
+        and bool(missing_days)
+        and all(isinstance(day, str) and day > actual_end_date for day in missing_days)
+    )
+
+
 def _index_daily_prefix_sha256(*, path: Path, as_of_date: str) -> str:
     """Hash the exact index CSV bytes through the requested trading date."""
     raw = path.read_bytes()
@@ -935,12 +950,15 @@ def resolve_active_market_env_model_context() -> dict[str, object]:
     return {"status": "active_model_pointer_unavailable", "reason": "active_market_env_pointer_missing_or_invalid"}
 
 
-def _load_daily_facts_csv(path: Path) -> pd.DataFrame:
+def _load_daily_facts_csv(path: Path, *, deduplicate: bool = True) -> pd.DataFrame:
     frame = pd.read_csv(path)
     if "trade_date" not in frame.columns:
         raise ValueError(f"market_env_daily_facts_missing_trade_date:{path}")
     frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
-    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date")
+    frame = frame.dropna(subset=["trade_date"])
+    if deduplicate:
+        frame = frame.drop_duplicates(subset=["trade_date"], keep="last")
+    frame = frame.sort_values("trade_date")
     if "market_env_axis_combined_state" in frame.columns:
         state = frame["market_env_axis_combined_state"].astype("string").str.strip()
         frame["market_env_axis_combined_state"] = state.mask(
@@ -1289,6 +1307,7 @@ def ensure_pit_market_env_daily_facts_ready(
     index_symbols: list[str],
     as_of_date: str,
     required_start_date: str | None = None,
+    model_version_id: str = "",
 ) -> dict[str, object]:
     """Inspect PIT cache coverage without reading or changing the active pointer.
 
@@ -1296,9 +1315,22 @@ def ensure_pit_market_env_daily_facts_ready(
     diagnostic semantics. Formal training preflight supplies both bounds so
     the bound loader can prove the complete requested range.
     """
-    context = resolve_market_env_model_context_for_as_of(str(as_of_date or "").strip())
+    requested_version = str(model_version_id or "").strip()
+    cutoff = str(as_of_date or "").strip()
+    if requested_version:
+        context = resolve_market_env_model_context(requested_version)
+        if context.get("status") == "ready":
+            try:
+                fit_end = date.fromisoformat(str(context.get("model_training_sample_end_date") or ""))
+                context_matches = context.get("model_version_id") == requested_version
+                if not context_matches or fit_end > date.fromisoformat(cutoff):
+                    context["status"] = "bound_market_env_model_not_point_in_time"
+            except ValueError:
+                context["status"] = "bound_market_env_model_not_point_in_time"
+    else:
+        context = resolve_market_env_model_context_for_as_of(cutoff)
     if str(context.get("status") or "") != "ready":
-        return {"success": False, "status": str(context.get("status") or "unavailable"), **context}
+        return {"success": False, **context, "status": str(context.get("status") or "unavailable")}
     version_id = str(context.get("model_version_id") or "").strip()
     targets = [str(symbol).strip() for symbol in (index_symbols or []) if str(symbol).strip()]
     files_by_index_symbol: dict[str, object] = {}
@@ -1310,6 +1342,7 @@ def ensure_pit_market_env_daily_facts_ready(
                 model_version_id=version_id,
                 required_start_date=str(required_start_date).strip(),
                 required_end_date=str(as_of_date),
+                validate_trade_date_coverage=bool(requested_version),
             )
         else:
             bound_frame, diag = load_bound_market_env_daily_facts_frame(
@@ -1319,6 +1352,7 @@ def ensure_pit_market_env_daily_facts_ready(
             )
         if (
             str(diag.get("status") or "") == "ready"
+            and not requested_version
             and str(required_start_date or "").strip()
             and isinstance(bound_frame.index, pd.DatetimeIndex)
         ):
@@ -1577,6 +1611,7 @@ def load_bound_market_env_daily_facts_frame(
     path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{index_symbol}__{version_id}.csv"
     scoped_frames = _BOUND_FACTS_FRAMES.get()
     scoped_frame = scoped_frames.get(path.resolve()) if scoped_frames is not None else None
+    check_coverage = validate_trade_date_coverage and bool(required_start_date or required_end_date)
     if scoped_frame is not None:
         frame = scoped_frame.copy(deep=True).reset_index()
     else:
@@ -1587,7 +1622,7 @@ def load_bound_market_env_daily_facts_frame(
                 "path": str(path).replace("\\", "/"),
             }
         try:
-            frame = _load_daily_facts_csv(path)
+            frame = _load_daily_facts_csv(path, deduplicate=not check_coverage)
         except (OSError, pd.errors.ParserError, UnicodeDecodeError, TypeError, ValueError) as exc:
             return pd.DataFrame(), {
                 "status": "bound_data_file_invalid",
@@ -1670,13 +1705,14 @@ def load_bound_market_env_daily_facts_frame(
             required_start_date=str(start_ts.date()) if start_ts is not None else None,
             required_end_date=str(end_ts.date()) if end_ts is not None else None,
         )
-        if validate_trade_date_coverage and (start_ts is not None or end_ts is not None)
+        if check_coverage
         else {"status": "unchecked_without_requested_range"}
     )
-    if validate_trade_date_coverage and (start_ts is not None or end_ts is not None) and str(coverage.get("status") or "") != "ready":
+    if check_coverage and str(coverage.get("status") or "") != "ready":
         return pd.DataFrame(), {
             **coverage,
             "status": "bound_trade_date_coverage_invalid",
+            "actual_end_date": str(pd.Timestamp(scoped.index.max()).date()),
             "model_version_id": version_id,
             "path": str(path).replace("\\", "/"),
         }

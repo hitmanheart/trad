@@ -10,8 +10,9 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.preflight.ai_trading_decision_exchange_service import (
@@ -35,6 +36,7 @@ from zservices.trading.named_seat_order_execution import (
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
     load_unified_a_execution_receipt,
+    validate_rolling_research_account_snapshot_provenance,
 )
 from zservices.trading.trade_gate_offline_compare_service import compute_basic_metrics
 from zservices.trading.trading_plan_offline_evaluation_service import avg_nav
@@ -51,6 +53,7 @@ FORWARD_EVALUATION_SCHEMA_VERSION = "ai_trading_decision_forward_evaluation_v1"
 DEFAULT_FORMAL_ACCOUNT_ROOT = Path("runtime_data/accounting")
 _TRADERS = tuple(str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 _LANES = ("F", "R", "A")
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 _PREREGISTERED_LIMITS: dict[str, tuple[float, float, float, float]] = {
     "stable": (0.004822, 0.011226, 0.032690, 0.041180),
     "trend": (0.005115, 0.037826, 0.129441, 0.140272),
@@ -336,6 +339,16 @@ def _snapshot_value(snapshot: Mapping[str, object], trader: str | None) -> tuple
     return float(value), float(sum(float(item or 0.0) for item in market_values))
 
 
+def _ledger_fill_fee(value: object) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        fee = _finite_float(value)
+    except OverflowError:
+        return None
+    return fee if fee is not None and fee >= 0.0 else None
+
+
 def _load_fill_events(account_root: Path, outcome_days: set[str], trader: str | None) -> JsonRows:
     path = account_root / "account_events.jsonl"
     if not path.is_file():
@@ -366,7 +379,7 @@ def _load_fill_events(account_root: Path, outcome_days: set[str], trader: str | 
                 "quantity": float(quantity),
                 "price": float(price),
                 "notional": float(abs(quantity * price)),
-                "fees_total": float(_finite_float(payload.get("fees_total")) or 0.0),
+                "fees_total": _ledger_fill_fee(payload.get("fees_total")),
             }
         )
     return rows
@@ -465,6 +478,7 @@ def _a_execution_evidence(
 
     receipt: JsonDict | None = None
     receipt_error: str | None = None
+    snapshot_error: str | None = None
     if execution_allowed and receipt_observed:
         try:
             receipt = load_unified_a_execution_receipt(
@@ -492,8 +506,20 @@ def _a_execution_evidence(
         status = "execution_receipt_observed"
         valid = True
     elif expected_order_count == 0:
-        status = "not_required_no_orders"
-        valid = True
+        # A historical cash carry may predate receipts. A snapshot that still
+        # references a missing ledger event cannot prove that carry.
+        snapshot = _read_json(account_root / "account_snapshot_history" / f"{outcome_day}_account_snapshot.json")
+        if snapshot is None or snapshot.get("status") != "ok":
+            snapshot_error = "account_snapshot_invalid"
+        else:
+            try:
+                snapshot_error = validate_rolling_research_account_snapshot_provenance(
+                    account_root=account_root, snapshot=snapshot, as_of_date=outcome_day, lane_id="A",
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                snapshot_error = str(exc) or "account_snapshot_provenance_unavailable"
+        valid = snapshot_error is None
+        status = "not_required_no_orders" if valid else "invalid_execution_snapshot"
     elif matched_fill_count > 0:
         status = "matched_fill_observed"
         valid = True
@@ -515,6 +541,8 @@ def _a_execution_evidence(
         evidence["execution_boundary_reason"] = timing_error
     if receipt_error is not None:
         evidence["execution_boundary_reason"] = receipt_error
+    if snapshot_error is not None:
+        evidence["execution_boundary_reason"] = snapshot_error
     return evidence, execution_allowed
 
 
@@ -653,6 +681,8 @@ def _f_a_market_evidence_error(
             execution_allowed=True, fills=fills,
         )
         a_fills = _load_fill_events(a_account, {day}, None)
+        if any(fill.get("fees_total") is None for fill in a_fills):
+            return f"ai_forward_evaluation_cost_evidence_invalid:{day}:a_fill_fee_invalid"
         a_symbols = _market_symbols_for_outcome(
             account=a_account, plan=a_plan, plan_day=plan_day, day=day,
             execution_allowed=a_allowed, fills=a_fills,
@@ -669,7 +699,7 @@ def _f_a_market_evidence_error(
             if a_quantity_version != f_quantity_version:
                 return prefix + "buy_quantity_contract_mismatch"
         markets: list[JsonDict] = []
-        if f_symbols:
+        if f_symbols or "execution_market_snapshot" in receipt or "execution_input_identity" in receipt:
             market_raw = receipt.get("execution_market_snapshot")
             identity = _dict_or_empty(receipt.get("execution_input_identity"))
             if not isinstance(market_raw, Mapping):
@@ -689,7 +719,8 @@ def _f_a_market_evidence_error(
                 fill.get("execution_input_digest") != identity.get("digest") for fill in fills
             ):
                 return prefix + "formal_execution_binding_invalid"
-            markets.append(frozen)
+            if f_symbols:
+                markets.append(frozen)
         if a_symbols:
             if not a_allowed:
                 return prefix + "a_carry_forward_market_unbound"
@@ -719,13 +750,13 @@ def _f_a_execution_condition_evidence_error(
     *, project: Path, research: Path, formal: Path,
     selections: Sequence[Mapping[str, object]],
 ) -> str | None:
-    """Check inherited NAV costs and actual frozen market inputs without writes."""
+    """Check inherited F plan timing, costs, and frozen market inputs without writes."""
     if not selections:
         return None
     epoch = _read_json(formal / "account_epoch.json") or {}
     epoch_id = str(epoch.get("epoch_id") or "")
     receipts: dict[str, JsonRows] = {}
-    fills: dict[str, JsonRows] = {}
+    fill_events: dict[str, JsonRows] = {}
     plans: dict[str, JsonDict] = {}
     costs: dict[str, tuple[str, float, float]] = {}
     try:
@@ -734,13 +765,14 @@ def _f_a_execution_condition_evidence_error(
                 continue
             event = _dict_or_empty(json.loads(line))
             payload = _dict_or_empty(event.get("payload"))
-            if payload.get("source_scope") != "official_team_plan":
-                continue
             day = str(payload.get("source_execution_date") or "")
-            if event.get("type") == "execution_receipt":
+            if event.get("type") == "fill":
+                # Metrics consume the event date. Check it and the claimed date.
+                event_day = str(event.get("event_time") or "")[:10]
+                for reported_day in {day, event_day} - {""}:
+                    fill_events.setdefault(reported_day, []).append(event)
+            elif event.get("type") == "execution_receipt" and payload.get("source_scope") == "official_team_plan":
                 receipts.setdefault(day, []).append(payload)
-            elif event.get("type") == "fill":
-                fills.setdefault(day, []).append(payload)
     except (OSError, ValueError):
         return "ai_forward_evaluation_cost_evidence_invalid:formal_events_unavailable"
     for selection in selections:
@@ -770,14 +802,29 @@ def _f_a_execution_condition_evidence_error(
             f_plan = _dict_or_empty(json.loads(content))
         except (OSError, ValueError):
             return prefix + "formal_plan_source_invalid"
-        if _dict_or_empty(f_plan.get("plan_metadata")).get("as_of_date") != plan_day:
+        plan_metadata = _dict_or_empty(f_plan.get("plan_metadata"))
+        if plan_metadata.get("as_of_date") != plan_day:
             return prefix + "formal_receipt_identity_invalid"
-        for fill in fills.get(day, []):
-            if any(fill.get(key) != receipt.get(key) for key in (
+        timing_prefix = f"ai_forward_evaluation_formal_plan_open_timing:{day}:"
+        try:
+            generated_at = datetime.fromisoformat(str(plan_metadata.get("generated_at") or ""))
+            market_open = datetime.combine(date.fromisoformat(day), time(9, 30), _SHANGHAI_TZ)
+            if generated_at.utcoffset() is None:
+                return timing_prefix + "unavailable"
+            if generated_at >= market_open:
+                return timing_prefix + "not_ready_before_open"
+        except (ValueError, OverflowError):
+            return timing_prefix + "unavailable"
+        for event in fill_events.get(day, []):
+            fill = _dict_or_empty(event.get("payload"))
+            if str(event.get("event_time") or "")[:10] != day or any(fill.get(key) != receipt.get(key) for key in (
+                "source_scope",
                 "source_epoch_id", "source_plan_date", "source_execution_date",
                 "source_plan_path", "source_plan_sha256", "execution_semantics",
             )):
                 return prefix + "formal_receipt_identity_invalid"
+            if _ledger_fill_fee(fill.get("fees_total")) is None:
+                return prefix + "formal_fill_fee_invalid"
         f_cost = _declared_cost_model(f_plan)
         if f_cost is None:
             return prefix + "cost_model_invalid"
@@ -800,7 +847,8 @@ def _f_a_execution_condition_evidence_error(
         day = str(selection.get("execution_date") or "")
         market_error = _f_a_market_evidence_error(
             selection=selection, receipt=receipts[day][0], f_plan=plans[day],
-            fills=fills.get(day, []), research=research, formal=formal, f_cost=costs[day],
+            fills=[_dict_or_empty(event.get("payload")) for event in fill_events.get(day, [])],
+            research=research, formal=formal, f_cost=costs[day],
         )
         if market_error is not None:
             return market_error
@@ -850,6 +898,7 @@ def _lane_metrics(
     tail = sorted(daily_returns)[:tail_count] if tail_count else []
     average_nav = avg_nav(history) or 0.0
     turnover_notional = sum(_finite_float(row.get("notional")) or 0.0 for row in fills)
+    fees = [_ledger_fill_fee(row.get("fees_total")) for row in fills]
     return {
         "metric_source": "trade_gate_offline_compare_service.compute_basic_metrics+account_fill_facts",
         "total_return_after_fee": float(_finite_float(basic.get("total_return")) or 0.0),
@@ -859,7 +908,7 @@ def _lane_metrics(
         "worst_day_return": min(daily_returns) if daily_returns else None,
         "cvar_20": float(sum(tail) / len(tail)) if tail else None,
         "positive_day_rate": (float(sum(1 for item in daily_returns if item > 0.0) / len(daily_returns)) if daily_returns else None),
-        "fees_total": float(sum(_finite_float(row.get("fees_total")) or 0.0 for row in fills)),
+        "fees_total": None if None in fees else float(sum(fee for fee in fees if fee is not None)),
         "turnover_notional": float(turnover_notional),
         "turnover_ratio": float(turnover_notional / average_nav) if average_nav > 0.0 else None,
         "trade_count": len(fills),

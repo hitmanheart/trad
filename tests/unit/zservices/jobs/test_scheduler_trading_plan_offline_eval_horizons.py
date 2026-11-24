@@ -280,7 +280,7 @@ def test_fair25d_freshness_reuses_canonical_resolver_rejection(
         },
     )
 
-    result = _find_latest_research_current_incumbents_fair25d()
+    result = _find_latest_research_current_incumbents_fair25d(as_of_date="2026-07-03")
 
     assert result["status"] == "rejected"
     assert result["reason"] == "research_fair25d_current_incumbents_fingerprint_mismatch"
@@ -315,7 +315,7 @@ def test_fair25d_freshness_keeps_scheduler_specific_snapshot_scope_guard(
         },
     )
 
-    result = _find_latest_research_current_incumbents_fair25d()
+    result = _find_latest_research_current_incumbents_fair25d(as_of_date="2026-07-03")
 
     assert result["status"] == "rejected"
     assert result["reason"] == "research_fair25d_requires_isolated_current_selector_snapshots"
@@ -606,6 +606,48 @@ def test_fair25d_baseline_refresh_waits_for_prospective_current_selector_window(
     assert plan["reason"] == "current_selector_prospective_window_insufficient"
     assert plan["prospective_trading_days_count"] == 10
     assert plan["required_generation_days"] == 26
+
+
+def test_fair25d_baseline_refresh_ignores_reports_after_task_cutoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _patch_selector_activation(monkeypatch)
+    runtime_path = tmp_path / "current_runtime.json"
+    runtime_path.write_text(json.dumps({"request": {
+        "window_sampling": "latest_only",
+        "snapshot_root": "runtime_data/research_current_selector_snapshots/current",
+    }}), encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            return [day for day in (f"2026-07-{n:02d}" for n in range(1, 32))
+                    if start_date <= day <= end_date]
+
+    def resolve_at_cutoff(*, as_of_date: str, **_: object) -> dict[str, object]:
+        if as_of_date < "2026-07-31":
+            return {"status": "missing"}
+        return {"status": "ok", "window_end": "2026-07-31", "runtime_path": runtime_path.as_posix()}
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
+        resolve_at_cutoff,
+    )
+    for cutoff, should_generate in (("2026-07-30", True), ("2026-07-31", False)):
+        task = DataUpdateTask(
+            task_id="fair25d-cutoff",
+            task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+            priority=TaskPriority.NORMAL,
+            metadata={"as_of_date": cutoff},
+        )
+        plan = _build_fair25d_baseline_refresh_plan(task=task)
+        assert plan["should_generate"] is should_generate
+        if should_generate:
+            assert plan["window_end"] == cutoff
+        else:
+            assert plan["research_window_end"] == cutoff
+            assert plan["research_lag_trading_days"] == 0
 
 
 def test_fair25d_baseline_refresh_stops_before_account_or_replay_when_selector_snapshots_fail(

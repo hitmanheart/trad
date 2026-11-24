@@ -11,7 +11,7 @@ import logging
 import pandas as pd
 import pytest
 
-from news.loaders.baidu_economic_loader import BaiduEconomicLoader
+from news.loaders import get_baidu_economic_loader
 from news.loaders.base_news_loader import BaseNewsLoader, NewsRows
 from news.loaders.eastmoney_news_loader import EastMoneyNewsLoader
 
@@ -47,23 +47,14 @@ def test_base_news_loader_annotations_are_not_open_any() -> None:
     assert BaseNewsLoader.validate_news_data.__annotations__["return"] == NewsRows
 
 
-def test_baidu_economic_loader_logs_error_and_falls_back_on_failure(
-    monkeypatch: pytest.MonkeyPatch,
+def test_retained_baidu_loader_reports_unavailable_without_fabricating_news(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    loader = BaiduEconomicLoader()
+    loader = get_baidu_economic_loader()()
+    caplog.set_level(logging.WARNING)
 
-    def _raise() -> pd.DataFrame:
-        raise RuntimeError("baidu-down")
-
-    monkeypatch.setattr("news.loaders.baidu_economic_loader.ak.news_economic_baidu", _raise)
-    caplog.set_level(logging.ERROR)
-
-    out = loader.fetch_news_data(limit=2)
-
-    assert len(out) == 2
-    assert out[0]["source"] == loader.source_name
-    assert "从百度经济热点获取经济热点失败: baidu-down, 使用备选方案" in caplog.text
+    assert loader.fetch_policy_news(limit=2) == []
+    assert "百度经济热点来源已停用，无可用数据" in caplog.text
 
 
 def test_eastmoney_news_loader_logs_warning_for_empty_dataframe(

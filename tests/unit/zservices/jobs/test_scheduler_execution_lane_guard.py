@@ -309,8 +309,10 @@ def test_retry_scheduling_persists_pending_state_before_timer(
     assert scheduler.persisted == 2
 
 
+@pytest.mark.parametrize("failed_type", [DataType.CYQ_PERF, DataType.STOCK_TECHNICAL])
 def test_retry_scope_targets_complete_blocking_daily_types_and_forces_download(
     monkeypatch: pytest.MonkeyPatch,
+    failed_type: DataType,
 ) -> None:
     task = DataUpdateTask(
         task_id="retry-targeted-daily",
@@ -320,10 +322,10 @@ def test_retry_scope_targets_complete_blocking_daily_types_and_forces_download(
         error_message="daily_data_collection_incomplete: date=2026-09-11; failed_types=1",
         metadata={
             "download_mode": "daily",
-            "data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
+            "data_types": [failed_type.value, DataType.THS_DAILY.value],
             "data_collection": {
-                "selected_data_types": [DataType.CYQ_PERF.value, DataType.THS_DAILY.value],
-                "blocking_failed_types": [DataType.CYQ_PERF.value],
+                "selected_data_types": [failed_type.value, DataType.THS_DAILY.value],
+                "blocking_failed_types": [failed_type.value],
                 "success": False,
             },
         },
@@ -343,11 +345,11 @@ def test_retry_scope_targets_complete_blocking_daily_types_and_forces_download(
     monkeypatch.setattr(runner.threading, "Timer", _Timer)
 
     assert runner._handle_task_retry(_runner_host(scheduler), task) is True
-    assert task.metadata["data_types"] == [DataType.CYQ_PERF.value]
+    assert task.metadata["data_types"] == [failed_type.value]
     assert task.metadata["force_download"] is True
     data_collection = task.metadata["data_collection"]
     assert isinstance(data_collection, dict)
-    assert data_collection["retry_scope"] == [DataType.CYQ_PERF.value]
+    assert data_collection["retry_scope"] == [failed_type.value]
     assert data_collection["retry_scope_source"] == "blocking_failed_types"
     assert len(timers) == 1
 

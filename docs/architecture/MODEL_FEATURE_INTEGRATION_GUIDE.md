@@ -308,10 +308,10 @@
       - `ths_index / ths_member`：当时只有 `20260301`、`20260308` 两份全量快照，不能当成完整历史链
   - 当天补数实测结论（2026-03-26，必须记住）
     - `ths_daily`
-      - 已通过正式工具 `tools/diagnostics/backfill_missing_date_snapshots.py` 补齐 `20221116 -> 20260323` 全部缺口
+      - 当时通过现已弃用的 `tools/diagnostics/backfill_missing_date_snapshots.py` 补齐 `20221116 -> 20260323` 全部缺口
       - 实测结果：`292/292` 成功，当前窗口内缺口为 `0`
     - `moneyflow_ind_ths / moneyflow_cnt_ths`
-      - 已按同一正式工具尝试补齐 `20221116 -> 20260323` 全窗口缺口
+      - 当时用同一脚本尝试补齐 `20221116 -> 20260323` 全窗口缺口
       - 实测结果：两类都出现 `445/445` 的 `empty provider result`
       - 人话：当前缺的这段历史，不是本地存储路径错了，而是上游接口在这些日期直接不给数据
       - 当前可确认口径：

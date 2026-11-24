@@ -11,7 +11,7 @@
 
 安全约束：
 - 默认 in-place 写回，但会在 backup_dir 中保存原文件副本（便于回滚）。
-- 遇到不确定/无法迁移的文件 fail-fast（跳过写入并计数），不会写入半成品。
+- 缺少入选标的原始评分时保留整个快照。无法迁移的文件计入错误，命令退出码为 2。
 - 纯本地，不访问外网。
 
 运行建议（避免生成 __pycache__）：
@@ -100,9 +100,11 @@ def _convert_trader_payload_scores_to_v2(payload: dict[str, Any]) -> tuple[dict[
             for sym in selected_symbols:
                 if sym not in score_by_symbol:
                     missing_syms.append(sym)
-                    aligned.append(0.0)
                 else:
                     aligned.append(float(score_by_symbol[sym]))
+
+            if missing_syms:
+                raise ValueError("legacy_scores_missing_selected_symbols")
 
             new_payload = dict(payload)
             new_payload["scores"] = list(aligned)
@@ -241,6 +243,8 @@ def main() -> None:
             "facts_only": True,
         },
     )
+    if stats.errors:
+        raise SystemExit(2)
 
 
 if __name__ == "__main__":

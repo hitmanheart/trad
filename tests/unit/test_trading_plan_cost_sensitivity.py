@@ -10,6 +10,7 @@ import importlib.util
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,8 +42,13 @@ def test_cost_sensitivity_uses_lot_adjusted_participation_and_no_write_evaluator
         ),
         encoding="utf-8",
     )
+    later_plan_dir = plan_root / "2026-01-05"
+    later_plan_dir.mkdir()
+    (later_plan_dir / "trading_plan_final.json").write_bytes(
+        (plan_dir / "trading_plan_final.json").read_bytes()
+    )
     calendar = tmp_path / "calendar.csv"
-    calendar.write_text("cal_date,is_open\n20260102,1\n20260105,1\n", encoding="utf-8")
+    calendar.write_text("cal_date,is_open\n20260102,1\n20260105,1\n20260106,1\n", encoding="utf-8")
     daily_root = tmp_path / "daily"
     daily_root.mkdir()
     (daily_root / "000001.SZ_stock_daily.csv").write_text(
@@ -75,15 +81,19 @@ def test_cost_sensitivity_uses_lot_adjusted_participation_and_no_write_evaluator
         plan_root=plan_root,
         calendar_path=calendar,
         daily_root=daily_root,
+        window_end="2026-01-02",
         trader_types=["default"],
         horizons=[1],
         evaluator=fake_evaluator,
     )
 
     liquidity = payload["liquidity_facts"]
+    assert liquidity["inventory"]["plan_days"] == 1
+    assert liquidity["inventory"]["orders_total"] == 1
     assert liquidity["coverage"]["orders_with_t_plus_1_daily_bar"] == 1
     assert liquidity["participation_rate_bps"]["p50"] == 1000 / (100 * 100) * 10000
     assert len(calls) == 3
+    assert all(call["window_end"] == "2026-01-02" for call in calls)
     assert all(call["write"] is False for call in calls)
     assert all(call["pandera_enabled"] is False for call in calls)
     assert all(call["trajectory_output_dir"] is None for call in calls)
@@ -93,8 +103,13 @@ def test_cost_sensitivity_uses_lot_adjusted_participation_and_no_write_evaluator
     assert metrics["volatility"] == 0.1
 
 
-def test_cost_sensitivity_reads_trader_scoped_replay_plan(tmp_path: Path) -> None:
+def test_cost_sensitivity_reads_trader_scoped_replay_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
+    from zservices.trading import trading_plan_offline_evaluation_service as offline_eval
+
+    monkeypatch.setattr(offline_eval, "get_calendar_service", lambda: SimpleNamespace(is_trading_day=lambda _: True))
     plan_root = tmp_path / "plans"
     plan_dir = plan_root / "2026-01-02"
     plan_dir.mkdir(parents=True)
@@ -120,8 +135,14 @@ def test_cost_sensitivity_reads_trader_scoped_replay_plan(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    def evaluator(**_: object) -> Mapping[str, object]:
+    evaluated_windows: list[object] = []
+
+    def evaluator(**kwargs: object) -> Mapping[str, object]:
+        evaluated_windows.append(kwargs["window_end"])
+        if len(evaluated_windows) == 1:
+            (plan_root / "2026-01-05").mkdir()
         return {
+            "window_end": kwargs["window_end"],
             "results": {
                 "stable__1": {
                     "trader_type": "stable",
@@ -141,6 +162,9 @@ def test_cost_sensitivity_reads_trader_scoped_replay_plan(tmp_path: Path) -> Non
     )
 
     inventory = payload["liquidity_facts"]["inventory"]
+    assert payload["status"] == "ok"
+    assert payload["inputs"]["window_end"] == "2026-01-02"
+    assert evaluated_windows == ["2026-01-02"] * 3
     assert inventory["orders_total"] == 1
     assert payload["liquidity_facts"]["coverage"]["orders_with_t_plus_1_daily_bar"] == 1
 
@@ -155,6 +179,7 @@ def test_cost_sensitivity_reads_trader_scoped_replay_plan(tmp_path: Path) -> Non
         ("missing_trader", "partial", False),
         ("missing_metric", "unavailable", False),
         ("nonfinite", "unavailable", False),
+        ("window_drift", "partial", False),
         ("unknown_trader", "unavailable", False),
         ("single_scenario", "ok", False),
         ("duplicate_slippage", "ok", False),
@@ -186,6 +211,7 @@ def test_cost_sensitivity_reports_actual_evidence_availability(
             metrics["max_drawdown"] = float("nan")
         trader = "unknown" if case == "unknown_trader" else "stable"
         return {
+            "window_end": "2026-01-05" if case == "window_drift" and kwargs["slippage"] == 0.0005 else "2026-01-02",
             "results": {
                 "stable__25": {"trader_type": trader, "horizon": 25, "candidate": {"metrics": metrics}}
             }
@@ -200,11 +226,12 @@ def test_cost_sensitivity_reports_actual_evidence_availability(
         bps = []
     payload = module.build_cost_sensitivity_report(
         plan_root=root, calendar_path=calendar, daily_root=daily, horizons=[25],
+        window_end="2026-01-02",
         trader_types=["stable", "trend"] if case == "missing_trader" else ["stable"],
         slippage_bps=bps, evaluator=evaluator,
     )
     assert payload["status"] == expected_status
-    claim = "同一正式 offline_eval 语义下，不同恒定滑点假设对回测指标的敏感性。"
+    claim = "按同一批计划目标信号重新模拟撮合，比较不同恒定滑点假设对回测指标的影响。"
     boundary = payload["conclusion_boundary"]
     assert (claim in boundary["supported_by_data"]) is sensitivity_supported
     assert (claim in boundary["not_supported_by_data"]) is not sensitivity_supported

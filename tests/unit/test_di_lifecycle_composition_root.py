@@ -39,6 +39,7 @@ from zservices.data.download_facade import (
     DataDownloadFacade,
     clear_configured_unified_data_download_service_for_tests,
 )
+from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 from zservices.data.gap_analysis_service import (
     GapAnalysisService,
     clear_configured_gap_analysis_service_for_tests,
@@ -103,7 +104,8 @@ def test_composition_root_owns_lifecycle_service_registration() -> None:
     assert get_data_baseline_service() is container.resolve(DataBaselineService)
     assert get_gap_analysis_service() is container.resolve(GapAnalysisService)
     assert get_unified_data_status_service() is container.resolve(UnifiedDataStatusService)
-    assert DataDownloadFacade().get_service() is container.resolve(UnifiedDataDownloadService)
+    with patch.object(TushareDownloadHandler, "initialize_tushare_loader", return_value=None):
+        assert DataDownloadFacade().get_service() is container.resolve(UnifiedDataDownloadService)
     assert get_web_service() is container.resolve(DataDownloadWebService)
     assert get_ui_data_operation_service() is container.resolve(IDataOperationService)
     assert DataOperationService(manager_name="legacy_ui") is container.resolve(IDataOperationService)

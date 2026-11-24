@@ -102,6 +102,45 @@ def test_cleanup_model_assets_refuses_when_research_manifest_references_candidat
     assert oldest_run.relative_to(tmp_path).as_posix() in stale_paths
 
 
+def test_cleanup_model_assets_preserves_prequential_group_referenced_by_job(tmp_path: Path) -> None:
+    runtime = tmp_path / "runtime_data"
+    evidence_root = runtime / "stock_selector_prequential_oos"
+    evidence = evidence_root / "study__prequential_oos__lookahead_6d"
+    unrelated_group = evidence_root / "study__prequential_oos__lookahead_13d"
+    newer_groups = [evidence_root / f"newer_{index}" for index in range(4)]
+    for index, path in enumerate([evidence, unrelated_group, *newer_groups]):
+        _write_json(path / "run_state__snapshot_demo.json", {"status": "completed"})
+        os.utime(path, (1000 + index, 1000 + index))
+    index_path = runtime / "tmp" / "retention.json"
+    _write_json(index_path, build_index(tmp_path))
+    _write_json(
+        runtime / "research_runner" / "jobs" / "retryable-study.json",
+        {
+            "status": "failed",
+            "task": {
+                "task_type": "lgbm_weekly_training",
+                "metadata": {
+                    "research_only_oos": True,
+                    "research_run_id": "study",
+                    "trader_types": ["opportunistic"],
+                    "label_lookahead_by_trader": {"opportunistic": 6, "stable": 13},
+                },
+            },
+        },
+    )
+
+    receipt = execute_cleanup(
+        project_root=tmp_path,
+        retention_index_path=index_path,
+        receipt_path=runtime / "tmp" / "cleanup.json",
+        apply=False,
+    )
+
+    assert receipt["status"] == "refused_stale_index"
+    assert receipt["stale_or_reclassified_paths"] == [evidence.relative_to(tmp_path).as_posix()]
+    assert receipt["deleted"] == []
+
+
 def test_cleanup_model_assets_refuses_when_replay_report_references_candidate(tmp_path: Path) -> None:
     index_path, oldest_run = _build_candidate_index(tmp_path)
     _write_json(

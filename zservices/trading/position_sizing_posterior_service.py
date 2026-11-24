@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -32,10 +31,6 @@ from zservices.trading.offline_eval_history_source_policy import (
     resolve_offline_eval_artifact_identity,
     summarize_offline_eval_history_sources,
 )
-
-RUNTIME_DIR = Path("runtime_data")
-OUT_LAST = RUNTIME_DIR / "position_sizing_posterior_last.json"
-OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_posterior_history"
 
 JsonDict = dict[str, object]
 
@@ -330,6 +325,8 @@ def generate_position_sizing_posterior_report(
     inputs: PositionSizingPosteriorInputs,
     write: bool = False,
 ) -> JsonDict:
+    if write:
+        raise ValueError("legacy_global_position_sizing_posterior_write_retired")
     history_root = str(inputs.offline_eval_history_dir or "").strip()
     if not history_root:
         raise ValueError("isolated_offline_eval_history_dir_required")
@@ -689,25 +686,10 @@ def generate_position_sizing_posterior_report(
         },
     }
 
-    if write:
-        write_position_sizing_posterior_ssot(payload=out)
     return out
-
-
-def write_position_sizing_posterior_ssot(*, payload: JsonDict) -> None:
-    """Write retired global latest/history for explicit compatibility only."""
-    OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-    governed = _dict_at(payload, "governed")
-    paper = _dict_at(payload, "paper")
-    window_end = str(governed.get("window_end_latest") or paper.get("window_end_latest") or "")
-    run_id = str(payload.get("generated_at") or "na").replace(":", "").replace("-", "")[:12]
-    out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_position_sizing_posterior.json"
-    OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    out_hist.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 __all__ = [
     "PositionSizingPosteriorInputs",
     "generate_position_sizing_posterior_report",
-    "write_position_sizing_posterior_ssot",
 ]

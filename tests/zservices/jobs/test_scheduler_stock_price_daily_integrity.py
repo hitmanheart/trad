@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,7 +49,10 @@ class _StubWebService:
         data_types: list[Any] | None = None,
         force: bool = False,
         post_process_symbol: bool = True,
+        check_cancelled=None,
     ) -> dict[str, Any]:
+        if check_cancelled is not None:
+            check_cancelled()
         self._calls.append(
             {
                 "date": str(date),
@@ -58,6 +62,9 @@ class _StubWebService:
             }
         )
         return {"date": str(date), "status": "completed", "results": [{"status": "success"}]}
+
+    def repair_recent_required_open_day_snapshot_gaps(self, **_kwargs: object) -> dict[str, object]:
+        return {"status": "success", "missing_required_end_day_keys": []}
 
 
 class _StubStatusManager:
@@ -87,6 +94,13 @@ def _stub_post_stock_price_side_effects(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         "zservices.data.stock_behavior_runtime.ensure_stock_behavior_ready",
         lambda **kwargs: {"status": "ready", "success": True},
+    )
+    # The snapshot hook has its own coverage. Stub dispatch here so its background
+    # thread cannot write snapshot state or receipts into the shared checkout.
+    monkeypatch.setattr(
+        _Handlers,
+        "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update",
+        lambda self, *, task, today: {},
     )
     monkeypatch.setattr(
         _Handlers,
@@ -130,8 +144,9 @@ def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
             metadata={"record_count": 0},
         )
 
-    def convert(data_type: DataType, *, trade_date: str) -> None:
+    def convert(data_type: DataType, *, trade_date: str, check_cancelled: Callable[[], None]) -> None:
         assert data_type == DataType.CYQ_PERF
+        check_cancelled()
         converted.append(trade_date)
 
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -178,6 +193,7 @@ def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
     assert calls == [{
         "data_type": DataType.CYQ_PERF, "trade_date": "20260825", "force": force,
         "expected_symbols": ["000498.SZ", "000538.SZ"],
+        "check_cancelled": task.check_timeout,
     }] * 2
     assert converted == ([] if failed else ["20260825"] * 2)
     assert terminal == ["failed" if failed else "completed"] * 2
@@ -498,6 +514,60 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     assert prev.get("skipped") is True
 
 
+@pytest.mark.parametrize("auto_weekly", [False, True])
+def test_daily_history_download_stops_at_scheduler_timeout(
+    monkeypatch: pytest.MonkeyPatch, auto_weekly: bool,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as handlers_mod
+
+    today = "2026-01-20"
+    previous = "2026-01-19"
+    second_previous = "2026-01-16"
+    task = _make_task(mode="daily", date=today)
+    reason = "scheduler_task_timeout:budget_exhausted"
+    started: list[str] = []
+    completed: list[str] = []
+    previous_state = {"failed_types": 1}
+    second_previous_state = {"failed_types": 1} if auto_weekly else {"status": "completed"}
+
+    class _TimeoutWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+            check_cancelled: Callable[[], None] | None = None,
+        ) -> dict[str, Any]:
+            started.append(date)
+            if len(started) == 1:
+                task.error_message = reason
+                task.metadata["scheduler_timeout"] = {"timed_out": True}
+            if check_cancelled is not None:
+                check_cancelled()
+            completed.append(date)
+            return {"status": "completed", "results": [{"status": "success"}]}
+
+    svc = _TimeoutWebService(
+        calendar=_StubCalendar({second_previous, previous, today}),
+        calls=[],
+    )
+    monkeypatch.setattr(handlers_mod, "_get_data_download_web_service", lambda: svc)
+    monkeypatch.setattr(
+        "zservices.data.download_status_manager.DownloadStatusManager",
+        lambda: _StubStatusManager({previous: previous_state, second_previous: second_previous_state}),
+    )
+    monkeypatch.setattr(_Handlers, "_required_raw_snapshot_complete", lambda self, day: (False, {}))
+
+    with pytest.raises(TimeoutError, match=reason):
+        _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert started == [second_previous if auto_weekly else previous]
+    assert completed == []
+    assert task.error_message == reason
+
+
 def test_weekly_redownload_preserves_explicit_data_type_subset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -543,12 +613,14 @@ def test_weekly_redownload_partial_failure_fails_after_recording_summary(
             data_types: list[Any] | None = None,
             force: bool = False,
             post_process_symbol: bool = True,
+            check_cancelled=None,
         ) -> dict[str, Any]:
             result = super().download_single_day(
                 date=date,
                 data_types=data_types,
                 force=force,
                 post_process_symbol=post_process_symbol,
+                check_cancelled=check_cancelled,
             )
             if date == failed_day:
                 result["results"] = [{"status": "failed"}]
@@ -639,7 +711,10 @@ def test_daily_stock_price_margin_retry_is_independent_of_other_failures(
             data_types: list[Any] | None = None,
             force: bool = False,
             post_process_symbol: bool = True,
+            check_cancelled=None,
         ) -> dict[str, Any]:
+            if check_cancelled is not None:
+                check_cancelled()
             self._calls.append(
                 {
                     "date": str(date),
@@ -778,7 +853,10 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
             data_types: list[Any] | None = None,
             force: bool = False,
             post_process_symbol: bool = True,
+            check_cancelled=None,
         ) -> dict[str, Any]:
+            if check_cancelled is not None:
+                check_cancelled()
             self._calls.append(
                 {
                     "date": str(date),
@@ -818,10 +896,17 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
 
 
 @pytest.mark.parametrize("additional_failure", [None, "adj_factor"])
+@pytest.mark.parametrize(
+    ("margin_error", "retry_reason"),
+    [("empty provider result", "empty_provider_result_followup"),
+     ("margin_snapshot_trade_date_mismatch:20261123", "margin_snapshot_trade_date_mismatch_followup")],
+)
 def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     additional_failure: str | None,
+    margin_error: str,
+    retry_reason: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
@@ -839,7 +924,11 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
             data_types: list[Any] | None = None,
             force: bool = False,
             post_process_symbol: bool = True,
+            post_process_daily: bool = True,
+            check_cancelled=None,
         ) -> dict[str, Any]:
+            if check_cancelled is not None:
+                check_cancelled()
             self._calls.append(
                 {
                     "date": str(date),
@@ -855,7 +944,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
                     {
                         "data_type": "margin",
                         "status": "failed",
-                        "error": "empty provider result",
+                        "error": margin_error,
                     }
                 ],
             }
@@ -898,6 +987,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
             "date": today,
             "data_types": [DataType.MARGIN.value] + ([additional_failure] if additional_failure else []),
             "margin_retry_attempt": 1,
+            "request_id": f"margin-retry-{today.replace('-', '')}-attempt-1",
         },
     )
     if additional_failure is None:
@@ -911,11 +1001,13 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
         [DataType.MARGIN] + ([DataType.ADJ_FACTOR] if additional_failure else [])
     )
     assert submitted and submitted[0]["payload"]["extra_metadata"]["margin_retry_attempt"] == 2
+    assert submitted[0]["payload"]["extra_metadata"]["margin_retry_reason"] == retry_reason
     assert submitted[0]["request_id"] == f"margin-retry-{today.replace('-', '')}-attempt-2"
 
     dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
-    assert dc.get("success") is (additional_failure is None)
+    assert dc.get("success") is False
+    assert dc.get("blocking_failed_types") == ["margin"] + ([additional_failure] if additional_failure else [])
     delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is True
     assert delayed.get("next_attempt") == 2
@@ -943,7 +1035,10 @@ def test_margin_retry_does_not_guess_natural_day_when_calendar_has_no_next_sessi
             data_types: list[Any] | None = None,
             force: bool = False,
             post_process_symbol: bool = True,
+            check_cancelled=None,
         ) -> dict[str, Any]:
+            if check_cancelled is not None:
+                check_cancelled()
             self._calls.append(
                 {
                     "date": str(date),
@@ -1105,7 +1200,10 @@ def test_quarterly_refresh_reuses_only_completed_same_task_retry(
         assert calls == [{"data_type": DataType.FINA_INDICATOR, "period": "20260331", "force": False}]
 
 
-@pytest.mark.parametrize("origin", ["workflow", "full_request_retry", "legacy"])
+@pytest.mark.parametrize(
+    "origin",
+    ["workflow", "full_request_retry", "old_full_request_retry", "old_retry_matching_new_default", "legacy"],
+)
 def test_targeted_non_margin_retry_runs_required_post_processing(
     monkeypatch: pytest.MonkeyPatch,
     origin: str,
@@ -1172,28 +1270,51 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
             "data_types": [DataType.CYQ_PERF.value],
         },
     )
+    expected_retry_types = {DataType.CYQ_PERF.value}
     if origin == "workflow":
         task.metadata["workflow_id"] = "daily_workflow_20260408"
-    elif origin == "full_request_retry":
-        from zservices.data.data_download_web_service import DAILY_UPDATE_DATA_TYPES
+    elif origin == "old_retry_matching_new_default":
+        from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+        from zservices.jobs.data_update_scheduler.runner import _prepare_reliable_daily_retry_scope
 
+        failed_types = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
+        original_types = [*failed_types, DataType.STOCK_TECHNICAL.value]
+        task.error_message = "daily_data_collection_incomplete: date=2026-04-08"
+        task.metadata["data_types"] = original_types
         task.metadata["data_collection"] = {
-            "retry_original_data_types": [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES],
+            "success": False,
+            "selected_data_types": original_types,
+            "blocking_failed_types": failed_types,
         }
+        assert _prepare_reliable_daily_retry_scope(task) == failed_types
+        expected_retry_types = set(failed_types)
+    elif origin in {"full_request_retry", "old_full_request_retry"}:
+        from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+
+        original_types = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
+        if origin == "old_full_request_retry":
+            original_types.insert(2, DataType.STOCK_TECHNICAL.value)
+        task.metadata["data_collection"] = {"retry_original_data_types": original_types}
     else:
         task.metadata.pop("request_id")
-    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
-    original_quarterly_result = dict(_require_mapping(task.metadata.get("quarterly_refresh")))
-    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    for _ in range(2):
+        context = _task_context(task)
+        _Handlers()._handle_stock_price_update(task, context=context)
+        post_success = context.metadata.get("stock_price_post_success")
+        assert callable(post_success)
+        post_success()
+        if _ == 0:
+            original_quarterly_result = dict(_require_mapping(task.metadata.get("quarterly_refresh")))
 
     assert quarterly_calls == [{"data_type": DataType.FINA_INDICATOR, "period": "20260331", "force": False}]
     assert task.metadata["quarterly_refresh"] == original_quarterly_result
     assert len(calls) == 2
-    assert repair_calls == [{DataType.CYQ_PERF.value}] * 2
+    assert repair_calls == [expected_retry_types] * 2
     assert behavior_calls == [today, today]
     assert index_calls == [today, today]
     dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
+    assert _require_mapping(dc.get("prev_trading_day_retry")).get("reason") == "targeted_daily_retry"
     assert dc.get("success") is True
 
 

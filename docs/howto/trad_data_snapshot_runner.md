@@ -16,26 +16,29 @@
   - 宿主机 `./trad_data/` 永远是`市场数据文件`的 SSOT。
   - 快照卷不是 SSOT，只是`长跑输入快照`。
 - freshness check（人话：快照是否够新）
-  - 若快照里的 `latest_trade_date < 本次 end_date`，或 `ths_index / ths_member` 全量维表版本与宿主机 SSOT 不同，禁止开跑（否则就是用旧数据算新结论）。
+  - 快照必须有 `end_date` 同日的股票和指数行情文件，`ths_index / ths_member` 全量维表版本须与宿主机 SSOT 一致。
 - 适用范围
   - 适合：对照回测 / 周更回测 等预计 > 1 小时的任务。
   - 不建议：日常短调试（用默认宿主机共享即可）。
 
-## 2) 需要的 Docker 约定（一次性工程改造）
+## 2) 当前 Docker 路由
 
-- 目标：新增一个专用 service（推荐名：`scheduler_iofast`），让它读取快照卷作为 `/app/trad_data/unified`（只覆盖数据，不覆盖代码）。
-- 约束：`scheduler_iofast` 只负责跑长任务，不作为常驻服务；避免影响现有 `app/scheduler/api` 的默认行为。
-- 典型挂载（示意，最终以实际 compose 为准）
-  - `.:/app`（代码仍来自宿主机，便于调试与复用工具）
-  - `trad_data_unified_snapshot:/app/trad_data/unified:ro`（只读快照卷，只覆盖数据目录 unified；避免隐藏 Python 包代码）
+- `scheduler_iofast` 是长任务的常驻 runner。Python 业务模块从镜像内的 `/opt/trad_release` 加载。
+- `/app` 用于读取项目配置、运行产物和保存研究结果。正式账户目录与 `trad_data_unified_snapshot` 行情卷在此服务内均为只读挂载。
+- `heavy` 为 `deprecated/retained`，仅在 `tools` profile 下保留旧命令兼容。它从 `/app` 加载源码，只读挂载正式账本和现役研究任务队列。验证旧结果时要复核原源码和快照代次。新研究任务的领取和重跑统一使用 `scheduler_iofast`。
 
 ## 3) 研究批次开始时：按需生成快照
 
 - 日常下载、选股、交易计划、UI 和短时诊断直接读取宿主机 `trad_data/unified`，不需要等待或刷新快照。
-- 只有准备新的长回测、RL replay 或严格 PIT 研究批次时，才在数据健康检查和必要派生数据完成后生成一次快照。
+- 新的长回测、RL replay 或严格 PIT 研究批次先核对已有代次和任务输入，确实需要换代时再显式刷新。
 - 同一研究批次中的重复运行必须复用同一 `generation_id`；数据后来新增交易日，不应悄悄改变正在复核的批次。
-- scheduler 启动和交易日历更新仍只做状态检查；行情日更成功后，现有后台同步钩子会在没有研究读者占用快照时自动刷新到已完成交易日。刷新失败只保留 `stale_no_refresh`/失败事实，不阻断已经完成的正式日更；研究入口仍必须重新检查 generation 和窗口覆盖，不能把自动刷新当作比较资格。
-- 这样不新增独立刷新任务，也不要求人工 CLI 才能让定时 fair25d 运行；快照仍不是 SSOT，研究批次仍必须绑定自己的 generation。
+- scheduler 启动和交易日历更新只做状态检查。完整日更和股性刷新成功、采集任务历史写入完成状态后，后台钩子尝试同步快照，并记录派发和同步结果。采集已超时时，迟到的股性刷新结果不能启动快盘同步。计划补缺和独立定向补拉只恢复宿主数据，研究卷的覆盖仍以 generation marker 为准。
+- 定时 fair25d 和快盘检查共用已发布代次的校验规则。代次必须有有效 ID，截止日必须是真实交易窗口所需日期或更晚的有效日期。宿主补齐但快盘仍落后时，任务会在重建选股和账户快照前退出。先查日更的同步回执，再在 `scheduler_iofast` 内按目标日检查代次。
+- 日更交接先核采集终态和同步结果，再从 `scheduler_iofast` 按目标日运行第 4 节的检查命令。历史如有 `trad_data_snapshot_sync.generation_id`，直接核对卷标记。复用已有代次时，以同步结果和目标日读回为准。
+- 复用或发布代次前核对宿主已有的目标日采集文件、最新板块 CSV 的内容，以及两个板块版本索引中已有的发布记录。已有记录随原刷新流程复制，普通元数据统计更新时间不影响代次。研究任务仍须核对实际读取的板块版本、摘要和业务截止时间。历史记录缺失时，对应版本的严格时点证据为 `unavailable`。
+- 日更发生实际复制时，核对 `runtime_data/tmp/run_receipts/` 中的 `receipt.stage=finish`、`payload.status=ready_after_refresh`、目标日期和 `payload.refresh_reason=post_stock_price_update`。`receipt.receipt_id` 应等于快盘 `.trad_snapshot_generation.json` 中的 `generation_id`。回执顶层的 `status=success` 只表示记下了这次运行，过期快照也可能有这个值。
+- 若任务历史仅保留后台派发，仍可用同一日期、同一代次的复制完成回执和快盘读回确认复制，同时记录任务历史缺少完成项。若复制回执缺失但目标日检查通过，可确认研究卷覆盖就绪，复制来源仍待核实。按读回结果决定是否还需要刷新。
+- 若调度进程中断时当日交易计划已完成，重启只对账，后台派发不会续接。先核对待运行任务需要的日期和数据。若快盘终点落后，或终点已就绪但任务实际读取的窗口仍有缺口，且所缺输入已在宿主补齐，按下方命令刷新。刷新后核对新代次并复跑同一任务的输入检查。
 
 - 当前正式语义：把宿主机 `./trad_data/unified/` 全量复制到快照卷，只复制数据目录 unified，不复制代码。
 - 固定验收：复制后做 spot-check，并写快照回执。
@@ -45,9 +48,11 @@
   - 复制期间不要跑下载/周更写数据的任务（避免边写边拷贝）。
   - 复制完成后写回执到 `runtime_data/tmp/run_receipts/`（facts-only）。
 
-- 推荐命令（冻结；新研究批次开始时执行一次）
-  - 生成快照（会清空并重建快照卷；不影响宿主机 SSOT）：
-    - `docker compose run --rm -T snapshotter sh -lc "python tools/trad_data_unified_snapshot_refresh.py --force"`
+- 确认需要刷新时，从现有入口显式指定研究窗口截止日。强制刷新会清空并重建快照卷，活动读租约会阻止刷新。
+  - `docker compose --profile tools run --rm -T --no-deps snapshotter python -m tools.trad_data_unified_snapshot_refresh --end-date <YYYY-MM-DD> --force`
+- 复制前复核宿主是否有截止日同日股票和指数文件，以及交易日历是否覆盖该日。宿主未就绪时返回 `host_not_ready`，保留原快照和代次。普通检查仍可复用含目标日文件的已发布代次。开始覆写快照卷时先撤销原代次标记。若清理或复制失败，研究任务须等待新代次通过目标日读回。绑定旧代次的批次按原输入身份规则停止续跑。
+- 自定义 `--source` 和 `--dest` 时，两者须指向独立目录。相同目录以及互相包含的目录会在清理前被拒绝，返回 `overlapping_snapshot_paths`。
+- 从已有数据副本刷新时，复制会排除源目录的 `.trad_snapshot_generation.json`，目标代次标记由本次刷新确认就绪后生成。
 
 ## 3.1) 统一状态（推荐先看）
 
@@ -64,12 +69,12 @@
 ## 4) 开跑前：新鲜度检查（必做）
 
 - 检查项（冻结）
-  - 快照回执和 generation marker 必须存在
-  - 回执里的 `latest_trade_date >= end_date`
+  - `end_date` 必须存在于股票和指数日文件的日期交集，交易日历和已发布的 ready generation marker 也须覆盖该日。
+  - 刷新回执用于定位运行结果。实际窗口和需要的数据族仍由各研究任务校验。
   - 对声明为同源或可比较的 selector replay，必须绑定本次研究批次的 snapshot generation，并校验实际任务输入的窗口覆盖和核心数据族/schema readiness；全局日期 ready 不能替代 generation 身份。
 - selector replay receipt 边界
   - T1 receipt 使用 generation marker 表示同一份完整冻结视图，并补充交易日历、日行情、复权、行为特征等核心 readiness 检查；它不是 selector 全部实读文件的 exhaustive manifest。
-  - `scheduler_iofast`/兼容 `heavy` 只读挂载冻结卷，reader lease 覆盖配置冻结、replay、运行后复核和 staging 发布，因此完整刷新或 generation 变化会在发布前被拒绝。
+  - `scheduler_iofast` 只读挂载冻结卷。研究任务持有读租约，覆盖配置冻结、replay、运行后复核和 staging 发布，期间快照刷新会被拒绝。
   - MarketEnv、structure intent 与 score-return blend 校准位于项目 `runtime_data`，由 selector/replay request 按真实 resolver 单独绑定内容身份。
   - 只有重新研究 selector 排序原因时，才按 active feature-set 生成 T2 actual-read manifest；不要把它升级成每日研究的全局万能 profile。
   - `runtime_data/tmp/run_receipts/` 只用于运行可观测性；可比较资格以嵌入 research request 的确定性 identity/fingerprint 为准。
@@ -77,17 +82,14 @@
   - 人话：宁可不跑，也不要用旧数据跑出`看似正确但其实错`的报告。
 
 - 推荐命令（冻结；长跑开跑前执行）
-  - `docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
-  - 说明：历史上也可用 `heavy`（等价 runner）；但为了减少新窗口/新人误用 `scheduler` 跑长回测，项目约定后续统一使用 `scheduler_iofast` 这个名字，不再新建或保留常驻 `trad-heavy-1`。
+  - `docker compose exec -T scheduler_iofast python -P -m tools.trad_data_unified_snapshot_check --end-date <YYYY-MM-DD>`
 
 ## 5) 用快照 runner 开跑（长跑任务入口）
 
 - 当前正式语义：用 `scheduler_iofast` service 跑对照回测 / 周更回测，让读盘快、输入不漂移。
 - 固定验收：研究 request 记录 snapshot generation/核心 readiness digest，运行前后 identity 一致，任务产物与默认口径一致。run receipt 只作运维可观测性，不作为可比较资格或必须镜像某个不存在字段的契约。
 
-- 说明：
-  - `scheduler_iofast` 与历史 `heavy` 配置等价（都把 `/app/trad_data/unified` 绑定到 ext4 只读快照卷）；当前命令和人工操作统一使用 `scheduler_iofast`。
-  - `scheduler` 服务本身跑的是 data_update_scheduler，包含数据下载/更新任务，可能需要写入 unified，不建议把它改成只读快照挂载。
+- 正式数据下载和更新走 `scheduler`，由它写入宿主行情目录。
 
 - 当前口径（`2026-03-17`）：旧 `AutoGen shadow refresh / A-B simulation` 已退出推荐工作流，本页不再提供对应长跑示例，避免旧研究链误回主线。
 

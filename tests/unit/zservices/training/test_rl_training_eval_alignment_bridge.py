@@ -23,6 +23,7 @@ from share.contracts.model_version_contracts import (
     RL_SERVING_DATE_SEMANTICS,
 )
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+from tests.unit.zservices.market_env_training_runtime_test_helpers import install_market_env_test_calendar
 from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
@@ -306,6 +307,38 @@ def test_formal_reference_reuses_cross_seed_selector_snapshot_without_rebuild(
     assert result["snapshot_root"] == str(snapshot_root.resolve())
     assert result["content_digest"] == digest
 
+    monkeypatch.setattr(
+        eval_flow_helpers, "_resolve_recent_fair25d_request_window",
+        lambda **_: eval_flow_helpers.RecentFair25dWindow(("2026-08-20",), {}),
+    )
+    monkeypatch.setattr(eval_flow_helpers, "market_env_versions_available_at_cutoff", lambda **_: True)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_training_setup_helpers._load_replay_serving_input_profile",
+        lambda **_: ({}, {}),
+    )
+    snapshot_file.write_text('{"changed":true}\n', encoding="utf-8")
+    reason, window = eval_flow_helpers.prepare_formal_repeat_recent_fair25d_window(
+        metadata={
+            "promotion_metric_scope": "recent_fair25d", "schedule_mode": "formal",
+            "formal_repeat_confirmation_required": True, "formal_repeat_promotion_final": True,
+            "frozen_incumbent_registry_path": str(runtime_dir / "registry.json"),
+            "formal_candidate_snapshot_binding": {
+                "status": "required", "candidate_snapshot_path": str(candidate_path),
+                "expected_stock_selector_version_id": "selector-v1", "source_snapshot_root": str(snapshot_root),
+            },
+            "relative_cross_seed_prior": {
+                "manifest_path": str(prior_manifest),
+                "policy_raw_compare": {"replay_report": {
+                    "request": {"snapshot_root": str(snapshot_root)},
+                    "results": {"frozen_replay_input_digests": {"selector_snapshot": {"content_digest": digest}}},
+                }},
+            },
+        },
+        trader_type="trend", challenger_market_env_enabled=False, runtime_dir=runtime_dir,
+    )
+    assert window is None
+    assert reason == "formal_cross_seed_selector_snapshot_digest_mismatch"
+
 
 def _fair_replay_days(window_end: str) -> list[str]:
     evaluation_days = _fair25_days(window_end)
@@ -313,21 +346,86 @@ def _fair_replay_days(window_end: str) -> list[str]:
     return [preroll_day, *evaluation_days]
 
 
-def _canonical_open_days(start: str, end: str) -> list[str]:
-    """Build facts fixtures from the same open-day calendar as production."""
-    from zservices.market_env import daily_facts_runtime as facts
+@pytest.mark.parametrize("exact_index_present", [False, True])
+def test_recent_fair25d_reads_iofast_market_snapshot_before_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exact_index_present: bool,
+) -> None:
+    from config import path_manager
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
 
-    calendar = pd.read_csv(
-        facts._resolve_trading_calendar_path(),
-        dtype={"cal_date": str, "is_open": str},
+    end = "2026-08-20"
+    days = tuple(_fair_replay_days(end))
+    for relative_path in (
+        "raw/stock/stock_daily/daily/20260820_stock_daily.csv",
+        "raw/index/daily/20260821_index_daily.csv",
+    ):
+        path = tmp_path / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("trade_date\n" + path.name[:8] + "\n", encoding="utf-8")
+    if exact_index_present:
+        (tmp_path / "raw/index/daily/20260820_index_daily.csv").write_text(
+            "trade_date\n20260820\n", encoding="utf-8",
+        )
+    (tmp_path / ".trad_snapshot_generation.json").write_text(json.dumps({
+        "schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+        "generation_id": "test-generation", "required_end_ymd": "20260821",
+    }), encoding="utf-8")
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(path_manager, "get_path_manager", lambda: SimpleNamespace(get_data_dir=lambda: tmp_path))
+    monkeypatch.setattr(
+        eval_flow_helpers, "_resolve_recent_fair25d_request_window",
+        lambda **_: eval_flow_helpers.RecentFair25dWindow(days, {}),
     )
-    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
-    return calendar.loc[
-        (calendar["is_open"].astype(str) == "1")
-        & (calendar_dates >= pd.Timestamp(start))
-        & (calendar_dates <= pd.Timestamp(end)),
-        "cal_date",
-    ].map(lambda value: f"{str(value)[:4]}-{str(value)[4:6]}-{str(value)[6:8]}").tolist()
+    monkeypatch.setattr(setup, "_load_replay_serving_input_profile", lambda **_: ({}, {}))
+    monkeypatch.setattr(eval_flow_helpers, "market_env_versions_available_at_cutoff", lambda **_: True)
+
+    def next_preparation_step(**_: object) -> dict[str, object]:
+        if not exact_index_present:
+            pytest.fail("preparation continued without the exact-day index file")
+        raise ValueError("next_preparation_step")
+
+    monkeypatch.setattr(
+        eval_flow_helpers, "build_replay_bound_market_env_identities_from_profiles", next_preparation_step,
+    )
+    reason, window = eval_flow_helpers.prepare_formal_repeat_recent_fair25d_window(
+        metadata={
+            "promotion_metric_scope": "recent_fair25d", "schedule_mode": "formal",
+            "formal_repeat_confirmation_required": True, "frozen_incumbent_registry_path": "fixture.json",
+        },
+        trader_type="trend", challenger_market_env_enabled=False,
+    )
+    assert window is None
+    assert reason == (
+        "policy_raw_start_bound_market_env_unavailable:next_preparation_step"
+        if exact_index_present else
+        "policy_raw_start_snapshot_input_unavailable:policy_raw_snapshot_generation_coverage_missing"
+    )
+
+
+def _market_env_calendar_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str, end: str,
+) -> list[str]:
+    """Give the facts fixture and real coverage validator the same test calendar."""
+    return install_market_env_test_calendar(tmp_path, monkeypatch, start, end).strftime("%Y-%m-%d").tolist()
+
+
+def _write_paired_raw_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, open_days: list[str],
+) -> None:
+    from config.path_manager import PathManager
+
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    path = PathManager().get_data_dir("raw") / "index/daily/000001.SH_daily.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    close = [3000.0 + i for i in range(len(open_days))]
+    pd.DataFrame({
+        "trade_date": open_days,
+        "open": close,
+        "high": [price + 2.0 for price in close],
+        "low": [price - 2.0 for price in close],
+        "close": close,
+        "volume": [1_000_000 + 1000 * i for i in range(len(open_days))],
+    }).to_csv(path, index=False)
 
 
 def _training_policy_snapshot():
@@ -739,9 +837,11 @@ def test_sidecar_replay_reconfigures_composition_root_after_bootstrap_short_circ
     assert composition_root_calls == ["registered"]
 
 
+@pytest.mark.parametrize("request_replaced", [False, True])
 def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_result(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    request_replaced: bool,
 ) -> None:
     request_path = tmp_path / "policy_raw_compare_request.json"
     request_path.write_text(
@@ -755,10 +855,16 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        eval_flow_helpers,
-        "_execute_formal_reference_eval_sidecar_impl",
-        lambda **_kwargs: {
+    result_path = tmp_path / "policy_raw_compare_result.json"
+    if request_replaced:
+        result_path.write_text("prior-result", encoding="utf-8")
+
+    def execute(**_kwargs: object) -> dict[str, object]:
+        if request_replaced:
+            replaced = json.loads(request_path.read_text(encoding="utf-8"))
+            replaced["promotion_minimum_profitability_delta"] = 0.10
+            request_path.write_text(json.dumps(replaced), encoding="utf-8")
+        return {
             "status": "executed",
             "reason": "formal_reference_replay_completed",
             "compare_window_start": "2026-07-01",
@@ -795,15 +901,21 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
                     "formal_reference_eval": {"status": "executed"},
                 },
             },
-        },
-    )
+        }
 
+    monkeypatch.setattr(eval_flow_helpers, "_execute_formal_reference_eval_sidecar_impl", execute)
     out = _execute_policy_raw_compare_sidecar(
         runtime_dir=tmp_path,
         request_path=request_path,
         trader_type="trend",
         artifact_id="challenger-artifact",
     )
+
+    if request_replaced:
+        assert out["status"] == "error"
+        assert out["reason"] == "policy_raw_compare_request_changed"
+        assert result_path.read_text(encoding="utf-8") == "prior-result"
+        return
 
     assert out["status"] == "ready"
     assert out["winner"] == "challenger"
@@ -818,7 +930,6 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     assert out["deltas"]["profitability_after_fee"] == pytest.approx(0.03)
     assert out["evidence_source"] == "research_paired_policy_raw_post_training_oos"
     assert "incumbent_formal_reference_eval" not in out
-    result_path = tmp_path / "policy_raw_compare_result.json"
     persisted = json.loads(result_path.read_text(encoding="utf-8"))
     assert persisted["record_type"] == "research_only_policy_raw_compare_result"
     assert persisted["rl_serving_date_semantics"] == RL_SERVING_DATE_SEMANTICS
@@ -837,6 +948,65 @@ def test_execute_policy_raw_compare_sidecar_uses_raw_return_and_policy_named_res
     assert not (tmp_path / "formal_reference_eval_result.json").exists()
 
 
+
+@pytest.mark.parametrize("replace_report", [False, True])
+def test_finalize_uses_only_the_report_produced_by_this_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace_report: bool,
+) -> None:
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(json.dumps({"evaluation_target_source": "policy_raw_seat_local"}), encoding="utf-8")
+    before = request_path.read_bytes()
+    expected_report = {
+        "status": "ready",
+        "winner": "challenger",
+        "challenger_artifact_id": "challenger",
+        "incumbent_compare_candidate": {"artifact_id": "paired-incumbent"},
+        "compare_summary": {"profitability_after_fee": 0.04},
+    }
+
+    def compare(**_kwargs: object) -> dict[str, object]:
+        outcome = eval_flow_helpers._persist_policy_raw_compare_result(
+            request_path=request_path, outcome=expected_report,
+        )
+        if replace_report:
+            replacement = eval_flow_helpers._persist_policy_raw_compare_result(
+                request_path=request_path, outcome={**expected_report, "winner": "incumbent"},
+            )
+            assert replacement["report_content_digest"] != outcome["report_content_digest"]
+            report = json.loads((tmp_path / "policy_raw_compare_result.json").read_text(encoding="utf-8"))
+            assert eval_flow_helpers._validate_policy_raw_compare_report_identity(report)["status"] == "ok"
+        return outcome
+
+    monkeypatch.setattr(eval_flow_helpers, "_execute_policy_raw_compare_sidecar", compare)
+    finalized = eval_flow_helpers.finalize_policy_raw_compare_after_artifact_ready(
+        runtime_context={
+            "meta": {}, "run_dir": tmp_path, "artifact_id": "challenger",
+            "tt": "trend", "as_of_date": "2026-07-31", "seed": 123,
+            "challenger_compare_summary": {"policy_raw_compare": {"request_path": str(request_path)}},
+            "optimization_context": {}, "quality_gate_payload": {}, "evidence_gate": {},
+            "compare_incumbent_candidate": {"artifact_id": "previous-incumbent"},
+            "promotion_decision": {}, "bootstrap_incumbent_decision": {},
+            "final_artifact_metadata": {}, "compare_cfg": {}, "window": 25,
+            "curriculum_plan": {}, "incumbent_candidate": None,
+            "_evaluate_bootstrap_incumbent_decision": lambda **_kwargs: {},
+        },
+    )
+    policy_raw = finalized["final_artifact_metadata"]["policy_raw_compare"]
+    incumbent = finalized["compare_incumbent_candidate"]
+    assert isinstance(policy_raw, dict) and isinstance(incumbent, dict)
+    if replace_report:
+        assert policy_raw["status"] == "error"
+        assert policy_raw["reason"] == "policy_raw_report_result_changed"
+        assert incumbent["artifact_id"] == "previous-incumbent"
+        assert finalized["promotion_decision"]["promoted"] is False
+        assert "compare_baseline_source" not in finalized["optimization_context"]
+    else:
+        assert policy_raw["status"] == "ready"
+        assert incumbent["artifact_id"] == "paired-incumbent"
+        assert finalized["optimization_context"]["compare_baseline_source"] == "paired_policy_raw"
+    assert request_path.read_bytes() == before
+
+
 def test_policy_raw_compare_binds_outer_window_for_recent_fair25d_overlap(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -850,7 +1020,12 @@ def test_policy_raw_compare_binds_outer_window_for_recent_fair25d_overlap(
     paired = _paired_execution_evidence()
     receipt = _snapshot_input_receipt(end)
     challenger_fairness = {
+        "status": "research_current_overlap",
         "can_be_used_for_replace_decision": False,
+        "required_for_replace_decision": True,
+        "expected_trading_days": 26,
+        "complete_trading_days": 26,
+        "missing_days_union_count": 0,
         "temporal_oos_qualification": {
             "status": "research_current_overlap",
             "challenger_training_as_of_date": cutoff,
@@ -922,6 +1097,37 @@ def test_policy_raw_compare_binds_outer_window_for_recent_fair25d_overlap(
     assert out["promotion_metric_scope"] == "recent_fair25d"
     assert out["policy_raw_fairness_qualification"]["can_be_used_for_model_promotion"] is True, out["policy_raw_fairness_qualification"]
 
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_qualification_facts
+
+    read = resolve_policy_raw_qualification_facts(out)
+    assert read["can_be_used_for_model_promotion"] is True
+    assert read["temporal_oos_status"] == "research_current_overlap"
+
+    canonical = _require_mapping(out["policy_raw_fairness_qualification"])
+    bound_challenger = _require_mapping(canonical["challenger_fairness_window_qualification"])
+    bound_incumbent = _require_mapping(canonical["incumbent_fairness_window_qualification"])
+    for invalid_values in (
+        {"complete_trading_days": 25, "missing_days_union_count": 1},
+        {"complete_trading_days": 26.0},
+        {"can_be_used_for_replace_decision": "false"},
+        {"legacy_read_only": True},
+        {"selector_temporal_identity": {"historical_override_only": True}},
+        {"temporal_oos_qualification": {"status": "unavailable"}},
+    ):
+        invalid_challenger = {**bound_challenger, **invalid_values}
+        blocked = build_policy_raw_qualification_facts(
+            challenger_fairness=invalid_challenger,
+            incumbent_fairness=bound_incumbent,
+            promotion_metric_scope="recent_fair25d",
+            recent_fair25d_status="ok",
+            recent_fair25d_reason="",
+        )
+        assert blocked["can_be_used_for_model_promotion"] is False
+        bad_record = {**canonical, "challenger_fairness_window_qualification": invalid_challenger}
+        assert resolve_policy_raw_qualification_facts(
+            {**out, "policy_raw_fairness_qualification": bad_record}
+        )["can_be_used_for_model_promotion"] is False
+
 
 def test_policy_raw_sidecar_rechecks_candidate_manifest_lifecycle_identity(tmp_path: Path) -> None:
     run_dir = tmp_path / "training_runs" / "candidate"
@@ -977,6 +1183,47 @@ def test_policy_raw_sidecar_rechecks_candidate_manifest_lifecycle_identity(tmp_p
     )
     assert ready["status"] == "ready"
     assert ready["reason"] == "candidate_manifest_completed_and_identity_matched"
+
+
+def test_paired_request_cannot_freeze_or_replay_a_misbound_incumbent_manifest(tmp_path: Path) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"status": "completed", "stages": {"artifact": {"artifact_id": "another-run"}}}),
+        encoding="utf-8",
+    )
+    registry = tmp_path / "incumbent_registry.json"
+    registry.write_text(
+        json.dumps({"incumbents": {"trend": {"artifact_id": "incumbent", "manifest_path": str(manifest)}}}),
+        encoding="utf-8",
+    )
+    sidecar_dir = tmp_path / "new_request"
+    result = eval_flow_helpers._build_formal_reference_eval_sidecar_contract(
+        run_dir=tmp_path / "training_runs" / "candidate",
+        run_id="candidate", trader_type="trend", as_of_date="2026-11-17", artifact_id="another-run",
+        challenger_compare_summary={}, challenger_compare_score=0.0, promotion_decision={},
+        compatibility_signature={}, frozen_incumbent_registry_path=str(registry),
+        sidecar_dir_override=sidecar_dir, fair25d_trading_days=[],
+    )
+    expected = "policy_raw_incumbent_manifest_artifact_identity_mismatch"
+    assert result["reason"] == expected
+    assert result["request_path"] == ""
+    assert not sidecar_dir.exists()
+
+    candidate_registry = tmp_path / "candidate_registry.json"
+    candidate_registry.write_text(
+        json.dumps({"incumbents": {"trend": {"artifact_id": "another-run", "manifest_path": str(manifest)}}}),
+        encoding="utf-8",
+    )
+    request = tmp_path / "policy_raw_compare_request.json"
+    request.write_text(json.dumps({
+        "evaluation_target_source": "policy_raw_seat_local",
+        "trader_types": ["trend"],
+        "trader_rl_serving_registry_override_path": str(candidate_registry),
+        "incumbent_trader_rl_serving_registry_override_path": str(registry),
+    }), encoding="utf-8")
+    execute = eval_flow_helpers._execute_formal_reference_eval_sidecar_impl
+    result = execute(runtime_dir=tmp_path, request_path=request, trader_type="trend", artifact_id="another-run")
+    assert result["reason"] == expected
 
 
 def test_policy_raw_sidecar_accepts_only_verified_migration_identity(tmp_path: Path) -> None:
@@ -1177,6 +1424,7 @@ def test_policy_raw_compare_fails_closed_on_asymmetric_semantics(
     [
         ("none", "policy_raw_challenger_wins"),
         ("local_path", "policy_raw_challenger_wins"),
+        ("repeat_group_id", "policy_raw_cross_seed_repeat_group_id_mismatch"),
         ("fine_symbols_hash", "policy_raw_cross_seed_selection_identity_mismatch"),
         ("observation_schema_version", "policy_raw_cross_seed_selection_identity_mismatch"),
         ("active_symbol_permutation_policy", "policy_raw_cross_seed_selection_identity_mismatch"),
@@ -1211,6 +1459,8 @@ def test_policy_raw_compare_fails_closed_on_asymmetric_semantics(
         ("execution_prior_bad_hash", "policy_raw_cross_seed_selection_identity_mismatch"),
         ("execution_both_bad_hash", "training_tradability_identity_missing_or_invalid"),
         ("execution_changed", "policy_raw_cross_seed_selection_identity_mismatch"),
+        ("commission_changed", "policy_raw_cross_seed_execution_condition_identity_mismatch"),
+        ("slippage_changed", "policy_raw_cross_seed_execution_condition_identity_mismatch"),
     ],
 )
 def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, reason: str) -> None:
@@ -1376,6 +1626,17 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
             if tamper == "snapshot_bad_hash":
                 receipt["content_digest"] = "0" * 64
             compare["evaluation_snapshot_input_receipt"] = receipt
+    elif tamper == "repeat_group_id":
+        current_metadata["repeat_group_id"] = "separate-batch:trend:formal"
+    elif tamper in {"commission_changed", "slippage_changed"}:
+        changed_field = tamper.removesuffix("_changed")
+        shared = _require_mapping(compare["shared_execution_condition_identity"])
+        changed = {**shared, changed_field: 0.002}
+        changed["content_digest"] = _execution_condition_digest({
+            key: value for key, value in changed.items()
+            if key not in {"status", "reasons", "content_digest", "facts_only"}
+        })
+        compare = {**compare, "shared_execution_condition_identity": changed}
     elif tamper != "none":
         current_metadata[tamper] = "changed"
     context = _build_relative_cross_seed_context(
@@ -1387,7 +1648,7 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
     )
     assert outcome["reason"] == reason
     assert outcome["promoted"] is (tamper in {"none", "local_path", "risk_diagnostic_path", "policy_diagnostic_path"})
-    if tamper == "none":
+    if tamper in {"none", "repeat_group_id", "commission_changed", "slippage_changed"}:
         raw_summary = compare["compare_summary"]
         assert isinstance(raw_summary, dict)
         registry_gate = _evaluate_registry_write_gate(
@@ -1398,7 +1659,11 @@ def test_actual_repeat_lineage_producer_feeds_policy_raw_consumer(tamper: str, r
             },
             runtime_metadata={**current_metadata, "training_release_lane": "formal_challenger"},
         )
-        assert registry_gate["allowed"] is True, registry_gate
+        assert registry_gate["allowed"] is (tamper == "none"), registry_gate
+        if tamper == "repeat_group_id":
+            assert registry_gate["reason"] == "promotion_decision_not_promoted"
+        elif tamper in {"commission_changed", "slippage_changed"}:
+            assert registry_gate["reason"] == "formal_challenger_execution_condition_identity_mismatch"
     if tamper.startswith("execution_"):
         expected = ("formal_repeat_training_execution_facts_mismatch" if tamper == "execution_changed"
                     else "training_tradability_identity_missing_or_invalid")
@@ -2226,11 +2491,16 @@ def test_sidecar_artifact_identity_uses_serving_store_without_same_id_fallback(
     explicit_challenger_base = str(challenger_base) if scope in {"challenger", "both"} else ""
     original = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in tmp_path.rglob("*") if p.is_file()}
     monkeypatch.delenv("MODEL_BASE_DIR", raising=False)
-    monkeypatch.setattr(ModelPersistenceFactory, "_default_config", {
-        **ModelPersistenceFactory._default_config,
-        "filesystem": {"base_dir": str(tmp_path / "models"), "compress_models": True, "auto_backup": False},
-    })
-    monkeypatch.setattr(serving, "resolve_model_persistence_factory", lambda: ModelPersistenceFactory)
+
+    class IsolatedModelPersistenceFactory(ModelPersistenceFactory):
+        # Cache keys outlive the tmp_path unless the factory is scoped to this case.
+        _instances = {}
+        _default_config = {
+            **ModelPersistenceFactory.get_config_template(),
+            "filesystem": {"base_dir": str(tmp_path / "models"), "compress_models": True, "auto_backup": False},
+        }
+
+    monkeypatch.setattr(serving, "resolve_model_persistence_factory", lambda: IsolatedModelPersistenceFactory)
     for _ in range(2):
         result = _build_formal_reference_eval_sidecar_contract(
             run_dir=run_dir, run_id="candidate", trader_type="trend", as_of_date="2026-10-16",
@@ -2734,13 +3004,16 @@ def test_rebuilt_formal_reference_selector_root_blocks_non_target_model_path_mis
     }
 
 
+@pytest.mark.parametrize("frozen_state", ["ready", "missing", "malformed"])
+@pytest.mark.parametrize("paired", [False, True])
 def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, frozen_state: str, paired: bool,
 ) -> None:
     _patch_formal_reference_preroll(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
-    sidecar_dir = run_dir / "formal_reference_eval"
+    request_kind = "policy_raw_compare" if paired else "formal_reference_eval"
+    sidecar_dir = run_dir / request_kind
     sidecar_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = run_dir / "manifest.json"
     manifest_path.write_text("{}", encoding="utf-8")
@@ -2769,9 +3042,17 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
         json.dumps(current_registry, ensure_ascii=False), encoding="utf-8"
     )
-    (sidecar_dir / "incumbent_trader_rl_serving_registry_override.json").write_text(
-        json.dumps(frozen_registry, ensure_ascii=False), encoding="utf-8"
-    )
+    frozen_path = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
+    request_path = sidecar_dir / f"{request_kind}_request.json"
+    request_bytes = json.dumps({
+        "incumbent_trader_rl_serving_registry_override_path": frozen_path.as_posix(),
+        "incumbent_artifact_id": "opportunistic_frozen",
+    }).encode("utf-8")
+    request_path.write_bytes(request_bytes)
+    if frozen_state == "ready":
+        frozen_path.write_text(json.dumps(frozen_registry), encoding="utf-8")
+    elif frozen_state == "malformed":
+        frozen_path.write_text("{", encoding="utf-8")
     monkeypatch.setattr(
         eval_flow_helpers,
         "_resolve_formal_reference_current_selector_snapshot_root",
@@ -2789,7 +3070,11 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
     )
     monkeypatch.setattr(eval_flow_helpers, "_account_snapshot_root_has_days", lambda **_: True)
 
-    result = _build_formal_reference_eval_sidecar_contract(
+    build_request = (
+        _build_policy_raw_compare_sidecar_contract if paired
+        else _build_formal_reference_eval_sidecar_contract
+    )
+    result = build_request(
         run_dir=run_dir,
         run_id="demo_run",
         trader_type="opportunistic",
@@ -2802,6 +3087,15 @@ def test_formal_reference_sidecar_retry_reuses_its_frozen_incumbent_registry(
         fair25d_trading_days=_fair25_days("2026-06-22"),
     )
 
+    if frozen_state != "ready":
+        assert result["status"] == "blocked"
+        assert result["reason"] == "formal_reference_frozen_incumbent_registry_unavailable"
+        assert request_path.read_bytes() == request_bytes
+        if frozen_state == "missing":
+            assert not frozen_path.exists()
+        else:
+            assert frozen_path.read_text(encoding="utf-8") == "{"
+        return
     incumbent = json.loads(
         Path(str(result["incumbent_current_incumbents_snapshot_path"])).read_text(encoding="utf-8")
     )
@@ -2867,8 +3161,13 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
     sidecar_dir = run_dir / "policy_raw_compare" / "recheck_20260803"
     risk_snapshot = _paired_execution_evidence()["shared_execution_condition_identity"]["evaluation_risk_config_snapshot"]
     sidecar_dir.mkdir(parents=True)
+    local_frozen_registry = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
+    local_frozen_registry.write_text(json.dumps(frozen_registry), encoding="utf-8")
     request_file = sidecar_dir / "policy_raw_compare_request.json"
-    request_file.write_text(json.dumps({"evaluation_risk_config_snapshot": risk_snapshot}))
+    request_file.write_text(json.dumps({
+        "incumbent_trader_rl_serving_registry_override_path": local_frozen_registry.as_posix(),
+        "evaluation_risk_config_snapshot": risk_snapshot,
+    }), encoding="utf-8")
     original_write = eval_flow_helpers._write_json
     persisted_risk_inputs = []
 
@@ -2908,6 +3207,7 @@ def test_formal_reference_sidecar_preserves_artifact_date_on_newer_eval_window(
         },
         frozen_incumbent_registry_path=str(frozen_registry_path),
         sidecar_dir_override=sidecar_dir,
+        frozen_sector_calibration=_paired_sector_calibration_identity(),
         relative_cross_seed_prior={"policy_raw_compare": {
             "shared_execution_condition_identity": _paired_execution_evidence()["shared_execution_condition_identity"],
             "policy_raw_execution_evidence": {
@@ -3242,10 +3542,14 @@ def test_policy_raw_oos_recheck_adapter_rejects_non_seed1_formal_run_before_writ
     assert not (run_dir / "policy_raw_compare").exists()
 
 
-@pytest.mark.parametrize("current_artifact", ["trend_candidate", "trend_old"])
+@pytest.mark.parametrize(
+    ("repeat_index", "current_artifact"),
+    [(2, "trend_candidate"), (2, "trend_old"), (1, "trend_old")],
+)
 def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    repeat_index: int,
     current_artifact: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -3283,12 +3587,12 @@ def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
         "as_of_date": "2026-08-12",
         "schedule_mode": "formal",
         "training_release_lane": "formal_challenger",
-        "repeat_index": 2,
+        "repeat_index": repeat_index,
         "repeat_total": 2,
         "research_only": False,
         "diagnostic_only": False,
-        "registry_write_applied": True,
-        "formal_repeat_promotion_final": True,
+        "registry_write_applied": repeat_index == 2,
+        "formal_repeat_promotion_final": repeat_index == 2,
         "frozen_incumbent_registry_path": str(frozen_path),
         "formal_candidate_snapshot_binding": {
             "status": "required",
@@ -3324,7 +3628,7 @@ def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
         dry_run=True,
         monitoring_only=True,
     )
-    if current_artifact == "trend_candidate":
+    if repeat_index == 2 and current_artifact == "trend_candidate":
         assert result["status"] == "preflight_ready"
     else:
         assert result["status"] == "blocked"
@@ -3408,7 +3712,7 @@ def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_
     account_seed_root = "runtime_data/research_accounts/cash_200000_demo"
     rolling_account_root = "runtime_data/production_aligned_replay_generated_plans/demo/research_accounting"
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
         lambda **kwargs: {
             "status": "ok",
             "window_end": "2026-06-22",
@@ -3447,7 +3751,7 @@ def test_formal_reference_account_seed_requires_exact_canonical_window(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
         lambda **_: {
             "status": "ok",
             "window_end": "2026-06-21",
@@ -3470,7 +3774,7 @@ def test_formal_reference_account_seed_requires_canonical_seed_field(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
         lambda **_: {"status": "ok", "window_end": "2026-06-22"},
     )
 
@@ -3558,7 +3862,7 @@ def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
         lambda **_: {"status": "rejected", "reason": "bound_report_missing"},
     )
     snapshot_dir = runtime_dir / "research_accounts" / "cash_200000_stale_demo" / "account_snapshot_history"
@@ -3661,7 +3965,7 @@ def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_r
     for day in _fair_replay_days("2026-06-26"):
         (snapshot_dir / f"{day}_account_snapshot.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights.resolve_current_research_fair25d_evidence",
+        "zservices.trading.trading_plan_generation_service.resolve_current_research_fair25d_evidence",
         lambda **_: {
             "status": "ok",
             "window_end": "2026-06-26",
@@ -3930,12 +4234,18 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
 
 @pytest.mark.parametrize(("execution_lane", "binding", "execution_evidence"), [
     *[(lane, binding, "normal") for lane in ("research_iofast", "scheduler") for binding in ("distinct", "shared", "missing")],
+    *[("research_iofast", "distinct", case) for case in ("snapshot_missing_end_index", "snapshot_empty_end_index")],
     *[("scheduler", "distinct", case) for case in (
         "missing", "bad_hash", "both_bad_hash", "daily", "limit", "suspend", "calendar", "fee",
         "actual_incomplete", "actual_short", "risk_missing", "risk_changed", "policy_missing", "policy_changed",
         "market_missing", "market_changed", "sector_missing", "sector_changed",
     )],
     *[("research_iofast", "distinct", case) for case in ("receipt_missing", "receipt_different", "receipt_bad_hash", "receipt_both_missing")],
+    *[("research_iofast", "distinct", case) for case in ("pit_available_before_plan", "pit_late")],
+    ("research_iofast", "distinct", "cost_frozen"),
+    ("research_iofast", "distinct", "challenger_scorecard_commission_drift"),
+    ("research_iofast", "distinct", "challenger_scorecard_cost_missing"),
+    ("research_iofast", "distinct", "incumbent_scorecard_model_drift"),
 ])
 def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, execution_lane: str, binding: str, execution_evidence: str,
@@ -3947,17 +4257,34 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", execution_lane)
     from config.path_manager import get_path_manager
 
-    unified_root = tmp_path / "unified"
-    unified_root.mkdir()
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    unified_root = get_path_manager().get_data_dir()
+    missing_end_index = execution_evidence == "snapshot_missing_end_index"
+    empty_end_index = execution_evidence == "snapshot_empty_end_index"
     (unified_root / snapshot_runtime.SNAPSHOT_GENERATION_MARKER_NAME).write_text(json.dumps({
         "schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "pair_fixture",
-        "required_end_ymd": "20260622",
+        "required_end_ymd": "20260623" if missing_end_index or empty_end_index else "20260622",
     }), encoding="utf-8")
-    monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: unified_root)
+    stock_dir = unified_root / "raw/stock/stock_daily/daily"
+    index_dir = unified_root / "raw/index/daily"
+    stock_dir.mkdir(parents=True)
+    index_dir.mkdir(parents=True)
+    (stock_dir / "20260622_stock_daily.csv").write_text("trade_date\n20260622\n", encoding="utf-8")
+    if not missing_end_index:
+        (index_dir / "20260622_index_daily.csv").write_text(
+            "" if empty_end_index else "trade_date\n20260622\n", encoding="utf-8",
+        )
+    if missing_end_index or empty_end_index:
+        (stock_dir / "20260623_stock_daily.csv").write_text("trade_date\n20260623\n", encoding="utf-8")
+        (index_dir / "20260623_index_daily.csv").write_text("trade_date\n20260623\n", encoding="utf-8")
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_REFRESH_LOCK_PATH", str(tmp_path / "refresh.lock"))
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_READER_LOCK_DIR", tmp_path / "readers")
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_STATUS_LAST_PATH", tmp_path / "status.json")
-    monkeypatch.setattr(snapshot_runtime, "build_snapshot_status", lambda **_kwargs: {"snapshot_ready": True})
+    monkeypatch.setattr(
+        snapshot_runtime,
+        "build_snapshot_status",
+        lambda **_kwargs: {"host_ready": True, "snapshot_ready": False, "status": "stale"},
+    )
     refresh_calls: list[bool] = []
 
     def refresh(**_kwargs: object) -> dict[str, object]:
@@ -4029,15 +4356,73 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     from zservices.trading.production_aligned_replay_service import _load_replay_generation_base_config
 
     replay_days = _fair_replay_days("2026-06-22")
+    scorecard_case = execution_evidence if "_scorecard_" in execution_evidence else ""
+    use_cost_snapshot = bool(scorecard_case) or execution_evidence in {"cost_frozen", "pit_available_before_plan", "pit_late"}
+    frozen_cost = {"commission": 0.0003, "slippage": 0.001, "model_id": "fixture_cost_v1"}
+    if execution_evidence == "cost_frozen" or scorecard_case:
+        execution_evidence = "normal"
+    pit_case = execution_evidence if execution_evidence in {"pit_available_before_plan", "pit_late"} else ""
+    sector_archive: Path | None = None
+    expected_sector_input: dict[str, object] = {
+        "trend": {"binding_version": "legacy_runtime_snapshot", "heat_strength_high": 0.2, "heat_strength_low": -0.2},
+    }
+    if pit_case:
+        from zservices.jobs.data_update_scheduler import defaults as scheduler_defaults
+
+        execution_evidence = "normal"
+        first_plan_day = date.fromisoformat(replay_days[0])
+        fit_day = first_plan_day - timedelta(days=3)
+        late_fit_day = date.fromisoformat(replay_days[1]) + timedelta(days=1)
+        sector_version = f"sector_env_calibration_{fit_day:%Y%m%d}_000000"
+        created_at = f"{fit_day}T00:00:00+00:00"
+        published_at = f"{fit_day}T01:00:00+00:00"
+        calibration = {"heat_strength_high": 0.2, "heat_strength_low": -0.2}
+        receipt_root = tmp_path / "task_history"
+        receipt_root.mkdir()
+        monkeypatch.setattr(scheduler_defaults, "resolve_history_dir", lambda: str(receipt_root))
+        sector_archive = Path("runtime_data") / "sector_env_training_runs" / sector_version / "manifest.json"
+        sector_archive.parent.mkdir(parents=True)
+        sector_archive.write_text(json.dumps({
+            "job_id": sector_version, "status": "completed", "created_at_utc": created_at,
+            "data_end_date": fit_day.isoformat(), "calibration": calibration,
+            "metadata": {"data_update_task_id": "fixture_sector_task"},
+        }), encoding="utf-8")
+        (Path("runtime_data") / "sector_env_training_history.json").write_text(json.dumps([
+            {"model_version_id": sector_version, "created_at_utc": created_at},
+        ]), encoding="utf-8")
+        (receipt_root / "fixture_sector_task.json").write_text(json.dumps({
+            "status": "completed", "completed_at": published_at,
+            "metadata": {"market_env_training": {
+                "success": True, "model_version_id": sector_version, "calibration": calibration,
+                "artifact_path": sector_archive.as_posix(),
+            }},
+        }), encoding="utf-8")
+        sector_identity = {
+            "model_version_id": sector_version, "manifest_sha256": hashlib.sha256(sector_archive.read_bytes()).hexdigest(),
+            "fit_end": fit_day.isoformat(), "published_at": published_at, **calibration,
+        }
+        expected_sector_input = {
+            "trend": {"binding_version": "legacy_runtime_plan_date_v1", "by_plan_date": dict.fromkeys(replay_days, sector_identity)},
+        }
+
+        def model_context(model_version_id: str) -> dict[str, str]:
+            model_fit_day = late_fit_day if pit_case == "pit_late" and model_version_id == challenger_version else fit_day
+            created_day = model_fit_day + timedelta(days=1)
+            return {
+                "status": "ready",
+                "model_training_sample_end_date": model_fit_day.isoformat(),
+                "model_created_at": f"{created_day.isoformat()}T08:00:00+08:00",
+            }
+
+        monkeypatch.setattr(facts, "resolve_market_env_model_context", model_context)
     lookback_days = _load_replay_generation_base_config().candidate_ohlcv_lookback_days
     facts_start = date.fromisoformat(replay_days[0]) - timedelta(
         days=lookback_days + max(90, 20 * 2)
     )
     # The pair freezes the complete serving input range before either replay.
-    # Production validates facts against the canonical open-day calendar.  Keep
-    # the fixture aligned with that contract instead of manufacturing weekend
-    # rows that can never be produced by the MarketEnv facts writer.
-    facts_days = _canonical_open_days(str(facts_start), replay_days[-1])
+    # Use the same isolated open-day calendar for facts and coverage validation.
+    facts_days = _market_env_calendar_days(tmp_path, monkeypatch, str(facts_start), replay_days[-1])
+    _write_paired_raw_index(tmp_path, monkeypatch, facts_days)
     assert facts._validate_market_env_trade_date_coverage(
         facts_days,
         required_start_date=str(facts_start),
@@ -4063,18 +4448,30 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     disk_reads: list[Path] = []
     original_load = facts._load_daily_facts_csv
 
-    def counted_load(path: Path) -> pd.DataFrame:
+    def counted_load(path: Path, *, deduplicate: bool = True) -> pd.DataFrame:
         disk_reads.append(path)
-        return original_load(path)
+        return original_load(path, deduplicate=deduplicate)
 
     monkeypatch.setattr(facts, "_load_daily_facts_csv", counted_load)
 
     def _write_eval(path: Path, *, total_return: float) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        scorecard_config = {
+            "commission": frozen_cost["commission"],
+            "slippage": frozen_cost["slippage"],
+            "cost_model_id": frozen_cost["model_id"],
+        }
+        if scorecard_case == "challenger_scorecard_commission_drift" and path.name == "challenger.json":
+            scorecard_config["commission"] = 0.0
+        elif scorecard_case == "incumbent_scorecard_model_drift" and path.name == "incumbent.json":
+            scorecard_config["cost_model_id"] = "other_cost"
+        elif scorecard_case == "challenger_scorecard_cost_missing" and path.name == "challenger.json":
+            scorecard_config.clear()
         path.write_text(
             json.dumps(
                 {
                     "inputs": {"artifact_identity": "research_policy_raw_protected"},
+                    **({"config": scorecard_config} if scorecard_config else {}),
                     "window_end": "2026-06-22",
                     "trend__25": {
                         "window_start": _fair25_days("2026-06-22")[0],
@@ -4110,6 +4507,8 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         json.dumps(
             {
                 **_formal_reference_window_fields("2026-06-22"),
+                **({"promotion_metric_scope": "recent_fair25d"} if pit_case else {}),
+                **({"evaluation_cost_model_snapshot": frozen_cost} if use_cost_snapshot else {}),
                 "trader_types": ["trend"],
                 "horizons": [25],
                 "replay_mode": "rebuild_all_with_current_incumbents",
@@ -4135,6 +4534,8 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
 
     def _fake_replay(**kwargs: object) -> dict[str, object]:
         replay_calls.append(dict(kwargs))
+        if use_cost_snapshot:
+            assert kwargs["evaluation_cost_model_snapshot"] == frozen_cost
         assert len(disk_reads) == len(set(versions))
         from zservices.training.rl_serving_runtime_observation import (
             get_bound_serving_policy_snapshot,
@@ -4161,9 +4562,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
             loaded.iloc[0, loaded.columns.get_loc("market_env_probability_distribution_json")] = "caller mutation"
         check_refresh()
         assert load_sector_env_calibration_snapshot()["calibration"] == {"heat_strength_high": 0.2, "heat_strength_low": -0.2}
-        assert _require_mapping(kwargs["selection_identity"])["sector_calibration"] == {
-            "trend": {"binding_version": "legacy_runtime_snapshot", "heat_strength_high": 0.2, "heat_strength_low": -0.2},
-        }
+        assert _require_mapping(kwargs["selection_identity"])["sector_calibration"] == expected_sector_input
         if execution_lane == "research_iofast":
             receipt = _require_mapping(_require_mapping(kwargs["selection_identity"])["evaluation_snapshot_input_receipt"])
             assert receipt == json.loads(request_path.read_text())["evaluation_snapshot_input_receipt"]
@@ -4266,6 +4665,21 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         _fake_replay,
     )
 
+    if pit_case == "pit_late":
+        result = _execute_policy_raw_compare_sidecar(
+            runtime_dir=runtime_dir,
+            request_path=request_path,
+            trader_type="trend",
+            artifact_id="challenger_artifact",
+        )
+        assert result["status"] == "blocked", result.get("error")
+        assert result["reason"] == "policy_raw_bound_market_env_identity_invalid"
+        assert not replay_calls
+        persisted = json.loads((sidecar_dir / "policy_raw_compare_result.json").read_text())
+        assert eval_flow_helpers._validate_policy_raw_compare_report_identity(persisted)["status"] == "ok"
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        return
+
     result = _execute_formal_reference_eval_sidecar(
         runtime_dir=runtime_dir,
         request_path=request_path,
@@ -4273,10 +4687,23 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         artifact_id="challenger_artifact",
     )
 
+    if scorecard_case:
+        assert result["status"] == "error", result.get("reason")
+        assert result["reason"] == "policy_raw_scorecard_cost_model_snapshot_mismatch"
+        assert "compare_summary" not in result
+        assert len(replay_calls) == 2
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        return
     if binding == "missing":
         assert result["reason"] == "formal_reference_replay_failed"
         assert "replay_bound_market_env_unavailable" in str(result["error"])
         assert not replay_calls and facts._BOUND_FACTS_FRAMES.get() is None
+        assert not snapshot_runtime._active_snapshot_reader_locks()
+        return
+    if missing_end_index or empty_end_index:
+        assert not replay_calls
+        assert result["error"] == "policy_raw_snapshot_generation_coverage_missing"
+        assert "evaluation_snapshot_input_receipt" not in json.loads(request_path.read_text())
         assert not snapshot_runtime._active_snapshot_reader_locks()
         return
     if execution_evidence != "normal":
@@ -4295,7 +4722,7 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         assert not snapshot_runtime._active_snapshot_reader_locks()
         assert facts._BOUND_FACTS_FRAMES.get() is None
         return
-    assert result["status"] == "executed"
+    assert result["status"] == "executed", result.get("error")
     assert load_sector_env_calibration_snapshot()["calibration"] == {"heat_strength_high": 0.8, "heat_strength_low": -0.2}
     assert result["evidence_source"] == "research_paired_fair25d_fallback"
     compare_summary = _require_mapping(result["compare_summary"])
@@ -4379,12 +4806,19 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
     assert len(refresh_calls) == (0 if execution_lane == "research_iofast" else 2)
     if execution_lane == "research_iofast":
         original_request = request_path.read_bytes()
+        original_archive = sector_archive.read_bytes() if sector_archive is not None else None
+        if sector_archive is not None and original_archive is not None:
+            sector_archive.write_bytes(original_archive + b"\n")
         replay_calls.clear()
         changed_sector = _execute_formal_reference_eval_sidecar(
             runtime_dir=runtime_dir, request_path=request_path,
             trader_type="trend", artifact_id="challenger_artifact",
         )
-        assert changed_sector["error"] == "policy_raw_sector_calibration_identity_mismatch"
+        if sector_archive is not None and original_archive is not None:
+            assert changed_sector["error"] == f"policy_raw_sector_calibration_archive_mismatch:{replay_days[0]}"
+            sector_archive.write_bytes(original_archive)
+        else:
+            assert changed_sector["error"] == "policy_raw_sector_calibration_identity_mismatch"
         assert not replay_calls and request_path.read_bytes() == original_request
         assert not snapshot_runtime._active_snapshot_reader_locks()
         calibration_path.write_text(json.dumps({"calibration": {"heat_strength_high": 0.2, "heat_strength_low": -0.2}}))
@@ -4433,6 +4867,10 @@ def test_policy_raw_snapshot_receipt_prevents_mixed_resume_inputs(monkeypatch, t
     marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "initial",
               "required_end_ymd": "20260622"}
     marker_path.write_text(json.dumps(marker), encoding="utf-8")
+    for relative_path in ("raw/stock/stock_daily/daily/20260622_stock_daily.csv", "raw/index/daily/20260622_index_daily.csv"):
+        daily_path = tmp_path / relative_path
+        daily_path.parent.mkdir(parents=True)
+        daily_path.write_text("trade_date\n20260622\n", encoding="utf-8")
     request_path = tmp_path / "request.json"
     request: dict[str, object] = {
         "start_date": "2026-05-18", "end_date": "2026-06-22",
@@ -4772,6 +5210,10 @@ def test_seed2_sidecar_preserves_seed1_real_snapshot_receipt_before_lane_writes(
     marker = {"schema_version": "trad_data_snapshot_generation_v1", "status": "ready", "generation_id": "seed1",
               "required_end_ymd": "20260622"}
     marker_path.write_text(json.dumps(marker), encoding="utf-8")
+    for relative_path in ("raw/stock/stock_daily/daily/20260622_stock_daily.csv", "raw/index/daily/20260622_index_daily.csv"):
+        daily_path = tmp_path / relative_path
+        daily_path.parent.mkdir(parents=True)
+        daily_path.write_text("trade_date\n20260622\n", encoding="utf-8")
     days = _fair25_days("2026-06-22")
     request1 = {"start_date": _fair_replay_days("2026-06-22")[0], "end_date": days[-1]}
     path1 = tmp_path / "seed1.json"
@@ -4941,7 +5383,8 @@ def test_replay_bound_market_env_identity_controls_resume_root(
     registry_path.write_text(json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}), encoding="utf-8")
     facts_path = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
     distribution = json.dumps({"high_volatility": 0.1, "low_volatility": 0.1, "trend_up": 0.2, "trend_down": 0.3, "neutral": 0.3})
-    fixture_dates = _canonical_open_days("2025-10-04", "2026-01-10")
+    fixture_dates = _market_env_calendar_days(tmp_path, monkeypatch, "2025-10-04", "2026-01-10")
+    _write_paired_raw_index(tmp_path, monkeypatch, fixture_dates)
     frame = pd.DataFrame({
         "trade_date": fixture_dates,
         "market_env_model_version_id": ["fixture_version"] * len(fixture_dates),
@@ -5012,8 +5455,18 @@ def test_replay_bound_market_env_identity_controls_resume_root(
     assert registry_path.read_bytes() == original_registry
 
 
-def test_replay_bound_market_env_identity_rejects_end_date_gap(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+@pytest.mark.parametrize(
+    ("gap", "allow_research", "rebuild_expected"),
+    [
+        ("tail", False, False),
+        ("tail", True, True),
+        ("interior", True, False),
+        ("start", True, False),
+        ("duplicate_and_tail", True, False),
+    ],
+)
+def test_replay_bound_market_env_identity_only_rebuilds_research_tail_gap(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, gap: str, allow_research: bool, rebuild_expected: bool,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.trading.replay import index_service
@@ -5047,24 +5500,60 @@ def test_replay_bound_market_env_identity_rejects_end_date_gap(
         json.dumps({"incumbents": {"trend": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
-    fixture_dates = _canonical_open_days("2025-10-04", "2026-01-10")
-    pd.DataFrame(
+    complete_dates = _market_env_calendar_days(tmp_path, monkeypatch, "2025-10-04", "2026-01-12")
+    _write_paired_raw_index(tmp_path, monkeypatch, complete_dates)
+    complete_frame = pd.DataFrame(
         {
-            "trade_date": fixture_dates,
-            "market_env_model_version_id": ["fixture_version"] * len(fixture_dates),
-            "market_env_probability_distribution_json": ["{}"] * len(fixture_dates),
+            "trade_date": pd.to_datetime(complete_dates),
+            "market_env_model_version_id": "fixture_version",
+            "market_env_probability_distribution_json": "{}",
         }
-    ).to_csv(tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv", index=False)
+    )
+    if gap == "interior":
+        incomplete = complete_frame.drop(index=20)
+    elif gap == "start":
+        incomplete = complete_frame.loc[complete_frame["trade_date"] > "2025-10-20"]
+    else:
+        incomplete = complete_frame.iloc[:-1]
+        if gap == "duplicate_and_tail":
+            incomplete = pd.concat([incomplete, incomplete.iloc[[20]]], ignore_index=True)
+    facts_path = tmp_path / "market_env_daily_facts__000001.SH__fixture_version.csv"
+    incomplete.to_csv(facts_path, index=False)
+    original = facts_path.read_bytes()
+    rebuilds: list[str] = []
 
-    with pytest.raises(
-        ValueError,
-        match="replay_bound_market_env_unavailable:trend:bound_trade_date_coverage_invalid",
-    ):
-        build_replay_bound_market_env_identity(
+    def rebuild(
+        *, model_version_id: str, index_symbol: str, as_of_date: str, lookback_days: int,
+    ) -> tuple[pd.DataFrame, dict[str, object]]:
+        assert (model_version_id, index_symbol, as_of_date, lookback_days) == (
+            "fixture_version", "000001.SH", "2026-01-12", 20,
+        )
+        rebuilds.append(model_version_id)
+        return complete_frame.set_index("trade_date"), {"status": "ready"}
+
+    monkeypatch.setattr(facts, "build_market_env_daily_facts_frame_for_model_version", rebuild)
+
+    def bind() -> dict[str, object]:
+        return build_replay_bound_market_env_identity(
             registry_path=str(registry_path),
             trader_types=["trend"],
             plan_dates=["2026-01-09", "2026-01-12"],
+            allow_research_bound_facts=allow_research,
         )
+
+    if rebuild_expected:
+        identity = _require_mapping(bind()["trend"])
+        assert identity["model_version_id"] == "fixture_version"
+        assert identity["range_end"] == "2026-01-12"
+        assert rebuilds == ["fixture_version"]
+    else:
+        with pytest.raises(
+            ValueError,
+            match="replay_bound_market_env_unavailable:trend:bound_trade_date_coverage_invalid",
+        ):
+            bind()
+        assert not rebuilds
+    assert facts_path.read_bytes() == original
 
 
 @pytest.mark.parametrize("change", ["same", "high", "low", "unused", "missing", "bad_json", "zero", "raw7", "disabled", "contract_enabled", "contract_disabled"])
@@ -5649,6 +6138,156 @@ def test_recent_fair25d_scope_facts_normalizes_compact_metadata_dates(
     assert facts["training_as_of_date"] == "2026-09-17"
 
 
+def test_recent_fair25d_repeat_keeps_seed1_request_window_and_freshness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.training.rl_training_runtime_schedule import build_relative_cross_seed_prior
+
+    days = pd.bdate_range(end="2026-04-23", periods=25).strftime("%Y-%m-%d").tolist()
+    start, end = days[0], days[-1]
+    plan_day = (pd.Timestamp(start) - pd.offsets.BDay()).date().isoformat()
+    replay_days = [plan_day, *days]
+    calendar_days = list(replay_days)
+    cutoff = "2026-04-18"
+    facts = _recent_fair25d_facts(cutoff, start, end)
+    request = {
+        "evaluation_trading_days": days,
+        "replay_trading_days": replay_days,
+        "replay_preroll_date": plan_day,
+        "evaluation_end_date": end,
+        "training_as_of_date": cutoff,
+        "promotion_metric_scope_facts": facts,
+    }
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(json.dumps(request), encoding="utf-8")
+    summary_facts = {**facts, "training_cutoff": cutoff, "evaluation_start": start}
+    outcome = {
+        "status": "ready",
+        "compare_window_start": start,
+        "compare_window_end": end,
+        "promotion_metric_scope": "recent_fair25d",
+        "promotion_metric_scope_facts": summary_facts,
+    }
+    compare = eval_flow_helpers._persist_policy_raw_compare_result(request_path=request_path, outcome=outcome)
+    prior = build_relative_cross_seed_prior(
+        result={
+            "trader_type": "stable", "run_id": "seed1", "artifact_id": "candidate",
+            "manifest_path": str(tmp_path / "manifest.json"),
+            "promotion_decision": {"incumbent_artifact_id": "incumbent", "policy_raw_compare": compare},
+        },
+        manifest={"metadata": {
+            "as_of_date": cutoff, "seed": 42, "repeat_group_id": "comparison",
+            "repeat_index": 1, "repeat_total": 2,
+            "candidate_snapshot_path": "fixture.json", "candidate_snapshot_as_of_date": cutoff,
+        }},
+    )
+    metadata = {
+        "as_of_date": cutoff,
+        "recent_latest_complete_trade_date": "20260430",
+        "recent_fair25d_preflight": {"status": "success", "latest_complete_trade_date": "20260430"},
+    }
+
+    def calendar(*, as_of_date: str, horizon_days: int) -> list[str]:
+        assert as_of_date == end
+        assert horizon_days in (25, 26)
+        return calendar_days[-horizon_days:]
+
+    monkeypatch.setattr(eval_flow_helpers, "_resolve_formal_reference_trading_days", calendar)
+    resolve = eval_flow_helpers._resolve_recent_fair25d_request_window
+    window = resolve(metadata=metadata, relative_cross_seed_prior=prior)
+    assert window is not None
+    assert window.replay_days == tuple(replay_days)
+    assert window.scope_facts == facts
+    calendar_days[0] = (pd.Timestamp(plan_day) - pd.offsets.BDay()).date().isoformat()
+    assert resolve(metadata=metadata, relative_cross_seed_prior=prior) is None
+    calendar_days[0] = plan_day
+    result_path = tmp_path / "policy_raw_compare_result.json"
+    persisted = json.loads(result_path.read_text(encoding="utf-8"))
+    assert compare["request_sha256"] == persisted["request_sha256"]
+    assert compare["request_path"] == persisted["request_path"]
+    assert resolve(
+        metadata=metadata,
+        relative_cross_seed_prior={"policy_raw_compare": {
+            **compare, "promotion_metric_scope_facts": {**summary_facts, "training_as_of_date": "2026-04-17"},
+        }},
+    ) is None
+    assert resolve(
+        metadata={**metadata, "evaluation_end_date": "2026-04-30"},
+        relative_cross_seed_prior=prior,
+    ) is None
+    assert resolve(metadata=metadata, relative_cross_seed_prior={}) is None
+    request_path.write_text(json.dumps({**request, "evaluation_trading_days": days[1:]}), encoding="utf-8")
+    assert resolve(metadata=metadata, relative_cross_seed_prior=prior) is None
+
+
+def test_recent_fair25d_request_inherits_costs_after_live_config_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as replay
+
+    for name in ("resolve_policy_raw_sidecar_lane_identity", "resolve_policy_raw_sidecar_snapshot_receipt",
+                 "resolve_policy_raw_sidecar_risk_snapshot"):
+        monkeypatch.setattr(eval_flow_helpers, name, lambda **_kwargs: {})
+
+    def write_request(
+        *, sidecar_dir_override: Path, request_filename: str,
+        evaluation_cost_model_snapshot: dict[str, object], **_kwargs: object,
+    ) -> dict[str, object]:
+        path = sidecar_dir_override / request_filename
+        payload = {"evaluation_trading_days": days, "evaluation_cost_model_snapshot": evaluation_cost_model_snapshot}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return {"request_path": path.as_posix()}
+
+    monkeypatch.setattr(eval_flow_helpers, "_build_formal_reference_eval_sidecar_contract", write_request)
+    days = _fair25_days("2026-06-22")
+    shared = _require_mapping(_paired_execution_evidence()["shared_execution_condition_identity"])
+    expected = {"commission": shared["commission"], "slippage": shared["slippage"], "model_id": shared["cost_model_id"]}
+    active_cost = dict(expected)
+    monkeypatch.setattr(replay, "build_cost_model_snapshot", lambda _config: dict(active_cost))
+
+    def build(name: str, prior: dict[str, object] | None = None) -> dict[str, object]:
+        return _build_policy_raw_compare_sidecar_contract(
+            run_dir=tmp_path / name, run_id=name, trader_type="trend", as_of_date=days[-1],
+            artifact_id=name, challenger_compare_summary={}, challenger_compare_score=0.0,
+            promotion_decision={}, compatibility_signature={}, fair25d_trading_days=days,
+            promotion_metric_scope="recent_fair25d", relative_cross_seed_prior=prior,
+        )
+
+    def costs(result: dict[str, object]) -> object:
+        return json.loads(Path(str(result["request_path"])).read_text())["evaluation_cost_model_snapshot"]
+
+    assert costs(build("seed1")) == expected
+    active_cost["commission"] = 0.002
+    assert costs(build("seed1")) == expected
+    prior = {"policy_raw_compare": {"shared_execution_condition_identity": shared}}
+    assert costs(build("seed2", prior)) == expected
+    conflict = tmp_path / "seed2" / "policy_raw_compare" / "policy_raw_compare_request.json"
+    payload = json.loads(conflict.read_text())
+    payload["evaluation_cost_model_snapshot"] = active_cost
+    conflict.write_text(json.dumps(payload), encoding="utf-8")
+    previous = conflict.read_bytes()
+    assert build("seed2", prior)["reason"] == "policy_raw_existing_cost_model_snapshot_mismatch"
+    assert conflict.read_bytes() == previous
+
+
+def test_existing_recent_fair25d_request_is_not_rewritten_with_a_new_window(tmp_path: Path) -> None:
+    sidecar_path = tmp_path / "policy_raw_compare"
+    sidecar_path.mkdir()
+    request_path = sidecar_path / "policy_raw_compare_request.json"
+    original = b'{"evaluation_trading_days":["2026-04-17"],"promotion_metric_scope_facts":{}}'
+    request_path.write_bytes(original)
+
+    result = _build_policy_raw_compare_sidecar_contract(
+        run_dir=tmp_path, run_id="existing", trader_type="stable", as_of_date="2026-04-18",
+        artifact_id="candidate", challenger_compare_summary={}, challenger_compare_score=0.0,
+        promotion_decision={}, compatibility_signature={}, fair25d_trading_days=["2026-04-23"],
+        promotion_metric_scope="recent_fair25d", promotion_metric_scope_facts={},
+    )
+
+    assert result["reason"] == "policy_raw_recent_window_changed_recheck_required"
+    assert request_path.read_bytes() == original
+
+
 @pytest.mark.parametrize("case, expected", [
     ("fit_before", "ok"), ("fit_equal", "ok"),
     ("future", "fit_after_training_cutoff"),
@@ -6170,7 +6809,7 @@ def test_registry_write_gate_allows_formal_recent_fair25d_winner(risk_case) -> N
 
 
 @pytest.mark.parametrize("case", [
-    "oos", "overlap", "missing", "bad_dates", "derived_only", "retry_recovery",
+    "oos", "overlap", "recent_overlap", "missing", "bad_dates", "derived_only", "retry_recovery",
     "wrong_training_cutoff", "missing_actual_cutoff", "wrong_actual_start", "wrong_actual_end", "conflicting_qualification",
     "selector_rejected", "outer_permission_missing", "outer_permission_string", "incumbent_selector_rejected",
 ])
@@ -6180,11 +6819,38 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
     from copy import deepcopy
 
     start, end = "2026-06-22", "2026-07-24"
-    cutoff = start if case == "overlap" else "" if case == "missing" else "2026-06-19"
-    from zservices.trading.production_aligned_replay_service import _apply_selector_temporal_qualification
+    cutoff = start if case in {"overlap", "recent_overlap"} else "" if case == "missing" else "2026-06-19"
+    from zservices.trading.production_aligned_replay_service import (
+        _apply_selector_temporal_qualification,
+        _build_replay_window_coverage_facts,
+    )
+    from zservices.training.rl_training_runtime_schedule import primary_policy_raw_repeat_preliminary_passed
+
+    if case == "recent_overlap":
+        monkeypatch.setattr(
+            "zservices.market_env.daily_facts_runtime.resolve_market_env_model_context",
+            lambda _version: {
+                "status": "ready",
+                "model_training_sample_end_date": "2026-06-17",
+                "model_created_at": "2026-06-17T08:00:00+08:00",
+            },
+        )
+        replay_coverage = _build_replay_window_coverage_facts(
+            alignment_mode="formal-current",
+            window_sampling="latest_only",
+            horizons=[25],
+            coverage_after={
+                "trading_days_expected": 26,
+                "trading_days_complete_for_all_traders": 26,
+                "missing_days_union_count": 0,
+            },
+        )
+    else:
+        replay_coverage = {"status": "ok", "required_for_replace_decision": True,
+                           "can_be_used_for_replace_decision": True}
 
     base_fairness = _apply_selector_temporal_qualification(
-        qualification={"status": "ok", "required_for_replace_decision": True, "can_be_used_for_replace_decision": True},
+        qualification=replay_coverage,
         selector_identity={"historical_override_only": case == "selector_rejected"},
     )
     fairness = _apply_temporal_oos_qualification(
@@ -6220,7 +6886,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
                                "sector_calibration": _paired_sector_calibration_identity()["challenger"],
                                "replay_window_coverage_facts": deepcopy(fairness)},
     )
-    if case in {"oos", "retry_recovery"}:
+    if case in {"oos", "retry_recovery", "recent_overlap"}:
         recent_facts = _recent_fair25d_facts(cutoff, start, end)
         summary["promotion_metric_scope"] = "recent_fair25d"
         summary["promotion_metric_scope_facts"] = recent_facts
@@ -6240,15 +6906,36 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
     if case != "derived_only":
         incumbent_summary["formal_reference_eval"]["bound_market_env"] = _paired_bound_market_env_identity()["incumbent"]
         incumbent_summary["formal_reference_eval"]["sector_calibration"] = _paired_sector_calibration_identity()["incumbent"]
+    if case == "recent_overlap":
+        incumbent_summary["formal_reference_eval"]["replay_window_coverage_facts"] = _apply_temporal_oos_qualification(
+            fairness_window_qualification=base_fairness,
+            challenger_training_as_of_date="2026-06-19",
+            compare_window_start=start,
+            compare_window_end=end,
+        )
     if case == "incumbent_selector_rejected":
         incumbent_summary["formal_reference_eval"]["replay_window_coverage_facts"] = _apply_selector_temporal_qualification(
             qualification=deepcopy(fairness), selector_identity={"historical_override_only": True},
         )
     paired = _paired_execution_evidence()["shared_execution_condition_identity"]
+    if case == "recent_overlap":
+        execution_days = pd.bdate_range(start, end).strftime("%Y-%m-%d").tolist()
+        plan_days = ["2026-06-18", *execution_days[:-1]]
+        assert len(execution_days) == len(paired["transition_market_identities"]) == 25
+        for row, plan_day, execution_day in zip(
+            paired["transition_market_identities"], plan_days, execution_days, strict=True,
+        ):
+            row.update(plan_date=plan_day, execution_date=execution_day)
+        paired["content_digest"] = _execution_condition_digest({
+            key: value for key, value in paired.items()
+            if key not in {"status", "reasons", "content_digest", "facts_only"}
+        })
     request_path = tmp_path / "policy_raw_compare_request.json"
     request_path.write_text(json.dumps({"evaluation_target_source": "policy_raw_seat_local"}), encoding="utf-8")
     outcome = {
         "status": "executed", "compare_window_start": start, "compare_window_end": end,
+        "selector_snapshot_content_digest": "frozen-selector",
+        "account_seed_content_digest": "frozen-account",
         "compare_summary": summary,
         "incumbent_compare_candidate": {"artifact_id": "incumbent", "summary": incumbent_summary},
         "paired_input_digest_validation": {
@@ -6293,7 +6980,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
             },
         },
     }
-    if case in {"oos", "retry_recovery"}:
+    if case in {"oos", "retry_recovery", "recent_overlap"}:
         prior_compare = runtime_metadata["relative_cross_seed_prior"]["policy_raw_compare"]
         prior_compare["promotion_metric_scope"] = "recent_fair25d"
         prior_compare["promotion_metric_scope_facts"] = _recent_fair25d_facts(cutoff, start, end)
@@ -6313,6 +7000,14 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
         prior_compare_summary = prior_compare["compare_summary"]
         prior_compare_summary["promotion_metric_scope"] = "recent_fair25d"
         prior_compare_summary["promotion_metric_scope_facts"] = _recent_fair25d_facts(cutoff, start, end)
+        if case == "recent_overlap":
+            prior_compare["policy_raw_fairness_qualification"] = build_policy_raw_qualification_facts(
+                challenger_fairness={**fairness, "facts_source": "replay_window_coverage_facts"},
+                incumbent_fairness=incumbent_summary["formal_reference_eval"]["replay_window_coverage_facts"],
+                promotion_metric_scope="recent_fair25d",
+                recent_fair25d_status="ok",
+                recent_fair25d_reason="recent_fair25d_fresh_and_pre_registered",
+            )
     attempts = 4 if case == "retry_recovery" else 2
     if case == "wrong_training_cutoff":
         runtime_metadata["as_of_date"] = "2026-07-27"
@@ -6340,7 +7035,7 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
                                 "cross_seed_prior_run_id": "seed1"},
             challenger_summary=actual_summary, runtime_metadata=runtime_metadata,
         )
-        expected_allowed = case == "oos" or case == "retry_recovery" and attempt >= 2
+        expected_allowed = case in {"oos", "recent_overlap"} or case == "retry_recovery" and attempt >= 2
         assert gate["allowed"] is expected_allowed, gate
         if case in {"selector_rejected", "outer_permission_missing", "outer_permission_string", "incumbent_selector_rejected"}:
             assert raw["status"] == "ready"
@@ -6353,19 +7048,68 @@ def test_policy_raw_temporal_evidence_reaches_registry_gate(
             if case == "derived_only":
                 restored_summary["temporal_overlap_diagnostic"] = deepcopy(temporal)
             restored_summary["policy_raw_compare"] = persisted
+            if case == "recent_overlap":
+                manifest = tmp_path / "seed1_manifest.json"
+                manifest.write_text(json.dumps({"as_of_date": cutoff, "metadata": {"as_of_date": cutoff}}), encoding="utf-8")
+                seed1 = {
+                    "success": True,
+                    "manifest_path": str(manifest),
+                    "promotion_decision": {"policy_raw_compare": persisted},
+                }
+                from zservices.training.rl_training_runtime_schedule import extract_policy_raw_consensus_identity
+                assert primary_policy_raw_repeat_preliminary_passed(result=seed1), extract_policy_raw_consensus_identity(persisted)
+                legacy_compare = deepcopy(persisted)
+                alignment = legacy_compare["compare_summary"]["policy_raw_execution_evidence"]["actual_execution_alignment"]
+                alignment["execution_identity_scopes"] = ["named_seat_execution_input_sha256_v1"]
+                assert extract_policy_raw_consensus_identity(legacy_compare)["execution_identity_scopes"] == [
+                    "named_seat_execution_input_sha256_v1",
+                ]
+                assert not primary_policy_raw_repeat_preliminary_passed(result={
+                    **seed1, "promotion_decision": {"policy_raw_compare": legacy_compare},
+                })
+                assert not primary_policy_raw_repeat_preliminary_passed(result={
+                    **seed1, "promotion_decision": {"policy_raw_compare": {
+                        **persisted, "selector_snapshot_content_digest": "",
+                    }},
+                })
             assert _evaluate_registry_write_gate(
                 promotion_decision={"promoted": True, "reason": "policy_raw_challenger_wins",
                                     "cross_seed_confirmation_required": True, "cross_seed_promotion_final": True,
                                     "cross_seed_prior_run_id": "seed1"},
                 challenger_summary=restored_summary, runtime_metadata=runtime_metadata,
             ) == gate
+            if case == "recent_overlap":
+                for cost_field in ("commission", "slippage"):
+                    bad_metadata = deepcopy(runtime_metadata)
+                    bad_prior = bad_metadata["relative_cross_seed_prior"]["policy_raw_compare"]
+                    bad_pair = bad_prior["shared_execution_condition_identity"]
+                    bad_pair[cost_field] += 0.001
+                    bad_pair["content_digest"] = _execution_condition_digest({
+                        key: value for key, value in bad_pair.items()
+                        if key not in {"status", "reasons", "content_digest", "facts_only"}
+                    })
+                    refused = _evaluate_registry_write_gate(
+                        promotion_decision={
+                            "promoted": True,
+                            "reason": "policy_raw_challenger_wins",
+                            "cross_seed_confirmation_required": True,
+                            "cross_seed_promotion_final": True,
+                            "cross_seed_prior_run_id": "seed1",
+                        },
+                        challenger_summary=restored_summary,
+                        runtime_metadata=bad_metadata,
+                    )
+                    assert refused["allowed"] is False, refused
+                    assert refused["reason"] == "formal_challenger_execution_condition_identity_mismatch", refused
         else:
             assert persisted["status"] == "error"
         if expected_allowed:
             evidence = actual_summary["policy_raw_execution_evidence"]
             assert evidence["replay_window_coverage_facts"]["temporal_oos_qualification"] == temporal
             incumbent_evidence = raw["incumbent_compare_candidate"]["summary"]["policy_raw_execution_evidence"]
-            assert incumbent_evidence["replay_window_coverage_facts"] == fairness
+            assert incumbent_evidence["replay_window_coverage_facts"] == (
+                incumbent_summary["formal_reference_eval"]["replay_window_coverage_facts"]
+            )
         elif case == "derived_only":
             assert gate["reason"] == "policy_raw_qualification_not_ready"
         elif case in {"overlap", "missing", "bad_dates"}:
@@ -6712,3 +7456,32 @@ def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None
 
     assert bool(gate.get("allowed")) is False
     assert str(gate.get("reason") or "") == "diagnostic_only_forbids_registry_write"
+
+
+def test_pretrain_sector_freeze_rejects_an_existing_different_binding(tmp_path: Path) -> None:
+    target = tmp_path / "policy_raw_compare"
+    target.mkdir()
+    path = target / "policy_raw_compare_request.json"
+    days = _fair25_days("2026-04-23")
+    existing_binding = _paired_sector_calibration_identity()
+    new_binding = _paired_sector_calibration_identity()
+    challenger = _require_mapping(new_binding["challenger"])
+    heat = _require_mapping(challenger["trend"])
+    heat["heat_strength_high"] = 0.91
+    challenger["trend"] = heat
+    new_binding["challenger"] = challenger
+    original = json.dumps({
+        "evaluation_trading_days": days,
+        "promotion_metric_scope_facts": {},
+        "sector_calibration": existing_binding,
+    }).encode()
+    path.write_bytes(original)
+    result = _build_policy_raw_compare_sidecar_contract(
+        run_dir=tmp_path, run_id="existing", trader_type="trend", as_of_date=days[-1],
+        artifact_id="candidate", challenger_compare_summary={}, challenger_compare_score=0.0,
+        promotion_decision={}, compatibility_signature={}, fair25d_trading_days=days,
+        promotion_metric_scope="recent_fair25d", promotion_metric_scope_facts={},
+        frozen_sector_calibration=new_binding,
+    )
+    assert result["reason"] == "policy_raw_frozen_sector_calibration_identity_mismatch"
+    assert path.read_bytes() == original

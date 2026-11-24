@@ -83,7 +83,7 @@ class TestSymbolFormatContract:
         """测试AkshareLoader的symbol格式契约"""
         with (
             patch("akshare.stock_zh_a_spot_em") as raw_mock_spot,
-            patch("akshare.stock_zh_a_hist") as raw_mock_hist,
+            patch("trad_data.sources.akshare.akshare_loader._stock_history") as raw_mock_hist,
         ):
             mock_spot = cast(Any, raw_mock_spot)
             mock_hist = cast(Any, raw_mock_hist)

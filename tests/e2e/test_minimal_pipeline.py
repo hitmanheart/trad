@@ -48,21 +48,19 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     Minimum closed-loop goal (business-independent):
     - Fix random seed
     - Execute project-provided e2e entry function (specified via environment variable)
-    - Assert: artifacts exist, metrics are valid, trace_id is traceable
-    - Support minimum threshold (sample size) and non-mandatory standard metric keys
+    - Require generated files under output_dir, a measured sample count, and a matching trace_id
+    - Apply the configured sample threshold and check optional standard metrics
     """
-    # 1) Fix random seed
-    seed = int(os.getenv("E2E_SEED", "1234"))
-    _set_seed(seed)
-
-    # 2) Prepare traceable trace_id
-    trace_id = f"e2e-{int(time.time())}"
-    monkeypatch.setenv("TRACE_ID", trace_id)
-
-    # 3) Get entry
     entry = _get_entry_from_env()
     if not entry:
         pytest.skip("E2E_PIPELINE_ENTRY is not configured; no real end-to-end entry is available")
+
+    seed = int(os.getenv("E2E_SEED", "1234"))
+    _set_seed(seed)
+
+    trace_id = f"e2e-{int(time.time())}"
+    monkeypatch.setenv("TRACE_ID", trace_id)
+
     fn = _import_callable(entry)
 
     # 4) Execute entry;约定 entry supports output_dir=tmp_path, and returns a dict
@@ -81,22 +79,28 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         "trace_id must be consistent with environment variable TRACE_ID"
     )
 
-    artifacts: list[str] | tuple[str, ...] = result["artifacts"]
-    assert isinstance(artifacts, list | tuple), "artifacts must be list or tuple"
-    # Allow empty list; if files exist, they must actually exist in output_dir
+    artifacts = result["artifacts"]
+    assert isinstance(artifacts, list | tuple) and artifacts, "artifacts must list generated files"
+    output_root = tmp_path.resolve()
     for rel in artifacts:
-        p = (tmp_path / rel).resolve()
-        assert p.exists(), f"artifact does not exist: {p}"
+        assert isinstance(rel, str) and rel and not Path(rel).is_absolute(), (
+            f"artifact path must be relative to output_dir: {rel!r}"
+        )
+        artifact_path = (output_root / rel).resolve()
+        assert artifact_path.is_relative_to(output_root) and artifact_path.is_file(), (
+            f"artifact must be a file under output_dir: {rel!r}"
+        )
 
     metrics: dict[str, Any] = result["metrics"]
     assert isinstance(metrics, dict) and metrics, "metrics must be non-empty dictionary"
 
     # 6) Optional standard metric keys (if present, perform basic legality checks, not mandatory to provide all)
-    for k in ("samples", "win_rate", "sharpe", "max_drawdown"):
+    for k in ("win_rate", "sharpe", "max_drawdown"):
         if k in metrics:
             assert metrics[k] is not None, f"Metric {k} is empty"
 
     # 7) Minimum threshold (configured via environment variable), default requires at least 1 sample
     min_samples = int(os.getenv("E2E_MIN_SAMPLES", "1"))
-    samples = int(metrics.get("samples", min_samples))
+    samples = metrics.get("samples")
+    assert type(samples) is int, "metrics.samples must report a measured integer count"
     assert samples >= min_samples, f"samples={samples} is less than minimum threshold {min_samples}"

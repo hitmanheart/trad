@@ -13,6 +13,7 @@ from typing import Any, TypeGuard, get_type_hints
 
 import pytest
 
+from tools.diagnostics.build_profit_path_diagnostics import main as build_profit_path_main
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
 )
@@ -24,6 +25,7 @@ from zservices.preflight.profit_path_diagnostics_service import (
 from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
+from zui.services import system_tools_data_service
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -77,11 +79,40 @@ def test_profit_path_cost_metrics_contract_is_typed() -> None:
     assert out["avg_sum_target_position"] == 0.73
 
 
-def test_current_fair25d_rejection_does_not_reopen_rejected_report_or_replay(
+def test_manual_profit_path_scene_requires_isolated_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    input_root = Path("runtime_data")
+    formal_root = tmp_path / "runtime_data"
+    formal_last = formal_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH
+    _write_json(formal_last, {"identity": "formal"})
+    original = formal_last.read_bytes()
+    _write_json(formal_root / "promotion_evidence_last.json", {"status": "ok"})
+    scene = tmp_path / "research" / "historical_scorecard.json"
+    _write_json(scene, {"window_end": "2026-10-30", "results": {}})
+    scene_args = ["--scene-path", str(scene)]
+
+    for output_args in ([], ["--output-root", str(formal_root)]):
+        with pytest.raises(SystemExit) as error:
+            build_profit_path_main([*scene_args, *output_args])
+        assert error.value.code == 2
+        assert formal_last.read_bytes() == original
+        assert not (formal_root / "profit_path_diagnostics_history").exists()
+        assert not (formal_root / "profit_path_diagnostics_scene_last").exists()
+
+    isolated_root = tmp_path / "research" / "output"
+    assert build_profit_path_main([*scene_args, "--output-root", str(isolated_root)]) == 0
+    replayed = json.loads((isolated_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).read_text(encoding="utf-8"))
+    assert replayed["source_refs"]["scene_ref"] == scene.as_posix()
+    assert formal_last.read_bytes() == original
+
+
+@pytest.mark.parametrize("absolute_input", [False, True])
+def test_current_fair25d_rejection_does_not_reopen_rejected_report_or_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute_input: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    input_root = tmp_path / "runtime_data" if absolute_input else Path("runtime_data")
     reports_root = Path("reports") / "trader_plans"
     rejected_report_path = input_root / "research_snapshot" / "rejected.json"
     rejected_replay_path = input_root / "production_aligned_replay_runtime__rejected.json"
@@ -93,6 +124,10 @@ def test_current_fair25d_rejection_does_not_reopen_rejected_report_or_replay(
         },
     )
     _write_json(rejected_replay_path, {"results": {"effective_plan_root": "reports/trader_plans/2026-11-10"}})
+    _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {"window_end": "2026-10-30", "results": {}},
+    )
 
     from zservices.trading import trading_plan_generation_service
 
@@ -468,7 +503,10 @@ def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: P
     ).exists()
 
 
-def test_profit_path_diagnostics_reads_paper_execution_facts_for_buy_path(tmp_path: Path) -> None:
+def test_profit_path_diagnostics_excludes_unbound_paper_fills(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     input_root = tmp_path / "runtime_data"
     reports_root = tmp_path / "reports" / "trader_plans"
     window_end = "2026-04-24"
@@ -553,26 +591,26 @@ def test_profit_path_diagnostics_reads_paper_execution_facts_for_buy_path(tmp_pa
         input_root=input_root,
         output_root=input_root,
         reports_root=reports_root,
-        write=False,
+        write=True,
+        write_global_last=False,
     )
+    monkeypatch.setattr(system_tools_data_service, "_resolve_project_file", tmp_path.joinpath)
+    view = system_tools_data_service.build_profit_path_diagnostics_view_model()
 
+    buy_path_dilution = _json_object(view, "buy_path_dilution")
     rows = {
         str(row["symbol"]): row
-        for row in _json_rows(_json_object(_json_object(payload, "results"), "buy_path_dilution"), "rows")
+        for row in _json_rows(buy_path_dilution, "rows")
     }
-    assert rows["000001.SZ"]["execution_gap"] == "execution_fact_found"
-    assert rows["000001.SZ"]["execution_fact_count"] == 1
-    execution_fact_sample = rows["000001.SZ"]["execution_fact_sample"]
-    assert _is_json_rows(execution_fact_sample)
-    assert execution_fact_sample[0]["side"] == "sell"
-    assert rows["000002.SZ"]["execution_gap"] == "missing_execution_fact"
-    buy_path_dilution = _json_object(_json_object(payload, "results"), "buy_path_dilution")
-    assert _json_object(buy_path_dilution, "aggregate")["execution_fact_found_count"] == 1
-    assert _json_object(buy_path_dilution, "aggregate")["execution_missing_count"] == 1
-    assert _json_object(_json_object(payload, "aggregate"), "posterior_sizing_loss")["all_execution_facts_missing"] is False
-    paper_trading_last = _json_object(payload, "source_refs")["paper_trading_last"]
-    assert isinstance(paper_trading_last, str)
-    assert paper_trading_last.endswith("runtime_data/paper_trading_last.json")
+    assert set(rows) == {"000001.SZ", "000002.SZ"}
+    for row in rows.values():
+        assert row["execution_gap"] == "missing_execution_fact"
+        assert row["execution_fact_count"] == 0
+        assert row["execution_fact_sample"] == []
+    assert _json_object(buy_path_dilution, "aggregate")["execution_fact_found_count"] == 0
+    assert _json_object(buy_path_dilution, "aggregate")["execution_missing_count"] == 2
+    assert _json_object(_json_object(payload, "aggregate"), "posterior_sizing_loss")["all_execution_facts_missing"] is True
+    assert _json_object(view, "source_refs")["paper_trading_last"] is None
 
 
 def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_projection_watch(

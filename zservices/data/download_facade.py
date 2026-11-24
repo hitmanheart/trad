@@ -97,8 +97,6 @@ class DataDownloadFacade:
     ) -> JsonDict:
         """下载股票数据 (简化接口)
 
-        向后兼容 UnifiedDataDownloader.analyze_data_gaps()
-
         Args:
             symbols: 股票代码列表,None则自动获取
             use_full_market: 是否使用全量市场数据
@@ -260,9 +258,7 @@ class DataDownloadFacade:
         use_full_market: bool = True,
         **kwargs: str | None,
     ) -> JsonDict:
-        """分析数据缺口 (向后兼容)
-
-        向后兼容 UnifiedDataDownloader.analyze_data_gaps()
+        """通过统一下载服务分析缺口，返回治理适配器使用的结果。
 
         Args:
             data_type: 数据类型
@@ -289,9 +285,7 @@ class DataDownloadFacade:
         use_full_market: bool = True,
         **kwargs: str | None,
     ) -> JsonDict:
-        """Dry-run分析 (向后兼容)
-
-        向后兼容 UnifiedDataDownloader.dry_run_analysis()
+        """通过统一下载服务分析缺口，返回预演结果。
 
         Args:
             data_type: 数据类型

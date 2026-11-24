@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from datetime import datetime
 
 import pytest
@@ -29,8 +30,12 @@ class _FakeCoreDownloader:
         data_type: DataType,
         symbols: list[str],
         date_range: tuple[datetime, datetime] | None = None,
+        *,
+        check_cancelled: Callable[[], None] | None = None,
         **params: object,
     ) -> DownloadResult:
+        if check_cancelled is not None:
+            check_cancelled()
         self.calls.append((data_type, symbols, date_range, params))
         failed = [symbol for symbol in symbols if symbol.endswith(".FAIL")]
         return DownloadResult(

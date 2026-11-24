@@ -36,6 +36,7 @@ from zservices.preflight.ai_trading_decision_exchange_service import (
 from zservices.preflight.ai_trading_decision_request_service import (
     AI_REQUEST_SCHEMA_VERSION,
     TradingCalendarLike,
+    _resolve_next_trading_day,
     build_ai_trading_decision_account_input,
     build_ai_trading_decision_request,
 )
@@ -1773,9 +1774,19 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
     )
     cutoff = _formal_decision_cutoff(formal_plan_path=formal_path, as_of_date=day)
     shared_execution_market_snapshot: JsonDict | None = None
+    a_prior_plan_root: Path | None = None
     # Only the A account advances from its prior A selection.  R is a
     # read-only F_RAW projection and must never be an execution dependency.
     if previous_day is not None and not a_current_snapshot_present:
+        next_day = _resolve_next_trading_day(
+            as_of_date=previous_day,
+            calendar_service=calendar_service or get_calendar_service(),
+            through_date=day,
+        )
+        if next_day is None:
+            raise ValueError("shadow_a_trading_calendar_unavailable")
+        if next_day != day:
+            raise ValueError(f"shadow_a_previous_trading_day_missing:{next_day}")
         _ensure_selection_for_account_advance(
             project_root=project,
             research_root=research,
@@ -1796,39 +1807,39 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
                 plan_date=previous_day,
                 execution_date=day,
             )
-            prior_a_snapshot = _read_json_dict(_account_snapshot_path(a_account_root, previous_day))
-            if prior_a_snapshot is None or prior_a_snapshot.get("status") != "ok":
-                raise ValueError("shadow_a_prior_snapshot_not_ready")
-            holding_symbols = {
-                str(symbol) for symbol, raw in _dict_or_empty(prior_a_snapshot.get("positions")).items()
-                if (_finite_float(_dict_or_empty(raw).get("shares")) or 0.0) > 0.0
-            }
-            execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)) | holding_symbols)
-            market_snapshot_path = _execution_market_snapshot_path(
-                research_root=research,
+
+    if previous_day is not None and a_prior_plan_root is not None and _plan_root_allows_execution(a_prior_plan_root):
+        prior_a_snapshot = _read_json_dict(_account_snapshot_path(a_account_root, previous_day))
+        if prior_a_snapshot is None or prior_a_snapshot.get("status") != "ok":
+            raise ValueError("shadow_a_prior_snapshot_not_ready")
+        holding_symbols = {
+            str(symbol) for symbol, raw in _dict_or_empty(prior_a_snapshot.get("positions")).items()
+            if (_finite_float(_dict_or_empty(raw).get("shares")) or 0.0) > 0.0
+        }
+        execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)) | holding_symbols)
+        market_snapshot_path = _execution_market_snapshot_path(
+            research_root=research,
+            execution_date=day,
+        )
+        shared_execution_market_snapshot = _read_json_dict(market_snapshot_path)
+        if shared_execution_market_snapshot is None:
+            if market_snapshot_path.exists():
+                raise ValueError("shadow_execution_market_snapshot_invalid")
+            completed_receipt = load_unified_a_execution_receipt(
+                account_root=a_account_root, plan_root=a_prior_plan_root,
+                plan_date=previous_day, execution_date=day,
+            )
+            if completed_receipt is not None:
+                raise ValueError("unified_a_execution_receipt_market_snapshot_missing")
+            shared_execution_market_snapshot = build_named_seat_execution_market_snapshot(
+                symbols=execution_symbols,
+                plan_date=previous_day,
                 execution_date=day,
             )
-            shared_execution_market_snapshot = _read_json_dict(market_snapshot_path)
-            if shared_execution_market_snapshot is None:
-                if market_snapshot_path.exists():
-                    raise ValueError("shadow_execution_market_snapshot_invalid")
-                completed_receipt = load_unified_a_execution_receipt(
-                    account_root=a_account_root, plan_root=a_prior_plan_root,
-                    plan_date=previous_day, execution_date=day,
-                )
-                if completed_receipt is not None:
-                    raise ValueError("unified_a_execution_receipt_market_snapshot_missing")
-                shared_execution_market_snapshot = (
-                    build_named_seat_execution_market_snapshot(
-                        symbols=execution_symbols,
-                        plan_date=previous_day,
-                        execution_date=day,
-                    )
-                )
-                _write_immutable_json(
-                    market_snapshot_path,
-                    shared_execution_market_snapshot,
-                )
+            _write_immutable_json(
+                market_snapshot_path,
+                shared_execution_market_snapshot,
+            )
 
     config, account_step = _ensure_lane_account_for_day(
         project_root=project,

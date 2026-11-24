@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+
+from tests.unit.zservices.market_env_training_runtime_test_helpers import install_market_env_test_calendar
 
 
 class _StubMarketEnvService:
@@ -65,6 +68,7 @@ def _require_int(value: object) -> int:
 @pytest.mark.parametrize("missing_boundary", ["", "start", "end"])
 def test_bound_market_env_preflight_consumes_loader_calendar_range_proof(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     missing_boundary: str,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
@@ -74,20 +78,14 @@ def test_bound_market_env_preflight_consumes_loader_calendar_range_proof(
     symbol_map = {
         "000001.SZ": pd.DataFrame({"close": [10.0]}, index=pd.to_datetime(["2024-12-13"]))
     }
-    # The warm-up starts on Saturday 09-14; derive the full expected interval
-    # from the same canonical calendar used by the production reader.
-    calendar = pd.read_csv(
-        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
+    # The warm-up starts on a weekend followed by two closed weekdays.
+    dates = install_market_env_test_calendar(
+        tmp_path, monkeypatch, "2024-09-14", "2024-12-16",
+        closed_days=("2024-09-16", "2024-09-17"),
     )
-    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
-    dates = calendar_dates.loc[
-        (calendar["is_open"].astype(str) == "1")
-        & (calendar_dates >= "2024-09-14")
-        & (calendar_dates <= "2024-12-16")
-    ].dropna()
     source = pd.DataFrame(
         {"market_env_model_version_id": [version] * len(dates)},
-        index=pd.DatetimeIndex(dates, name="trade_date"),
+        index=dates,
     )
     if missing_boundary == "start":
         source = source.iloc[1:]
@@ -535,6 +533,59 @@ def test_bound_market_env_rebuild_accepts_only_missing_or_end_incomplete_pit_fac
 
     assert bool(rebuild_calls) is rebuild_expected
     assert bool(frame.empty) is not rebuild_expected
+
+
+@pytest.mark.parametrize(
+    ("defect", "build_calls", "effective_ready"),
+    [("tail", 1, True), ("middle", 0, False), ("duplicate", 0, False), ("rebuilt_gap", 1, False)],
+)
+def test_strict_bound_facts_only_rebuild_a_missing_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, defect: str, build_calls: int, effective_ready: bool,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    version, index = "market_env_frozen", "000001.SH"
+    start, end = "2026-01-03", "2026-01-12"
+    dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2026-01-02", end)
+    source = pd.DataFrame({"market_env_model_version_id": version}, index=dates)
+    cached = source.iloc[:-1]
+    if defect == "middle":
+        cached = cached.drop(dates[2])
+    elif defect == "duplicate":
+        cached = pd.concat([cached, cached.iloc[[2]]])
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    cached.to_csv(tmp_path / f"market_env_daily_facts__{index}__{version}.csv")
+    monkeypatch.setattr(
+        mod, "resolve_market_env_model_context",
+        lambda requested: {"status": "ready", "model_version_id": requested, "model_training_sample_end_date": "2025-12-31"},
+    )
+    attempts: list[dict[str, object]] = []
+
+    def rebuild(**request: object) -> tuple[pd.DataFrame, dict[str, object]]:
+        attempts.append(request)
+        return (source.drop(dates[2]) if defect == "rebuilt_gap" else source), {
+            "status": "ready", "model_version_id": version, "index_symbol": index,
+        }
+
+    monkeypatch.setattr(mod, "build_market_env_daily_facts_frame_for_model_version", rebuild)
+    frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
+        symbol_map={"000001.SZ": pd.DataFrame({"close": [10.0]}, index=pd.to_datetime([end]))},
+        data_manager=_NoLoadDataManager({"count": 0}), market_env_service=_StubMarketEnvService(),
+        index_symbol=index, lookback_days=120, market_env_model_version_id=version,
+        required_start_date=start, required_end_date=end, allow_bound_facts_tail_rebuild=True,
+    )
+    effective = mod._reconcile_market_env_preflight_effective_state(
+        preflight={"model_version_id": version, "required_range_start": start, "required_range_end": end},
+        frame_diag=diag,
+    )
+    assert attempts == [{"model_version_id": version, "index_symbol": index, "as_of_date": end, "lookback_days": 120}] * build_calls
+    assert effective["effective_ready"] is effective_ready
+    if effective_ready:
+        pd.testing.assert_index_equal(frame.index, dates[1:])
+        assert diag["cache_source"] == "bound_market_env_run_local_rebuild"
+    else:
+        assert frame.empty
 
 
 def test_prepared_training_identity_binds_market_env_source_identity() -> None:

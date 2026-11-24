@@ -1,10 +1,8 @@
-"""Market data loader helpers for scheduler.
+"""已弃用并保留的单日行情快照兼容接口。
 
-该模块提供最小的"行情快照"加载能力，供 DataUpdateScheduler 在选股时使用。
-设计目标：
-- 尽量依赖已存在的 UnifiedDataManager API（若注入了 data_manager）；
-- 输出 pandas DataFrame（StockSelector 兼容），并包含 symbol 列；
-- 数据缺失时 fail-fast（抛异常），由上层任务决定是否兜底。
+正式选股和选股快照回放使用 UnifiedDataManager.load_equity_market_data。
+旧接口返回带 symbol 列的单个 DataFrame。现行入口返回按 symbol 索引的结果，
+调用方可用 stock_selection_service.coerce_market_snapshot_df 转成选股快照。
 """
 
 from __future__ import annotations

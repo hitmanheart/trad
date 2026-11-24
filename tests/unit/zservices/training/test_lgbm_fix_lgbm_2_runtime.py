@@ -63,16 +63,17 @@ def test_prequential_oos_checkpoint_result_requires_complete_existing_artifacts(
     )
 
     result_path = tmp_path / "result.json"
-    _prequential_oos_write_checkpoint(result_path, {"success": True, "models": []})
+    result = {"success": True, "job_id": "phase_a", "models": []}
+    _prequential_oos_write_checkpoint(result_path, result)
     phase = {
         "success": True,
         "completed": True,
         "result_path": str(result_path),
         "artifact_paths": [str(result_path)],
     }
-    assert _prequential_oos_checkpoint_result(phase) == {"success": True, "models": []}
+    assert _prequential_oos_checkpoint_result(phase, expected_job_id="phase_a") == result
     result_path.unlink()
-    assert _prequential_oos_checkpoint_result(phase) is None
+    assert _prequential_oos_checkpoint_result(phase, expected_job_id="phase_a") is None
 
 
 def test_shared_scan_checkpoint_is_atomic_and_rejects_truncated_payload(tmp_path: Path) -> None:
@@ -1187,6 +1188,94 @@ def test_prequential_weekly_oos_preserves_fact_cache_seed_error(tmp_path, failur
     checkpoint = json.loads(checkpoints[0].read_text(encoding="utf-8"))
     assert checkpoint["status"] == "blocked"
     assert checkpoint["terminal_reason"] == "prequential_oos_fact_cache_seed_failed"
+
+
+@pytest.mark.parametrize(
+    "changed_artifact", [None, "wrong_seed", "wrong_fold", "cold_fold_cache", "cold_seed_cache", "missing_model"],
+)
+def test_prequential_resume_reuses_only_valid_stage_results(tmp_path, changed_artifact) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    start = date(2025, 10, 1)
+    trading_days = [
+        day.isoformat()
+        for offset in range((date(2026, 7, 17) - start).days + 1)
+        if (day := start + timedelta(days=offset)).weekday() < 5
+    ]
+    job_prefix = "preq_resume_identity"
+    candidate_seed = f"{job_prefix}__fact_cache_seed__candidate"
+    incumbent_fold = f"{job_prefix}__fold_01__incumbent"
+    candidate_fold = f"{job_prefix}__fold_01__candidate"
+    stop_job = f"{job_prefix}__fold_02__incumbent"
+    dispatched: list[str] = []
+
+    def dispatch(**kwargs: object) -> dict[str, object]:
+        job_id = str(kwargs["job_id"])
+        dispatched.append(job_id)
+        cache = tmp_path / f"{job_id}_dataset.pkl"
+        cache.write_bytes(b"rebuildable cache")
+        model = tmp_path / f"{job_id}_model.pkl"
+        model.write_bytes(b"durable stage model")
+        return {
+            "success": job_id != stop_job,
+            "job_id": job_id,
+            "models": [{"model_path": str(model)}],
+            "shared_dataset_build_reuse": {"group_hits": [{"cache_path": str(cache)}]},
+        }
+
+    def run() -> dict[str, object]:
+        return build_prequential_weekly_oos_evidence(
+            runtime_dir=tmp_path / "runtime",
+            model_dir=tmp_path / "models",
+            evidence_id=job_prefix,
+            trading_days=trading_days,
+            label_lookahead_trading_days=13,
+            candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+            incumbent_recipe={"train_window_months": 6},
+            trader_types=("stable",),
+            max_date_yyyymmdd="20260717",
+            train_runner=dispatch,
+        )
+
+    first = run()
+    assert first["reason"] == "prequential_oos_incumbent_runner_failed"
+    assert dispatched == [
+        f"{job_prefix}__fact_cache_seed__incumbent", candidate_seed, incumbent_fold, candidate_fold, stop_job,
+    ]
+    root = Path(str(first["checkpoint_path"])).parent
+    expected_repeat = [stop_job]
+    fold_indexed_cache = False
+    if changed_artifact == "wrong_seed":
+        source = root / "fact_cache_seed_incumbent_result.json"
+        destination = root / "fact_cache_seed_candidate_result.json"
+        destination.write_bytes(source.read_bytes())
+        expected_repeat.insert(0, candidate_seed)
+    elif changed_artifact == "wrong_fold":
+        source = root / "fold_01" / "incumbent_result.json"
+        destination = root / "fold_01" / "candidate_result.json"
+        destination.write_bytes(source.read_bytes())
+        expected_repeat.insert(0, candidate_fold)
+    elif changed_artifact == "cold_fold_cache":
+        cache = tmp_path / f"{candidate_fold}_dataset.pkl"
+        checkpoint_path = Path(str(first["checkpoint_path"]))
+        checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        phase = checkpoint["folds"]["1"]["candidate"]
+        fold_indexed_cache = str(cache) in phase["artifact_paths"]
+        if not fold_indexed_cache:
+            phase["artifact_paths"].append(str(cache))  # Reconstruct the pre-fix phase index.
+        checkpoint_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+        cache.unlink()
+    elif changed_artifact == "cold_seed_cache":
+        (tmp_path / f"{candidate_seed}_dataset.pkl").unlink()
+        expected_repeat.insert(0, candidate_seed)
+    elif changed_artifact == "missing_model":
+        (tmp_path / f"{candidate_fold}_model.pkl").unlink()
+        expected_repeat.insert(0, candidate_fold)
+
+    dispatched.clear()
+    assert run()["reason"] == "prequential_oos_incumbent_runner_failed"
+    assert dispatched == expected_repeat
+    assert not fold_indexed_cache
 
 
 def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> None:

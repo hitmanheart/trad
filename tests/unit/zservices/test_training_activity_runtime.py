@@ -74,6 +74,13 @@ def test_reconcile_orphan_training_run_manifest_closes_failed_runtime_only(
         '"status":"running","trader_type":"stable","metadata":{}}\n',
         encoding="utf-8",
     )
+    artifact_manifest = run_dir / "model_artifacts" / "manifest.json"
+    artifact_manifest.parent.mkdir()
+    artifact_payload = (
+        '{"run_id":"artifact_identity","created_at_utc":"2026-03-23T00:00:00Z",'
+        '"status":"running","trader_type":"stable"}\n'
+    )
+    artifact_manifest.write_text(artifact_payload, encoding="utf-8")
     progress_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_progress"
     progress_dir.mkdir(parents=True, exist_ok=True)
     (progress_dir / "rl_stable_orphan.json").write_text('{"status":"running"}\n', encoding="utf-8")
@@ -94,6 +101,7 @@ def test_reconcile_orphan_training_run_manifest_closes_failed_runtime_only(
     manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "failed"
     assert manifest["error"] == "training_interrupted:orphaned_runtime_manifest"
+    assert artifact_manifest.read_text(encoding="utf-8") == artifact_payload
     progress = json.loads((progress_dir / "rl_stable_orphan.json").read_text(encoding="utf-8"))
     assert progress["status"] == "failed"
 
@@ -252,6 +260,47 @@ def test_reconcile_orphan_training_run_manifests_scans_explicit_legacy_roots(
 
     assert result["recovered_count"] == 1
     assert json.loads(manifest_path.read_text(encoding="utf-8"))["status"] == "failed"
+
+
+def test_reconcile_optuna_trial_leaves_study_manifest_to_study_owner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    optuna_root = Path("runtime_data/research/optuna")
+    study = optuna_root / "s_a1b2c3d4e5f60123"
+    trial = study / "t000" / "training_runs" / "rl_trend_interrupted"
+    trial.mkdir(parents=True)
+    study_manifest = study / "manifest.json"
+    study_bytes = b'{"study_id":"trend-study","trader_type":"trend","status":"running"}\n'
+    study_manifest.write_bytes(study_bytes)
+    manifest = trial / "manifest.json"
+    manifest.write_text(
+        '{"run_id":"rl_trend_interrupted","created_at_utc":"2026-03-23T00:00:00Z",'
+        '"trader_type":"trend","status":"running"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime._are_all_rl_batch_locks_free",
+        lambda targets: True,
+    )
+    monkeypatch.setattr(
+        "zservices.training.training_activity_runtime.best_effort_write_run_receipt",
+        lambda **kwargs: kwargs["receipt_id"],
+    )
+
+    first = reconcile_orphan_training_run_manifests(
+        training_runs_roots=(optuna_root,), stale_running_grace_seconds=0,
+    )
+    second = reconcile_orphan_training_run_manifests(
+        training_runs_roots=(optuna_root.absolute(),), stale_running_grace_seconds=0,
+    )
+
+    assert study_manifest.read_bytes() == study_bytes
+    assert first["recovered_count"] == 1
+    assert second["recovered_count"] == 0
+    trial_payload = json.loads(manifest.read_text(encoding="utf-8"))
+    assert trial_payload["error"] == "training_interrupted:orphaned_runtime_manifest"
 
 
 def test_prune_stale_active_training_tasks_removes_finished_batch(

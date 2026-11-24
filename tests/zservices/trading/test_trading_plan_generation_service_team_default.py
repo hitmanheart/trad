@@ -44,6 +44,85 @@ def _write_stock_selection_snapshot(
     path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("trend_action", "trend_target", "sell_turnover"),
+    [("hold", 0.2, 1.0), ("reduce", 0.1, 0.05)],
+    ids=["other-seat-holds", "other-seat-reduction-capped"],
+)
+def test_default_team_exit_only_sells_responsible_seat(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trend_action: str,
+    trend_target: float,
+    sell_turnover: float,
+) -> None:
+    import pandas as pd
+
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.container import Container
+    from zservices.trading import trade_gate_service, trading_plan_generation_service as tpg
+    from zservices.trading.formal_daily_execution_service import _validate_formal_orders
+
+    monkeypatch.chdir(tmp_path)
+    symbol, day = "600111.SH", "2026-11-12"
+    intentions = {"stable": ("sell", 0.0), "trend": (trend_action, trend_target)}
+
+    def trader_signals(_snapshot: object, *, trader_type: str, **_kwargs: object) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        action, target = intentions[trader_type]
+        return {
+            symbol: {
+                "signal_action": action, "target_position": target, "owner_trader": trader_type,
+                "seat_id": trader_type, "raw_strength": 0.8, "confidence": 0.8, "has_position": True,
+            }
+        }, {}
+
+    monkeypatch.setattr(trade_gate_service, "_configured_trade_gate_factory", None)
+    register_di_lifecycle_services(Container())
+    monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "build_trader_signals_from_stock_selection_snapshot", trader_signals)
+    monkeypatch.setattr(tpg, "try_load_local_ohlcv", lambda **_: pd.DataFrame({"close": [10.0] * 80, "volume": [100_000.0] * 80}))
+    monkeypatch.setattr(tpg, "try_get_exact_plan_close", lambda **_: 10.0, raising=False)
+    monkeypatch.setattr(tpg, "try_get_last_close_price", lambda **_: 10.0)
+    portfolio = {"cash": 6000.0, "total_value": 10_000.0, "positions": {symbol: 0.4}, "market_data": {symbol: {"close": 10.0, "last_price": 10.0}}}
+    monkeypatch.setattr(tpg, "build_portfolio_snapshot", lambda **_: (portfolio, {symbol: 400.0}, {}))
+
+    snapshot = tmp_path / "stock_selection_snapshot.json"
+    _write_stock_selection_snapshot(path=snapshot, by_trader={seat: ([symbol], [0.9]) for seat in intentions})
+    holdings = [
+        {"seat_id": seat, "shares_total": 200, "purchase_lots": [{"quantity": 200, "buy_date": "2026-11-11", "cost_price": 10.0}]}
+        for seat in intentions
+    ]
+    output = tmp_path / "plans"
+    generate_trading_plan_for_date(
+        as_of_date=day,
+        trader_types=None,
+        account_config={"positions": {symbol: {"shares": 400, "seat_holdings": holdings}}},
+        output_dir=str(output),
+        plan_inputs={"default": {"as_of_date": day, "trader_type": "default", "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_history": str(snapshot)}}}},
+        config=TradingPlanGenerationConfig(
+            max_position_size=1.0,
+            enable_local_market_data_preflight=False,
+            rebalance_scheduler_mode_requested_override="off",
+            market_env_evidence_override={"status": "success", "risk_level": "medium"},
+        ),
+        policy_config_override={
+            "schema_version": 1,
+            "policy_version": "tp_policy_v1",
+            "risk_level_defaults": {"medium": {"target_cash_ratio": 0.0, "max_daily_turnover_buy": 1.0, "max_daily_turnover_sell": sell_turnover, "entry_delta_score": 0.07}},
+            "take_profit_ladder": [],
+            "idle_cash_deployment": {"enabled": False, "max_gross_exposure_by_risk": {"medium": 1.0}},
+        },
+    )
+
+    plan = json.loads((output / "trading_plan_final.json").read_text(encoding="utf-8"))
+    orders = _validate_formal_orders(plan=plan, plan_date=day)
+    assert [(order["symbol"], order["seat_id"], order["action"], order["quantity"], order["policy_scope"]) for order in orders] == [
+        (symbol, "stable", "sell", 200, "seat"),
+    ]
+    signal = next(row for row in plan["signals"] if row["symbol"] == symbol)
+    assert signal["seat_sell_targets"] == {seat: target for seat, (action, target) in intentions.items() if action in {"sell", "reduce"}}
+
+
 def test_load_team_phase25_verify_summary_handles_missing_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

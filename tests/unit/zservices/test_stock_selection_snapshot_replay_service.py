@@ -1388,6 +1388,163 @@ def test_selector_replay_input_receipt_requires_generation_and_stock_behavior_sc
     )
 
 
+def test_selector_replay_receipt_freezes_only_pre_cutoff_margin_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    from zservices.jobs.data_update_scheduler import defaults
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    days = ["2026-08-25", "2026-08-26"]
+    unified = tmp_path / "unified"
+    history = tmp_path / "history"
+    history.mkdir()
+    monkeypatch.setattr(defaults, "resolve_history_dir", lambda: str(history))
+    date_index = {}
+    margin_dir = unified / "raw/stock/margin/daily"
+    margin_dir.mkdir(parents=True)
+    data = b"symbol,trade_date,margin_balance,margin_buy\n000001.SZ,20260825,100,10\n"
+    for day in days:
+        ymd = day.replace("-", "")
+        _write_selector_receipt_fixture(unified, day=ymd)
+        workflow_id = f"daily_workflow_{ymd}"
+        task_id = f"{workflow_id}_selection"
+        (history / f"{task_id}.json").write_text(json.dumps({
+            "task_id": task_id,
+            "task_type": "stock_selection",
+            "status": "completed",
+            "started_at": f"{day}T20:00:00",
+            "completed_at": f"{day}T20:07:00",
+            "metadata": {"workflow_id": workflow_id, "as_of_date": day},
+        }), encoding="utf-8")
+        (margin_dir / f"{ymd}_margin.csv").write_bytes(data.replace(b"20260825", ymd.encode()))
+        date_index[ymd] = {"file_path": f"stock/margin/daily/{ymd}_margin.csv"}
+
+    # The first publication occurred at the first cutoff, but before the second.
+    date_index["20260825"]["snapshot_publication"] = {
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "committed_at_utc": "2026-08-25T12:00:00Z",
+    }
+    metadata = unified / "metadata/margin.meta.json"
+    metadata.parent.mkdir()
+    metadata.write_text(json.dumps({"date_index": date_index}), encoding="utf-8")
+    frozen: dict[str, dict[str, bytes | None]] = {}
+    receipt = m.build_stock_selection_replay_input_receipt(
+        unified_root=unified, trading_days=days, _frozen_margin_bytes=frozen,
+    )
+    assert receipt["status"] == "ready"
+    decisions = receipt["margin_point_in_time"]
+    assert decisions[days[0]]["cutoff_utc"] == "2026-08-25T12:00:00+00:00"
+    assert decisions[days[0]]["files"]["20260825"]["reason"] == "publication_after_cutoff"
+    assert decisions[days[1]]["files"]["20260826"]["reason"] == "publication_unavailable"
+    assert frozen == {
+        "20260825": {"20260825": None},
+        "20260826": {"20260825": data, "20260826": None},
+    }
+    repeated = m.build_stock_selection_replay_input_receipt(unified_root=unified, trading_days=days)
+    assert repeated["content_digest"] == receipt["content_digest"]
+
+    (margin_dir / "20260825_margin.csv").write_bytes(data.replace(b",100,", b",999,"))
+    changed = m.build_stock_selection_replay_input_receipt(unified_root=unified, trading_days=days)
+    assert changed["content_digest"] != receipt["content_digest"]
+    assert changed["margin_point_in_time"][days[1]]["files"]["20260825"]["reason"] == (
+        "publication_content_unavailable"
+    )
+    assert frozen["20260826"]["20260825"] == data
+    assert "margin_point_in_time_unavailable" in m._replay_request_qualification(
+        {"trad_data_input_receipt": receipt}
+    )["missing_fields"]
+
+
+def test_selector_replay_receipt_reads_common_margin_evidence_from_formal_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    from zservices.jobs.data_update_scheduler import defaults
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    day, ymd, previous = "2026-08-25", "20260825", "20260824"
+    runtime = tmp_path / "runtime_data"
+    history = tmp_path / "history"
+    history.mkdir()
+    monkeypatch.setattr(defaults, "resolve_history_dir", lambda: str(history))
+    unified = tmp_path / "unified"
+    _write_selector_receipt_fixture(unified, day=previous)
+    _write_selector_receipt_fixture(unified, day=ymd)
+    margin_dir = unified / "raw/stock/margin/daily"
+    margin_dir.mkdir(parents=True)
+    content = b"symbol,margin_balance,margin_buy\n000001.SZ,100,10\n"
+    path = margin_dir / f"{previous}_margin.csv"
+    path.write_bytes(content)
+    # The current file became available only after the original read.
+    (margin_dir / f"{ymd}_margin.csv").write_bytes(content)
+    archive = runtime / f"stock_selection_history/{day}_stock_selection_by_trader.json"
+    archive.parent.mkdir(parents=True)
+    workflow = f"daily_workflow_{ymd}"
+    task_id = f"{workflow}_selection"
+    (history / f"{task_id}.json").write_text(json.dumps({
+        "task_id": task_id, "task_type": "stock_selection", "status": "completed",
+        "started_at": f"{day}T20:00:00", "completed_at": f"{day}T20:07:00",
+        "metadata": {
+            "workflow_id": workflow, "as_of_date": day,
+            "stock_selection_snapshot_paths": {"runtime_history": str(archive), "latest_updated": "true"},
+        },
+    }), encoding="utf-8")
+
+    def write_snapshot(*, trend_status: str = "missing", trace: str = "formal-trace") -> None:
+        by_trader = {}
+        for seat in ("stable", "trend", "opportunistic", "explorer"):
+            read_at_utc = f"{day}T12:01:00+00:00"
+            reads = [
+                {"file_trade_date": previous, "purpose": "buy_history", "status": "read",
+                 "sha256": hashlib.sha256(content).hexdigest(), "read_at_utc": read_at_utc},
+                {"file_trade_date": ymd, "purpose": "buy_history", "status": "missing", "read_at_utc": read_at_utc},
+                {"file_trade_date": ymd, "purpose": "balance", "status": trend_status if seat == "trend" else "missing",
+                 "read_at_utc": read_at_utc},
+            ]
+            by_trader[seat] = {"trace_id": trace, "diagnostics": {"margin_input_reads": reads}}
+        archive.write_text(json.dumps({
+            "as_of_date": day, "snapshot_schema_version": "v2", "trace_id": trace,
+            "stock_selection_by_trader": by_trader,
+        }), encoding="utf-8")
+
+    def read_receipt() -> tuple[dict[str, object], dict[str, dict[str, bytes | None]]]:
+        frozen: dict[str, dict[str, bytes | None]] = {}
+        receipt = m.build_stock_selection_replay_input_receipt(
+            unified_root=unified, trading_days=[day], runtime_root=runtime, _frozen_margin_bytes=frozen,
+        )
+        return receipt, frozen
+
+    write_snapshot()
+    receipt, frozen = read_receipt()
+    assert receipt["status"] == "ready"
+    assert frozen == {ymd: {previous: content, ymd: None}}
+    rows = receipt["margin_point_in_time"][day]["files"]
+    assert rows[ymd]["status"] == "observed_missing"
+    assert rows[ymd]["selection_task_id"] == task_id
+    assert rows[previous]["status"] == "available"
+    assert "margin_point_in_time_unavailable" not in m._replay_request_qualification(
+        {"trad_data_input_receipt": receipt}
+    )["missing_fields"]
+
+    write_snapshot(trend_status="read_error")
+    conflict, _ = read_receipt()
+    assert conflict["margin_point_in_time"][day]["files"][ymd]["reason"] == "formal_read_evidence_unavailable"
+    assert conflict["content_digest"] != receipt["content_digest"]
+    write_snapshot(trace=f"startup_gap_repair_{ymd}_fixture")
+    repaired, repaired_bytes = read_receipt()
+    assert repaired["margin_point_in_time"][day]["files"][previous]["reason"] == "formal_read_evidence_unavailable"
+    assert repaired_bytes == {ymd: {previous: None, ymd: None}}
+    write_snapshot()
+    path.write_bytes(content.replace(b",100,", b",999,"))
+    changed, changed_bytes = read_receipt()
+    assert changed["margin_point_in_time"][day]["files"][previous]["reason"] == "formal_read_content_unavailable"
+    assert changed["content_digest"] != receipt["content_digest"]
+    assert changed_bytes == {ymd: {previous: None, ymd: None}}
+
+
 def test_selector_replay_receipt_uses_the_formal_ths_file_resolver(
     tmp_path: Path,
 ) -> None:
@@ -1431,6 +1588,32 @@ def test_selector_replay_receipt_uses_the_formal_ths_file_resolver(
         "ths_index": "raw/sector/ths_index/ths_index_20260830.csv",
         "ths_member": "raw/sector/ths_member/ths_member_20260820.csv",
     }
+
+
+@pytest.mark.parametrize(
+    "marker_change",
+    [{"generation_id": ""}, {"required_end_ymd": "20260899"}],
+)
+def test_formal_current_identity_rejects_invalid_published_generation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    marker_change: dict[str, str],
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    _write_selector_receipt_fixture(tmp_path)
+    marker_path = tmp_path / ".trad_snapshot_generation.json"
+    marker = json.loads(marker_path.read_text(encoding="utf-8"))
+    marker.update(marker_change)
+    marker_path.write_text(json.dumps(marker), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="formal_current_replay_frozen_snapshot_generation_not_ready"):
+        m.build_formal_current_replay_request_identity(
+            trading_days=["2026-08-25"],
+            trader_types=["stable"],
+            unified_root=tmp_path,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1683,6 +1866,24 @@ def test_frozen_replay_identity_and_consumer_share_runtime_bindings(
     model.write_bytes(b"changed-model")
     with pytest.raises(ValueError, match="replay_artifacts_changed_before_run"):
         m.replay_stock_selection_history_for_days(**{**kwargs, "snapshot_out_dir": tmp_path / "changed", "progress_path": tmp_path / "changed" / "progress.json"})
+
+
+def test_formal_current_replay_preflight_does_not_bootstrap_selector_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import stock_selection_snapshot_replay_service as m, stock_selector_config_registry
+
+    registry = stock_selector_config_registry.StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    monkeypatch.setattr(stock_selector_config_registry, "_get_default_stock_selector_config_registry", lambda: registry)
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(m, "build_stock_selection_replay_input_receipt", lambda **_kw: {"status": "ready"})
+    registry_path = tmp_path / "stock_selector_registry__global.json"
+    with pytest.raises(ValueError, match="formal_current_selector_registry_entry_missing"):
+        m.build_formal_current_replay_request_identity(
+            trading_days=["2026-08-25"], trader_types=["stable"], unified_root=tmp_path, runtime_root=tmp_path,
+            execution_short_history_calendar_lookback_days=180,
+        )
+    assert not registry_path.exists()
 
 
 @pytest.mark.parametrize("identity", [{"status": "blocked"}, {"status": "ready"}])

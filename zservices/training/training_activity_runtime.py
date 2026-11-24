@@ -21,6 +21,8 @@ from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _ACTIVE_TASKS_PATH = Path("runtime_data/tmp/active_training_tasks.json")
+_CANONICAL_TRAINING_RUNS_ROOT = Path("runtime_data/training_runs")
+_OPTUNA_RESEARCH_ROOT = Path("runtime_data/research/optuna")
 _RL_BATCH_JOB_KEYS = {
     "rl_formal_training",
     "rl_smoke_training",
@@ -347,7 +349,7 @@ def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> JsonRows:
 
 def reconcile_orphan_training_run_manifests(
     *,
-    training_runs_root: Path = Path("runtime_data/training_runs"),
+    training_runs_root: Path = _CANONICAL_TRAINING_RUNS_ROOT,
     training_runs_roots: Sequence[Path] | None = None,
     active_tasks_path: Path = _ACTIVE_TASKS_PATH,
     registry_path: Path = Path("runtime_data/trader_rl_incumbent_registry.json"),
@@ -368,7 +370,17 @@ def reconcile_orphan_training_run_manifests(
         if root.is_file() and root.name == "manifest.json":
             manifest_paths.append(root)
         elif root.is_dir():
-            for manifest_path in root.rglob("manifest.json"):
+            canonical = root in (_CANONICAL_TRAINING_RUNS_ROOT, _CANONICAL_TRAINING_RUNS_ROOT.absolute())
+            optuna_root = root in (_OPTUNA_RESEARCH_ROOT, _OPTUNA_RESEARCH_ROOT.absolute())
+            # The canonical writer puts its manifest directly under each run.
+            paths = root.glob("*/manifest.json") if canonical else root.rglob("manifest.json")
+            for manifest_path in paths:
+                if canonical and manifest_path.parent.is_symlink():
+                    # The recursive scan did not descend through symlinked run directories.
+                    continue
+                if optuna_root and manifest_path.parent.parent == root and manifest_path.parent.name.startswith("s_"):
+                    # The Optuna entry point owns the study manifest above the trial runtimes.
+                    continue
                 resolved = manifest_path.resolve()
                 if resolved in seen_paths:
                     continue

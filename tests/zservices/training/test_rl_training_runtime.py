@@ -2437,6 +2437,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
         "enable_execution_lot_context": False,
+        "enable_execution_quantity_context": False,
     }
 
 
@@ -2495,6 +2496,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
         "enable_execution_lot_context": False,
+        "enable_execution_quantity_context": False,
     }
 
 
@@ -2526,6 +2528,7 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_distribution_risk_candidate_features": False,
         "enable_holding_age_context": False,
         "enable_execution_lot_context": False,
+        "enable_execution_quantity_context": False,
     }
 
 

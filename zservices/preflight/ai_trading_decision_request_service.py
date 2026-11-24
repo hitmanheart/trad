@@ -390,13 +390,14 @@ def _resolve_next_trading_day(
     *,
     as_of_date: str,
     calendar_service: TradingCalendarLike,
+    through_date: str | None = None,
 ) -> str | None:
     try:
         current = date.fromisoformat(as_of_date)
     except ValueError:
         return None
     start = (current + timedelta(days=1)).isoformat()
-    end = (current + timedelta(days=31)).isoformat()
+    end = through_date or (current + timedelta(days=31)).isoformat()
     try:
         candidates = calendar_service.get_trading_dates(start, end)
     except (AttributeError, RuntimeError, TypeError, ValueError):
@@ -408,7 +409,7 @@ def _resolve_next_trading_day(
             parsed = date.fromisoformat(text)
         except ValueError:
             continue
-        if parsed > current:
+        if parsed > current and (through_date is None or parsed.isoformat() <= through_date):
             valid.append(parsed.isoformat())
     return min(valid) if valid else None
 

@@ -111,7 +111,7 @@ class TestDataSourceSymbolUnificationE2E:
             patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs,
             patch.object(BaostockLoader, "_ensure_baostock_connection", return_value=True),
             patch("akshare.stock_zh_a_spot_em") as mock_spot,
-            patch("akshare.stock_zh_a_hist") as mock_hist,
+            patch("trad_data.sources.akshare.akshare_loader._stock_history") as mock_hist,
         ):
             # Mock BaostockLoader data
             mock_bs.login.return_value = Mock(error_code="0")
@@ -185,7 +185,7 @@ class TestDataSourceSymbolUnificationE2E:
         with (
             patch("trad_data.sources.baostock.baostock_loader.bs") as mock_bs,
             patch("akshare.stock_zh_a_spot_em") as mock_spot,
-            patch("akshare.stock_zh_a_hist") as mock_hist,
+            patch("trad_data.sources.akshare.akshare_loader._stock_history") as mock_hist,
         ):
             # Mock data setup
             mock_bs.login.return_value = Mock(error_code="0")

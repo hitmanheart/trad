@@ -682,7 +682,7 @@ class ResearchJobStore:
         job_id: str,
         runner_id: str,
         error_message: str,
-        timeout_seconds: int,
+        timeout_seconds: int | None = None,
         now: datetime | None = None,
     ) -> JsonDict:
         """Close only this worker's lease after its isolated process has exited."""
@@ -704,11 +704,12 @@ class ResearchJobStore:
             task.completed_at = datetime.now()
             task.error_message = str(error_message)
             task.metadata["research_retryable_failure"] = False
-            task.metadata["research_worker_timeout"] = {
-                "timed_out": True,
-                "timeout_seconds": int(timeout_seconds),
-                "policy": "process_group_terminated_and_claim_closed",
-            }
+            if timeout_seconds is not None:
+                task.metadata["research_worker_timeout"] = {
+                    "timed_out": True,
+                    "timeout_seconds": int(timeout_seconds),
+                    "policy": "process_group_terminated_and_claim_closed",
+                }
             return self._finish_unlocked(
                 job_id=job_id,
                 task=task,
@@ -815,6 +816,40 @@ class ResearchJobStore:
         return self.submit(task)
 
 
+def _fair25d_snapshot_wait(pending: Mapping[str, object]) -> JsonDict:
+    from zservices.data.trad_data_snapshot_runtime import (
+        HOST_UNIFIED_ROOT,
+        build_snapshot_status,
+        published_snapshot_covers,
+    )
+
+    from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+        _build_fair25d_baseline_refresh_plan,
+    )
+
+    task = task_from_research_job(pending)
+    if task.task_type != DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL:
+        return {}
+    plan = _build_fair25d_baseline_refresh_plan(task=task)
+    end_date = str(plan.get("window_end") or "")
+    if not plan.get("should_generate") or not end_date:
+        return {}
+    snapshot = build_snapshot_status(
+        host_root=HOST_UNIFIED_ROOT,
+        snapshot_root=HOST_UNIFIED_ROOT,
+        required_end_date=end_date,
+        refresh_reason="research_fair25d_before_claim",
+    )
+    if published_snapshot_covers(snapshot_root=HOST_UNIFIED_ROOT, status=snapshot):
+        return {}
+    return {
+        "status": "waiting",
+        "reason": "research_fair25d_snapshot_not_ready",
+        "job_id": str(pending.get("job_id") or ""),
+        "required_end_date": end_date,
+    }
+
+
 def run_research_job_once(
     *,
     job_id: str,
@@ -823,6 +858,17 @@ def run_research_job_once(
     scheduler_factory: Callable[[], object] | None = None,
 ) -> JsonDict:
     active_store = store or ResearchJobStore()
+    if os.environ.get("SCHEDULER_EXECUTION_LANE") == "research_iofast":
+        pending = active_store.get_job(job_id=job_id)
+        if pending is not None and pending.get("status") == "ready":
+            task_payload = _json_dict(pending.get("task"))
+            metadata = _json_dict(task_payload.get("metadata"))
+            if _is_scheduled_fair25d(metadata) and _scheduled_fair25d_stale_info(
+                pending, now=_utc_now(),
+            ).get("status") != "stale":
+                waiting = _fair25d_snapshot_wait(pending)
+                if waiting:
+                    return waiting
     claimed = active_store.claim(job_id=job_id, runner_id=runner_id)
     if claimed is None:
         return {"status": "skipped", "reason": "job_not_claimable", "job_id": str(job_id)}

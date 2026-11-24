@@ -8,10 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from zservices.training.rl_training_runtime_data import _resolve_selection_artifact_path
+from zservices.training.rl_training_runtime_data import _resolve_selection_artifact_path, _restrict_symbols_to_formal_universe
 from zservices.training.rl_training_runtime_selection_helpers import (
     TRAINING_SYMBOL_HOLDOUT_SCOPE_ALL_STAGES,
     TRAINING_SYMBOL_HOLDOUT_SCOPE_STAGE1_ONLY,
+    FrozenSelectionOutsideFormalStockPool,
     apply_training_symbol_holdout_scope,
     resolve_selection_and_broad_load,
     resolve_training_symbol_holdout_scope,
@@ -67,6 +68,27 @@ def test_selector_snapshot_uses_selected_symbols_for_broad_stage() -> None:
 
     assert result["selection_mode"] == "selector_snapshot_selected_symbols"
     assert result["broad_symbols"] == ["000001.SZ", "000002.SZ"]
+
+
+@pytest.mark.parametrize(
+    ("pool", "reason"),
+    [
+        (["000001.SZ"], "selection_artifact_outside_formal_stock_pool:removed_count=1"),
+        ([], "selection_artifact_formal_stock_pool_unavailable"),
+    ],
+)
+def test_frozen_selection_rejects_pool_conflict_before_loading(pool: list[str], reason: str) -> None:
+    kwargs = _selector_snapshot_kwargs()
+    kwargs.update(
+        stock_pool_symbols=pool,
+        resolve_selection_artifact_path_fn=lambda **_: Path("selection_symbols.json"),
+        read_json_dict_fn=lambda _: {"broad_symbols": ["000001.SZ"], "fine_symbols": ["000002.SZ"]},
+        restrict_symbols_to_formal_universe_fn=_restrict_symbols_to_formal_universe,
+        load_fixed_symbols_with_data_fn=lambda **_: pytest.fail("conflicting frozen selection reached data loading"),
+    )
+
+    with pytest.raises(FrozenSelectionOutsideFormalStockPool, match=reason):
+        resolve_selection_and_broad_load(**kwargs)
 
 
 def test_training_symbol_holdout_scope_keeps_default_fine_pool_unchanged() -> None:

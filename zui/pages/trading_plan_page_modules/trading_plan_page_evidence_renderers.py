@@ -14,6 +14,10 @@ from pathlib import Path
 
 import streamlit as st
 
+from zservices.trading.promotion_evidence_readout_helpers import (
+    collect_sell_intent_formation,
+    describe_exit_order_formation,
+)
 from zui.pages.structure_intent_display import render_structure_intent_summary
 
 __all__ = [
@@ -630,6 +634,7 @@ def _build_final_action_summary_line(
     exec_summary = _dict_child_value(exec_diag, "summary")
     reason_code = str(exec_summary.get("reason_code") or "").strip()
     reason_text = _humanize_executable_orders_reason(reason_code)
+    risk_blocked_buys = _int_or_default(exec_diag.get("risk_permission_buy_blocked_count"))
     permissions = _dict_child_value(diag, "risk_trade_permissions")
     hard_limits = _dict_child_value(diag, "risk_hard_limits")
     reentry = _dict_child_value(_dict_child_value(hard_limits, "evidence"), "reentry_governance")
@@ -660,7 +665,9 @@ def _build_final_action_summary_line(
     reentry_reason = str(reentry.get("reason") or "").strip()
     if reentry_reason:
         detail_bits.append(_humanize_risk_hard_limit_reason(reentry_reason))
-    if buy_order_count <= 0 and buy_signal_count <= 0:
+    if risk_blocked_buys > 0:
+        detail_bits.append(f"风控权限拦截买入请求 {risk_blocked_buys} 条")
+    elif buy_order_count <= 0 and buy_signal_count <= 0:
         detail_bits.append("上游正式信号没有买入/加仓")
 
     line = "；".join(bits)
@@ -1232,7 +1239,7 @@ def _humanize_executable_orders_reason(reason_code: str | None) -> str | None:
     if code == "no_orders_missing_price":
         return "缺少价格，今天无法生成订单"
     if code == "no_orders_no_cash":
-        return "没有可用现金且也没有可卖持仓，今天未形成订单"
+        return "计划可用现金为零或负值，今天未形成订单"
     if code == "no_orders_lot_size_blocked":
         return "买入目标低于一手，今天未形成订单"
     if code == "no_orders_buy_qty_blocked":
@@ -1563,9 +1570,11 @@ def _build_explicit_sell_readout(
     diagnostics: Mapping[str, object] | None,
     orders: Sequence[Mapping[str, object]] | None,
 ) -> JsonDict | None:
-    signal_rows = [row for row in (signals or []) if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "sell"]
-    if not signal_rows:
+    intents = collect_sell_intent_formation(signals, orders, action="sell")
+    if not intents:
         return None
+    has_shared_intent = any(intent.shared_seat_target is not None for intent in intents)
+    signal_rows = [intent.signal for intent in intents if intent.shared_seat_target is None]
 
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     exec_diag = _dict_child_value(diag, "executable_orders")
@@ -1573,22 +1582,26 @@ def _build_explicit_sell_readout(
     sched_per_symbol = _dict_child_value(sched, "per_symbol")
     exec_summary = _dict_child_value(exec_diag, "summary")
 
-    sell_order_symbols = {
-        str(row.get("symbol") or "").strip()
-        for row in (orders or [])
-        if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell" and str(row.get("symbol") or "").strip()
-    }
-
     rows: JsonRows = []
     with_order_count = 0
     bypass_count = 0
-    for row in signal_rows:
-        symbol = str(row.get("symbol") or "").strip()
-        if not symbol:
+    for intent in intents:
+        symbol = intent.symbol
+        row = intent.signal
+        shared_target = intent.shared_seat_target
+        if shared_target is not None:
+            with_order_count += int(intent.has_order)
+            rows.append({
+                "symbol": _format_symbol_with_name(symbol),
+                "trader": _label_trader(intent.seat_id),
+                "plan_action": "席位清仓意图",
+                "execution": "已生成席位卖单" if intent.has_order else "未生成席位卖单",
+                "席位意图仓位（占账户）": f"{shared_target * 100.0:.1f}%",
+            })
             continue
         sched_row = _dict_child_value(sched_per_symbol, symbol)
-        urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
-        executed = symbol in sell_order_symbols
+        urgency_source = str(sched_row.get("local_urgency_source") or "").strip().lower()
+        executed = intent.has_order
         if executed:
             with_order_count += 1
         if urgency_source == "explicit_sell_bypass":
@@ -1632,6 +1645,11 @@ def _build_explicit_sell_readout(
         missing_sell_order_count=no_order_count,
         explicit_sell_bypass_count=bypass_count,
     )
+    if has_shared_intent:
+        summary_reason_human = describe_exit_order_formation(
+            order_count=with_order_count,
+            missing_count=no_order_count,
+        )
     if summary_reason_human:
         summary_bits.append(f"原因={summary_reason_human}")
     observation_summary = _build_execution_observation_summary(signal_rows)
@@ -1656,9 +1674,11 @@ def _build_reduce_readout(
     diagnostics: Mapping[str, object] | None,
     orders: Sequence[Mapping[str, object]] | None,
 ) -> JsonDict | None:
-    signal_rows = [row for row in (signals or []) if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "reduce"]
-    if not signal_rows:
+    intents = collect_sell_intent_formation(signals, orders, action="reduce")
+    if not intents:
         return None
+    has_shared_intent = any(intent.shared_seat_target is not None for intent in intents)
+    signal_rows = [intent.signal for intent in intents if intent.shared_seat_target is None]
 
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     exec_diag = _dict_child_value(diag, "executable_orders")
@@ -1666,21 +1686,25 @@ def _build_reduce_readout(
     sched_per_symbol = _dict_child_value(sched, "per_symbol")
     exec_summary = _dict_child_value(exec_diag, "summary")
 
-    sell_order_symbols = {
-        str(row.get("symbol") or "").strip()
-        for row in (orders or [])
-        if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell" and str(row.get("symbol") or "").strip()
-    }
-
     rows: JsonRows = []
     with_order_count = 0
-    for row in signal_rows:
-        symbol = str(row.get("symbol") or "").strip()
-        if not symbol:
+    for intent in intents:
+        symbol = intent.symbol
+        row = intent.signal
+        shared_target = intent.shared_seat_target
+        if shared_target is not None:
+            with_order_count += int(intent.has_order)
+            rows.append({
+                "symbol": _format_symbol_with_name(symbol),
+                "trader": _label_trader(intent.seat_id),
+                "plan_action": "席位减仓意图",
+                "execution": "已生成席位卖单" if intent.has_order else "未生成席位卖单",
+                "席位意图仓位（占账户）": f"{shared_target * 100.0:.1f}%",
+            })
             continue
         sched_row = _dict_child_value(sched_per_symbol, symbol)
-        urgency_source = str(sched_row.get("local_urgency_source") or "").strip()
-        executed = symbol in sell_order_symbols
+        urgency_source = str(sched_row.get("local_urgency_source") or "").strip().lower()
+        executed = intent.has_order
         if executed:
             with_order_count += 1
         scheduler_text = f"按调度推进（{urgency_source}）" if urgency_source else "未记录调度摘要"
@@ -1730,6 +1754,11 @@ def _build_reduce_readout(
         reason_code=summary_reason,
         missing_reduce_order_count=no_order_count,
     )
+    if has_shared_intent:
+        summary_reason_human = describe_exit_order_formation(
+            order_count=with_order_count,
+            missing_count=no_order_count,
+        )
     if summary_reason_human:
         summary_bits.append(f"原因={summary_reason_human}")
     observation_summary = _build_execution_observation_summary(signal_rows)

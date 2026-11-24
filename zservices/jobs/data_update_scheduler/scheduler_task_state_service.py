@@ -13,7 +13,10 @@ import os
 import uuid
 from collections import deque
 from dataclasses import fields
+from threading import Lock
 from typing import Protocol
+
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
 from .research_iofast_runner import ResearchJobStore, is_research_iofast_task
 from .runner import enqueue_task
@@ -72,6 +75,7 @@ class SchedulerTaskStateService:
 
     def __init__(self, *, host: _SchedulerTaskStateHost) -> None:
         self._host = host
+        self._history_write_lock = Lock()
 
     def build_initial_state(self) -> dict[str, object]:
         return {
@@ -237,14 +241,25 @@ class SchedulerTaskStateService:
             "dependent_tasks": task.dependent_tasks,
         }
 
-    def persist_task_history(self, task: DataUpdateTask) -> None:
+    def persist_task_history(self, task: DataUpdateTask, *, strict: bool = False) -> None:
         host = self._host
         try:
             history_file = os.path.join(host.config.history_dir, f"{task.task_id}.json")
-            with open(history_file, "w", encoding="utf-8") as f:
-                json.dump(self.task_to_dict(task), f, ensure_ascii=False, indent=2)
+            # Serialize inside the same lock as the write so a stale record
+            # cannot replace a receipt persisted by the background snapshot hook.
+            with self._history_write_lock:
+                record = self.task_to_dict(task)
+                record["metadata"] = task.metadata.copy()
+                AtomicFileWriter.write_text(
+                    history_file,
+                    json.dumps(record, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                    backup=False,
+                )
             host.logger.info("任务历史记录已保存: %s", history_file)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
+            if strict:
+                raise
             host.logger.error("保存任务历史记录失败: %s", e)
 
     def clear_task_history(self) -> int:

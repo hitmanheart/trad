@@ -8,7 +8,7 @@
 
 > **执行覆盖**：本文较早要求 recent F25D 严格晚于训练 cutoff 的段落为历史口径。当前首次晋级只接受通过冻结 freshness、双 seed 和完整身份校验的 recent F25D；其 overlap 属性保留为事实标签，不单独取消资格。`overlap_diagnostic`（未声明为 recent lane）、缺 freshness facts 或身份不完整的结果仍不可晋级。
 
-> 2026-08-03（2026-11-02 晋级口径修订）：旧周末 `trading_plan_offline_eval` 及其历史产物已退役。当前首次正式晋级只接受合格 paired policy RAW recent F25D 和双 seed 共识；训练后 OOS 仅用于晋级后的监测和回退。formal/downstream 仅作生产接线安全检查和独立损耗归因。现行细则唯一由 `RL_TRAINING_GOVERNANCE.md` 定义，本文只提供主线入口，不重复维护门禁。
+> 旧周末离线评估 cron 和全局 `trading_plan_offline_eval_last/history` 写入口已退役。`trading_plan_offline_eval` 任务类型仍由现有研究链使用。定时 `trading_plan_fair25d_baseline_refresh` 由 `scheduler` 送至 `scheduler_iofast`，刷新现任冠军的 `policy_raw_seat_local` 基线。挑战者取证沿本次训练的 paired policy RAW 入口，formal/downstream 用于生产接线检查和独立损耗归因。调度与晋级细则见 [RL 训练治理](RL_TRAINING_GOVERNANCE.md)。
 
 ## 1）结论小结
 - 目标：收口 RL 当前正式主线为单一入口。
@@ -19,6 +19,7 @@
 
 - `RL Optuna batch readiness=not_ready` 表示读板引用的历史批次不满足其完整性或兼容性检查，例如该批次不是四席完整批次，或训练产物与当前 incumbent 的 observation 签名不一致；不能据此判定本轮新研究训练不可启动。
 - 该读板主要汇总最近已完成批次的兼容性证据和当前冲突资源；它不替代具体训练 schedule 的输入、日期、PIT、候选数据 preflight，也不等于授予启动许可。
+- `run_rl_training_from_schedule.py --mode formal --dry-run` 返回 `success / not_started` 表示训练计划已生成供预览。配对窗口的数据覆盖由 `recent_fair25d_preflight` 给出，能否用于近期配对仍由原 policy RAW 入口按同一窗口核对双方冻结的模型和 PIT 身份。
 - 它不表示 RL 训练入口失效，也不表示所有 research-only 实验都被禁止。满足明确假设、固定输入和隔离产物的单席研究仍可运行，但只能用于研究，不能据此替换 incumbent、写正式 registry 或宣称赚钱能力提升。
 - 研究训练至少要核实本轮真实输入、日期和版本，并固定 selector、费用、账户、执行语义和窗口；只改变一个可反证因素、隔离产物并禁止 registry 写入。输入研究应显式留痕 schema 差异，不能伪装成兼容现有冠军的续训。正式晋级只允许满足预注册 freshness 的 recent F25D，并要求双 seed 与全部身份/PIT 条件。该门禁不得前移为所有研究启动条件。具体训练 schedule 数据预检未通过时暂停该实验，不能用旧批次 readiness 代替本轮预检。
 - RL 高原只读诊断会把 `smoke_precheck`、`research_only` 与 `diagnostic_only` 记录保留为运行事实，但不计入“连续未晋升”或晋级率；它们只能说明链路预检/隔离研究，不构成正式 challenger 证据。没有晋级型证据时，headline 仅以“登记门记录主因”呈现已有 `registry_write_gate_reason`，不是训练阻断或晋级结论；有晋级型证据时才显示“晋级判定主原因”。`dominant_promotion_reason=unknown` 仍表示没有可比较的晋级理由。
@@ -86,8 +87,8 @@
 - H3 扩大行为和 Team Gate 席位 / 风险硬线，都只能另开独立真钱工作流。
 - 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
 - 若说不清`谁生产、谁消费、谁受影响`，停止高影响编码。
-- `d1_observation_v11_global_market_env_candidate` 只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结输入已完成同日对齐审计与共同特征等价验证；普通 MLP 第一层的确定性权重折叠进一步证明，完整 8 槽输入上的 v10 action/value 可在浮点精度内迁移到 v11。2026-07-30 stable、trend、explorer 已完成一次性确定性冠军迁移，四席正式 registry、serving 和训练输入现已统一为 v11；104 份同源计划业务字段与 fair25d 指标完全等价。
-- `d1_observation_v12_holding_age_candidate` 只在 v11 每槽增加 `slot_holding_age_ratio_20d`，把可信剩余 lots 的数量加权交易日年龄以 20 日封顶归一化，8 槽维度为 493。它仅用于 trend research-only 单变量验证；serving 的 T+1 兼容伪日期不能进入年龄，缺真实日期即为 0。正式四席仍使用 v11，v12 不改 reward、PPO、selector、风控、资金或执行，smoke 未证明正向行为前不得进入 paired policy RAW compare。
+- `d1_observation_v11_global_market_env_candidate` 只压缩 v10.3 在 8 个 slot 重复的同日 16 个 raw MarketEnv facts，固定从第一个非补位 active slot 读取一次，维度由 597 降至 485。真实冻结输入已完成同日对齐审计与共同特征等价验证；普通 MLP 第一层的确定性权重折叠进一步证明，完整 8 槽输入上的 v10 action/value 可在浮点精度内迁移到 v11。2026-07-30 stable、trend、explorer 完成一次性确定性冠军迁移，当时四席统一到 v11，104 份同源计划业务字段与 fair25d 指标完全等价。各席当前允许的训练与 serving schema 以 [项目契约](PROJECT_CONTRACTS.md) 所指向的共享映射为准。实际在席模型从正式 registry 和对应 manifest 核对。
+- `d1_observation_v12_holding_age_candidate` 只在 v11 每槽增加 `slot_holding_age_ratio_20d`，把可信剩余 lots 的数量加权交易日年龄以 20 日封顶归一化，8 槽维度为 493。它仅用于 trend research-only 单变量验证；serving 的 T+1 兼容伪日期不能进入年龄，缺真实日期即为 0。v12 不改 reward、PPO、selector、风控、资金或执行，smoke 未证明正向行为前不得进入 paired policy RAW compare。
 - v11 的前提不是“字段来自同一市场表”，而是每个 active slot 在同一 `current_step` 真正处于同一交易日。训练侧已在 MarketEnv 接合点按真实市场日历统一各 slot：停牌/缺失日只前填过去已知价格用于估值，强制 `volume=0` 并复用既有可交易性检查阻断成交；不得后填、伪造价格或用未来缺失筛股。每次变更后须以冻结真实输入及确定性 seat 抽样复验同日一致。v10.3 已退出正式 serving 白名单；源 artifact 只作历史审计，误写 registry 必须 fail-closed，不得自动或静默回退。
 - 每个正式 RL run 在启动时必须把 `market_env_model_version_id` 固化进既有 manifest，训练与同 run 评估优先只读该版本的 `market_env_daily_facts__{index}__{version}.csv`。绑定文件缺失，或其版本身份已通过校验但结束日期覆盖不足时，允许沿同一 canonical builder 在当前进程内按原绑定版本重建；模型版本、PIT 截止、日期范围与内容摘要必须进入既有训练输入身份，且不得写全局 facts 或 pointer。缺版本、空/损坏文件、版本不一致、PIT 不合格、起始范围不足或重建后日期覆盖仍不足都必须失败；不得改读 active 指针。显式指定旧版本只用于对冻结 incumbent 做单变量比较，不能把旧版本重新设为 MarketEnv active。
 - 正式 `RL incumbent serving` 同样只按 incumbent manifest 的 `market_env_model_version_id / index_symbol / lookback_days` 复用同源 MarketEnv facts，并通过既有 raw-facts 接合 helper 补齐模型声明的字段；绑定版本、日期覆盖、字段接入或数据管理器缺失时必须 `fail-closed`，不得以全零 observation 静默推理。该规则不改变 reward、selector、资金、订单或仓位语义。

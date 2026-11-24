@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+from tests.unit.zservices.market_env_training_runtime_test_helpers import install_market_env_test_calendar
 from tests.unit.zservices.production_aligned_replay_test_helpers import (
     write_plan_file,
     write_valid_account_snapshots as _write_valid_account_snapshots,
@@ -781,13 +782,23 @@ def test_resume_reconstructs_complete_rolling_execution_timeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading import production_aligned_replay_service as svc
+    from zservices.trading.named_seat_order_execution import build_named_seat_plan_set_digest
 
     execution_dates = ["2026-01-06", "2026-01-07"]
+    trader_types = ["default", "stable", "trend", "opportunistic", "explorer"]
+    for plan_date in ("2026-01-05", "2026-01-06"):
+        plan_day_root = tmp_path / "plans" / plan_date
+        plan_day_root.mkdir(parents=True)
+        for trader_type in trader_types[1:]:
+            (plan_day_root / f"trading_plan_{trader_type}.json").write_text(
+                json.dumps({"trading_plan": {"orders": []}}), encoding="utf-8",
+            )
     resume_execution_days = [
         {
             "execution_date": execution_date,
             "execution_semantics": "named_seat_t1_open_paper_venue_v1", "buy_quantity_contract_version": BUY_QUANTITY_CONTRACT_VERSION,
             "appended_fill_count": 0,
+            "execution_input_identity": {"plan_set_digest": build_named_seat_plan_set_digest([])},
             "facts_only": True,
         }
         for execution_date in execution_dates
@@ -803,7 +814,7 @@ def test_resume_reconstructs_complete_rolling_execution_timeline(
         snapshot_root=tmp_path / "snapshots",
         account_snapshot_root=None,
         trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
-        trader_types=["default", "stable", "trend", "opportunistic", "explorer"],
+        trader_types=trader_types,
         use_resume=True,
         started_monotonic=0.0,
         runtime_state={},
@@ -921,6 +932,36 @@ def test_raw_rebuild_executes_frozen_market_through_rolling_account(
         assert not [row for row in event_rows if row["type"] == "fill"]
         assert not live_reads
         return
+    if resume and source == "frozen":
+        from zservices.accounting.account_snapshot_service import AccountSnapshotService
+
+        build_snapshot = AccountSnapshotService.try_build_account_config
+
+        def interrupt_snapshot(service: AccountSnapshotService, *, as_of_date: str, **kwargs):
+            if as_of_date == "2026-01-06":
+                raise RuntimeError("interrupted after ledger append")
+            return build_snapshot(service, as_of_date=as_of_date, **kwargs)
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(AccountSnapshotService, "try_build_account_config", interrupt_snapshot)
+            with pytest.raises(RuntimeError, match="interrupted after ledger append"):
+                rebuild([])
+        account_root = plans / "research_accounting"
+        interrupted_ledger = (account_root / "account_events.jsonl").read_bytes()
+        assert any(json.loads(row)["type"] == "fill" for row in interrupted_ledger.splitlines())
+        interrupted_snapshot = account_root / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
+        assert not interrupted_snapshot.exists()
+        plan_path = plans / "2026-01-05" / "trading_plan_stable.json"
+        original_plan = plan_path.read_bytes()
+        changed_plan = json.loads(original_plan)
+        # A retry with no order never enters the ledger's event ID collision check.
+        changed_plan["trading_plan"]["orders"] = []
+        plan_path.write_text(json.dumps(changed_plan), encoding="utf-8")
+        with pytest.raises(ValueError, match="rolling_research_resume_execution_input_mismatch:2026-01-06"):
+            rebuild([])
+        assert (account_root / "account_events.jsonl").read_bytes() == interrupted_ledger
+        assert not interrupted_snapshot.exists()
+        plan_path.write_bytes(original_plan)
     out = rebuild([])
     assert out["errors"] == 0
     event_path = plans / "research_accounting" / "account_events.jsonl"
@@ -952,6 +993,24 @@ def test_raw_rebuild_executes_frozen_market_through_rolling_account(
     assert repeated["errors"] == 0
     assert event_path.read_bytes() == before
     assert not live_reads
+    if resume and source == "frozen":
+        plan_path = plans / "2026-01-05" / "trading_plan_stable.json"
+        original_plan = plan_path.read_bytes()
+        changed_plan = json.loads(original_plan)
+        changed_plan["trading_plan"]["orders"][0]["quantity"] = 200
+        plan_path.write_text(json.dumps(changed_plan), encoding="utf-8")
+        snapshot_path = plans / "research_accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json"
+        original_snapshot = snapshot_path.read_bytes()
+        with pytest.raises(ValueError, match="rolling_research_resume_plan_set_mismatch:2026-01-06"):
+            rebuild(days)
+        assert event_path.read_bytes() == before
+        assert snapshot_path.read_bytes() == original_snapshot
+        assert not live_reads
+        with pytest.raises(ValueError, match="rolling_research_resume_execution_input_mismatch:2026-01-06"):
+            rebuild([])
+        assert event_path.read_bytes() == before
+        assert snapshot_path.read_bytes() == original_snapshot
+        plan_path.write_bytes(original_plan)
     # A held symbol cannot be valued from a suspension placeholder or a missing bar.
     next_market = {**market, "plan_date": "2026-01-06", "execution_date": "2026-01-07",
         "calendar": {"trading_days": ["2026-01-06", "2026-01-07"]},
@@ -969,6 +1028,55 @@ def test_raw_rebuild_executes_frozen_market_through_rolling_account(
             )
         assert event_path.read_bytes() == before
         assert not (plans / "research_accounting" / "account_snapshot_history" / "2026-01-07_account_snapshot.json").exists()
+    if resume and source == "frozen":
+        def retry_next_day() -> dict[str, object]:
+            _, summary = svc.append_prior_plan_fills_and_build_next_account_config(
+                account_root=plans / "research_accounting", prior_plan_day_root=plans / "2026-01-06",
+                prior_snapshot_date="2026-01-06", execution_date="2026-01-07", trader_types=["stable"], lane_id="R",
+                execution_market_snapshot={**next_market, "suspended_symbols": []},
+            )
+            return summary
+
+        first = retry_next_day()
+        assert first["appended_fill_count"] == 0
+        next_snapshot_path = plans / "research_accounting" / "account_snapshot_history" / "2026-01-07_account_snapshot.json"
+        next_snapshot = next_snapshot_path.read_bytes()
+        assert retry_next_day()["execution_input_identity"] == first["execution_input_identity"]
+        assert next_snapshot_path.read_bytes() == next_snapshot
+        next_plan_path = plans / "2026-01-06" / "trading_plan_stable.json"
+        original_next_plan = next_plan_path.read_bytes()
+        next_plan = json.loads(original_next_plan)
+        del next_plan["trading_plan"]["orders"]
+        next_plan_path.write_text(json.dumps(next_plan), encoding="utf-8")
+        with pytest.raises(ValueError, match="rolling_research_plan_orders_invalid:2026-01-06:stable"):
+            retry_next_day()
+        assert event_path.read_bytes() == before
+        assert next_snapshot_path.read_bytes() == next_snapshot
+        buy = json.loads(original_plan)["trading_plan"]["orders"][0]
+        # A sell for more than the lane owns is rejected, so both runs would
+        # leave exactly the same cash, positions, and fill ledger.
+        next_plan["trading_plan"]["orders"] = [{**buy, "action": "sell", "quantity": 200}]
+        next_plan_path.write_text(json.dumps(next_plan), encoding="utf-8")
+        with pytest.raises(ValueError, match="rolling_research_resume_execution_input_mismatch:2026-01-07"):
+            retry_next_day()
+        assert event_path.read_bytes() == before
+        assert next_snapshot_path.read_bytes() == next_snapshot
+        next_plan_path.write_bytes(original_next_plan)
+        legacy_snapshot = json.loads(next_snapshot)
+        del legacy_snapshot["evidence"]["execution_input_digest"]
+        legacy_bytes = json.dumps(legacy_snapshot).encode("utf-8")
+        next_snapshot_path.write_bytes(legacy_bytes)
+        with pytest.raises(ValueError, match="rolling_research_resume_execution_input_unavailable:2026-01-07"):
+            retry_next_day()
+        assert event_path.read_bytes() == before
+        assert next_snapshot_path.read_bytes() == legacy_bytes
+        next_snapshot_path.write_bytes(next_snapshot)
+        next_plan["trading_plan"]["orders"] = json.loads(original_plan)["trading_plan"]["orders"]
+        next_plan_path.write_text(json.dumps(next_plan), encoding="utf-8")
+        with pytest.raises(ValueError, match="rolling_research_resume_execution_input_mismatch:2026-01-07"):
+            retry_next_day()
+        assert event_path.read_bytes() == before
+        assert next_snapshot_path.read_bytes() == next_snapshot
 
 
 def test_load_resume_execution_days_preserves_zero_fill_days(
@@ -1417,6 +1525,36 @@ def test_policy_raw_resume_skips_incomplete_effective_evidence(tmp_path: Path) -
     )
 
     assert sorted(resumed) == ["2026-01-06"]
+
+
+def test_frozen_cost_resume_reuses_only_matching_scorecard(tmp_path: Path) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    expected = {"commission": 0.0006, "slippage": 0.002, "model_id": "frozen_cost"}
+    history_dir = tmp_path / "replay_history"
+    history_dir.mkdir()
+    items = []
+    for index, config in enumerate((
+        {},
+        {"commission": 0.0006, "slippage": 0.0, "cost_model_id": "frozen_cost"},
+        {"commission": 0.0006, "slippage": 0.002, "cost_model_id": "frozen_cost"},
+    ), start=5):
+        path = tmp_path / f"scorecard-{index}.json"
+        path.write_text(json.dumps({
+            "inputs": {"artifact_identity": "research_policy_raw_protected"},
+            "config": config,
+        }), encoding="utf-8")
+        items.append({"window_end": f"2026-01-{index:02}", "status": "ok",
+                      "artifacts": {"research_snapshot": str(path)}})
+    (history_dir / "previous.json").write_text(json.dumps({
+        "request_fingerprint": "frozen-request",
+        "results": {"offline_eval_replay": {"items": items}},
+    }), encoding="utf-8")
+
+    assert sorted(svc._load_resume_items(
+        request_fingerprint="frozen-request", history_dir=history_dir,
+        expected_cost_snapshot=expected,
+    )) == ["2026-01-07"]
 
 
 def test_policy_raw_resume_accepts_non_25d_report_when_25d_evidence_is_not_required(
@@ -2245,6 +2383,42 @@ def test_policy_raw_equal_seat_account_seed_requires_four_full_50k_sleeves(
     assert valid["contract_version"] == svc.POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION
     assert valid["total_initial_capital"] == pytest.approx(200000.0)
     assert valid["per_seat_initial_capital"] == pytest.approx(50000.0)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_issue"),
+    [
+        ({}, None),
+        ({"seat_deployable_cash_by_id": {"trend": 0.0}}, "seat_initial_deployable_cash_mismatch"),
+        ({"seat_reserved_cash_by_id": {"trend": 1000.0}}, "seat_initial_deployable_cash_mismatch"),
+        ({"cash": "NaN"}, "team_initial_capital_mismatch"),
+    ],
+)
+def test_policy_raw_equal_seat_seed_checks_effective_cash(
+    tmp_path: Path, overrides: dict[str, object], expected_issue: str | None,
+) -> None:
+    from zservices.trading import production_aligned_replay_service as svc
+
+    history = tmp_path / "account_snapshot_history"
+    history.mkdir()
+    seed = {
+        "as_of_date": "2026-07-01",
+        "cash": 200000.0,
+        "positions": {},
+        "seats": {
+            seat_id: {"cash": 50000.0, "positions": {}}
+            for seat_id in ("stable", "trend", "opportunistic", "explorer")
+        },
+        **overrides,
+    }
+    (history / "2026-07-01_account_snapshot.json").write_text(json.dumps(seed), encoding="utf-8")
+
+    receipt = svc._validate_policy_raw_equal_seat_account_seed(account_snapshot_root=tmp_path)
+    if expected_issue is None:
+        assert receipt["status"] == "ok"
+    else:
+        assert receipt["status"] == "error"
+        assert str(receipt["reason"]).startswith(f"{expected_issue}:")
 
 
 def test_replay_summary_does_not_infer_valid_decisions_from_non_hold_activity() -> None:
@@ -3178,6 +3352,10 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         alignment_mode="formal-current",
         evaluation_seat_allocation_mode="equal_seat",
         evaluation_target_source=target,
+        evaluation_cost_model_snapshot=(
+            {"commission": 0.0006, "slippage": 0.002, "model_id": "frozen_replay_fixture"}
+            if target == "policy_raw_seat_local" else None
+        ),
         write_reports=False,
     )
 
@@ -3207,12 +3385,21 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert generate_calls
     cfg = generate_calls[0]["config"]
     assert cfg is not None
+    if target == "policy_raw_seat_local":
+        assert (cfg.commission, cfg.slippage, cfg.cost_model_id) == (0.0006, 0.002, "frozen_replay_fixture")
+        assert (shared_identity["commission"], shared_identity["slippage"], shared_identity["cost_model_id"]) == (
+            0.0006, 0.002, "frozen_replay_fixture",
+        )
     assert int(cfg.offline_eval_horizon) == 25
     assert str(cfg.offline_eval_report_path).endswith("research_inputs/fair25d_evidence_seed.json")
     assert str(cfg.offline_eval_report_path).startswith(effective_plan_root)
     assert not hasattr(cfg, "arbitration_weights_last_path_override")
     assert not hasattr(cfg, "arbitration_weights_history_dir_override")
     assert len(eval_calls) == 1
+    if target == "policy_raw_seat_local":
+        assert eval_calls[0]["frozen_execution_cost_model"] == svc.ResolvedCostModel(
+            0.0006, 0.002, "frozen_replay_fixture", "frozen_replay_request",
+        )
     replay_items = _require_json_list(
         _require_json_dict(results["offline_eval_replay"])["items"]
     )
@@ -3497,6 +3684,8 @@ def _run_replay_bound_market_env_fixture(
     import pandas as pd
 
     from strategies.ai_traders.trader_stable_observation import build_trading_env_market_env_state
+    from trad_data.sources.local.local_loader import LocalLoader
+    from zinfra.persistence import unified_data_manager
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.trading import production_aligned_replay_service as svc
     from zservices.training import rl_serving_runtime as serving
@@ -3504,7 +3693,24 @@ def _run_replay_bound_market_env_fixture(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "market_env_facts")
+    open_days = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-01-01", "2026-01-07")
     _write_replay_bound_market_env_fixture(tmp_path, value=0.2)
+    raw_root = tmp_path / "raw"
+    index_path = raw_root / "index/daily/000001.SH_daily.csv"
+    index_path.parent.mkdir(parents=True)
+    quotes = pd.DataFrame({
+        "date": open_days.strftime("%Y-%m-%d"), "close": range(100, 100 + len(open_days)),
+        "open": 100, "high": 500, "low": 90, "volume": 1000,
+    })
+    quotes.to_csv(index_path, index=False)
+
+    class _ReadOnlyIndexManager:
+        def load_index_data(self, symbol: str, *, start_date: str, end_date: str,
+                            with_indicators: bool) -> pd.DataFrame | None:
+            assert not with_indicators
+            return LocalLoader(data_root=raw_root).load_index_data(symbol, start_date, end_date)
+
+    monkeypatch.setattr(unified_data_manager, "get_local_unified_data_manager", _ReadOnlyIndexManager)
     reports: list[dict[str, object]] = []
     seen: list[tuple[float, float]] = []
     expected: dict[str, object] = {}
@@ -3530,6 +3736,8 @@ def _run_replay_bound_market_env_fixture(
             kwargs["selection_identity"] = {"bound_market_env": {"stable": {"model_version_id": "wrong"}}}
         elif failure == "missing_csv":
             monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path / "missing_facts")
+        elif failure == "missing_raw_index":
+            quotes.loc[quotes["date"] != "2025-12-12"].to_csv(index_path, index=False)
         elif failure in {"empty_csv", "wrong_version"}:
             csv_path = tmp_path / "market_env_facts" / "market_env_daily_facts__000001.SH__synthetic_replay.csv"
             text = "trade_date,market_env_model_version_id\n" if failure == "empty_csv" else csv_path.read_text(encoding="utf-8").replace("synthetic_replay", "different_version")
@@ -3542,8 +3750,7 @@ def _run_replay_bound_market_env_fixture(
 
     class _DataManager:
         def load_index_data(self, _symbol: str, **_kwargs: object) -> pd.DataFrame:
-            dates = pd.date_range("2025-01-01", "2026-01-07", name="trade_date")
-            return pd.DataFrame({"close": range(100, 100 + len(dates)), "volume": 1000.0}, index=dates)
+            raise AssertionError("serving re-read the frozen index")
 
     class _BoundFactsPatch:
         def setattr(self, *args: object, **kwargs: object) -> None:
@@ -3557,14 +3764,17 @@ def _run_replay_bound_market_env_fixture(
                     attached, diag = serving._attach_manifest_bound_market_env_features_for_serving(
                         bundle={"meta": _require_json_dict(manifest["metadata"])}, data_manager=_DataManager(),
                         symbol_to_df={"000001.SZ": frame}, observation_switches=switches,
+                        as_of_date=str(inputs["as_of_date"]),
                     )
                     assert diag["status"] == "ready"
+                    assert attached["000001.SZ"]["market_index_volume_ratio_20d"].iloc[-1] == pytest.approx(1.0)
                     observation = build_trading_env_market_env_state(
                         data=attached["000001.SZ"], current_step=0, window_size=1, enable_market_env_raw_facts=True,
                     )
                     seen.append((float(observation[0]), float(attached["000001.SZ"]["volume_ratio"].iloc[-1])))
                     if len(seen) == 1:
                         _write_replay_bound_market_env_fixture(tmp_path, value=0.8)
+                        quotes.assign(volume=1000 + quotes.index * 100).to_csv(index_path, index=False)
                     if failure == "generation_exception":
                         raise ValueError("synthetic_bound_facts_generation_failure")
                     return consumer(**inputs)
@@ -3637,7 +3847,9 @@ def test_research_rebuild_freezes_bound_market_env_csv_and_binds_actual_consumer
     ) != report["request_fingerprint"]
 
 
-@pytest.mark.parametrize("failure", ["conflict", "missing_csv", "empty_csv", "wrong_version", "generation_exception"])
+@pytest.mark.parametrize(
+    "failure", ["conflict", "missing_csv", "empty_csv", "wrong_version", "missing_raw_index", "generation_exception"],
+)
 def test_research_bound_market_env_csv_failure_has_no_plan_or_leaked_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
@@ -3652,8 +3864,12 @@ def test_research_bound_market_env_csv_failure_has_no_plan_or_leaked_scope(
         "missing_csv": "policy_raw_bound_market_env_identity_unavailable",
         "empty_csv": "policy_raw_bound_market_env_identity_unavailable",
         "wrong_version": "policy_raw_bound_market_env_identity_unavailable",
+        "missing_raw_index": "policy_raw_bound_market_env_identity_unavailable",
         "generation_exception": "rebuild_all_plan_generation_errors",
     }[failure]
+    if failure == "missing_raw_index":
+        assert "replay_raw_market_index_unavailable:000001.SH:trade_date_coverage_invalid" in str(report["error"])
+        assert "2025-12-12" in str(report["error"])
     assert bool(seen) is (failure == "generation_exception")
     if failure != "generation_exception":
         assert not list((tmp_path / "generated").rglob("trading_plan_stable.json"))
@@ -4132,7 +4348,7 @@ def test_snapshot_team_seed_behavior_separates_resume_identity(monkeypatch, trad
 
 
 @pytest.mark.parametrize("allocation", ["production", "equal_seat"])
-@pytest.mark.parametrize("target", ["formal_current", "policy_raw_seat_local"])
+@pytest.mark.parametrize("target", ["formal_current", "policy_raw_seat_local", "policy_raw_seat_local_after_budget"])
 def test_research_nav_semantics_isolates_resume_without_changing_formal(
     tmp_path, monkeypatch, allocation, target,
 ) -> None:
@@ -4148,13 +4364,16 @@ def test_research_nav_semantics_isolates_resume_without_changing_formal(
         request_payload={**payload, "account_valuation_semantics": "retired_cost_capital"},
         current_incumbents_snapshot=None,
     )
-    monkeypatch.setattr(svc, "POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION", "policy_raw_equal_seat_200k_four_50k_v1")
+    monkeypatch.setattr(
+        svc, "POLICY_RAW_EQUAL_SEAT_ACCOUNT_CONTRACT_VERSION", "policy_raw_equal_seat_200k_four_50k_nav_v2"
+    )
     old = svc.build_request_fingerprint(request_payload=payload, current_incumbents_snapshot=None)
-    assert (current != old) is (allocation == "equal_seat")
+    cash_validation_changed = allocation == "equal_seat" and target.startswith("policy_raw_")
+    assert (current != old) is cash_validation_changed
     old_plan = tmp_path / old / "old_plan.json"
     old_plan.parent.mkdir()
     old_plan.write_text('{"capital":"cost"}', encoding="utf-8")
-    assert (tmp_path / current / old_plan.name).exists() is (allocation == "production")
+    assert (tmp_path / current / old_plan.name).exists() is (not cash_validation_changed)
     assert old_plan.read_text(encoding="utf-8") == '{"capital":"cost"}'
 
 

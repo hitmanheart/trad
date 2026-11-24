@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import inspect
 import pickle
 from contextlib import nullcontext
@@ -322,13 +323,22 @@ def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) 
             root / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
             index=False,
         )
+        margin_path = root / "margin" / "daily" / f"{ymd}_margin.csv"
+        if i == 0:
+            continue
+        if i == 1:
+            margin_path.write_bytes(b"")
+            continue
+        if i == 2:
+            margin_path.write_bytes(b"unexpected_header\ninvalid\n")
+            continue
         pd.DataFrame(
             [
                 {"symbol": "AAA", "margin_balance": 10.0, "margin_buy": 100.0 + i},
                 {"symbol": "BBB", "margin_balance": 10.0, "margin_buy": 100.0 + i},
                 {"symbol": "CCC", "margin_balance": 10.0, "margin_buy": 100.0 + i},
             ]
-        ).to_csv(root / "margin" / "daily" / f"{ymd}_margin.csv", index=False)
+        ).to_csv(margin_path, index=False)
 
     # Write dummy model payload with v3 metadata
     model_path = Path("model_v3.pkl")
@@ -373,6 +383,21 @@ def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) 
 
     out = selector.select_stocks(snap, trader_type="stable")
     assert out == ["AAA", "BBB", "CCC"]
+    result = selector.get_last_selection_payload()
+    assert result is not None
+    diagnostics = result["diagnostics"]
+    assert isinstance(diagnostics, dict)
+    reads = diagnostics["margin_input_reads"]
+    assert {
+        row["file_trade_date"]: row["status"]
+        for row in reads
+        if row["purpose"] == "buy_history"
+    } == dict(zip(hist_days, ["missing", "empty", "invalid_csv", "read", "read", "read"], strict=True))
+    balance = next(row for row in reads if row["purpose"] == "balance")
+    current = root / "margin" / "daily" / f"{as_of_ymd}_margin.csv"
+    assert balance["file_trade_date"] == as_of_ymd
+    assert balance["sha256"] == hashlib.sha256(current.read_bytes()).hexdigest()
+    assert datetime.fromisoformat(balance["read_at_utc"]).utcoffset().total_seconds() == 0
 
 
 def test_lgbm_ranker_v3_train_predict_smoke(tmp_path, monkeypatch) -> None:

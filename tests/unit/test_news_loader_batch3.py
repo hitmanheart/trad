@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_news_loader_batch3.py
 文件名：test_news_loader_batch3.py
-文件职责：验证 cls_xinhua_loader 与 nda_policy_loader 本轮日志治理保持既有失败/回退语义。
+文件职责：验证新华社新闻回退和 NDA 政策列表停用后的返回语义。
 """
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-import pandas as pd
 import pytest
 
 from news.loaders.base_news_loader import NewsRows
@@ -66,34 +65,15 @@ def test_cls_xinhua_fetch_news_data_logs_and_keeps_xinhua_results_when_cls_fails
     assert "获取财联社新闻失败: cls-down" in caplog.text
 
 
-def test_nda_policy_loader_falls_back_to_global_news_when_cctv_fails(
-    monkeypatch: pytest.MonkeyPatch,
+def test_nda_policy_list_reports_unavailable_without_attributing_general_news(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     loader = NDAPolicyLoader()
-
-    def _raise_cctv(*args: object, **kwargs: object) -> pd.DataFrame:
-        _ = args, kwargs
-        raise RuntimeError("cctv-down")
-
-    fallback_df = pd.DataFrame(
-        [
-            {
-                "title": "政策消息",
-                "digest": "内容A",
-                "pub_time": "2026-01-01 10:00:00",
-                "id": "nda-1",
-            }
-        ]
-    )
-
-    monkeypatch.setattr("news.loaders.nda_policy_loader.ak.news_cctv", _raise_cctv)
-    monkeypatch.setattr("news.loaders.nda_policy_loader.ak.stock_info_global_em", lambda: fallback_df)
     caplog.set_level(logging.WARNING)
 
-    out = loader.fetch_policy_interpretations(limit=1)
+    out = loader.fetch_policy_interpretations(
+        start_date="2026-01-01", end_date="2026-01-02", limit=1,
+    )
 
-    assert len(out) == 1
-    assert out[0]["policy_id"] == "nda-1"
-    assert out[0]["source"] == "国家发改委"
-    assert "央视新闻获取失败: cctv-down, 使用东方财富" in caplog.text
+    assert out == []
+    assert "NDA 政策列表入口已停用，无已核验政策数据" in caplog.text

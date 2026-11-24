@@ -498,40 +498,6 @@ def _load_held_action_score_report(input_root: Path) -> JsonDict | None:
     return _try_read_json(input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH)
 
 
-def _trade_symbol(trade: Mapping[str, object]) -> str:
-    return str(trade.get("symbol") or trade.get("asset_id") or "").strip()
-
-
-def _trade_date(trade: Mapping[str, object]) -> str:
-    raw = str(trade.get("execution_time") or trade.get("timestamp") or trade.get("date") or "").strip()
-    return raw[:10]
-
-
-def _load_paper_execution_facts(input_root: Path, window_end: str) -> dict[str, JsonRows]:
-    paper = _try_read_json(input_root / "paper_trading_last.json")
-    result = _safe_dict(paper.get("result") if isinstance(paper, dict) else None)
-    trades = _safe_list(result.get("trade_history"))
-    by_symbol: dict[str, JsonRows] = {}
-    if not window_end:
-        return by_symbol
-    for trade in trades:
-        if not isinstance(trade, dict) or _trade_date(trade) != window_end:
-            continue
-        symbol = _trade_symbol(trade)
-        if not symbol:
-            continue
-        fact: JsonDict = {
-            "source": "paper_trading_last.trade_history",
-            "execution_time": str(trade.get("execution_time") or trade.get("timestamp") or ""),
-            "side": str(trade.get("action") or trade.get("side") or ""),
-            "quantity": _f(trade.get("executed_quantity") or trade.get("quantity")),
-            "price": _f(trade.get("executed_price") or trade.get("price")),
-            "order_id": str(trade.get("order_id") or ""),
-        }
-        by_symbol.setdefault(symbol, []).append(fact)
-    return by_symbol
-
-
 def _build_held_action_shadow_watch(held_action_score_report: Mapping[str, object] | None) -> JsonDict:
     raw = held_action_score_report if isinstance(held_action_score_report, dict) else {}
     summary = _safe_dict(raw.get("summary"))
@@ -643,8 +609,7 @@ def _load_scene_inputs(
         }
 
     resolved_reports_root = reports_root
-    fair25d_source: JsonDict = {}
-    if scene_path is None and input_root == DEFAULT_INPUT_ROOT:
+    if scene_path is None and input_root.resolve() == DEFAULT_INPUT_ROOT.resolve():
         try:
             from zservices.trading.trading_plan_generation_service import (
                 resolve_current_research_fair25d_evidence,
@@ -681,11 +646,7 @@ def _load_scene_inputs(
         offline_eval = _safe_dict(fair25d_source.get("offline_eval_payload")) if resolver_ok else None
     else:
         offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
-        offline_eval = (
-            _safe_dict(fair25d_source.get("offline_eval_payload"))
-            if str(fair25d_source.get("status") or "") == "ok"
-            else _try_read_json(offline_eval_path)
-        )
+        offline_eval = _try_read_json(offline_eval_path)
     promotion = _try_read_json(input_root / "promotion_evidence_last.json")
     window_end = str(_safe_dict(offline_eval).get("window_end") or "")
     plan = _load_formal_plan_readback(resolved_reports_root, window_end)
@@ -763,7 +724,6 @@ def generate_profit_path_diagnostics(
         window_end=window_end,
         default_plan=plan,
     )
-    execution_facts_by_symbol = _load_paper_execution_facts(input_root, window_end)
     style_fit_shadow_report = _load_style_fit_shadow_report(input_root)
     held_action_score_report = _load_held_action_score_report(input_root)
 
@@ -790,7 +750,6 @@ def generate_profit_path_diagnostics(
     )
     buy_path_dilution = _build_buy_path_dilution(
         plan,
-        execution_facts_by_symbol=execution_facts_by_symbol,
         resolve_intended_target_for_diagnostics=_resolve_intended_target_for_diagnostics,
         is_number=_is_number,
         f=_f,
@@ -849,9 +808,7 @@ def generate_profit_path_diagnostics(
             "held_action_score_report": (input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH).as_posix()
             if isinstance(held_action_score_report, dict)
             else None,
-            "paper_trading_last": (input_root / "paper_trading_last.json").as_posix()
-            if execution_facts_by_symbol
-            else None,
+            "paper_trading_last": None,
             "formal_team_plan": plan_path.as_posix() if isinstance(plan_path, Path) else None,
         },
     }

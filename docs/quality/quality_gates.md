@@ -10,11 +10,13 @@
 - 统计范围 SSOT：`.coveragerc` 是唯一 coverage 配置入口；只统计 `aicommit`、`backtest`、`config`、`indicators`、`news`、`share`、`strategies`、`trad_data`、`zapi`、`zcore`、`zinfra`、`zservices`、`zui` 这 13 个正式包。根级启动脚本、备份、运行产物、历史快照与测试目录不纳入覆盖率总账。
 - 配置纪律：`.coveragerc` 固定 `branch = true`，使 `COVERAGE_PROCESS_START` 启动的子进程与 pytest 的 `--cov-branch` 使用相同数据模式；`pytest.ini` 与 CI 只启用 `--cov` / `--cov-branch`，不得传 `--cov=.` 覆盖该范围；`pyproject.toml` 不得再声明第二份 coverage 配置。默认 pytest 使用 `--cov-report=` 只采集数据、不枚举全仓生成报告；CI 显式传 XML 与 terminal report，才执行完整覆盖率总账和 baseline 门禁。这样既保证全局统计口径唯一，也避免日常 pytest 退出时递归扫描运行产物或遍历全仓生成报告。
 - CI 容器口径：主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑语法、ruff、mypy、contracts、e2e、pytest/coverage 与 import-linter；正式/开发运行仍使用 `docker-compose.yml` 的 `app / scheduler / api` 等服务。
+- 本机可以在不同检出目录用不同的 Compose project 名运行默认测试服务。应用通过项目网络上的 `mongo-test` 和 `redis-test` 连接测试库。需要检查测试数据库时，从对应项目执行 `docker compose -p <project> -f docker-compose.test.yml exec` 并指定服务名。
 - 测试隔离：CI 测试数据默认写入 `/app/temp/trad_data`，Mongo/Redis 使用测试服务与测试库；不得为跑测试启动正式 `scheduler` 或写正式 `trad_data/unified`、latest/history/manifest。
 - 当前全仓硬门禁 SSOT：`docs/quality/coverage_baseline.json`。`pyproject.toml` 不再声明 `fail_under`，避免把长期目标误读成当前 CI 硬阻断。
 - 做法：CI 读取 `reports/coverage/coverage.xml` 的 `line-rate/branch-rate`，并与 `docs/quality/coverage_baseline.json` 做对比：
   - 只允许“不低于 baseline”（no-regression）
   - 同时有一个保底下限（min_floor），防止意外大幅下降
+  - 基线文件、行或分支阈值缺失时，覆盖率检查失败。
 - 当前口径：
   - 全仓当前硬门禁：baseline no-regression；当前基线为行覆盖 `65%`、分支覆盖 `50%`，低于 2026-07-05 本地 Docker/app 全仓实测 `67.12%` / `51.21%`，保留少量运行抖动余量。
   - 核心正式链路长期目标：行覆盖 `85%`、分支覆盖 `70%`；分支覆盖天然更难，允许低于行覆盖，但必须覆盖关键分支、失败路径和回退路径。
@@ -56,7 +58,7 @@
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
 - 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重，以及 `account_snapshot_last` 的现金/总资产/持仓市值和内嵌 `seats` 自洽。该门禁还会按日仅用 `account_epoch + account_events` 确定性重放正式 `account_snapshot_history`，硬校验总账户与 4 个 named seats 的现金守恒、持仓数量、lots 归属和席位持仓数量；新 schema 的 latest 和每份 history 还必须与 reducer 计算的同日账本前缀一致（`epoch_id`、`source_event_count`、`source_events_sha256`）。reset 至首个事件前必须是初始资金空仓、正式四席等分。不得读取 paper、旧 snapshot carry-forward、默认资金或独立 seat ledger 修复差异。历史价格估值、峰值、日初净值和无盘中采样时的日内峰值不参与账本一致性判定，避免把不可独立重建字段误报为账本漂移。
 - 研究现金隔离检查：paper/replay/compare/RL 入口默认不得读取正式 `account_events.jsonl` 的 `deposit/withdraw`；只有正式团队计划监控显式授权后才能读取。测试必须覆盖默认空事件和显式授权两种结果，防止正式现金隐式混入研究收益。
-- 正式计划执行覆盖：账户健康检查只能证明账本内部可重建，不能单独证明每个 `trading_plan_final.json` 已以前一日正式账户完整执行。迁移/历史对账使用 `tools/diagnostics/audit_formal_daily_execution.py --no-write` 逐日比较 final orders 与 official fills；当日开盘数据尚未进入本地SSOT时标记`pending_market_data`，不得误报成计划丢失；计划费用契约缺失标记`unverifiable`，禁止回退当前配置重算。无冻结计划哈希或独立身份佐证时必须标记不可证明，不得自动补账。正式运行由`formal_daily_execution_service.execute_formal_plan_for_date`在生成当日计划前执行前一交易日final，并以计划哈希冲突、旧事件无哈希和history reconciliation fail-closed；paper/replay报告不得写正式账本。
+- 正式计划执行覆盖：账户健康检查只能证明账本内部可重建，不能单独证明每个 `trading_plan_final.json` 已以前一日正式账户完整执行。迁移/历史对账使用 `tools/diagnostics/audit_formal_daily_execution.py --no-write` 逐日比较 final orders 与 official fills；当日开盘数据尚未进入本地SSOT时标记`pending_market_data`，不得误报成计划丢失；计划费用契约缺失标记`unverifiable`，禁止回退当前配置重算。无冻结计划哈希或独立身份佐证时必须标记不可证明，不得自动补账。重算与账本均为零成交时，必须有唯一的正式执行完成回执，且账户 epoch、计划日、执行日、计划摘要与订单、成交、拒单计数一致，才可标为 matched。回执缺失、冲突或重复标为 unverifiable。正式成交或执行回执所声明的执行日与账本事件日期不一致时，两个受影响的交易日均标为 unverifiable，不能列入补账候选。存在 V1 或 V2 正式执行回执时，审计使用回执冻结的行情重算，按各自版本校验执行输入身份及订单、成交、拒单计数。V1 只用于历史对账，不具备补账资格。计数缺失或与重算不一致标为 `unverifiable`。该日账本成交的六项来源字段及执行输入摘要必须与同一回执一致；即使价格和数量一致，来源不符或缺失也标为 `unverifiable`，不可补账。V2 逐笔核对重算与账本手续费：明确的零费用有效，缺失或非有效金额标为 `unverifiable`；已证实的费用差异标为 `mismatch`，仅作账务差异诊断，不列入补账候选。原行情身份不可证明的差异只作诊断，补账资格要求同槽唯一回执、同一计划摘要和重算输入身份都一致。正式运行由`formal_daily_execution_service.execute_formal_plan_for_date`在生成当日计划前执行前一交易日final，并以计划哈希冲突、旧事件无哈希和history reconciliation fail-closed；paper/replay报告不得写正式账本。
 - 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。
 - 禁止事项：不得为了 mypy 通过而改业务语义、滥用 `Any`、新增无解释 ignore，或把全仓 strict 直接升级为当前硬门禁。
 
@@ -65,7 +67,9 @@
 - 当前口径：mutation 只对明确 profile 生效，不冒充全仓质量结论。
 - 可复现 profile 由 `tools/checks/quality_governance_gate.py` 输出，至少包含 `smoke`、`tools`、`readout`、`core` 四类候选范围。
 - 安全执行入口：`python tools/checks/run_mutation_profile.py --profile <name>`。该入口会在运行前快照 profile 目标源码，运行后若 mutmut 留下源码变异则自动恢复并返回非零结果。
+- 超时或收到 Ctrl+C 后，Linux 测试容器先停止本次 mutmut 进程组，再恢复目标源码。超时返回 124，Ctrl+C 继续按中断退出。
 - `60%` kill-rate 只适用于已声明 profile；不允许直接把全仓 mutmut 强阻断接入 PR 主流程。
+- Mutation CI 在一次性 `app-test` 容器中运行 `micro` profile。该 profile 只变异 `normalize_symbol_format` 中判断证券代码是否缺少市场后缀的分支，使用 `--no-deps` 跳过 Mongo 和 Redis。门禁读取安全执行器回执中的 `kill_rate`，最低为 `60%`。该比率按回执记录的全部变异计算，执行器非零退出时工作流直接失败。
 
 ## Logging 测试治理（Logging Test Governance）
 

@@ -198,7 +198,9 @@ def test_convert_cyq_unavailable_snapshot_preserves_symbol_store(tmp_path: Path,
     assert symbol_path.read_bytes() == original
 
 
-def test_convert_cyq_append_rebuilds_metadata_from_actual_history(tmp_path: Path) -> None:
+def test_convert_cyq_append_rebuilds_metadata_from_actual_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
@@ -217,10 +219,40 @@ def test_convert_cyq_append_rebuilds_metadata_from_actual_history(tmp_path: Path
         start_date="20100101", end_date="20260831", record_count=50,
         file_size_kb=0.1, downloaded=True,
     )
+    core.metadata_manager.save(DataType.CYQ_PERF)
+    target = tmp_path / relative_path
+    old = target.read_bytes()
+    metadata_path = tmp_path / "metadata/cyq_perf.meta.json"
+    old_metadata = metadata_path.read_bytes()
+    original_to_csv = pd.DataFrame.to_csv
+    expired = False
+
+    def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+        nonlocal expired
+        assert kwargs.get("header") is False
+        result = original_to_csv(frame, *args, **kwargs)
+        expired = True
+        return result
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+        with pytest.raises(TimeoutError, match="scheduler_task_timeout:isolated"):
+            core.convert_date_snapshot_to_symbol_store(
+                DataType.CYQ_PERF, trade_date="20260902", check_cancelled=check_timeout,
+            )
+    assert expired
+    assert target.read_bytes() == old
+    assert metadata_path.read_bytes() == old_metadata
+    assert list(target.parent.iterdir()) == [target]
 
     core.convert_date_snapshot_to_symbol_store(DataType.CYQ_PERF, trade_date="20260902")
 
-    out = pd.read_csv(tmp_path / relative_path, dtype={"trade_date": str})
+    assert target.read_bytes().startswith(old)
+    out = pd.read_csv(target, dtype={"trade_date": str})
     assert out["trade_date"].tolist() == ["20260901", "20260902"]
     meta = core.metadata_manager.get_index_mapping(DataType.CYQ_PERF)["000001.SZ"]
     assert meta["record_count"] == 2
@@ -712,6 +744,42 @@ def test_index_symbol_write_failure_preserves_history_and_retry_uses_same_contra
     assert target.read_bytes() == before
     core._save_data(DataType.INDEX_DAILY, "000300.SH", new, trade_date=None)
     assert pd.read_csv(target)["date"].tolist() == ["2026-05-07", "2026-05-08"]
+
+
+def test_stock_history_batch_preserves_csv_when_serialization_is_interrupted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    stock_root = tmp_path / "stock/stock_daily"
+    target = stock_root / "symbol/000001.SZ_stock_daily.csv"
+    row = {"symbol": "000001.SZ", "trade_date": "2026-05-07", "open": 10}
+    _write_csv(target, [row])
+    _write_csv(stock_root / "daily/20260508_stock_daily.csv", [{**row, "trade_date": "2026-05-08", "open": 11}])
+    before = target.read_bytes()
+
+    def interrupt_csv(_frame, output, **_kwargs) -> None:
+        if isinstance(output, (str, Path)):
+            Path(output).write_text("partial csv", encoding="utf-8")
+        else:
+            output.write("partial csv")
+        raise OSError("interrupted CSV write")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_csv", interrupt_csv)
+        with pytest.raises(OSError, match="interrupted CSV write"):
+            core.convert_date_snapshots_to_symbol_store(
+                DataType.STOCK, start_date="2026-05-08", end_date="2026-05-08", trade_dates=["2026-05-08"],
+            )
+    assert target.read_bytes() == before
+    assert list(target.parent.iterdir()) == [target]
+
+    core.convert_date_snapshots_to_symbol_store(
+        DataType.STOCK, start_date="2026-05-08", end_date="2026-05-08", trade_dates=["2026-05-08"],
+    )
+    assert pd.read_csv(target).set_index("trade_date")["open"].to_dict() == {"2026-05-07": 10, "2026-05-08": 11}
 
 
 @pytest.mark.parametrize("missing_row", ["absent", "invalid"])

@@ -447,12 +447,6 @@ class PaperTradingVenue:
                     return order.order_id
 
                 executed_qty = float(min(max_qty, int(requested_qty)))
-                if executed_qty < float(requested_qty) - 1e-9:
-                    order.tags["cash_constrained_partial_fill"] = True
-                    order.tags["cash_constrained_requested_qty"] = float(requested_qty)
-                    order.tags["cash_constrained_executed_qty"] = float(executed_qty)
-                    order.tags["cash_constrained_max_qty"] = int(max_qty)
-
                 tmp_trade = PaperTradingTrade(
                     order=order,
                     executed_quantity=executed_qty,
@@ -486,10 +480,6 @@ class PaperTradingVenue:
                         executed_price=exec_price, execution_time=self.now,
                     )
                     fee = float(self.fee_model.calculate_fee(tmp_trade))
-                    order.tags["cash_constrained_partial_fill"] = True
-                    order.tags["cash_constrained_requested_qty"] = requested_qty
-                    order.tags["cash_constrained_executed_qty"] = executed_qty
-                    order.tags["cash_constrained_max_qty"] = low
 
         trade = PaperTradingTrade(
             order=order,
@@ -501,6 +491,11 @@ class PaperTradingVenue:
         trade.slippage = round(price_offset, 4)
 
         order.fill(exec_price, executed_qty, fee)
+        if order.side == "buy" and order.status == OrderStatus.PARTIALLY_FILLED:
+            order.tags["cash_constrained_partial_fill"] = True
+            order.tags["cash_constrained_requested_qty"] = requested_qty
+            order.tags["cash_constrained_executed_qty"] = executed_qty
+            order.tags["cash_constrained_max_qty"] = int(executed_qty)
         self.orders[order.order_id] = order
         self.trades.append(trade)
         self.portfolio.update_on_fill(trade)

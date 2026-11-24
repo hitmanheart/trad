@@ -1681,10 +1681,13 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
 
 
 @pytest.mark.parametrize(
-    "prior_status,receipt_exists", [("ok", False), ("missing", False), ("ok", True)]
+    "prior_status,receipt_exists,final_permission",
+    [("ok", False, True), ("missing", False, True), ("ok", True, True),
+     ("ok", False, False), ("ok", False, None)],
 )
 def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior_status: str, receipt_exists: bool,
+    final_permission: bool | None,
 ) -> None:
     import pandas as pd
 
@@ -1700,15 +1703,16 @@ def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
         "positions": {"000001.SZ": {"shares": 100.0}, "000003.SZ": {"shares": 0.0}},
     })
     plan_root = research / "plans/A/validated/2026-01-05" / REQUEST_ID
-    _write_json(plan_root / "trading_plan_final.json", {
-        "execution_allowed": True,
+    final: dict[str, object] = {
         "trading_plan": {"orders": [{"symbol": "000002.SZ", "action": "buy", "quantity": 100.0}]},
-    })
+    }
+    if final_permission is not None:
+        final["execution_allowed"] = final_permission
+    _write_json(plan_root / "trading_plan_final.json", final)
     _write_json(research / "execution_selections/A/2026-01-06.json", {
         "selection_source": "validated", "execution_allowed": True,
     })
     monkeypatch.setattr(svc, "_ensure_selection_for_account_advance", lambda **kwargs: None)
-    monkeypatch.setattr(svc, "_selection_allows_execution", lambda *args, **kwargs: True)
     monkeypatch.setattr(svc, "_load_sealed_selection_plan_root", lambda **kwargs: plan_root)
     monkeypatch.setattr(
         svc, "load_unified_a_execution_receipt",
@@ -1753,7 +1757,11 @@ def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
             project_root=project, research_root=research, formal_plan_path=formal,
         )
     snapshot_path = research / "execution_market_snapshots/2026-01-06.json"
-    if prior_status == "ok" and not receipt_exists:
+    if final_permission is not True:
+        assert not snapshot_path.exists()
+        assert received == [None]
+        assert read_symbols == []
+    elif prior_status == "ok" and not receipt_exists:
         frozen = json.loads(snapshot_path.read_text(encoding="utf-8"))
         assert frozen["daily_by_symbol"].keys() == {"000001.SZ", "000002.SZ"}
         assert read_symbols == ["000001.SZ", "000002.SZ"]
@@ -2097,6 +2105,37 @@ def test_prepare_ignores_retired_r_account_before_selector_validation(
             research_root=research,
             formal_plan_path=project / "unused-formal.json",
         )
+
+
+def test_prepare_cannot_seal_or_carry_across_missing_a_trading_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, research = _project_and_research(tmp_path)
+    assert _write_real_request_account(research)
+    _patch_enabled_policy(monkeypatch)
+    _write_plan_root(research / "plans/A/fallback/2026-01-05")
+    selector = project / "selector.json"
+    formal = project / "formal.json"
+    _write_json(selector, {"as_of_date": "2026-01-07"})
+    _write_json(formal, {"plan_metadata": {
+        "as_of_date": "2026-01-07", "generated_at": "2026-01-07T17:45:00+08:00",
+    }})
+    before = _account_guard_fixture_bytes(research)
+
+    class CalendarThroughExecutionDay:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            assert (start_date, end_date) == ("2026-01-06", "2026-01-07")
+            return ["2026-01-06", "2026-01-07"]
+
+    with pytest.raises(ValueError, match="shadow_a_previous_trading_day_missing:2026-01-06"):
+        svc.prepare_ai_trading_decision_shadow_day(
+            as_of_date="2026-01-07", selector_snapshot_path=selector,
+            seed_account_root=project / "fixture_cash_seed", project_root=project,
+            research_root=research, formal_plan_path=formal,
+            calendar_service=CalendarThroughExecutionDay(),
+        )
+
+    assert _account_guard_fixture_bytes(research) == before
 
 
 @pytest.mark.parametrize("r_day", [None, "2026-01-02", "2026-01-07"])

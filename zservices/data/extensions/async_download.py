@@ -5,6 +5,7 @@
 
 import asyncio
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -26,6 +27,8 @@ class _CoreDownloader(Protocol):
         data_type: DataType,
         symbols: list[str],
         date_range: tuple[datetime, datetime] | None = None,
+        *,
+        check_cancelled: Callable[[], None] | None = None,
         **params: object,
     ) -> DownloadResult: ...
 
@@ -50,11 +53,16 @@ def _download_with_data_type_lock(
     params: JsonDict,
 ) -> DownloadResult:
     """Serialize same-type writes while preserving cross-type worker parallelism."""
+    params = params.copy()
+    check_cancelled = params.pop("check_cancelled", None)
+    if check_cancelled is not None and not callable(check_cancelled):
+        raise TypeError("check_cancelled must be callable")
     with _core_data_type_lock(core_downloader, data_type):
         return core_downloader.download_data(
             data_type,
             symbols,
             date_range,
+            check_cancelled=check_cancelled,
             **params,
         )
 
@@ -266,6 +274,10 @@ class AsyncDownloadExtension:
                 if not isinstance(failed_symbols, list):
                     failed_symbols = []
                 failed_symbol_list = [str(symbol) for symbol in failed_symbols]
+                if result.status == DownloadStatus.FAILED and (
+                    not failed_symbol_list or result.completed_symbols + len(failed_symbol_list) != len(batch)
+                ):
+                    return {"completed": [], "failed": batch}
                 return {
                     "completed": [
                         symbol for symbol in batch

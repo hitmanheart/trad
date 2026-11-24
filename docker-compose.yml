@@ -135,7 +135,7 @@ services:
     runtime: nvidia
 
 
-  # 历史兼容 runner（可选）：新长跑统一使用 scheduler_iofast；保留本服务只为复现旧 heavy 名称。
+  # 历史兼容 runner（deprecated/retained），仅供复现旧 heavy 命令。
   # 旧用途是 shadow/A-B/周更回测等长跑，读取 `冻结的数据快照卷`，避免 9p I/O 拖慢与输入漂移。
   # 重要：只覆盖 /app/trad_data/unified（数据目录），不覆盖 /app/trad_data（Python 包目录），避免隐藏代码导致 import 漂移。
   heavy:
@@ -149,6 +149,8 @@ services:
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
+      - ./runtime_data/accounting:/app/runtime_data/accounting:ro
+      - ./runtime_data/research_runner/jobs:/app/runtime_data/research_runner/jobs:ro
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
     tmpfs:
       - /tmp/selector_quality_repair/shared_dataset_build_cache:size=8589934592
@@ -184,8 +186,7 @@ services:
     # GPU 支持（如需）
     runtime: nvidia
 
-  # I/O 快跑 runner（推荐）：与 heavy 等价，仅提供一个更 `语义化` 的名字，
-  # 用于替代直接在 scheduler（数据更新调度器，可能需要写入 unified）里跑长回测。
+  # 新研究任务统一使用 scheduler_iofast，加载镜像内的发布源码。
   # 说明：不修改 scheduler 服务本身，避免把数据下载/更新任务意外跑在只读快照上。
   scheduler_iofast:
     image: ${TRAD_SCHEDULER_IOFAST_IMAGE:-trad-scheduler:latest}

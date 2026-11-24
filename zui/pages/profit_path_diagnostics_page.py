@@ -172,7 +172,7 @@ _SEAT_STATUS_LABELS: dict[str, str] = {
 }
 
 _EXECUTION_GAP_LABELS: dict[str, str] = {
-    "execution_fact_found": "已找到真实执行事实",
+    "execution_fact_found": "历史报告匹配了未绑定计划的模拟成交",
     "missing_execution_fact": "缺少真实执行事实",
 }
 

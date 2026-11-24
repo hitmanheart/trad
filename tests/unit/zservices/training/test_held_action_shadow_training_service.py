@@ -1246,21 +1246,35 @@ def test_train_held_action_shadow_supervised_prune_keeps_previous_successful_art
     assert previous_model_path.exists()
 
 
-def test_discover_default_reports_roots_includes_production_aligned_replay_plan_root(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "has_v2_alignment",
+    [pytest.param(True, id="v2-aligned"), pytest.param(False, id="missing-alignment")],
+)
+def test_discover_default_reports_roots_requires_v2_for_production_aligned_replay(
+    tmp_path: Path, has_v2_alignment: bool
+) -> None:
+    replay_rel_path = "runtime_data/production_aligned_replay_generated_plans/demo_run"
     repo_root = tmp_path / "repo"
     runtime_dir = repo_root / "runtime_data"
     official = repo_root / "reports" / "trader_plans"
-    replay_root = repo_root / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_run"
+    replay_root = repo_root / replay_rel_path
     official.mkdir(parents=True, exist_ok=True)
     replay_root.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "production_aligned_replay_history").mkdir(parents=True, exist_ok=True)
+    results: dict[str, object] = {"effective_plan_root": replay_rel_path}
+    if has_v2_alignment:
+        results["lane_comparability_evidence"] = {
+            "actual_execution_alignment": {
+                "status": "ok",
+                "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+            }
+        }
     (runtime_dir / "production_aligned_replay_last.json").write_text(
         json.dumps(
             {
                 "request": {
                     "account_snapshot_root": "runtime_data/held_action_replay_sandboxes/demo/accounting/account_snapshot_history"
                 },
-                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run"},
+                "results": results,
             }
         ),
         encoding="utf-8",
@@ -1269,4 +1283,4 @@ def test_discover_default_reports_roots_includes_production_aligned_replay_plan_
     roots = discover_default_reports_roots(repo_root=repo_root, runtime_dir=runtime_dir)
 
     assert official in roots
-    assert replay_root in roots
+    assert (replay_root in roots) is has_v2_alignment

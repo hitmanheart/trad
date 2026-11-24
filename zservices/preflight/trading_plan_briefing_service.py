@@ -203,15 +203,11 @@ def generate_trading_plan_briefing_report(
         preferred_root=out_root,
         try_read_json=_try_read_json,
     )
-    if out_root == _RUNTIME_ROOT:
+    if out_root.resolve() == _RUNTIME_ROOT.resolve():
         offline_eval, offline_eval_path = _load_current_fair25d_for_briefing()
     else:
-        offline_eval = _try_read_runtime_json(
-            relative_path=Path("trading_plan_offline_eval_last.json"),
-            preferred_root=out_root,
-            try_read_json=_try_read_json,
-        )
         offline_eval_path = out_root / "trading_plan_offline_eval_last.json"
+        offline_eval = _try_read_json(offline_eval_path)
     promotion_evidence = _try_read_runtime_json(
         relative_path=Path("promotion_evidence_last.json"),
         preferred_root=out_root,

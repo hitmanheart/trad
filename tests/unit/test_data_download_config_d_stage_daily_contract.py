@@ -13,8 +13,9 @@ def test_d_stage_sector_moneyflow_types_are_in_daily_update_types() -> None:
     assert DataType.MONEYFLOW_CNT_THS in DAILY_UPDATE_DATA_TYPES
 
 
-def test_stock_technical_uses_symbol_range_params() -> None:
-    assert DataType.STOCK_TECHNICAL in DAILY_UPDATE_DATA_TYPES
+def test_stock_technical_is_explicit_download_with_symbol_range_params() -> None:
+    assert DataType.STOCK_TECHNICAL not in DAILY_UPDATE_DATA_TYPES
+    assert STORAGE_MODE_CONFIG[DataType.STOCK_TECHNICAL] == "symbol_based"
     cfg = BATCH_API_CONFIG[DataType.STOCK_TECHNICAL]
     assert cfg["batch"] is False
     assert cfg["params"] == {

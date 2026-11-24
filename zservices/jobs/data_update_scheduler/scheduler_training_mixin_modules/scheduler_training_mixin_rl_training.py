@@ -48,6 +48,7 @@ TRAINING_SCHEDULE_RUNNER_EXCEPTIONS = (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_RL_TRAINING_CLI_PATH = Path(__file__).resolve().parents[4] / "tools" / "run_rl_training_from_schedule.py"
 _RL_TRAINING_LOCK_ROOT = Path("runtime_data") / "tmp" / "locks"
 _FORMAL_RL_TRADER_TYPES = frozenset(
     str(item).strip().lower() for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -449,7 +450,12 @@ def _execute_rl_training_task(
         )
         return True
     try:
-        return _execute_rl_training_task_unlocked(self, task, trace_id)
+        from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
+
+        if str(task.metadata.get("schedule_mode") or task.metadata.get("mode") or "").strip().lower() == "smoke":
+            return _execute_rl_training_task_unlocked(self, task, trace_id)
+        with freeze_sector_env_calibration_snapshot():
+            return _execute_rl_training_task_unlocked(self, task, trace_id)
     finally:
         if lock is not None:
             try:
@@ -490,7 +496,7 @@ def _execute_rl_policy_raw_oos_recheck(
 
     command = [
         sys.executable,
-        "tools/run_rl_training_from_schedule.py",
+        str(_RL_TRAINING_CLI_PATH),
         "--oos-run-dir",
         str(supplied_run_dir),
         "--oos-evaluation-end-date",
@@ -605,8 +611,8 @@ def _execute_training_schedule_runner_task(
             return False
 
         command = [
-            "python",
-            "tools/run_rl_training_from_schedule.py",
+            sys.executable,
+            str(_RL_TRAINING_CLI_PATH),
             "--mode",
             "formal",
             "--schedule-path",

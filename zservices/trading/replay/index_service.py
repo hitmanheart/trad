@@ -27,7 +27,11 @@ from zservices.trading.production_aligned_replay_service import (
     build_fra_comparability_qualification,
     build_plan_inputs_for_snapshot,
     build_replay_plan_generation_config,
+    build_replay_sector_calibration_timeline,
     generate_production_aligned_replay_report,
+    replay_cost_model_snapshot_matches_execution,
+    resolve_replay_cost_model_snapshot,
+    resolve_replay_sector_calibration_inputs,
     resolve_replay_window_coverage_facts,
 )
 from zservices.trading.stock_selection_snapshot_replay_service import (
@@ -77,6 +81,10 @@ __all__ = [
     "adapt_generated_plan_orders_from_policy_raw",
     "build_plan_inputs_for_snapshot",
     "build_replay_plan_generation_config",
+    "build_replay_sector_calibration_timeline",
+    "replay_cost_model_snapshot_matches_execution",
+    "resolve_replay_cost_model_snapshot",
+    "resolve_replay_sector_calibration_inputs",
     "resolve_replay_window_coverage_facts",
     "build_fra_comparability_qualification",
     "build_formal_current_replay_request_identity",

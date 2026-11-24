@@ -7,6 +7,7 @@ import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import nullcontext
 from typing import Protocol, TypeAlias, cast, overload
 
 from share.tasks.task_scheduler import TaskContext
@@ -17,6 +18,7 @@ from zservices.preflight.scheduler_preflight_guard.index_service import (
     run_data_update_task_preflight,
 )
 
+from .defaults import resolve_task_timeout_seconds
 from .scheduler_config import DataUpdateSchedulerConfig
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
@@ -36,6 +38,7 @@ class _TaskQueue(Protocol):
     def __bool__(self) -> bool: ...
     def popleft(self) -> DataUpdateTask: ...
     def append(self, task: DataUpdateTask) -> None: ...
+    def appendleft(self, task: DataUpdateTask) -> None: ...
 
 
 class _TaskExecutor(Protocol):
@@ -70,7 +73,7 @@ class _SchedulerRunnerHost(Protocol):
     task_queues: dict[TaskPriority, _TaskQueue]
 
     def get_task_handler(self, task_type: DataUpdateTaskType) -> TaskHandler | None: ...
-    def persist_task_history(self, task: DataUpdateTask) -> None: ...
+    def persist_task_history(self, task: DataUpdateTask, *, strict: bool = False) -> None: ...
 
 
 class _LegacySchedulerRunnerHost(_SchedulerRunnerHost, Protocol):
@@ -144,6 +147,8 @@ def _prepare_reliable_daily_retry_scope(task: DataUpdateTask) -> list[str] | Non
         canonical_order = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
     except (ImportError, AttributeError, TypeError, ValueError):
         return None
+    # Explicit technical requests still support narrow retries outside the default scope.
+    canonical_order.append(DataType.STOCK_TECHNICAL.value)
     ordered_failed = [value for value in canonical_order if value in set(failed)]
     if len(ordered_failed) != len(failed):
         return None
@@ -203,14 +208,6 @@ def _restore_full_daily_retry_scope(task: DataUpdateTask) -> None:
     data_collection["retry_scope_mode"] = "full_conservative"
 
 
-def _task_marked_timeout(task: DataUpdateTask) -> bool:
-    metadata = getattr(task, "metadata", None)
-    if not isinstance(metadata, dict):
-        return False
-    timeout_meta = metadata.get("scheduler_timeout")
-    return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
-
-
 def _persist_task_history(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     persist: object = getattr(scheduler, "persist_task_history", None)
     if callable(persist):
@@ -234,25 +231,17 @@ def _get_task_handler(
     return None
 
 
-def _resolve_task_timeout_seconds(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> int:
-    default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
-    metadata = getattr(task, "metadata", None)
-    if not isinstance(metadata, dict):
-        return default_timeout
-    raw_override = metadata.get("task_timeout_seconds")
-    try:
-        override = int(raw_override or 0)
-    except (TypeError, ValueError):
-        override = 0
-    return override if override > 0 else default_timeout
-
-
 def expire_timed_out_running_tasks(scheduler: _LegacySchedulerRunnerHost) -> list[DataUpdateTask]:
     now = datetime.datetime.now()
     expired = []
     running = getattr(scheduler, "running_tasks", {})
+    default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
     for task_id, task in list(running.items()):
-        timeout_seconds = _resolve_task_timeout_seconds(scheduler, task)
+        metadata = getattr(task, "metadata", None)
+        timeout_seconds = resolve_task_timeout_seconds(
+            metadata if isinstance(metadata, dict) else None,
+            default_timeout=default_timeout,
+        )
         if timeout_seconds <= 0:
             continue
         started_at = getattr(task, "started_at", None)
@@ -306,24 +295,36 @@ def expire_timed_out_running_tasks(scheduler: _LegacySchedulerRunnerHost) -> lis
     return expired
 
 
-def get_runnable_tasks(scheduler: _LegacySchedulerRunnerHost) -> list[DataUpdateTask]:
+def get_runnable_tasks(
+    scheduler: _LegacySchedulerRunnerHost, *, stock_price_worker_busy: bool = False
+) -> list[DataUpdateTask]:
     expire_timed_out_running_tasks(scheduler)
     runnable_tasks: list[DataUpdateTask] = []
     for priority in scheduler.task_queues:
         queue = scheduler.task_queues[priority]
-        while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
-            task = queue.popleft()
-            if _should_skip_task_for_execution_lane(scheduler, task):
-                metadata = getattr(task, "metadata", None) or {}
-                if isinstance(metadata, dict) and bool(metadata.get("lane_guard_remove_from_formal_queue")):
+        waiting_downloads: list[DataUpdateTask] = []
+        try:
+            while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
+                task = queue.popleft()
+                if _should_skip_task_for_execution_lane(scheduler, task):
+                    metadata = getattr(task, "metadata", None) or {}
+                    if isinstance(metadata, dict) and bool(metadata.get("lane_guard_remove_from_formal_queue")):
+                        continue
+                    queue.append(task)
+                    break
+                is_download = task.task_type == DataUpdateTaskType.STOCK_PRICE
+                if is_download and stock_price_worker_busy:
+                    waiting_downloads.append(task)
                     continue
-                queue.append(task)
-                break
-            if _are_dependencies_met(scheduler, task):
+                if not _are_dependencies_met(scheduler, task):
+                    queue.append(task)
+                    break
                 runnable_tasks.append(task)
-            else:
-                queue.append(task)
-                break
+                if is_download:
+                    stock_price_worker_busy = True
+        finally:
+            for task in reversed(waiting_downloads):
+                queue.appendleft(task)
     return runnable_tasks
 
 
@@ -384,12 +385,12 @@ def _should_skip_task_for_execution_lane(
     return True
 
 
-def start_task_execution(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
+def start_task_execution(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> Future[object]:
     task.status = scheduler.TaskStatus.RUNNING
     task.started_at = datetime.datetime.now()
     scheduler.running_tasks[task.task_id] = task
     _persist_task_history(scheduler, task)
-    scheduler.executor.submit(execute_task, scheduler, task)
+    return scheduler.executor.submit(execute_task, scheduler, task)
 
 
 def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
@@ -399,18 +400,29 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
     trace_id = generate_trace_id()
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": trace_id})
     handler = _get_task_handler(scheduler, task.task_type)
+    completion_committed = False
+    post_success = None
     try:
         _trigger_callbacks(scheduler, "on_task_start", task, context)
         if handler:
             # 统一数据就绪性门禁：对会影响生产决策的 consumer 任务 fail-fast
             run_data_update_task_preflight(scheduler=scheduler, task=task, context=context)
             handler(task, context)
-            if _task_marked_timeout(task):
-                logger.warning("任务已被超时收口，忽略迟到完成结果: %s", task.task_id)
-                return
-            if task.status != scheduler.TaskStatus.SKIPPED:
-                task.status = scheduler.TaskStatus.COMPLETED
-            task.completed_at = datetime.datetime.now()
+            post_success = context.metadata.get("stock_price_post_success")
+            publish = task.task_type == DataUpdateTaskType.STOCK_PRICE and callable(post_success)
+            # Share the watchdog lock only for collection tasks that will publish.
+            with scheduler.lock if publish else nullcontext():
+                if task.timed_out:
+                    logger.warning("任务已被超时收口，忽略迟到完成结果: %s", task.task_id)
+                    return
+                if task.status != scheduler.TaskStatus.SKIPPED:
+                    task.status = scheduler.TaskStatus.COMPLETED
+                task.completed_at = datetime.datetime.now()
+                if publish and task.status == scheduler.TaskStatus.COMPLETED:
+                    scheduler.persist_task_history(task, strict=True)
+                    scheduler.running_tasks.pop(task.task_id, None)
+                    scheduler.completed_tasks[task.task_id] = task
+                    completion_committed = True
             if task.status == scheduler.TaskStatus.SKIPPED:
                 logger.warning(
                     "任务按门禁跳过: %s, reason=%s",
@@ -427,9 +439,10 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
             logger.error(task.error_message)
         _trigger_callbacks(scheduler, "on_task_complete", task, context)
         _process_dependent_tasks(scheduler, task)
-        scheduler.running_tasks.pop(task.task_id, None)
-        scheduler.completed_tasks[task.task_id] = task
-        _persist_task_history(scheduler, task)
+        if not completion_committed:
+            scheduler.running_tasks.pop(task.task_id, None)
+            scheduler.completed_tasks[task.task_id] = task
+            _persist_task_history(scheduler, task)
         # Plan B: emit a facts-only alert when a task ends FAILED (including unknown handler path).
         try:
             status = getattr(task.status, "value", str(task.status)).lower()
@@ -473,7 +486,10 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             logger.debug("emit_alert_task_failed", exc_info=True)
     except SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS as e:  # pragma: no cover - 保留原兜底
-        if _task_marked_timeout(task):
+        if completion_committed:
+            logger.error("日更终态已提交，后续交接失败: %s, error=%s", task.task_id, e)
+            return
+        if task.timed_out:
             logger.warning("任务已被超时收口，忽略迟到异常结果: %s, error=%s", task.task_id, e)
             return
         logger.error("任务执行失败: %s, 错误: %s", task.task_id, e)
@@ -507,6 +523,12 @@ def execute_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) ->
                 )
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 logger.debug("emit_alert_task_failed_final", exc_info=True)
+    else:
+        if completion_committed and callable(post_success):
+            try:
+                post_success()
+            except SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS as e:
+                logger.warning("日更收尾失败: %s, error=%s", task.task_id, e)
 
 
 def _trigger_callbacks(

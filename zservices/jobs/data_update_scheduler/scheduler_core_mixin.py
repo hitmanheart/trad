@@ -7,6 +7,7 @@
 import threading
 import uuid
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -210,6 +211,7 @@ class DataUpdateSchedulerCoreMixin:
         *,
         gap: Mapping[str, object],
         failed_days: JsonRows,
+        waiting_days: list[str] | None = None,
     ) -> str | None:
         as_of_date = str(gap.get("as_of_date") or "").strip()
         if not as_of_date:
@@ -235,6 +237,10 @@ class DataUpdateSchedulerCoreMixin:
                 )
                 return None
             readiness_status = str(required_data_readiness.get("status") or "").strip()
+            if readiness_status == "waiting":
+                if waiting_days is not None:
+                    waiting_days.append(as_of_date)
+                return None
             raw_missing_keys = required_data_readiness.get("missing_required_end_day_keys")
             missing_keys = (
                 sorted(str(item) for item in raw_missing_keys if str(item).strip())
@@ -370,25 +376,36 @@ class DataUpdateSchedulerCoreMixin:
             return None
         return as_of_date
 
-    @staticmethod
     def _repair_required_open_day_snapshots_for_plan_gap(
+        self,
         *,
         as_of_date: str,
         trace_id: str,
     ) -> JsonDict:
         from zservices.data.data_download_web_service import get_web_service
 
-        service = get_web_service()
-        return _as_dict(
-            service.repair_recent_required_open_day_snapshot_gaps(
-                end_date=str(as_of_date),
-                lookback_years=0.2,
-                max_repair_days=3,
-                force=False,
-                trace_id=str(trace_id),
-                write_alerts=True,
+        with self.lock:
+            worker = self._stock_price_worker
+            if worker is not None and not worker.done():
+                return {"status": "waiting"}
+            # The cron runs outside the queue. Reserve its existing slot while
+            # the direct download call is in progress.
+            repair_worker: Future[object] = Future()
+            self._stock_price_worker = repair_worker
+        try:
+            service = get_web_service()
+            return _as_dict(
+                service.repair_recent_required_open_day_snapshot_gaps(
+                    end_date=str(as_of_date),
+                    lookback_years=0.2,
+                    max_repair_days=3,
+                    force=False,
+                    trace_id=str(trace_id),
+                    write_alerts=True,
+                )
             )
-        )
+        finally:
+            repair_worker.set_result(None)
 
     def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> JsonDict:
         from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
@@ -418,11 +435,11 @@ class DataUpdateSchedulerCoreMixin:
         # mounted snapshot is intentionally frozen for research/replay and
         # can legitimately lag the host after a daily download.  Prefer the
         # host date; use the snapshot only when the host diagnostic is absent.
-        host_latest = str(host_meta.get("latest_common_trade_date") or "").strip()
-        snapshot_latest = str(snapshot_meta.get("latest_common_trade_date") or "").strip()
-        latest_common = host_latest or snapshot_latest
+        has_host_diagnostic = "latest_common_trade_date" in host_meta
+        date_meta = host_meta if has_host_diagnostic else snapshot_meta
+        latest_common = str(date_meta.get("latest_common_trade_date") or "").strip()
         out = self._build_startup_gap_repair_result(latest_common=latest_common)
-        out["latest_common_trade_date_source"] = "host" if host_latest else "snapshot_fallback"
+        out["latest_common_trade_date_source"] = "host" if has_host_diagnostic else "snapshot_fallback"
         if not latest_common:
             out["reason"] = "missing_latest_common_trade_date"
             return out
@@ -445,23 +462,32 @@ class DataUpdateSchedulerCoreMixin:
 
         repaired_days: list[str] = []
         failed_days: JsonRows = []
+        waiting_days: list[str] = []
         for gap in gap_days:
             repaired_day = self._repair_single_startup_plan_gap_day(
                 gap=gap,
                 failed_days=failed_days,
+                waiting_days=waiting_days,
             )
             if repaired_day:
                 repaired_days.append(repaired_day)
+            if waiting_days:
+                break
         out["repaired_days"] = repaired_days
         out["failed_days"] = failed_days
 
-        if not repaired_days:
+        if waiting_days:
+            out["status"] = "partial_error" if failed_days else "waiting"
+            out["reason"] = "stock_price_worker_busy"
+        elif not repaired_days:
             out["status"] = "partial_error" if failed_days else "skipped"
             out["reason"] = "repair_failed"
+        else:
+            out["status"] = "ok" if not failed_days else "partial_error"
+        if not repaired_days:
             return out
 
         latest_repaired_day = sorted(repaired_days)[-1]
-        out["status"] = "ok" if not failed_days else "partial_error"
         out["evidence_refresh"] = self._refresh_startup_gap_repair_evidence(
             latest_repaired_day=latest_repaired_day,
         )
@@ -491,9 +517,10 @@ class DataUpdateSchedulerCoreMixin:
         raw_failed_days = repair_result.get("failed_days")
         failed_days_for_log = raw_failed_days if isinstance(raw_failed_days, list) else []
         logger.info(
-            "trading_plan_gap_repair 完成 [source=%s status=%s repaired_days=%s failed_days=%s]",
+            "trading_plan_gap_repair 完成 [source=%s status=%s reason=%s repaired_days=%s failed_days=%s]",
             trigger_source,
             str(repair_result.get("status") or ""),
+            str(repair_result.get("reason") or "-"),
             ",".join(str(x) for x in repaired_days_for_log) or "-",
             ",".join(
                 str((item or {}).get("as_of_date") or "")
@@ -568,6 +595,7 @@ class DataUpdateSchedulerCoreMixin:
         self.retry_delay = getattr(self.config, "retry_delay", 60)
 
         self.executor = self._init_executor(self.config.max_concurrent_tasks)
+        self._stock_price_worker: Future[object] | None = None
         self.scheduler_boot_id = uuid.uuid4().hex
         self.scheduler_started_at_utc = (
             datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -737,10 +765,17 @@ class DataUpdateSchedulerCoreMixin:
 
     def _process_task_queues(self):
         with self.lock:
-            tasks_to_run = get_runnable_tasks(self)
+            previous_download = self._stock_price_worker
+            # A task may be marked failed by the watchdog before its worker returns.
+            tasks_to_run = get_runnable_tasks(
+                self,
+                stock_price_worker_busy=previous_download is not None and not previous_download.done(),
+            )
             logger.debug("可运行任务数: %s", len(tasks_to_run))
             for task in tasks_to_run:
-                start_task_execution(self, task)
+                worker = start_task_execution(self, task)
+                if task.task_type == DataUpdateTaskType.STOCK_PRICE:
+                    self._stock_price_worker = worker
 
     def _create_distribution_t_track_pre_open_adjustment_task(self, *, job_id: str) -> None:
         requested_as_of_date = date.today().isoformat()
@@ -986,9 +1021,12 @@ class DataUpdateSchedulerCoreMixin:
     def _task_to_dict(self, task: DataUpdateTask) -> JsonDict:
         return self._get_task_state_service().task_to_dict(task)
 
-    def persist_task_history(self, task: DataUpdateTask) -> None:
+    def persist_task_history(self, task: DataUpdateTask, *, strict: bool = False) -> None:
         """持久化任务历史，供拆分后的 runner 使用。"""
-        self._persist_task_history(task)
+        if strict:
+            self._get_task_state_service().persist_task_history(task, strict=True)
+        else:
+            self._persist_task_history(task)
 
     def _persist_task_history(self, task: DataUpdateTask):
         self._get_task_state_service().persist_task_history(task)

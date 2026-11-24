@@ -16,6 +16,7 @@ from typing import NoReturn
 
 import pytest
 
+from config.unified_schema import BacktestConfig
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
@@ -152,11 +153,10 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(
         svc,
@@ -238,11 +238,10 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(
         svc,
@@ -315,11 +314,10 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(
         svc,
@@ -404,11 +402,10 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(
@@ -476,11 +473,10 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(
         svc,
@@ -557,11 +553,10 @@ def test_generate_paper_trading_last_report_uses_available_plan_days_without_res
     monkeypatch.setattr(svc, "_list_plan_days", _fail_list_plan_days)
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(
         svc,
@@ -634,11 +629,10 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: list(plan_days))
     monkeypatch.setattr(svc, "get_calendar_service", lambda: cal)
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(
@@ -702,11 +696,10 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+        cfg_mod,
+        "get_backtest_config",
+        lambda: BacktestConfig(initial_capital=100000.0, commission=0.0001, slippage=0.0002),
     )
-    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_official_order_replay)
     monkeypatch.setattr(

@@ -901,12 +901,15 @@ def test_rl_training_runtime_arms_failure_finalizer_before_initial_manifest_writ
     assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
 
 
-def test_rl_training_runtime_terminalizes_d1_preflight_failure_before_training(
+@pytest.mark.parametrize("failing_preflight", ["d1", "recent_fair25d"])
+def test_rl_training_runtime_terminalizes_preflight_failure_before_training(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failing_preflight: str,
 ) -> None:
     import zservices.training.rl_training_runtime as runtime_module
 
+    metadata: dict[str, object] = {}
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
         candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
@@ -939,24 +942,74 @@ def test_rl_training_runtime_terminalizes_d1_preflight_failure_before_training(
         "_helper_attach_fine_feature_layers",
         lambda **kwargs: kwargs["fine_map"],
     )
-    monkeypatch.setattr(
-        "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
-        lambda **_kwargs: {"status": "blocked", "reason": "cyq_perf_not_aligned"},
-    )
+    if failing_preflight == "d1":
+        expected_error = "d1_observation_preflight_blocked:cyq_perf_not_aligned"
+        monkeypatch.setattr(
+            "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
+            lambda **_kwargs: {"status": "blocked", "reason": "cyq_perf_not_aligned"},
+        )
+    else:
+        from datetime import datetime
+
+        from zservices.market_env.model_management import ModelRegistry, ModelVersion
+
+        latest_complete = "2025-08-08"
+        version_id = "incumbent-created-on-first-plan-day"
+        registry = ModelRegistry(str(tmp_path / "models" / "registry"))
+        registry.register_version(ModelVersion(
+            version_id=version_id, model_type="KMeansTransformer", config_hash="fixture",
+            created_at=datetime(2025, 7, 14, 9), training_data_hash="fixture",
+            performance_metrics={"sample_dates": {"start": "2024-01-01", "end": "2025-07-13"}},
+            model_size_mb=0.0, tags=["market_env"],
+        ))
+        model_path = registry.versions_file.parent / "models" / f"{version_id}.pkl"
+        model_path.parent.mkdir(exist_ok=True)
+        model_path.write_bytes(b"isolated MarketEnv registry fixture")
+        frozen_registry = tmp_path / "frozen_incumbents.json"
+        incumbents = {}
+        for seat in ("stable", "trend", "opportunistic", "explorer"):
+            manifest = tmp_path / f"{seat}_incumbent.json"
+            manifest.write_text(json.dumps({"metadata": {
+                "observation_contract": {"feature_count": 1},
+                "enable_market_env_features": seat == "trend",
+                "market_env_model_version_id": version_id if seat == "trend" else "",
+            }}), encoding="utf-8")
+            incumbents[seat] = {"manifest_path": str(manifest)}
+        frozen_registry.write_text(json.dumps({"incumbents": incumbents}), encoding="utf-8")
+        metadata = {
+            "schedule_mode": "formal",
+            "formal_repeat_confirmation_required": True,
+            "promotion_metric_scope": "recent_fair25d",
+            "promotion_candidate_selection_policy": "pre_registered_single_candidate",
+            "frozen_incumbent_registry_path": str(frozen_registry),
+            "registry_write_enabled": False,
+        }
+        expected_error = "policy_raw_bound_market_env_identity_invalid"
+        monkeypatch.setattr(
+            "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
+            lambda **kwargs: {"status": "success", "latest_complete_trade_date": kwargs["as_of_date"]},
+        )
+        monkeypatch.setattr(
+            "zservices.preflight.d1_observation_preflight_service.resolve_latest_date_based_complete_trade_date",
+            lambda: latest_complete,
+        )
+    monkeypatch.setattr(runtime_module, "_select_algo", lambda *_args, **_kwargs: pytest.fail("preflight reached training"))
 
     result = _run_training_runtime_job(
         trader_type="stable",
         runtime_dir=runtime_dir,
         data_root=data_root,
         universe_symbols=symbols,
+        extra_metadata=metadata,
     )
 
     assert result.get("success") is False
-    assert "d1_observation_preflight_blocked:cyq_perf_not_aligned" in str(result.get("error") or "")
-    manifest_path = Path(str(result.get("manifest_path")))
+    assert result["error"] == expected_error
+    assert result.get("manifest_path"), result
+    manifest_path = Path(str(result["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "failed"
-    assert manifest["error"] == "d1_observation_preflight_blocked:cyq_perf_not_aligned"
+    assert manifest["error"] == expected_error
     progress_files = list((runtime_dir / "tmp" / "rl_training_progress").glob("*.json"))
     assert len(progress_files) == 1
     progress = json.loads(progress_files[0].read_text(encoding="utf-8"))
@@ -993,6 +1046,11 @@ def _fast_training_runtime(monkeypatch, tmp_path: Path) -> dict[str, object]:
     pd.DataFrame(
         {"cal_date": dates.strftime("%Y%m%d"), "is_open": 1}
     ).to_csv(calendar_path, index=False)
+    local_calendar_path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    local_calendar_path.parent.mkdir(parents=True)
+    local_calendar_path.write_bytes(calendar_path.read_bytes())
+    monkeypatch.chdir(tmp_path)
+
     monkeypatch.setattr(facts, "_resolve_trading_calendar_path", lambda: calendar_path)
     frame = pd.DataFrame(
         {"market_env_model_version_id": version, **market_env._build_market_env_default_feature_row()},
@@ -1050,6 +1108,76 @@ def test_training_transport_fixture_rejects_mismatched_bound_facts(
         _run_training_runtime_job(
             trader_type="stable", runtime_dir=runtime_dir, data_root=data_root, universe_symbols=symbols,
         )
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("lane", "explicit_binding", "rebuilt_has_gap", "expect_rebuild", "expect_ready"),
+    [
+        ("research_only", True, False, True, True),
+        ("research_only", True, True, True, False),
+        ("research_only", False, False, False, False),
+        ("formal_challenger", True, False, True, True),
+        ("formal_challenger", True, True, True, False),
+    ],
+)
+def test_training_recovers_bound_facts_tail_for_formal_or_explicit_research_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _fast_training_runtime: dict[str, object],
+    lane: str, explicit_binding: bool, rebuilt_has_gap: bool, expect_rebuild: bool, expect_ready: bool,
+) -> None:
+    from zservices.training import rl_training_runtime_market_env as market_env
+
+    path = _fast_training_runtime["facts_path"]
+    assert isinstance(path, Path)
+    version = str(_fast_training_runtime["version"])
+    frame = pd.read_csv(path, parse_dates=["trade_date"]).set_index("trade_date")
+    frame.loc[:"2025-08-04"].to_csv(path)
+    frozen_bytes = path.read_bytes()
+    rebuild_cutoffs: list[str] = []
+
+    def rebuild(
+        *, model_version_id: str, index_symbol: str, as_of_date: str, lookback_days: int,
+    ) -> tuple[pd.DataFrame, dict[str, object]]:
+        assert model_version_id == version and index_symbol == "000001.SH"
+        assert lookback_days > 0
+        rebuild_cutoffs.append(as_of_date)
+        result = frame.loc[:as_of_date]
+        if rebuilt_has_gap:
+            result = result.drop(index=pd.Timestamp("2025-08-03"))
+        return result, {"status": "ready", "model_version_id": version, "index_symbol": index_symbol}
+
+    monkeypatch.setattr(market_env, "build_market_env_daily_facts_frame_for_model_version", rebuild)
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    metadata = {"training_release_lane": lane, "registry_write_enabled": False}
+    if explicit_binding:
+        metadata["market_env_model_version_id"] = version
+
+    def stop_before_learning(_trader: str, *, meta: dict[str, object]) -> None:
+        assert expect_ready
+        features = meta["market_env_features"]
+        assert isinstance(features, dict)
+        preflight = features["preflight"]
+        coverage = features["coverage"]
+        assert preflight["effective_ready"] is True
+        assert coverage["cache_source"] == "bound_market_env_run_local_rebuild"
+        assert len(coverage["frame_content_digest"]["sha256"]) == 64
+        raise KeyboardInterrupt("market_env_preparation_verified")
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._select_algo", stop_before_learning)
+    if expect_ready:
+        expected_error, match = KeyboardInterrupt, "market_env_preparation_verified"
+    else:
+        expected_error, match = RuntimeError, "formal_market_env_bound_facts_not_ready"
+    with pytest.raises(expected_error, match=match):
+        _run_training_runtime_job(
+            trader_type="stable", runtime_dir=runtime_dir, data_root=data_root,
+            universe_symbols=symbols, extra_metadata=metadata,
+        )
+
+    assert rebuild_cutoffs == (["2025-08-08"] if expect_rebuild else [])
+    assert path.read_bytes() == frozen_bytes
     assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
 
 
@@ -2349,9 +2477,7 @@ def test_rl_training_runtime_applies_daily_selector_projection_to_stage2_and_pos
     assert post_eval_semantics["trajectory_count"] == 1
     assert post_eval_semantics["ranked_symbol_date_count"] == 25
     assert post_eval_semantics["projection_content_digest"] == validation["content_digest"]
-    assert post_eval_semantics["promotion_authority"] == (
-        "paired_policy_raw_recent_fair25d_or_post_training_oos"
-    )
+    assert post_eval_semantics["promotion_authority"] == "paired_policy_raw_recent_fair25d"
     result_eval = dict((res.get("metrics") or {}).get("eval") or {})
     assert result_eval["evaluation_semantics"] == post_eval_semantics
     assert len(actual_eval_maps) == 1
@@ -4105,7 +4231,87 @@ def test_rl_training_runtime_smoke_mode_never_promotes_forced_positive_decision(
     assert not (Path(str(result.get("manifest_path"))).parent / "policy_raw_compare").exists()
 
 
+@pytest.fixture
+def _trend_transport_d1_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Supply isolated D1 inputs for tests of artifact ordering and failure recovery."""
+    from config.path_manager import get_path_manager
+    from zservices.preflight import d1_observation_preflight_service as preflight
+    from zservices.training import rl_training_runtime as runtime
+
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+    cyq_root = get_path_manager().get_data_dir("raw") / "stock" / "cyq_perf" / "symbol"
+    cyq_root.mkdir(parents=True, exist_ok=True)
+    for symbol in ("000001.SZ", "000002.SZ"):
+        (cyq_root / f"{symbol}_cyq_perf.csv").write_text(
+            "trade_date,winner_rate,cost_15pct,cost_50pct,cost_85pct\n20250101,0.5,9,10,11\n",
+            encoding="utf-8",
+        )
+    monkeypatch.setattr(runtime, "_metadata_initialize_cyq_feature_runtime", lambda **_: (True, True, None, None))
+    monkeypatch.setattr(preflight, "run_d1_observation_preflight", lambda **_: {"status": "success"})
+
+
+@pytest.mark.parametrize("pool", ["candidate", "universe"])
+def test_trend_training_records_missing_cyq_before_loading_ohlcv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pool: str,
+) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    candidates = symbols if pool == "candidate" else []
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, symbols=symbols, candidate_symbols_by_trader={"trend": candidates},
+    )
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data"))
+
+    def unexpected_load(**_kwargs: object) -> None:
+        pytest.fail("missing CYQ must stop preparation before broad OHLCV loading")
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._pick_symbols_with_data", unexpected_load)
+    result = _run_training_runtime_job(
+        trader_type="trend", runtime_dir=runtime_dir, data_root=data_root, universe_symbols=symbols,
+        extra_metadata={"registry_write_enabled": False},
+    )
+
+    reason = f"data_readiness:training_cyq_history_missing:{pool}"
+    assert result["success"] is False
+    assert result["error"] == reason
+    _, manifest = _load_manifest_from_result(result)
+    assert manifest["status"] == "failed"
+    assert manifest["error"] == reason
+    assert manifest["stages"] == {}
+    filters = _manifest_metadata(manifest)["selection_pool_filters"]
+    assert filters[pool]["input_count"] == len(symbols)
+    assert filters[pool]["output_count"] == 0
+    assert filters[pool]["removed_missing_cyq_count"] == len(symbols)
+    receipt_paths = list((runtime_dir / "tmp" / "run_receipts").glob("*__exception__*.json"))
+    assert len(receipt_paths) == 1
+    receipt = json.loads(receipt_paths[0].read_text(encoding="utf-8"))["payload"]
+    assert receipt["run_id"] == manifest["run_id"]
+    assert receipt["status"] == "failed"
+    progress_paths = list((runtime_dir / "tmp" / "rl_training_progress").glob("*.json"))
+    assert len(progress_paths) == 1
+    progress = json.loads(progress_paths[0].read_text(encoding="utf-8"))
+    assert progress["status"] == "failed"
+    assert progress["error"] == reason
+    history = json.loads((runtime_dir / "training_history.json").read_text(encoding="utf-8"))
+    assert len(history) == 1
+    assert history[0]["status"] == "failed"
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
+def test_trend_training_retains_ohlcv_error_with_cyq_history(tmp_path: Path) -> None:
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, symbols=symbols, candidate_symbols_by_trader={"trend": symbols},
+    )
+    with pytest.raises(RuntimeError, match="^no_broad_ohlcv_loaded$"):
+        _run_training_runtime_job(
+            trader_type="trend", runtime_dir=runtime_dir, data_root=data_root / "missing",
+            universe_symbols=symbols, extra_metadata={"registry_write_enabled": False},
+        )
+
+
 @pytest.mark.parametrize("executed_status", [None, "failed"])
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_policy_raw_not_ready_overrides_positive_diagnostic(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4191,6 +4397,7 @@ def test_rl_training_runtime_policy_raw_not_ready_overrides_positive_diagnostic(
     assert evidence_gate["promotion_eligible"] is False
 
 
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_marks_saved_artifact_ineligible_when_learning_fields_shadow_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4253,6 +4460,7 @@ def test_rl_training_runtime_marks_saved_artifact_ineligible_when_learning_field
 
 
 @pytest.mark.parametrize("failure_stage", ["stage1", "stage2", "partial_model_save", "shadow", "final_metadata", "registry_publish"])
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_failed_challenger_preserves_readable_incumbent_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_stage: str,
 ) -> None:
@@ -4337,6 +4545,7 @@ def test_failed_challenger_preserves_readable_incumbent_files(
     assert persistence.get_model_metadata(incumbent_id)["metadata_state"] == "final"
 
 
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_finalizes_artifact_after_completed_manifest_before_registry_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4388,6 +4597,7 @@ def test_rl_training_runtime_finalizes_artifact_after_completed_manifest_before_
     ]
 
 
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_executes_policy_raw_after_completed_final_before_registry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4475,6 +4685,194 @@ def test_rl_training_runtime_executes_policy_raw_after_completed_final_before_re
     assert policy_raw["reason"] == "forced_policy_raw_execution_failure"
 
 
+@pytest.mark.parametrize("recent_ready", [True, False])
+def test_rl_training_runtime_policy_raw_uses_frozen_recent_preflight_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recent_ready: bool,
+) -> None:
+    from strategies.risk.risk_manager import RiskManager
+    from zservices.trading import production_aligned_replay_service as replay
+    from zservices.training import rl_training_runtime as runtime
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
+
+    monkeypatch.chdir(tmp_path)
+    _install_fast_training_stub(monkeypatch)
+    symbols = ["000001.SZ", "000002.SZ"]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path, symbols=symbols, candidate_symbols_by_trader={"stable": symbols},
+    )
+    training_end = "2026-04-18"
+    recent_end = "2026-04-23"
+    calendar = pd.bdate_range("2026-02-01", recent_end)
+    calendar_path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    pd.DataFrame({"cal_date": calendar.strftime("%Y%m%d"), "is_open": 1}).to_csv(
+        calendar_path, mode="a", header=False, index=False,
+    )
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    runtime_dir.mkdir(exist_ok=True)
+    registry_path.write_text(json.dumps({
+        "incumbents": {
+            trader: {"artifact_id": f"{trader}_incumbent"}
+            for trader in ("stable", "trend", "opportunistic", "explorer")
+        },
+    }), encoding="utf-8")
+    registry_before = registry_path.read_bytes()
+    config = replay.TradingPlanGenerationConfig(commission=0.0003, slippage=0.001)
+    monkeypatch.setattr(replay, "_load_replay_generation_base_config", lambda: config)
+    expected_cost = replay.resolve_replay_cost_model_snapshot()
+    initial_manifest_costs: list[object] = []
+    initial_market_env: list[dict[str, object]] = []
+    risk_config_path = tmp_path / "paper_active_risk.json"
+    monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", risk_config_path)
+
+    def write_risk_cap(cap: float) -> None:
+        risk_config_path.write_text(json.dumps({
+            "scope": "paper_only", "params": {"max_position_size": cap},
+        }), encoding="utf-8")
+
+    write_risk_cap(0.4)
+    prepare_window = runtime.prepare_formal_repeat_recent_fair25d_window
+    write_manifest = runtime._finalization_write_training_run_manifest
+    monkeypatch.setattr(setup, "_load_replay_serving_input_profile", lambda **_: ({}, {}))
+    monkeypatch.setattr(eval_flow_helpers, "market_env_versions_available_at_cutoff", lambda **_: True)
+    monkeypatch.setattr(eval_flow_helpers, "resolve_replay_sector_calibration_profile", lambda **_: {})
+    monkeypatch.setattr(eval_flow_helpers, "_bind_legacy_replay_sector_timeline", lambda **_: None)
+
+    def prepare(*, metadata, **kwargs):
+        if recent_ready:
+            metadata = {
+                **metadata,
+                "schedule_mode": "formal",
+                "training_release_lane": "formal",
+                "research_only": False,
+                "diagnostic_only": False,
+                "formal_repeat_confirmation_required": True,
+                "formal_repeat_promotion_final": False,
+                "frozen_incumbent_registry_path": str(registry_path),
+            }
+        reason, window = prepare_window(metadata=metadata, **kwargs)
+        if window is not None:
+            initial_market_env.append(window.bound_market_env)
+        return reason, window
+
+    def persist(*, manifest, manifest_path):
+        write_manifest(manifest=manifest, manifest_path=manifest_path)
+        if manifest.status == "running" and not initial_manifest_costs:
+            initial_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            initial_manifest_costs.append(_manifest_metadata(initial_manifest).get("evaluation_cost_model_snapshot"))
+            monkeypatch.setattr(replay, "_load_replay_generation_base_config", lambda: replay.TradingPlanGenerationConfig(
+                commission=0.002, slippage=0.001,
+            ))
+        if "training_risk_config_snapshot" in manifest.metadata:
+            write_risk_cap(0.2)
+
+    monkeypatch.setattr(runtime, "prepare_formal_repeat_recent_fair25d_window", prepare)
+    monkeypatch.setattr(runtime, "_finalization_write_training_run_manifest", persist)
+    monkeypatch.setattr(
+        eval_flow_helpers, "_execute_policy_raw_compare_sidecar",
+        lambda **_: {"status": "blocked", "reason": "replay_outside_test_scope"},
+    )
+
+    result = _run_training_runtime_job(
+        trader_type="stable", runtime_dir=runtime_dir, data_root=data_root,
+        universe_symbols=symbols,
+        extra_metadata={
+            "registry_write_enabled": False,
+            "promotion_metric_scope": "recent_fair25d",
+            "promotion_candidate_selection_policy": "pre_registered_single_candidate",
+            "latest_complete_trade_date": "20260417",
+            "recent_latest_complete_trade_date": "20260423" if recent_ready else "",
+            "recent_fair25d_preflight": {
+                "status": "success" if recent_ready else "blocked",
+                "latest_complete_trade_date": "20260423" if recent_ready else "",
+            },
+        },
+    )
+
+    assert result.get("success") is True
+    manifest_path, manifest = _load_manifest_from_result(result)
+    request_path = manifest_path.parent / "policy_raw_compare" / "policy_raw_compare_request.json"
+    assert manifest["as_of_date"] == training_end
+    assert registry_path.read_bytes() == registry_before
+    if not recent_ready:
+        assert not request_path.exists()
+        assert _manifest_metadata(manifest)["policy_raw_compare"]["reason"] == "recent_fair25d_window_unavailable"
+        return
+    request = json.loads(request_path.read_text(encoding="utf-8"))
+    assert initial_manifest_costs == [expected_cost]
+    assert request["evaluation_cost_model_snapshot"] == expected_cost
+    assert request["bound_market_env"]["challenger"]["stable"]["model_version_id"]
+    assert initial_market_env == [request["bound_market_env"]]
+    before = request_path.read_bytes()
+    changed = json.loads(before)["bound_market_env"]
+    changed["challenger"]["stable"]["frame"]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="^policy_raw_bound_market_env_identity_mismatch$"):
+        setup.bind_policy_raw_lane_identity(request_path=request_path, request_payload=request, identities=changed)
+    assert request_path.read_bytes() == before
+    training_policy = _manifest_metadata(manifest)["training_policy_config_snapshot"]
+    request_policy = request["evaluation_policy_config_snapshot"]
+    assert request_policy["config_sha256"] == training_policy["config_sha256"]
+    assert request_policy["config"] == training_policy["config"]
+    training_risk = _manifest_metadata(manifest)["training_risk_config_snapshot"]
+    request_risk = request["evaluation_risk_config_snapshot"]
+    assert request_risk["config_sha256"] == training_risk["config_sha256"]
+    assert request_risk["config"] == training_risk["config"]
+    assert request_risk["config"]["max_position_size"] == 0.4
+    assert RiskManager().config["max_position_size"] == 0.2
+    days = calendar.strftime("%Y-%m-%d").tolist()[-26:]
+    assert request["evaluation_trading_days"] == days[1:]
+    assert request["replay_trading_days"] == days
+    assert request["evaluation_end_date"] == recent_end
+    assert request["training_as_of_date"] == request["artifact_as_of_date"] == training_end
+    facts = request["promotion_metric_scope_facts"]
+    assert facts["latest_mature_trading_day"] == facts["evaluation_end"] == recent_end
+    assert facts["freshness_status"] == "ok"
+    assert facts["temporal_status"] == "research_current_overlap"
+
+
+def test_recent_fair25d_first_seed_reuses_learning_policy_after_ssot_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from zservices.trading import trading_policy_service as policy
+    from zservices.training import rl_serving_runtime_observation as serving
+    from zservices.training import rl_training_runtime_training_flow_helpers as training
+    from zservices.training import rl_training_runtime_training_setup_helpers as setup
+
+    policy_template = Path(__file__).resolve().parents[3] / policy.SSOT_POLICY_CONFIG_PATH
+    source = json.loads(policy_template.read_text(encoding="utf-8"))
+    source["stop_loss_policy"]["enabled"] = True
+    policy_path = tmp_path / "policy.json"
+    policy_path.write_text(json.dumps(source), encoding="utf-8")
+    monkeypatch.setattr(policy, "SSOT_POLICY_CONFIG_PATH", policy_path)
+    config, training_snapshot = training._resolve_training_policy_config_snapshot()
+    source["stop_loss_policy"]["enabled"] = False
+    policy_path.write_text(json.dumps(source), encoding="utf-8")
+
+    request_path = tmp_path / "request.json"
+    snapshot = setup.resolve_policy_raw_sidecar_risk_snapshot(
+        request_path=request_path, prior=None, kind="policy", frozen=training_snapshot,
+    )
+    request_path.write_text(json.dumps({"evaluation_policy_config_snapshot": snapshot}), encoding="utf-8")
+    before = request_path.read_bytes()
+    bound = setup.bind_policy_raw_risk_config_snapshot(request_path=request_path, request_payload={}, kind="policy")
+    with serving.use_bound_serving_policy_snapshot(bound):
+        effective = serving.get_bound_serving_policy_snapshot()
+        assert effective is not None and effective["config"] == config
+        signal = policy.evaluate_stop_loss_signal(
+            symbol="600111.SH", cost_price=10.0, current_price=7.0,
+            closes=[10.0 - i * 0.05 for i in range(60)], policy_config_override=effective["config"],
+        )
+    assert signal["signal"] == "stop_loss"
+    assert bound["config_sha256"] == training_snapshot["config_sha256"]
+    assert request_path.read_bytes() == before
+    _, changed = serving.capture_initial_policy_config_snapshot()
+    with pytest.raises(ValueError, match="policy_raw_existing_policy_snapshot_mismatch"):
+        setup.resolve_policy_raw_sidecar_risk_snapshot(
+            request_path=request_path, prior=None, kind="policy", frozen=changed,
+        )
+    assert request_path.read_bytes() == before
+
+
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_final_metadata_failure_never_reaches_registry_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -4525,6 +4923,7 @@ def test_rl_training_runtime_final_metadata_failure_never_reaches_registry_publi
     assert failed_artifact["status"] == "update_failed"
 
 
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_rl_training_runtime_registry_publish_failure_invalidates_final_artifact(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -5753,30 +6152,11 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
 
 def test_rl_training_runtime_fails_when_fine_candidate_pool_empty(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
         candidate_symbols_by_trader={"stable": []},
     )
-    frame = pd.DataFrame(
-        {
-            "open": [10.0] * 30,
-            "high": [10.0] * 30,
-            "low": [10.0] * 30,
-            "close": [10.0] * 30,
-            "volume": [1000.0] * 30,
-        },
-        index=pd.date_range("2026-01-01", periods=30, freq="D"),
-    )
-
-    def _fake_pick_symbols_with_data(**kwargs):  # noqa: ANN001
-        pool = [str(s) for s in list(kwargs.get("pool") or []) if str(s)]
-        loaded = pool[: int(kwargs.get("max_loaded") or len(pool) or 0)]
-        return loaded, {sym: frame.copy() for sym in loaded}, {"pool_size": len(pool), "loaded": len(loaded)}
-
-    monkeypatch.setattr("zservices.training.rl_training_runtime._pick_symbols_with_data", _fake_pick_symbols_with_data)
-
     with pytest.raises(RuntimeError, match="candidate_pool_missing_or_empty"):
         run_scheduled_trader_rl_training_job(
             trader_type="stable",
@@ -5800,6 +6180,7 @@ def test_rl_training_runtime_reuse_artifact_requires_fine_symbols(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(tmp_path)
+    monkeypatch.chdir(tmp_path)
     selection_path = runtime_dir / "training_runs" / "seed_run" / "selection_artifact.json"
     selection_path.parent.mkdir(parents=True, exist_ok=True)
     selection_path.write_text(
@@ -5824,7 +6205,7 @@ def test_rl_training_runtime_reuse_artifact_requires_fine_symbols(
             "close": [10.0] * 30,
             "volume": [1000.0] * 30,
         },
-        index=pd.date_range("2026-01-01", periods=30, freq="D"),
+        index=pd.date_range("2025-01-01", periods=30, freq="D"),
     )
 
     def _fake_load_fixed_symbols_with_data(**kwargs):  # noqa: ANN001
@@ -5985,20 +6366,29 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert "algorithm_seed" not in signature_c
 
 
-@pytest.mark.parametrize("scenario", ["same", "changed", "missing", "research", "risk_source_changed", "risk_prior_missing", "risk_prior_bad_hash", "policy_source_changed", "policy_prior_missing", "policy_prior_bad_hash", "execution_source_changed", "execution_prior_missing", "execution_prior_bad_hash"])
+@pytest.mark.parametrize("scenario", ["same", "changed", "missing", "research", "risk_source_changed", "risk_prior_missing", "risk_prior_bad_hash", "policy_source_changed", "policy_prior_missing", "policy_prior_bad_hash", "execution_source_changed", "execution_prior_missing", "execution_prior_bad_hash", "market_env_source_changed"])
 def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pytestconfig: pytest.Config, scenario: str,
 ) -> None:
     import zservices.training.rl_training_runtime as runtime
     from strategies.risk.risk_manager import RiskManager
+    from zservices.market_env import daily_facts_runtime
     from zservices.trading import trading_policy_service as policy
+    from zservices.training import rl_training_runtime_market_env
     from zservices.training.rl_training_runtime_schedule import (
         build_training_repeat_plan,
         build_training_selection_identity,
     )
+    from zservices.training.rl_training_runtime_training_setup_helpers import build_replay_bound_market_env_identity
 
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path, candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    # The shared loader stub returns no symbols. A repeat must revalidate
+    # the frozen selection against this fixture's formal stock pool.
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
     )
     if scenario.startswith(("risk_", "policy_", "execution_")):
         _install_fast_training_stub(monkeypatch)
@@ -6017,7 +6407,9 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
         risk_path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.3}}))
         monkeypatch.setattr(RiskManager, "PAPER_ACTIVE_RISK_OVERRIDES_PATH", risk_path)
     if scenario.startswith("policy_"):
-        policy_source = json.loads(policy.SSOT_POLICY_CONFIG_PATH.read_text(encoding="utf-8"))
+        policy_config_path = pytestconfig.rootpath / policy.SSOT_POLICY_CONFIG_PATH
+        policy_source = json.loads(policy_config_path.read_text(encoding="utf-8"))
+        monkeypatch.chdir(tmp_path)
         policy_source["stop_loss_policy"]["enabled"] = True
         policy_path = tmp_path / "policy.json"
         policy_path.write_text(json.dumps(policy_source), encoding="utf-8")
@@ -6029,10 +6421,78 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     first_bytes = first_path.read_bytes()
     registry_bytes = registry_path.read_bytes()
     first_meta = _manifest_metadata(first_manifest)
-    # The prior contains real prepared input identity. OOS eligibility is tested
-    # separately; this fixture exercises training entry and failure persistence.
+    # This test exercises prepared training data after the paired request's
+    # input check. Use the fixture facts and explicitly bind a four-seat group.
+    disabled_manifest = tmp_path / "disabled_market_env.json"
+    disabled_manifest.write_text(json.dumps({"metadata": {"observation_contract": {
+        "feature_count": 1, "enable_market_env_features": False,
+    }}}), encoding="utf-8")
+    frozen_registry = tmp_path / "frozen_incumbent_registry.json"
+    frozen_registry.write_text(json.dumps({"incumbents": {
+        seat: {"manifest_path": str(first_path if seat == "stable" else disabled_manifest)}
+        for seat in ("stable", "trend", "opportunistic", "explorer")
+    }}), encoding="utf-8")
+    monkeypatch.setattr(
+        daily_facts_runtime, "resolve_market_env_model_context",
+        lambda version: {
+            **rl_training_runtime_market_env.resolve_market_env_model_context(version),
+            "model_created_at": "2023-01-01T00:00:00Z",
+        },
+    )
+    # Freeze a recent window from the fixture calendar so the real seed-2
+    # preflight can reach the prepared input identity under test.
+    cutoff = first_manifest["as_of_date"]
+    end = "2025-08-08"
+    days = eval_flow_helpers._resolve_formal_reference_trading_days(as_of_date=end, horizon_days=25)
+    replay_days = eval_flow_helpers._resolve_formal_reference_replay_trading_days(evaluation_trading_days=days)
+    assert len(replay_days) == 26
+    facts = eval_flow_helpers._build_recent_fair25d_scope_facts(
+        metadata={
+            "as_of_date": cutoff,
+            "recent_fair25d_preflight": {"status": "success"},
+            "recent_latest_complete_trade_date": end,
+        },
+        evaluation_window_start=days[0],
+        evaluation_end_date=end,
+        selection_policy="pre_registered_single_candidate",
+    )
+    sector_calibration = {
+        lane: {"stable": {"status": "unused"}} for lane in ("challenger", "incumbent")
+    }
+    market_env = build_replay_bound_market_env_identity(
+        registry_path=str(frozen_registry),
+        trader_types=("stable", "trend", "opportunistic", "explorer"),
+        plan_dates=replay_days,
+    )
+    bound_market_env = {lane: market_env for lane in ("challenger", "incumbent")}
+    request_path = tmp_path / "policy_raw_compare_request.json"
+    request_path.write_text(json.dumps({
+        "evaluation_trading_days": days,
+        "replay_trading_days": replay_days,
+        "replay_preroll_date": replay_days[0],
+        "evaluation_end_date": end,
+        "training_as_of_date": cutoff,
+        "sector_calibration": sector_calibration,
+        "bound_market_env": bound_market_env,
+        "promotion_metric_scope_facts": facts,
+    }), encoding="utf-8")
+    compare = eval_flow_helpers._persist_policy_raw_compare_result(
+        request_path=request_path,
+        outcome={
+            "status": "ready",
+            "compare_window_start": days[0],
+            "compare_window_end": end,
+            "promotion_metric_scope": "recent_fair25d",
+            "sector_calibration": sector_calibration,
+            "bound_market_env": bound_market_env,
+            "promotion_metric_scope_facts": facts,
+        },
+    )
     prior = {"identity": {"selection_identity": build_training_selection_identity(meta=first_meta)}}
     prior = json.loads(json.dumps(prior, allow_nan=False))
+    prior["policy_raw_compare"] = compare
+    if scenario == "market_env_source_changed":
+        monkeypatch.setattr(runtime, "_resolve_active_market_env_version_id", lambda **_kwargs: "newer_pit_version")
     if scenario == "execution_source_changed":
         suspend_path.write_text(f"ts_code\n{symbols[0]}\n", encoding="utf-8")
     elif scenario == "execution_prior_missing":
@@ -6054,6 +6514,7 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
             prior["identity"]["selection_identity"]["training_risk_config_snapshot"]["config_sha256"] = "0" * 64
     metadata = {
         "registry_write_enabled": False, "disable_incumbent_continue": True,
+        "frozen_incumbent_registry_path": str(frozen_registry),
         "repeat_runs": 2, "relative_cross_seed_prior": prior,
         "selection_reuse_run_id": str(first["run_id"]), "selection_reuse_required": True,
         "active_symbol_permutation_policy": "episode_static_v1",
@@ -6066,7 +6527,9 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     )
     second_meta = dict(plan[1]["extra_metadata"])
     second_meta["registry_write_enabled"] = False
-    if scenario in {"missing", "research"}:
+    if scenario == "missing":
+        second_meta["relative_cross_seed_prior"] = {"policy_raw_compare": compare}
+    elif scenario == "research":
         second_meta["relative_cross_seed_prior"] = {}
     elif scenario == "changed":
         for symbol in symbols:
@@ -6152,6 +6615,9 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
             assert manifest["status"] == "completed"
             assert algo_calls
             assert actual_digest == first_meta["prepared_training_data_identity"]
+            if scenario == "market_env_source_changed":
+                assert actual_meta["market_env_model_version_id"] == first_meta["market_env_model_version_id"]
+                assert actual_meta["market_env_model_version_binding_source"] == "formal_repeat_prior"
             if scenario == "risk_source_changed":
                 assert actual_meta["training_risk_config_snapshot"]["config"] == first_meta["training_risk_config_snapshot"]["config"]
                 assert len(env_risk_configs) >= 3
@@ -6163,6 +6629,19 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
                 assert all(config["stop_loss_policy"]["enabled"] is True for config in env_policy_configs)
                 current_policy, _ = policy.load_policy_config_snapshot()
                 assert current_policy["stop_loss_policy"]["enabled"] is False
+        assert first_path.read_bytes() == first_bytes
+        assert registry_path.read_bytes() == registry_bytes
+
+    if scenario == "market_env_source_changed":
+        algo_calls.clear()
+        conflict = _run_training_runtime_job(
+            trader_type="stable", runtime_dir=runtime_dir, data_root=data_root,
+            universe_symbols=symbols, seed=int(plan[1]["seed"]),
+            extra_metadata={**second_meta, "market_env_model_version_id": "newer_pit_version"},
+        )
+        assert conflict["success"] is False
+        assert conflict["error"] == "formal_repeat_training_market_env_version_mismatch"
+        assert not algo_calls
         assert first_path.read_bytes() == first_bytes
         assert registry_path.read_bytes() == registry_bytes
 
@@ -6180,7 +6659,11 @@ def test_training_runtime_holds_existing_snapshot_lease_and_releases_on_exit(
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_REFRESH_LOCK_PATH", str(tmp_path / "refresh.lock"))
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_READER_LOCK_DIR", tmp_path / "readers")
     monkeypatch.setattr(snapshot_runtime, "SNAPSHOT_STATUS_LAST_PATH", tmp_path / "status.json")
-    monkeypatch.setattr(snapshot_runtime, "build_snapshot_status", lambda **_kwargs: {"snapshot_ready": True})
+    # A ready host with an unpublished snapshot reaches the reader lease check.
+    monkeypatch.setattr(
+        snapshot_runtime, "build_snapshot_status",
+        lambda **_kwargs: {"host_ready": True, "snapshot_ready": False, "status": "stale"},
+    )
     refresh_calls = []
 
     def refresh(**_kwargs):
@@ -7077,6 +7560,7 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
+@pytest.mark.usefixtures("_trend_transport_d1_inputs")
 def test_runtime_explicit_disable_wins_over_valid_forced_continue_and_contract_migration(
     tmp_path: Path,
 ) -> None:

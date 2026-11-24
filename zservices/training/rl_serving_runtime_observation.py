@@ -211,6 +211,7 @@ def bind_serving_sector_calibration(
 ) -> tuple[dict[str, pd.DataFrame], JsonDict]:
     from strategies.ai_traders.trader_stable_observation import resolve_d1_sector_feature_names
     from zservices.sector.sector_feature_provider import (
+        SECTOR_CALIBRATION_FRAME_ATTR,
         encode_sector_heat_level,
         resolve_rl_sector_calibration_binding,
     )
@@ -224,7 +225,24 @@ def bind_serving_sector_calibration(
     features = _as_dict(meta.get("sector_features"))
     calibration = _as_dict(features.get("calibration"))
     if "binding_version" not in calibration:
-        return dict(symbol_to_df), {"status": "legacy_external_input", "binding_version": "legacy_runtime_snapshot"}
+        diagnostics: JsonDict = {"status": "legacy_external_input", "binding_version": "legacy_runtime_snapshot"}
+        source: tuple[str, float, float] | None = None
+        for frame in symbol_to_df.values():
+            raw = frame.attrs.get(SECTOR_CALIBRATION_FRAME_ATTR)
+            if "sector_heat_level_code" not in frame or not isinstance(raw, tuple) or len(raw) != 3:
+                return dict(symbol_to_df), diagnostics
+            version, high, low = raw
+            if not isinstance(version, str) or not version:
+                return dict(symbol_to_df), diagnostics
+            if not isinstance(high, float) or not isinstance(low, float) or not (math.isfinite(high) and math.isfinite(low)):
+                return dict(symbol_to_df), diagnostics
+            candidate = (version, high, low)
+            if source is not None and source != candidate:
+                return dict(symbol_to_df), diagnostics
+            source = candidate
+        if source is not None:
+            diagnostics.update(model_version_id=source[0], heat_strength_high=source[1], heat_strength_low=source[2])
+        return dict(symbol_to_df), diagnostics
     try:
         binding = resolve_rl_sector_calibration_binding(meta)
     except (TypeError, ValueError) as exc:

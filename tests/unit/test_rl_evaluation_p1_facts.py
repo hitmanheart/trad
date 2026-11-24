@@ -22,6 +22,10 @@ def test_build_baseline_delta_reads_offline_eval_and_promotion_summary(tmp_path:
             {
                 "window_end": "2026-03-13",
                 "results": {
+                    "opportunistic__25": {
+                        "window_end": "2026-03-13",
+                        "candidate": {"metrics": {"total_return": 0.18, "max_drawdown": -0.10}},
+                    },
                     "opportunistic__20": {
                         "window_end": "2026-03-13",
                         "candidate": {"metrics": {"total_return": 0.12, "max_drawdown": -0.08, "trade_count": 10}},
@@ -60,6 +64,9 @@ def test_build_baseline_delta_reads_offline_eval_and_promotion_summary(tmp_path:
     )
 
     assert out["status"] == "ready"
+    assert out["current_fair25d"]["status"] == "missing"
+    assert out["current_fair25d"]["total_return"] is None
+    assert out["equal_weight"]["facts_scope"] == "historical_plan_candidate_vs_equal_weight"
     assert float(out["equal_weight"]["total_return_delta"]) == pytest.approx(0.08)
     assert float(out["equal_weight"]["trade_count_delta"]) == pytest.approx(2.0)
     assert round(float(out["incumbent"]["compare_score_delta"]), 6) == 0.04

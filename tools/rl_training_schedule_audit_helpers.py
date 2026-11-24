@@ -1670,7 +1670,7 @@ def _build_selection_reuse_summary_line(*, run_id: str) -> str:
 
 
 def _latest_snapshot_trade_date_ymd_from_receipts(*, receipts_dir: Path) -> str | None:
-    """Best-effort: infer latest_trade_date from snapshot refresh receipts (facts-only)."""
+    """Use a completed snapshot publication as the default training cutoff hint."""
     try:
         if not receipts_dir.exists():
             return None
@@ -1678,7 +1678,7 @@ def _latest_snapshot_trade_date_ymd_from_receipts(*, receipts_dir: Path) -> str 
         for p in cands[:10]:
             obj = json.loads(p.read_text(encoding="utf-8"))
             payload = obj.get("payload") if isinstance(obj, dict) else None
-            if not isinstance(payload, dict):
+            if not isinstance(payload, dict) or payload.get("status") != "ready_after_refresh":
                 continue
             receipt_source_values = (
                 payload.get("refresh_reason"),

@@ -33,13 +33,26 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--scene-path", default="", help="可选：显式指定场景文件路径")
     parser.add_argument("--input-root", default=str(PROFIT_PATH_DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
-    parser.add_argument("--output-root", default=str(PROFIT_PATH_DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
+    parser.add_argument(
+        "--output-root",
+        default=str(PROFIT_PATH_DEFAULT_OUTPUT_ROOT),
+        help="输出根目录（默认：runtime_data；手工指定研究输入时须使用独立目录）",
+    )
     parser.add_argument(
         "--reports-root",
         default=str(PROFIT_PATH_DEFAULT_REPORTS_ROOT),
         help="trader plans 根目录（默认：reports/trader_plans）",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    uses_official_inputs = (
+        args.scene_type == "official_offline_eval_latest"
+        and not args.scene_path.strip()
+        and Path(args.input_root).resolve() == PROFIT_PATH_DEFAULT_INPUT_ROOT.resolve()
+        and Path(args.reports_root).resolve() == PROFIT_PATH_DEFAULT_REPORTS_ROOT.resolve()
+    )
+    if not uses_official_inputs and Path(args.output_root).resolve() == PROFIT_PATH_DEFAULT_OUTPUT_ROOT.resolve():
+        parser.error("手工指定场景或非正式输入时，必须用 --output-root 指定独立输出目录")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:

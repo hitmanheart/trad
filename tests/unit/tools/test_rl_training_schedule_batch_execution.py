@@ -7,7 +7,7 @@
 import hashlib
 import json
 from argparse import Namespace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,19 +25,6 @@ from tools.run_rl_training_from_schedule import (
     _build_trader_plan_context,
     _prepare_trader_plan_contexts,
 )
-
-
-@pytest.fixture(autouse=True)
-def _mock_market_env_registry_for_policy_raw_fixtures(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Provide PIT metadata for synthetic policy-RAW identities in this module."""
-    monkeypatch.setattr(
-        "zservices.market_env.daily_facts_runtime.resolve_market_env_model_context",
-        lambda version_id: {
-            "status": "ready",
-            "model_version_id": version_id,
-            "model_training_sample_end_date": "2026-01-01",
-        },
-    )
 
 
 def _training_policy_snapshot():
@@ -160,7 +147,14 @@ def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
         "window_start": str(compare.get("compare_window_start") or ""),
         "window_end": str(compare.get("compare_window_end") or ""),
         "promotion_metric_scope_facts": recent_facts,
-        "policy_raw_execution_evidence": {"fairness_window_qualification": fairness},
+        "policy_raw_execution_evidence": {
+            "fairness_window_qualification": fairness,
+            "actual_execution_alignment": {
+                "status": "ok",
+                "checked_execution_day_count": 25,
+                "execution_identity_scopes": ["named_seat_execution_input_sha256_v2"],
+            },
+        },
     }
 
 
@@ -170,6 +164,190 @@ def _bind_temporal_result_fixture(result, tmp_path: Path, *, cutoff="2026-06-10"
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps({"as_of_date": cutoff, "metadata": {"as_of_date": cutoff}}), encoding="utf-8")
     result["manifest_path"] = str(manifest)
+
+
+@pytest.mark.parametrize(
+    ("entry", "case"),
+    [
+        ("batch", "before"),
+        ("batch", "execution_v1"),
+        ("batch", "execution_mixed"),
+        ("batch", "execution_missing"),
+        ("batch", "equal"),
+        ("batch", "created_on_first_plan_day"),
+        ("batch", "created_on_first_plan_day_bjt"),
+        ("batch", "after"),
+        ("batch", "missing_version"),
+        ("batch", "missing_file"),
+        ("batch", "invalid_date"),
+        ("scheduler", "before"),
+        ("scheduler", "execution_v1"),
+        ("scheduler", "execution_mixed"),
+        ("scheduler", "execution_missing"),
+        ("scheduler", "after"),
+        ("scheduler", "created_on_first_plan_day"),
+        ("scheduler", "created_on_first_plan_day_bjt"),
+    ],
+)
+def test_seed2_dispatch_requires_valid_market_env_registry_cutoff(
+    entry: str, case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from copy import deepcopy
+
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _policy_raw_compare
+    from tools import rl_training_schedule_batch_helpers as helpers
+    from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context
+    from zservices.market_env.model_management import ModelRegistry, ModelVersion
+    from zservices.training.rl_training_runtime_schedule import resolve_policy_raw_bound_market_env_digest
+
+    compare = _policy_raw_compare()
+    result = {"success": True, "promotion_decision": {"policy_raw_compare": compare}}
+    _bind_temporal_result_fixture(result, tmp_path / "run")
+    if case.startswith("execution_"):
+        alignment = compare["compare_summary"]["policy_raw_execution_evidence"]["actual_execution_alignment"]
+        if case == "execution_missing":
+            alignment.pop("execution_identity_scopes")
+        else:
+            alignment["execution_identity_scopes"] = ["named_seat_execution_input_sha256_v1"]
+            if case == "execution_mixed":
+                alignment["execution_identity_scopes"].append("named_seat_execution_input_sha256_v2")
+    monkeypatch.chdir(tmp_path)
+    registry = ModelRegistry("models/registry")
+    version_id = "batch-pit-model"
+    market_env_case = "before" if case.startswith("execution_") else case
+    fit_end = {
+        "before": "2026-06-09",
+        "created_on_first_plan_day": "2026-06-09",
+        "created_on_first_plan_day_bjt": "2026-06-09",
+        "equal": "2026-06-11",
+        "invalid_date": "invalid",
+    }.get(market_env_case, "2026-06-12")
+    created_at = datetime(2026, 6, 9, 20) if market_env_case == "before" else datetime(2026, 6, 12)
+    if market_env_case == "created_on_first_plan_day":
+        created_at = datetime(2026, 6, 10, 10)
+    if market_env_case == "created_on_first_plan_day_bjt":
+        created_at = datetime(2026, 6, 9, 16, 1, tzinfo=UTC)
+    registry.register_version(ModelVersion(
+        version_id=version_id, model_type="KMeansTransformer", config_hash="fixture",
+        created_at=created_at, training_data_hash="fixture",
+        performance_metrics={"sample_dates": {"start": "2025-01-01", "end": fit_end}},
+        model_size_mb=0.0, tags=["market_env"],
+    ))
+    model_path = tmp_path / "models" / "registry" / "models" / f"{version_id}.pkl"
+    model_path.parent.mkdir()
+    # The metadata consumer hashes these bytes; it does not load or infer a model.
+    model_path.write_bytes(b"isolated registry metadata fixture")
+    bound_version = "unregistered-model" if case == "missing_version" else version_id
+    node = {
+        "model_version_id": bound_version, "index_symbol": "000001.SH",
+        "range_start": "2026-06-10", "range_end": "2026-07-16",
+        "frame": {
+            "stage": "replay_bound_market_env",
+            "contract_version": "pandas_hash_pandas_object_le_u64_active_basket_warmup_v2",
+            "sha256": "a" * 64, "pandas_version": "fixture", "symbol_count": 1,
+            "row_count": 26, "column_count_min": 1, "column_count_max": 1,
+            "covers": ["symbol", "index", "columns", "dtype", "values"],
+        },
+    }
+    compare["bound_market_env"] = {lane: {"trend": deepcopy(node)} for lane in ("challenger", "incumbent")}
+    if case == "missing_file":
+        model_path.rename(model_path.with_suffix(".unavailable"))
+    context = resolve_market_env_model_context(bound_version)
+    assert context["status"] == {
+        "missing_version": "model_version_missing", "missing_file": "model_file_missing",
+    }.get(case, "ready")
+    if context["status"] == "ready":
+        assert context["model_training_sample_end_date"] == fit_end
+    assert resolve_policy_raw_bound_market_env_digest(compare)
+    registry_before = registry.versions_file.read_bytes()
+    manifest = Path(result["manifest_path"])
+    manifest_before = manifest.read_bytes()
+    dispatched_repeats: list[int] = []
+    expect_seed2 = case == "before"
+
+    def dispatch_training(**kwargs):
+        repeat_index = kwargs["extra_metadata"]["repeat_index"]
+        dispatched_repeats.append(repeat_index)
+        return result if repeat_index == 1 else {"success": True, "run_id": "seed2"}
+
+    if entry == "scheduler":
+        from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+        from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+        from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+        from zservices.training import rl_training_runtime
+
+        incumbent_registry = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+        incumbent_registry.parent.mkdir()
+        incumbent_registry.write_text(json.dumps({"incumbents": {"trend": {
+            "artifact_id": compare["incumbent_artifact_id"],
+        }}}), encoding="utf-8")
+        incumbent_before = incumbent_registry.read_bytes()
+        result.update({"trader_type": "trend", "run_id": "seed1", "artifact_id": "challenger"})
+        result["promotion_decision"]["incumbent_artifact_id"] = compare["incumbent_artifact_id"]
+        primary_manifest = json.loads(manifest_before)
+        primary_manifest["metadata"].update({
+            "repeat_group_id": "test-market-env-cutoff:trend:formal",
+            "candidate_snapshot_path": "runtime_data/candidate_history/2026-06-10_candidates.json",
+            "candidate_snapshot_as_of_date": "2026-06-10",
+        })
+        manifest.write_text(json.dumps(primary_manifest), encoding="utf-8")
+        manifest_before = manifest.read_bytes()
+
+        monkeypatch.setattr(rl_training_runtime, "run_scheduled_trader_rl_training_job", dispatch_training)
+        task = DataUpdateTask(
+            task_id="test-market-env-cutoff", task_type=DataUpdateTaskType.RL_TRAINING,
+            metadata={
+                "trader_type": "trend", "schedule_mode": "formal", "as_of_date": "2026-06-10",
+                "formal_repeat_runs": 2, "formal_repeat_selection_mode": "same_pool",
+            },
+        )
+        assert DataUpdateSchedulerTrainingMixin()._execute_rl_training_task(task, "market-env-cutoff")
+        assert dispatched_repeats == ([1, 2] if expect_seed2 else [1])
+        if not expect_seed2:
+            repeats = task.metadata["rl_training_repeats"]
+            assert isinstance(repeats, list) and len(repeats) == 2
+            skipped = repeats[1]
+            assert isinstance(skipped, dict)
+            assert skipped["status"] == "skipped"
+            assert skipped["skip_reason"] == "primary_paired_policy_raw_compare_not_passed"
+        assert incumbent_registry.read_bytes() == incumbent_before
+        assert registry.versions_file.read_bytes() == registry_before
+        assert manifest.read_bytes() == manifest_before
+        return
+
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: object())
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", dispatch_training)
+    repeat_plan = [
+        {
+            "repeat_index": index,
+            "repeat_total": 2,
+            "seed": 41 + index,
+            "repeat_selection_mode": mode,
+            "extra_metadata": {
+                "repeat_index": index,
+                "schedule_mode": "formal",
+                "formal_repeat_confirmation_required": True,
+                "selection_reuse_run_id": "frozen-pool",
+            },
+        }
+        for index, mode in ((1, "new_pool"), (2, "same_pool"))
+    ]
+    batch = {"results_by_trader_type": {}}
+    helpers._run_serial_trader_training_batches(
+        traders=["trend"],
+        trader_plan_contexts={"trend": {"repeat_plan": repeat_plan}},
+        args=Namespace(dry_run=False),
+        results=batch,
+        write_results=lambda: None,
+    )
+
+    assert dispatched_repeats == ([1, 2] if expect_seed2 else [1])
+    if not expect_seed2:
+        repeat = batch["results_by_trader_type"]["trend"]["repeat_results"][1]
+        assert repeat["status"] == "skipped"
+        assert repeat["skip_reason"] == "primary_paired_policy_raw_compare_not_passed"
+    assert registry.versions_file.read_bytes() == registry_before
+    assert manifest.read_bytes() == manifest_before
 
 
 @pytest.mark.parametrize("case", [
@@ -191,6 +369,9 @@ def test_seed1_preliminary_binds_actual_oos_dates(case: str, tmp_path: Path) -> 
     qualification = compare["compare_summary"]["policy_raw_execution_evidence"]["fairness_window_qualification"]["temporal_oos_qualification"]
     expected = case in {"valid", "canonical_only", "legacy_conflict_ignored"}
     if case == "canonical_only":
+        compare["policy_raw_execution_evidence"] = {
+            "actual_execution_alignment": compare["compare_summary"]["policy_raw_execution_evidence"]["actual_execution_alignment"],
+        }
         compare.pop("compare_summary")
     elif case == "missing_manifest":
         result["manifest_path"] = str(tmp_path / "missing.json")
@@ -526,6 +707,7 @@ def test_build_parallel_child_command_forces_single_trader_inner_run() -> None:
         mode="formal",
     )
 
+    assert Path(out[1]) == Path(__file__).resolve().parents[3] / "tools" / "run_rl_training_from_schedule.py"
     assert "--inner-child-run" in out
     assert "--max-parallel-traders" in out
     idx = out.index("--max-parallel-traders")
@@ -780,11 +962,18 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
     "cli:formal_candidate_selector_version_id", "cli:formal_reference_selector_snapshot_root",
     "cli:frozen_optuna_summary_path", "cli:max_broad_symbols", "cli:research_algorithm_seed",
     "lane", "schedule:research_only", "schedule:diagnostic_only", "date_semantics_missing", "date_semantics_old", "date_semantics_v1",
-    "execution_missing", "execution_unstamped", "execution_bad_hash", "recent_valid", "recent_end_mismatch", "post_training_oos"])
+    "execution_missing", "execution_unstamped", "execution_bad_hash", "recent_valid", "recent_end_mismatch", "post_training_oos",
+    "missing_replay_days", "shifted_first_plan_day",
+    "same_snapshot_generation", "changed_snapshot_generation", "missing_snapshot_end_stock",
+    "conflicting_snapshot_receipt", "missing_request_snapshot_receipt",
+    "missing_cost_snapshot", "commission_drift", "slippage_drift", "cost_model_drift",
+    "sector_result_drift", "sector_request_missing", "market_request_drift", "market_request_missing",
+    "report_identity_missing", "report_content_changed"])
 def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch, tamper: str) -> None:
     from datetime import date, timedelta
 
     from tools import rl_training_schedule_batch_helpers as helpers
+    from zservices.training import rl_training_runtime_eval_flow_helpers as evaluation
 
     monkeypatch.chdir(tmp_path)
     run_id = "rl_trend_seed1"
@@ -815,7 +1004,11 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     )
     days = [str(date(2026, 8, 17) + timedelta(days=i)) for i in range(33)
             if (date(2026, 8, 17) + timedelta(days=i)).weekday() < 5]
-    monkeypatch.setattr(helpers, "_resolve_formal_reference_trading_days", lambda **kwargs: days)
+    replay_days = ["2026-08-14", *days]
+    monkeypatch.setattr(
+        evaluation, "_resolve_formal_reference_trading_days",
+        lambda *, as_of_date, horizon_days: replay_days[-horizon_days:] if as_of_date == days[-1] else [],
+    )
     request = {
         "run_id": run_id,
         "trader_type": "trend",
@@ -827,6 +1020,8 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "evaluation_window_start": days[0],
         "evaluation_window_end": days[-1],
         "evaluation_trading_days": days,
+        "replay_trading_days": list(replay_days),
+        "replay_preroll_date": replay_days[0],
         "promotion_metric_scope": "recent_fair25d",
         "promotion_metric_scope_facts": {
             "freshness_status": "ok",
@@ -875,6 +1070,58 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
             "continuity_contract_digest": "continuity-v1",
         },
     }
+    live_snapshot_cases = {"same_snapshot_generation", "changed_snapshot_generation", "missing_snapshot_end_stock"}
+    cost_drift = {"commission_drift": "commission", "slippage_drift": "slippage", "cost_model_drift": "model_id"}
+    execution = result["shared_execution_condition_identity"]
+    costs = {"commission": execution["commission"], "slippage": execution["slippage"],
+             "model_id": execution["cost_model_id"]}
+    if tamper in cost_drift:
+        key = cost_drift[tamper]
+        costs[key] = "different_cost_model" if key == "model_id" else 0.005
+    if tamper != "missing_cost_snapshot":
+        request["evaluation_cost_model_snapshot"] = costs
+    if tamper != "missing_request_snapshot_receipt" and tamper not in live_snapshot_cases:
+        request["evaluation_snapshot_input_receipt"] = result["evaluation_snapshot_input_receipt"]
+    if tamper == "conflicting_snapshot_receipt":
+        result["evaluation_snapshot_input_receipt"] = _snapshot_input_receipt(
+            start="2026-07-10", end=days[-1], generation="another-generation",
+        )
+    if tamper != "sector_request_missing":
+        request["sector_calibration"] = _sector_calibration_identity()
+    if tamper == "sector_result_drift":
+        result["sector_calibration"]["incumbent"]["trend"]["heat_strength_high"] = 0.25
+    if tamper != "market_request_missing":
+        request["bound_market_env"] = _bound_market_env_identity("stable" if tamper == "market_request_drift" else "trend")
+    request_path.write_text(json.dumps(request), encoding="utf-8")
+    result["request_sha256"] = helpers._json_sha256(request)
+    if tamper in live_snapshot_cases:
+        from config.path_manager import get_path_manager
+        from zservices.data.trad_data_snapshot_runtime import SNAPSHOT_GENERATION_MARKER_NAME
+        from zservices.training.rl_training_runtime_training_setup_helpers import bind_policy_raw_snapshot_input_receipt
+
+        monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+        monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: tmp_path)
+        marker_path = tmp_path / SNAPSHOT_GENERATION_MARKER_NAME
+        end_ymd = days[-1].replace("-", "")
+        stock_path = tmp_path / f"raw/stock/stock_daily/daily/{end_ymd}_stock_daily.csv"
+        index_path = tmp_path / f"raw/index/daily/{end_ymd}_index_daily.csv"
+        for daily_path in (stock_path, index_path):
+            daily_path.parent.mkdir(parents=True)
+            daily_path.write_text(f"trade_date\n{end_ymd}\n", encoding="utf-8")
+        marker = {
+            "schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+            "generation_id": "seed1", "required_end_ymd": end_ymd,
+        }
+        marker_path.write_text(json.dumps(marker), encoding="utf-8")
+        request.update({"start_date": "2026-07-10", "end_date": days[-1]})
+        result["evaluation_snapshot_input_receipt"] = bind_policy_raw_snapshot_input_receipt(
+            request_path=request_path, request_payload=request,
+        )
+        result["request_sha256"] = helpers._json_sha256(request)
+        if tamper == "changed_snapshot_generation":
+            marker_path.write_text(json.dumps({**marker, "generation_id": "later"}), encoding="utf-8")
+        elif tamper == "missing_snapshot_end_stock":
+            stock_path.unlink()
     if tamper in {"recent_valid", "recent_end_mismatch"}:
         facts_end = days[-1] if tamper == "recent_valid" else days[-2]
         facts = {
@@ -1001,6 +1248,26 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
             result["request_sha256"] = "wrong"
         request_path.write_text(json.dumps(request), encoding="utf-8")
         result_path.write_text(json.dumps(result), encoding="utf-8")
+    if tamper in {"missing_replay_days", "shifted_first_plan_day"}:
+        if tamper == "missing_replay_days":
+            request.pop("replay_trading_days")
+        else:
+            request["replay_preroll_date"] = "2026-08-13"
+            request["replay_trading_days"][0] = "2026-08-13"
+        result["request_sha256"] = helpers._json_sha256(request)
+        request_path.write_text(json.dumps(request), encoding="utf-8")
+        result_path.write_text(json.dumps(result), encoding="utf-8")
+    # Match the actual recheck writer before mutating an already written result.
+    evaluation._persist_policy_raw_compare_result(request_path=request_path, outcome=result)
+    if tamper in {"digest", "report_identity_missing", "report_content_changed"}:
+        written_result = json.loads(result_path.read_text(encoding="utf-8"))
+        if tamper == "digest":
+            written_result["request_sha256"] = "wrong"
+        elif tamper == "report_identity_missing":
+            written_result.pop("report_identity")
+        else:
+            written_result["profitability_after_fee"] = 0.12345
+        result_path.write_text(json.dumps(written_result), encoding="utf-8")
     args = _build_args(
             resume_formal_repeat_run_id=run_id,
             resume_formal_repeat_policy_raw_result_path=result_path.as_posix(),
@@ -1010,6 +1277,36 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         field = tamper.removeprefix("cli:")
         setattr(args, field, True if field in {"force_disable_fundamental", "new_standard_precheck"} else "changed")
     before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+    if tamper in {"report_identity_missing", "report_content_changed"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_report_identity_invalid"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper in {"sector_result_drift", "sector_request_missing"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_sector_calibration_identity_mismatch"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper in {"market_request_drift", "market_request_missing"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_bound_market_env_identity_mismatch"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper in {"missing_replay_days", "shifted_first_plan_day"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_evaluation_dates_invalid"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper == "missing_cost_snapshot" or tamper in cost_drift:
+        with pytest.raises(ValueError, match="formal_repeat_resume_cost_model_snapshot_mismatch"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper in {"conflicting_snapshot_receipt", "missing_request_snapshot_receipt"}:
+        with pytest.raises(ValueError, match="formal_repeat_resume_snapshot_receipt_mismatch"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
     if tamper.startswith("artifact_") or tamper in {"cutoff", "end", "overlap", "digest", "lane", "date_semantics_missing", "date_semantics_old", "date_semantics_v1", "execution_missing", "execution_unstamped", "execution_bad_hash", "recent_end_mismatch", "post_training_oos"}:
         with pytest.raises(ValueError, match="formal_repeat_resume_artifact_identity_mismatch" if tamper.startswith("artifact_") else "formal_repeat_resume_"):
             helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
@@ -1072,6 +1369,19 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         calls.append(kwargs["extra_metadata"])
         return {"success": True, "run_id": "seed2", "promotion_decision": {"promoted": False}}
     monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", fake_runtime)
+    if tamper in {"changed_snapshot_generation", "missing_snapshot_end_stock"}:
+        expected_error = (
+            "policy_raw_snapshot_generation_changed_recheck_required" if tamper == "changed_snapshot_generation"
+            else "policy_raw_snapshot_generation_coverage_missing"
+        )
+        with pytest.raises(ValueError, match=expected_error):
+            helpers._run_serial_trader_training_batches(
+                traders=["trend"], trader_plan_contexts=contexts, args=args,
+                results=results, write_results=lambda: None,
+            )
+        assert not calls
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
     helpers._run_serial_trader_training_batches(
         traders=["trend"], trader_plan_contexts=contexts, args=args,
         results=results, write_results=lambda: None,
@@ -2428,12 +2738,20 @@ def test_resolve_batch_input_context_blocks_without_authoritative_date(
     assert out["blocked_preflight_payload"]["reason"] == "training_as_of_date_unresolved"
 
 
-def test_latest_snapshot_trade_date_ignores_unit_test_receipt(tmp_path) -> None:
+def test_latest_snapshot_trade_date_requires_a_published_non_test_snapshot(tmp_path) -> None:
     receipts_dir = tmp_path / "runtime_data" / "tmp" / "run_receipts"
     receipts_dir.mkdir(parents=True)
     actual_receipt = receipts_dir / "20260710T010000Z__trad_data_unified_snapshot_refresh__x__finish__actual.json"
     actual_receipt.write_text(
-        json.dumps({"payload": {"latest_stock_daily_ymd": "20260710", "refresh_reason": "scheduled_refresh"}}),
+        json.dumps(
+            {
+                "payload": {
+                    "status": "ready_after_refresh",
+                    "latest_stock_daily_ymd": "20260710",
+                    "refresh_reason": "scheduled_refresh",
+                },
+            }
+        ),
         encoding="utf-8",
     )
     test_receipt = receipts_dir / "20260712T010000Z__trad_data_unified_snapshot_refresh__x__finish__test.json"
@@ -2441,6 +2759,7 @@ def test_latest_snapshot_trade_date_ignores_unit_test_receipt(tmp_path) -> None:
         json.dumps(
             {
                 "payload": {
+                    "status": "ready_after_refresh",
                     "latest_stock_daily_ymd": "20260323",
                     "refresh_reason": "unit_test_refresh",
                     "source": "/tmp/pytest-of-root/test_snapshot",
@@ -2450,7 +2769,23 @@ def test_latest_snapshot_trade_date_ignores_unit_test_receipt(tmp_path) -> None:
         encoding="utf-8",
     )
 
+    stale_receipt = receipts_dir / "20260713T010000Z__trad_data_unified_snapshot_refresh__x__finish__stale.json"
+    stale_receipt.write_text(
+        json.dumps(
+            {
+                "status": "success",
+                "payload": {
+                    "status": "stale_after_refresh",
+                    "latest_stock_daily_ymd": "20260713",
+                    "refresh_reason": "scheduled_refresh",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     assert _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir) == "20260710"
+    actual_receipt.unlink()
+    assert _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir) is None
 
 
 def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
@@ -2519,9 +2854,18 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
             "per_trader": {},
         },
     )
+
+    from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding
+
+    calibration_file = Path("runtime_data/sector_env_model_last.json")
+    calibration_file.parent.mkdir(parents=True, exist_ok=True)
+    calibration_file.write_text('{"calibration":{"heat_strength_high":0.23,"heat_strength_low":-0.19}}', encoding="utf-8")
+    thresholds: list[float] = []
     call_log: list[dict[str, object]] = []
 
     def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        thresholds.append(resolve_rl_sector_calibration_binding({})["heat_strength_high"])
+        calibration_file.write_text('{"calibration":{"heat_strength_high":0.31,"heat_strength_low":-0.29}}', encoding="utf-8")
         call_log.append(dict(kwargs))
         trader_type = str(kwargs["trader_type"])
         repeat_index = int((kwargs.get("extra_metadata") or {}).get("repeat_index") or len(call_log))
@@ -2581,6 +2925,8 @@ def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypat
     )
 
     assert mod.main() == 0
+    assert thresholds == [0.23, 0.23]
+    assert resolve_rl_sector_calibration_binding({})["heat_strength_high"] == 0.31
     capsys.readouterr()
 
     events = [_as_str_object_dict(item.get("payload")) for item in upserts]

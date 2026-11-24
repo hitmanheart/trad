@@ -65,12 +65,15 @@ jobs:
             "python tools/checks/no_pyc_syntax_gate.py app.py web_ui.py bootstrap_app_services.py zapi/main.py"
           BASH
 
-      - name: Lint (ruff) - Full Syntax Check
+      - name: Lint (ruff)
         run: |
           . tools/checks/ci_step_timer.sh
           ci_timed "Lint ruff" bash <<'BASH'
           set -euo pipefail
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && ruff check ."
+          # The default data exclusion also matches source and test directories.
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && ruff check . &&
+            ruff check --config 'exclude = []' --select E9,F821 \
+              zservices/data tests/core/data tests/unit/zservices/data tests/zservices/data"
           BASH
 
       # The default config checks the full declared repository scope, while this step keeps
@@ -89,35 +92,18 @@ jobs:
           . tools/checks/ci_step_timer.sh
           ci_timed "Mypy production true-strict island" bash <<'BASH'
           set -euo pipefail
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && $(python tools/checks/quality_governance_gate.py --mypy-production-strict-command)"
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -ec '
+          cd /app
+          strict_command=$(python tools/checks/quality_governance_gate.py --mypy-production-strict-command)
+          exec $strict_command
+          '
           BASH
 
-      - name: Contract Tests
+      # pytest.ini collects contracts and E2E here, including the configurable entry's skip reason.
+      - name: Full test suite and coverage (pytest)
         run: |
           . tools/checks/ci_step_timer.sh
-          ci_timed "Contract tests" bash <<'BASH'
-          set -euo pipefail
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
-            "pytest tests/contracts/ -q --tb=short"
-          BASH
-
-      - name: E2E Tests
-        if: env.E2E_PIPELINE_ENTRY != ''
-        run: |
-          . tools/checks/ci_step_timer.sh
-          ci_timed "E2E tests" bash <<'BASH'
-          set -euo pipefail
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "pytest tests/e2e/ -q --tb=short"
-          BASH
-
-      - name: E2E Not Configured
-        if: env.E2E_PIPELINE_ENTRY == ''
-        run: echo "::notice title=E2E not run::Set the E2E_PIPELINE_ENTRY repository variable to a real pipeline entry; no end-to-end validation ran."
-
-      - name: Unit & Coverage Tests (pytest)
-        run: |
-          . tools/checks/ci_step_timer.sh
-          ci_timed "Unit and coverage tests" bash <<'BASH'
+          ci_timed "Full test suite and coverage" bash <<'BASH'
           set -euo pipefail
           $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             "mkdir -p reports/coverage && \
@@ -140,23 +126,20 @@ jobs:
           # coverage.py --cov-report=xml produces Cobertura-like XML:
           # <coverage line-rate="..." branch-rate="..." lines-valid="..." ...>
           root = ET.parse("reports/coverage/coverage.xml").getroot()
-          line = float(root.get("line-rate", "0") or "0")
-          branch = float(root.get("branch-rate", "0") or "0")
+          line = float(root.attrib["line-rate"])
+          branch = float(root.attrib["branch-rate"])
 
           # Practical gate:
           # - no-regression against a repo baseline (SSOT: docs/quality/coverage_baseline.json)
           # - plus a minimal floor to prevent accidental large drops
           baseline_path = Path("docs/quality/coverage_baseline.json")
-          if baseline_path.exists():
-            baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-          else:
-            baseline = {"line_rate": 0.0, "branch_rate": 0.0, "min_floor": {"line_rate": 0.0, "branch_rate": 0.0}}
+          baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
 
-          base_line = float(baseline.get("line_rate", 0.0) or 0.0)
-          base_branch = float(baseline.get("branch_rate", 0.0) or 0.0)
-          floor = baseline.get("min_floor") if isinstance(baseline.get("min_floor"), dict) else {}
-          floor_line = float(floor.get("line_rate", 0.0) or 0.0)
-          floor_branch = float(floor.get("branch_rate", 0.0) or 0.0)
+          base_line = float(baseline["line_rate"])
+          base_branch = float(baseline["branch_rate"])
+          floor = baseline["min_floor"]
+          floor_line = float(floor["line_rate"])
+          floor_branch = float(floor["branch_rate"])
 
           assert line >= floor_line, f"Line coverage {line:.2%} < floor {floor_line:.2%}"
           assert branch >= floor_branch, f"Branch coverage {branch:.2%} < floor {floor_branch:.2%}"

@@ -31,7 +31,7 @@
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
-- **current-incumbents fair25d 解析入口**：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval；`formal_current` 只用于下游兑现归因。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
+- **current-incumbents fair25d 解析入口**是 `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py::resolve_current_research_fair25d_evidence`。模型能力必须显式读取 `policy_raw_seat_local + current incumbents + 25d + equal_seat + 20万连续账户` 的已配对研究 replay/offline_eval。`formal_current` 只用于下游兑现归因，其等额研究估值身份独立于 policy RAW 现金校验版本。旧 `trading_plan_offline_eval_last/history` 已退出当前冠军、资金和晋级证据链。
 - **formal-current downstream fair25d resolver**：仍使用上述 resolver，并显式传入 `evaluation_target_source="formal_current"`；它只读取正式组合/下游兑现证据，不得被当作 policy RAW 模型能力或晋级证据。
 - `tools/run_production_aligned_replay.py` 通过 `--evaluation-target-source` 显式区分同源证据：`policy_raw_seat_local` 只评估 RL 模型自身目标仓位，报告标记 `replay_mode=policy_raw_order_based_v1`；`formal_current` 评估下游正式链兑现效果，报告标记 `replay_mode=formal_current_order_based_v1`。`policy_raw_seat_local_after_budget` 只用于预算缩放单变量的动态 research-only 归因，复用 policy RAW 订单回放引擎但不属于模型冠军证据；在滚动重建模式下它不是纯预算层 static counterfactual，纯预算对照必须另用冻结 baseline 计划的 no-write/in-memory 同执行器比较。三者复用同一 T+1、费用、滑点订单执行引擎，但输入订单业务语义不同，不得混称；不传参数时保持 `formal_current`，模型能力研究必须显式传 `policy_raw_seat_local`。只有在非 `official` runtime channel 且使用 policy RAW 时，才可额外传 `--preserve-selector-candidate-order`；若验证一手预算预过滤，则再显式传 `--research-candidate-budget-prelimit`，它按隔离 override registry 的席位预算和最新收盘价执行候选过滤。这些开关只作用于 research-only，不改变正式 selector、registry、latest/history 或订单仓位链。
 
@@ -162,6 +162,7 @@
     - `historical_artifacts_only`：只读取历史真实计划证据；如果区间内缺计划，直接报错，不偷偷补。
     - `rebuild_missing_artifacts`：仍以历史计划为主，只对缺口日期用正式计划主链补齐。
     - `rebuild_all_with_current_incumbents`：整段区间都用"今天最新正式主链"重建计划，再做回放；它会写入独立回放目录，不能覆盖 `reports/trader_plans/` 里的真实历史证据。
+      - 续跑会复用同请求目录中的完整日计划。订单构建等生成逻辑有变时，请为新对照记录 runner 镜像摘要，指定独立的 `--runtime-channel` 和新的 `--generated-plan-root-base`，首次执行加 `--no-resume`。请求指纹没有覆盖全部计划生成源码，两版代码可能命中同一批计划。
   - 运行态 / 唯一进程：
     - 运行态文件：`runtime_data/production_aligned_replay_runtime.json`
     - 锁文件：`runtime_data/locks/production_aligned_replay.lock`
@@ -247,6 +248,8 @@
   - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 registry override；paired challenger / incumbent 还会各自生成与本 lane registry 一致的 `current_incumbents` 身份快照。两边仍共享同一 selector、25d 窗口与研究账户；快照只用于让计划身份校验对应本 lane，不写正式 registry 或 latest。它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
   - 分席 selector 身份：当四席 selector 来自不同模型版本时，paired 身份校验必须优先比较冻结计划 snapshot 内该 trader 的 `diagnostics.model_path`；顶层聚合 `stock_selector_version_id` 只作为旧快照缺少分席路径时的兼容回退。不得因其他席位更新聚合版本而误判目标 trader 漂移。recovery attempt 的 challenger 身份始终引用原训练 run manifest，不得按嵌套输出目录反推 manifest。
   - Sidecar 结果：执行器完成或失败后，会在同目录写入 `formal_reference_eval_result.json`，其中带请求摘要、状态、原因、指标摘要和轨迹路径。批次汇总只在该结果与当前请求的 SHA-256 匹配且状态为 `executed` 时读取它；训练 manifest 保持训练完成时的记录，不被后续研究回放覆盖。
+  - 批次摘要从同一份配对结果读取双方费后收益和共同窗口。缺少绑定的 policy RAW 配对结果时显示 `comparison=unavailable`。单边历史回放和 current-incumbents 报告继续沿各自入口读取。
+  - `policy_raw.<trader>` 仅展示绑定的 policy RAW 结果或该比较的不可用状态。旧正式参考研究 sidecar 及其已登记的恢复结果仍可在 `formal_reference.<trader>` 查看，各自显示候选与现任的评价窗口，并标记 `promotion_input=no`。
   - 中断恢复：恢复 attempt 必须在 `formal_reference_eval/recovery_attempts/<attempt_id>/` 保留自己的 request、result、计划根和轨迹。CLI 可把通过完整性校验的恢复结果显示为 `recovery_readonly`：其 request SHA、trader / artifact、25 个计划文件、candidate / incumbent 同窗资格都必须匹配；当批次因中断未登记该 repeat 时，CLI 仅可按同一 batch trace ID 增加独立 `recovery_repeat` 行。若 manifest / progress 仍为 running、但恢复证据更新时间已更晚，行状态固定显示 `stale_running_recovery_evidence_newer`，不得伪装为正常运行。它只用于诊断和人工复核，绝不写回 canonical sidecar、manifest、registry 或晋级输入。任一项缺失即 fail-closed，不显示恢复收益。
   - 当前默认收口：该 sidecar request 现在固定走 `alignment_mode=formal-current + horizons=[25]`，用于“单一近期公平窗”的 research formal reference；不要再把它读成 `5/20/60` 多窗 bundle。
 
@@ -441,9 +444,11 @@
     - Web 页面：`诊断 -> 赚钱诊断`
   - 当前边界：
     - 只复用正式 `offline_eval / promotion_evidence / trader_plans / production_aligned_replay`
+    - 手工指定场景文件、回放场景或非正式输入目录时，须用 `--output-root` 指定独立目录，例如 `runtime_data/tmp/profit_path_research`。
     - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 继续保留，但正式展示应优先按场景读取，避免正式/回放互相覆盖
     - `equal_weight_committee` 当前若未生成研究对照器，必须显式显示缺失，不得伪造
-    - 没有真实执行事实时，只能显示 `missing_execution_fact`
+    - 成交归因需要绑定同一份计划、执行日和执行输入。仅同日同标的的 `paper_trading_last` 记录不参与计划成交归因。计划侧保留 `missing_execution_fact`，正式 F 的逐日成交与拒单沿 `tools/diagnostics/audit_formal_daily_execution.py` 核对。
+    - 有订单的 V2 执行槽先用账户账本复核计划日快照的席位现金和买入批次。输入有差异时审计结果为 `unverifiable`。正式回执保存拒单总数。审计匹配后，逐笔拒因在 `replayed_rejections` 中展示，来源为同一冻结输入的撮合复算。
     - 当前正式已落地四层只读总结：`aggregate.upstream_selection_loss / posterior_sizing_loss / team_gate_loss / execution_constraint_loss`，以及 `results.loss_layer_summary`
     - 这层用于回答"下一步该改哪里"，不自动改正式交易行为
     - 页面阅读纪律：先看 `generated_at`（文件什么时候生成），再看 `window_end`（它评估的是哪天为止的业务窗口）；两者不同不代表 UI 读错文件
@@ -475,7 +480,7 @@
     - live 快照（最快）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source stock_selection_history_live"`
     - 冻结 fair25d 当前 selector 的 TopK 后验（只读、不会刷新 latest）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source frozen_selector_snapshot --frozen-selector-snapshot-root <fair25d冻结selector目录> --history-only --recent-mature-signal-days 20 --short-mature-signal-days 0"`
     - 训练域全特征快照（更完整）：
-      - 先刷新快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
+      - 按训练 manifest 的窗口截止日[检查快盘](trad_data_snapshot_runner.md)，只有覆盖不足时才按该日刷新。
       - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
     - 选股修复诊断（推荐先跑只读）：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py"`
@@ -657,6 +662,10 @@
   - 可复现入口：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/trading_plan_cost_sensitivity.py --window-end <YYYY-MM-DD>"`。该命令只读 `--plan-root` 指定的 canonical 计划根、交易日历与日线行情；`default` 读取日期目录下的 `trading_plan_final.json`，其他席位读取对应的 `trading_plan_<trader>.json`，不得把缺少 final 文件的研究席位误报为无订单。结果只写 stdout，调用方需要留档时自行重定向到隔离位置，不得写入正式 `runtime_data` latest/history。
   - 成本敏感性与流动性诊断固定复用正式 offline evaluator，调用时必须为 `write=False`、`pandera_enabled=False`，且不请求 trajectory 输出；因此不写 `trading_plan_offline_eval_last.json`、offline_eval history 或 Pandera 告警文件。它只在 stdout 输出当前假设（2 bps）、保守压力（5 bps）与数据不足压力（10 bps）的可比结果，以及计划订单相对 T+1 日线成交量/成交额的覆盖与分层事实。顶层 `status=ok` 只适用于所有请求席位、窗口和情景均有成功且有限的收益/回撤指标；部分可用为 `partial`，全无可用结果为 `unavailable`，原始失败原因保留在既有 `cost_scenarios.offline_eval.results.metrics`。只有全部情景通过且至少两种不同滑点值时，结论才允许声明滑点敏感度已由数据支持；流动性事实仍独立保留，不升级为交易或晋级门禁。
   - 该诊断不是成交校准：日线 OHLCV 只能说明订单相对日线流动性的量级，不能证明真实成交偏差、盘口深度或冲击成本；5/10 bps 是压力情景，不得作为已校准滑点接入正式 offline_eval。
+  - 省略 `--window-end` 时，诊断用现有计划窗口读口一次确定最新交易日，写入 `inputs.window_end`。流动性统计和所有滑点情景共用这个截止日。情景报告的 `window_end` 缺失或不一致时，该情景退出可比范围，原报告仍可查阅。
+  - 各滑点情景读取同一批计划的目标信号，由普通离线评估按目标仓位重新模拟撮合。滑点会改变成交价，现金约束也可能改变成交数量和拒单结果。前一项的流动性统计读取计划生成时的订单。评估纯费用影响时，固定账本成交并使用对应日终净值做反事实。
+  - 离线执行诊断的滑点成本按逐笔模拟成交的每股滑点与数量汇总。成交记录或任一成交的滑点与数量无有效值时，汇总为 null。明确的零滑点或完整的零成交记录可汇总为零。
+  - 显式指定 `--window-end` 时，流动性统计只读截止日及此前的计划，仍使用各计划对应的 T+1 行情。压力回放按 `--horizons` 取评估窗口，可能包含开盘后补出的计划，只能用于反事实诊断。正式 F/A 前瞻比较以绑定账本回执和开盘前可用的计划为准。
   - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（current 只读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，不是可恢复入口）
@@ -697,6 +706,7 @@
     - 同一份 `traders.<trader>` 摘要里，正式主裁决默认读 `model_gate_*`；新产物不再继续生成 `release_gate_* / legacy_compare_*`，当前训练摘要也不再回灌 `legacy_release_gate`。若需核对旧历史 compare 字段，应通过历史回放/诊断工具按需读取，避免把旧 compare 口径误当成当前冠军替换结论
     - `tools/show_rl_training_batch_summary.py` 的 `evalp1.<trader>` 行
     - `tools/rl_evaluation_p1_facts.py` 仅保留为 `research-only helper`（人话：训练解释辅助），不是正式赚钱结论默认入口，也不替代 `offline_eval / promotion_evidence / profit_path_diagnostics`
+    - 默认的 `current_fair25d` 由统一读口解析，使用当前在位模型的 policy RAW 结果。显式传入的旧报告只用于该报告窗口的等权基线诊断。
     - 当前补充说明：`run_rl_manual_compat_training.py` 是唯一手工正式训练入口。实现内部仍有历史 `high_budget` 函数名，但不形成独立 CLI、任务身份或产物读写路径。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于"是否生效/为何降级/为何分批"的可读证据）：
@@ -760,8 +770,8 @@
       - `metrics.by_position_size.<cap>.delta_vs_baseline`
   - Phase 0.5（校准层，研究证据；用于后续自动切换/退出策略的数字化证据）：
     - 服务：`zservices/trading/score_return_calibration_service.py`（facts-only；只接受显式隔离 offline-eval 输入，不能把旧全局 latest 当当前 SSOT）
-    - 工具脚本：`tools/calibrate_score_return_once.py`（显式研究/兼容入口；默认只读。只有 `--write-legacy-global` 才写入已退役全局路径，且不得当作默认正式链）
-    - posterior 工具：`tools/update_position_sizing_posterior_once.py` 同样默认只读；只有显式 `--write-legacy-global` 才兼容写入已退役全局 posterior latest/history。
+    - 工具脚本：`tools/calibrate_score_return_once.py`（显式只读研究入口。旧 `--write-legacy-global` 请求会报错。）
+    - posterior 工具 `tools/update_position_sizing_posterior_once.py` 读取隔离历史并打印报告。旧 `--write-legacy-global` 请求会报错。仓位研究读口也拒绝显式指定旧全局 calibration 或 posterior history。
     - 推荐 howto：`docs/howto/bayes_evidence_maintenance.md`
     - Bayes 自动维护及旧一键闭环入口均已退役。若重新研究 Bayes 是否值得恢复，只允许显式运行有独立输入的仓位模式 compare；不得重建旧 closure 脚本或历史生产计划证据链。
     - 一行摘要：必须显式传入隔离报告路径，例如 `docker compose exec -T scheduler sh -lc "python tools/show_score_return_calibration.py --path <isolated-report.json>"`；工具不再默认读取已退役全局 latest。

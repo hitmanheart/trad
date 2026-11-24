@@ -474,6 +474,87 @@ def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypa
     assert status.completed == [{"update_id": "task-1", "status": "failed"}]
 
 
+@pytest.mark.parametrize("expiry", ["provider", "serialization"])
+def test_scheduler_daily_download_rejects_late_symbol_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: str,
+) -> None:
+    from share.tasks.task_scheduler import TaskContext
+    from share.types import TaskStatus
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.jobs.data_update_scheduler import scheduler_handlers_mixin
+    from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+    from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+    reason = "scheduler_task_timeout:61s>60s"
+    task = DataUpdateTask(
+        task_id="daily-download",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        metadata={"date": "2026-05-29", "data_types": ["stock_technical", "stock"], "request_id": "test"},
+    )
+    started: list[str] = []
+
+    def expire_task() -> None:
+        task.error_message = reason
+        task.status = TaskStatus.FAILED
+        task.metadata["scheduler_timeout"] = {"timed_out": True}
+
+    def download_first(*, symbol: str, **_params: object) -> pd.DataFrame:
+        started.append(symbol)
+        if expiry == "provider":
+            expire_task()
+        return pd.DataFrame({"ts_code": [symbol], "trade_date": ["20260529"]})
+
+    if expiry == "serialization":
+        original_to_csv = pd.DataFrame.to_csv
+
+        def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+            result = original_to_csv(frame, *args, **kwargs)
+            expire_task()
+            return result
+
+        monkeypatch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+
+    status = _RecordingStatusManager()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.logger = Mock()
+    core.fail_fast = False
+    metadata_manager = Mock()
+    metadata_manager._get_storage_mode.return_value = "symbol_based"
+    monkeypatch.setattr(core, "metadata_manager", metadata_manager, raising=False)
+    monkeypatch.setattr(core, "tushare_handler", types.SimpleNamespace(download=download_first), raising=False)
+    relative_path = core._resolve_storage_rel_path(
+        data_type=DataType.STOCK_TECHNICAL, storage_mode="symbol_based", symbol="000001.SZ", trade_date=None,
+    )
+    target = tmp_path / relative_path
+    target.parent.mkdir(parents=True)
+    before = b"trade_date,ts_code\n20260528,000001.SZ\n"
+    target.write_bytes(before)
+    update_metadata = Mock()
+    monkeypatch.setattr(core, "_update_metadata_with_data", update_metadata)
+    next_type = Mock()
+    monkeypatch.setattr(core, "download_date_snapshot", next_type)
+    svc.facade = _DummyFacade(core)
+    monkeypatch.setattr(svc, "resolve_symbols_for_data_type", lambda *_args, **_kwargs: ["000001.SZ", "000002.SZ"])
+    monkeypatch.setattr(scheduler_handlers_mixin, "_get_data_download_web_service", lambda: svc)
+
+    handler = scheduler_handlers_mixin.DataUpdateSchedulerHandlersMixin()
+    with pytest.raises(TimeoutError, match=reason):
+        handler._handle_stock_price_update(task, TaskContext(task_id=task.task_id, metadata={}))
+
+    assert started == ["000001.SZ"]
+    assert target.read_bytes() == before
+    assert list(target.parent.iterdir()) == [target]
+    update_metadata.assert_not_called()
+    next_type.assert_not_called()
+    assert task.error_message == reason
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    assert status.progress[-1]["status"] == "failed"
+
+
 def test_download_single_day_records_status_write_failure_during_interruption(monkeypatch) -> None:
     class _AbortDownload(BaseException):
         pass
@@ -570,6 +651,378 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
     results = _require_mapping_rows(out["results"])
     assert all(item.get("status") == "success" for item in results)
     assert out["unified_metadata_recent_consistency"] == {"generated": False, "skipped": True}
+
+
+@pytest.mark.parametrize("expiry", ["none", "provider", "serialization"])
+def test_download_single_day_publishes_only_while_task_is_active(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: str,
+) -> None:
+    from types import SimpleNamespace
+
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.preflight.distribution_t_track_plan_adjustment_service import _resolve_dragon_tiger_snapshot_status
+
+    expired = False
+    date = "2026-03-12"
+    trade_date = "20260312"
+    data_type = DataType.DRAGON_TIGER_LIST
+
+    def provider(*, data_type: DataType, trade_date: str) -> pd.DataFrame:
+        nonlocal expired
+        assert data_type == DataType.DRAGON_TIGER_LIST
+        expired = expiry == "provider"
+        return pd.DataFrame({"trade_date": [trade_date], "ts_code": ["000001.SZ"]})
+
+    if expiry == "serialization":
+        original_to_csv = pd.DataFrame.to_csv
+
+        def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+            nonlocal expired
+            result = original_to_csv(frame, *args, **kwargs)
+            expired = True
+            return result
+
+        monkeypatch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "trad_data" / "unified" / "raw"
+    monkeypatch.setattr(core, "tushare_handler", SimpleNamespace(download=provider), raising=False)
+    update_metadata = Mock()
+    monkeypatch.setattr(core, "_update_snapshot_metadata", update_metadata)
+    path = core.data_root / "dragon_tiger" / f"{trade_date}_dragon_tiger.csv"
+    path.parent.mkdir(parents=True)
+    before = b"trade_date,ts_code\n20260312,600036.SH\n"
+    path.write_bytes(before)
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    status = _RecordingStatusManager()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+
+    def run_daily() -> dict[str, object]:
+        return svc.download_single_day(
+            date=date, data_types=[data_type], force=True, post_process_symbol=False,
+            post_process_daily=False, check_cancelled=check_timeout,
+        )
+
+    if expiry != "none":
+        with pytest.raises(TimeoutError, match="scheduler_task_timeout:isolated"):
+            run_daily()
+        assert expired
+        assert path.read_bytes() == before
+        assert list(path.parent.iterdir()) == [path]
+        update_metadata.assert_not_called()
+        assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    else:
+        assert run_daily()["status"] == "completed"
+        assert pd.read_csv(path)["ts_code"].tolist() == ["000001.SZ"]
+        update_metadata.assert_called_once()
+    consumer = _resolve_dragon_tiger_snapshot_status(repo_root=tmp_path, trade_date=date)
+    assert consumer["ready"] is True
+    assert consumer["row_count"] == 1
+
+
+@pytest.mark.parametrize("case", ["retry_after_empty", "reuse_existing", "retry_after_wrong_date"])
+def test_stock_daily_derives_symbol_history_only_after_successful_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    trade_date = "20260312"
+    raw = tmp_path / "raw"
+    snapshot = raw / f"stock/stock_daily/daily/{trade_date}_stock_daily.csv"
+    symbol = raw / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
+    for path in (snapshot, symbol):
+        path.parent.mkdir(parents=True)
+    before_snapshot = b"trade_date,symbol,open,high,low,close,volume\n2026-03-12,000001.SZ,9,9,9,9,100\n"
+    before_symbol = before_snapshot.replace(b",9,9,9,9,", b",10,10,10,10,")
+    if case == "retry_after_wrong_date":
+        before_snapshot = before_snapshot.replace(b"2026-03-12", b"2026-03-11")
+    snapshot.write_bytes(before_snapshot)
+    symbol.write_bytes(before_symbol)
+
+    frame = pd.DataFrame({
+        "trade_date": [trade_date], "ts_code": ["000001.SZ"],
+        "open": [11], "high": [11], "low": [11], "close": [11], "vol": [100],
+    })
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = raw
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    invalid = frame.assign(trade_date="20260311") if case == "retry_after_wrong_date" else frame.iloc[:0]
+    provider = Mock(side_effect=[invalid, frame])
+    monkeypatch.setattr(core, "tushare_handler", types.SimpleNamespace(download=provider), raising=False)
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    status = _RecordingStatusManager()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+
+    def run_daily() -> dict[str, object]:
+        return svc.download_single_day(
+            date="2026-03-12", data_types=[DataType.STOCK], force=case == "retry_after_empty",
+            post_process_symbol=True, post_process_daily=False,
+        )
+
+    if case != "reuse_existing":
+        failure = run_daily()
+        provider.assert_called_once_with(data_type=DataType.STOCK, trade_date=trade_date)
+        assert failure["status"] == "failed"
+        assert failure["blocking_failed_types"] == [DataType.STOCK.value]
+        reason = "ohlcv_snapshot_trade_date_mismatch" if case == "retry_after_wrong_date" else "empty provider result"
+        assert reason in str(status.attempts)
+        assert snapshot.read_bytes() == before_snapshot
+        assert symbol.read_bytes() == before_symbol
+
+    assert run_daily()["status"] == "completed"
+    if case != "reuse_existing":
+        assert provider.call_count == 2
+        provider.assert_called_with(data_type=DataType.STOCK, trade_date=trade_date)
+        expected_open = 11
+    else:
+        provider.assert_not_called()
+        assert snapshot.read_bytes() == before_snapshot
+        expected_open = 9
+    assert pd.read_csv(snapshot)["open"].tolist() == [expected_open]
+    assert pd.read_csv(symbol)["open"].tolist() == [expected_open]
+
+
+@pytest.mark.parametrize("has_trading_day", [False, True], ids=["empty_calendar", "exact_download_dates"])
+def test_initial_stock_download_derives_only_dates_completed_in_this_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_trading_day: bool,
+) -> None:
+    from zservices.data import data_download_web_service as download_web
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    class _FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 3, 14, tzinfo=tz)
+
+    stock_root = tmp_path / "stock/stock_daily"
+    unrequested = stock_root / "daily/20260314_stock_daily.csv"
+    symbol = stock_root / "symbol/000001.SZ_stock_daily.csv"
+    for path in (unrequested, symbol):
+        path.parent.mkdir(parents=True)
+    old_snapshot = b"trade_date,symbol,open,high,low,close,volume\n2026-03-14,000001.SZ,9,9,9,9,100\n"
+    old_history = old_snapshot.replace(b",9,9,9,9,", b",10,10,10,10,")
+    unrequested.write_bytes(old_snapshot)
+    symbol.write_bytes(old_history)
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    provider = Mock(return_value=pd.DataFrame({
+        "trade_date": ["20260313"], "ts_code": ["000001.SZ"],
+        "open": [11], "high": [11], "low": [11], "close": [11], "vol": [100],
+    }))
+    monkeypatch.setattr(core, "tushare_handler", types.SimpleNamespace(download=provider), raising=False)
+    monkeypatch.setattr(download_web, "datetime", _FixedDateTime)
+    monkeypatch.setattr(download_web, "write_alert_fact", Mock())
+    _stub_asset_index_refresh(monkeypatch)
+    _stub_raw_snapshot_coverage_success(monkeypatch)
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = types.SimpleNamespace(
+        get_trading_dates=lambda *_: ["2026-03-13"] if has_trading_day else [],
+        is_trading_day=lambda day: day == "2026-03-13" and has_trading_day,
+    )
+    svc.status_manager = _RecordingStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    result = svc.download_initial_data(years=0.01, data_types=[DataType.STOCK])
+
+    assert unrequested.read_bytes() == old_snapshot
+    if has_trading_day:
+        provider.assert_called_once_with(data_type=DataType.STOCK, trade_date="20260313")
+        assert result["status"] == "success"
+        assert pd.read_csv(symbol).set_index("trade_date")["open"].to_dict() == {"2026-03-13": 11, "2026-03-14": 10}
+    else:
+        provider.assert_not_called()
+        assert symbol.read_bytes() == old_history
+        assert result["status"] == "failed"
+        assert "no_trading_days" in str(result["error"])
+
+
+def test_share_capital_snapshot_keeps_previous_file_on_serialization_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    trade_date = "20260312"
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    source = tmp_path / core._get_snapshot_rel_path(data_type=DataType.STOCK_FUNDAMENTAL, trade_date=trade_date)
+    target = tmp_path / core._get_snapshot_rel_path(data_type=DataType.SHARE_CAPITAL, trade_date=trade_date)
+    source.parent.mkdir(parents=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("ts_code,trade_date,total_share\n000001.SZ,20260312,200\n", encoding="utf-8")
+    before = b"symbol,date,total_shares\n000001.SZ,20260312,100\n"
+    target.write_bytes(before)
+
+    expired = False
+    original_to_csv = pd.DataFrame.to_csv
+
+    def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+        nonlocal expired
+        result = original_to_csv(frame, *args, **kwargs)
+        expired = True
+        return result
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+        failed = core.download_date_snapshot(
+            DataType.SHARE_CAPITAL, trade_date=trade_date, force=True, check_cancelled=check_timeout,
+        )
+    assert expired
+    assert failed.status.value == "failed"
+    assert failed.error_message == "scheduler_task_timeout:isolated"
+    assert target.read_bytes() == before
+    assert list(target.parent.iterdir()) == [target]
+    result = core.download_date_snapshot(DataType.SHARE_CAPITAL, trade_date=trade_date, force=True)
+    assert result.status.value == "completed"
+    assert pd.read_csv(target)["total_shares"].tolist() == [200]
+
+
+@pytest.mark.parametrize("expire_during_csv_write", [False, True])
+def test_download_single_day_preserves_global_version_after_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expire_during_csv_write: bool,
+) -> None:
+    from zinfra.persistence.unified_data_manager_load_fund_index_mixin import resolve_global_versioned_file
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    expired = False
+    provider_frame = pd.DataFrame({"ts_code": ["885002.TI"]})
+
+    def provider(*, data_type: DataType) -> pd.DataFrame:
+        nonlocal expired
+        assert data_type == DataType.THS_INDEX
+        expired = not expire_during_csv_write
+        return provider_frame
+
+    if expire_during_csv_write:
+        original_to_csv = pd.DataFrame.to_csv
+
+        def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+            nonlocal expired
+            result = original_to_csv(frame, *args, **kwargs)
+            if frame is provider_frame:
+                expired = True
+            return result
+
+        monkeypatch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    metadata = Mock()
+    monkeypatch.setattr(core, "metadata_manager", metadata, raising=False)
+    monkeypatch.setattr(core, "tushare_handler", types.SimpleNamespace(download=provider), raising=False)
+    target = tmp_path / core._get_global_versioned_rel_path(data_type=DataType.THS_INDEX)
+    target.parent.mkdir(parents=True)
+    before = b"ts_code\n885001.TI\n"
+    target.write_bytes(before)
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    status = _RecordingStatusManager()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+
+    with pytest.raises(TimeoutError, match="scheduler_task_timeout:isolated"):
+        svc.download_single_day(
+            date="2026-03-12", data_types=[DataType.THS_INDEX], force=True,
+            post_process_symbol=False, post_process_daily=False, check_cancelled=check_timeout,
+        )
+
+    assert expired
+    assert target.read_bytes() == before
+    assert list(target.parent.iterdir()) == [target]
+    consumer_path = resolve_global_versioned_file(target.parent, prefix=DataType.THS_INDEX.value)
+    assert consumer_path is not None
+    assert pd.read_csv(consumer_path)["ts_code"].tolist() == ["885001.TI"]
+    metadata.update_metadata.assert_not_called()
+    metadata.save.assert_not_called()
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+
+
+def test_download_single_day_preserves_symbol_history_on_projection_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    day = "2026-03-12"
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = Mock()
+    spec = core._get_dual_storage_spec(DataType.STOCK)
+    assert spec is not None
+    snapshot = tmp_path / spec["snapshot_rel_path"]("20260312")
+    first = tmp_path / spec["symbol_rel_path"]("000001.SZ")
+    second = tmp_path / spec["symbol_rel_path"]("000002.SZ")
+    snapshot.parent.mkdir(parents=True)
+    first.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_bytes = b"symbol,trade_date,open\n000001.SZ,2026-03-12,12\n000002.SZ,2026-03-12,22\n"
+    snapshot.write_bytes(snapshot_bytes)
+    old = b"symbol,trade_date,open\n000001.SZ,2026-03-11,10\n"
+    first.write_bytes(old)
+    monkeypatch.setattr(core, "download_date_snapshot", lambda **_: _DummyResult())
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    status = _RecordingStatusManager()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+
+    expired = False
+    original_to_csv = pd.DataFrame.to_csv
+
+    def write_then_expire(frame: pd.DataFrame, *args, **kwargs):
+        nonlocal expired
+        result = original_to_csv(frame, *args, **kwargs)
+        expired = True
+        return result
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    def update():
+        return svc.download_single_day(
+            date=day, data_types=[DataType.STOCK], force=True,
+            post_process_daily=False, check_cancelled=check_timeout,
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_csv", write_then_expire)
+        with pytest.raises(TimeoutError, match="scheduler_task_timeout:isolated"):
+            update()
+
+    assert expired
+    assert snapshot.read_bytes() == snapshot_bytes
+    assert first.read_bytes() == old
+    assert not second.exists()
+    assert list(first.parent.iterdir()) == [first]
+    core.metadata_manager.update_metadata.assert_not_called()
+    core.metadata_manager.save.assert_not_called()
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+
+    expired = False
+    assert update()["status"] == "completed"
+    assert pd.read_csv(first)["open"].tolist() == [10, 12]
+    assert pd.read_csv(second)["open"].tolist() == [22]
+    assert update()["status"] == "completed"
+    assert pd.read_csv(first)["open"].tolist() == [10, 12]
+    assert snapshot.read_bytes() == snapshot_bytes
 
 
 def test_download_single_day_historical_repair_does_not_publish_global_coverage(monkeypatch) -> None:
@@ -799,7 +1252,8 @@ def test_download_single_day_continues_after_single_type_exception(monkeypatch) 
     assert asset_index_calls == ["2026-06-10"]
 
 
-def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypatch) -> None:
+@pytest.mark.parametrize("old_explicit_scope", [False, True])
+def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypatch, old_explicit_scope: bool) -> None:
     import zservices.data.data_download_web_service as web_mod
 
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
@@ -821,11 +1275,12 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
     svc.status_manager = status
     svc.facade = _DummyFacade(core)
     svc.metadata_manager = None
+    monkeypatch.setattr(svc, "resolve_symbols_for_data_type", lambda *_args, **_kwargs: ["000001.SZ"])
 
     out = DataDownloadWebService.download_single_day(
         svc,
         date="2026-06-15",
-        data_types=None,
+        data_types=[DataType.STOCK, DataType.MARGIN, DataType.STOCK_TECHNICAL] if old_explicit_scope else None,
         force=False,
         post_process_symbol=False,
     )
@@ -837,6 +1292,7 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
     results = _require_mapping_rows(out["results"])
     assert results[1]["data_type"] == "margin"
     assert results[1]["status"] == "failed"
+    assert (("stock_technical_symbol", "000001.SZ") in core.calls) is old_explicit_scope
     assert asset_index_calls == ["2026-06-15"]
 
 
@@ -879,7 +1335,11 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     assert asset_index_refresh["reason"] == "download_failed"
 
 
-def test_download_single_day_marks_default_margin_partial_exchange_as_non_blocking(monkeypatch) -> None:
+@pytest.mark.parametrize("margin_error", [
+    "incomplete exchange coverage for trade_date snapshot: missing=SZ",
+    "margin_snapshot_trade_date_mismatch:20260615",
+])
+def test_download_single_day_marks_default_margin_snapshot_failure_as_non_blocking(monkeypatch, margin_error: str) -> None:
     import zservices.data.data_download_web_service as web_mod
 
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
@@ -891,9 +1351,7 @@ def test_download_single_day_marks_default_margin_partial_exchange_as_non_blocki
         def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
             self.calls.append((data_type.value, trade_date))
             if data_type == DataType.MARGIN:
-                return _FailedDummyResult(
-                    "incomplete exchange coverage for trade_date snapshot: missing=SZ"
-                )
+                return _FailedDummyResult(margin_error)
             return _DummyResult()
 
     status = _RecordingStatusManager()
@@ -1213,6 +1671,41 @@ def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tm
     history_bootstrap = _require_mapping(result["history_bootstrap"])
     assert history_bootstrap["planned_symbol_count"] == 1
     assert history_bootstrap["status"] == "success"
+
+
+def test_daily_cyq_bootstrap_stops_before_second_symbol_on_scheduler_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core._logger = Mock()
+    core.data_root = tmp_path / "raw"
+    core.fail_fast = True
+    history_calls: list[str] = []
+
+    def start_history(_kind: DataType, symbol: str, *_args: object, **_kwargs: object) -> None:
+        history_calls.append(symbol)
+
+    def check_timeout() -> None:
+        if history_calls:
+            raise TimeoutError("scheduler_task_timeout")
+
+    monkeypatch.setattr(core, "_download_single_symbol", start_history)
+    monkeypatch.setattr(core, "download_date_snapshot", Mock(side_effect=AssertionError("late snapshot")))
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    status = _RecordingStatusManager()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    monkeypatch.setattr(svc, "_load_base_stock_pool_symbols", lambda: ["000001.SZ", "000002.SZ"])
+
+    with pytest.raises(TimeoutError, match="scheduler_task_timeout"):
+        svc.download_single_day("2026-03-13", [DataType.CYQ_PERF], check_cancelled=check_timeout)
+
+    assert history_calls == ["000001.SZ"]
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
 
 
 def test_download_single_day_cyq_perf_uses_trade_date_snapshot_for_daily_incremental(

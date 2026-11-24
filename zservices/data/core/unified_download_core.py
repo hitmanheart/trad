@@ -9,16 +9,19 @@
 不包含任务管理、断点续传等高级功能.
 """
 
+import hashlib
 import logging
 import os
 import re
+import shutil
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import NotRequired, SupportsFloat, SupportsIndex, TypedDict
+from typing import NotRequired, SupportsFloat, SupportsIndex, TextIO, TypedDict, cast
 
 import pandas as pd
 
+from config.data_download_config import DEFAULT_INDEX_SYMBOLS
 from config.path_manager import PathManager
 from share.types import DataType
 from trad_data.data_validation_utils import (
@@ -296,6 +299,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         data_type: DataType,
         symbols: list[str],
         date_range: tuple[datetime, datetime] | None = None,
+        *,
+        check_cancelled: Callable[[], None] | None = None,
         **kwargs
     ) -> DownloadResult:
         """下载数据
@@ -319,9 +324,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
             )
 
             for i, symbol in enumerate(symbols):
+                if check_cancelled is not None:
+                    check_cancelled()
                 try:
                     self._download_single_symbol(
-                        data_type, symbol, date_range, **kwargs
+                        data_type, symbol, date_range, check_cancelled=check_cancelled, **kwargs
                     )
                     completed.append(symbol)
 
@@ -375,22 +382,30 @@ class UnifiedDataDownloadCore(UnifiedManager):
         data_type: DataType,
         *,
         force: bool = False,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> DownloadResult:
         """下载 global_versioned 类型数据（例如 stock_basic / macro）。
 
         说明：
         - global_versioned 不依赖 symbols；每次下载生成一个带版本日期的文件。
-        - 为保持既有行为：force 参数目前仅用于 `跳过/不跳过` 的语义，不覆盖旧版本文件。
+        - force 跳过复用检查，只重新发布本次选定的版本路径。
         - DataType.MACRO 复用该入口，但写入自然年分区文件，不生成运行日版本快照。
         """
         start_time = datetime.now()
         try:
+            if check_cancelled is not None:
+                check_cancelled()
             if data_type == DataType.MACRO:
-                return self._download_macro_yearly(force=force, start_time=start_time)
+                return self._download_macro_yearly(
+                    force=force, start_time=start_time, check_cancelled=check_cancelled
+                )
 
             # 以 `今日版本` 作为写入目标是否存在的判断依据
             rel_path = self._get_global_versioned_rel_path(data_type=data_type)
             full_path = self.data_root / rel_path
+            version = self._extract_global_versioned_key(full_path.name) or start_time.strftime(
+                "%Y%m%d"
+            )
             # A zero-byte target is not a reusable snapshot.  Treat it like a
             # missing file so the provider is retried instead of publishing a
             # false completed/metadata state after an interrupted write.
@@ -409,7 +424,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 # Rebuild read-side metadata from the existing file.  Writing
                 # record_count=0 here used to make a valid reused snapshot look
                 # empty in UI/statistics even though the file was non-empty.
-                version = datetime.now().strftime("%Y%m%d")
+                if check_cancelled is not None:
+                    check_cancelled()
                 self._update_snapshot_metadata_from_file(
                     data_type=data_type,
                     key=version,
@@ -434,6 +450,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             self._ensure_target_parent_writable(full_path=full_path, data_type=data_type)
             df = self.tushare_handler.download(data_type=data_type)
+            if check_cancelled is not None:
+                check_cancelled()
             # Fail-fast (business semantics): for global_versioned data, an empty
             # provider result is NOT a successful download. This prevents "success
             # recorded but file is 0 bytes / unreadable" false capabilities.
@@ -455,11 +473,17 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     ),
                 )
 
-            full_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_csv(full_path, index=False, encoding="utf-8")
+            publication = self._publish_csv(
+                df=df,
+                full_path=full_path,
+                check_cancelled=check_cancelled,
+                record_publication=data_type in {DataType.THS_INDEX, DataType.THS_MEMBER},
+            )
+            publication_fields = (
+                {"snapshot_publication": publication} if publication is not None else {}
+            )
             # best-effort: refresh global_versioned metadata (macro/stock_basic) for UI and governance.
             try:
-                version = datetime.now().strftime("%Y%m%d")
                 file_size_kb = (
                     round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
                 )
@@ -472,6 +496,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     record_count=int(len(df)),
                     file_size_kb=file_size_kb,
                     downloaded=True,
+                    **publication_fields,
                 )
                 self.metadata_manager.save(data_type)
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
@@ -503,6 +528,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         force: bool,
         start_time: datetime,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> DownloadResult:
         """下载 macro_v2 并按自然年分区写入。
 
@@ -512,6 +538,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         try:
             refresh_mode = "force" if force else "refresh"
             df = self.tushare_handler.download(data_type=DataType.MACRO)
+            if check_cancelled is not None:
+                check_cancelled()
             if df is None or getattr(df, "empty", True):
                 return DownloadResult(
                     status=DownloadStatus.FAILED,
@@ -613,6 +641,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         trade_date: str,
         force: bool = False,
         expected_symbols: Sequence[str] | None = None,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> DownloadResult:
         """按交易日下载 date snapshot（日期版本文件）。
 
@@ -639,7 +668,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             # Event-driven snapshots: empty provider result can be a legitimate "no_data" day.
             return dt in {DataType.DRAGON_TIGER_LIST, DataType.INSTITUTIONAL_FLOW}
 
-        def _empty_snapshot_df(dt: DataType, *, trade_date_yyyymmdd: str):
+        def _empty_snapshot_df(dt: DataType) -> pd.DataFrame:
             import pandas as pd
 
             if dt == DataType.DRAGON_TIGER_LIST:
@@ -668,6 +697,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return pd.DataFrame()
 
         try:
+            if check_cancelled is not None:
+                check_cancelled()
             # share_capital：不直接请求 API；复用 stock_fundamental 的 daily_basic 快照派生。
             # 约束：必须先存在同日的 fundamental snapshot，否则 fail-fast。
             if data_type == DataType.SHARE_CAPITAL:
@@ -675,6 +706,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     trade_date_yyyymmdd=trade_date_yyyymmdd,
                     force=force,
                     start_time=start_time,
+                    check_cancelled=check_cancelled,
                 )
 
             # Treat 0-byte and known-partial margin artifacts as missing.  A
@@ -682,9 +714,35 @@ class UnifiedDataDownloadCore(UnifiedManager):
             # scheduler would report a false success without contacting the
             # provider again.
             existing_reusable = full_path.exists() and full_path.stat().st_size > 0
+            existing_snapshot_present = existing_reusable
+            if existing_reusable and not force and data_type in {DataType.STOCK, DataType.INDEX_DAILY}:
+                try:
+                    existing_frame = pd.read_csv(
+                        full_path,
+                        usecols=None if data_type == DataType.INDEX_DAILY else ["trade_date"],
+                        dtype={"trade_date": "string"},
+                    )
+                    self._require_ohlcv_snapshot_trade_date(
+                        existing_frame, data_type=data_type, trade_date_yyyymmdd=trade_date_yyyymmdd,
+                    )
+                    if data_type == DataType.INDEX_DAILY:
+                        valid_rows = filter_valid_index_daily_ohlcv_rows(existing_frame)
+                        self._require_index_daily_snapshot_coverage(valid_rows, trade_date_yyyymmdd)
+                        existing_reusable = len(valid_rows) == len(existing_frame)
+                except DOWNLOAD_RESULT_REPORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and not force and data_type == DataType.DRAGON_TIGER_LIST:
+                try:
+                    existing_identity = pd.read_csv(
+                        full_path, usecols=["trade_date", "ts_code"], dtype="string",
+                    )
+                    self._require_dragon_tiger_snapshot_trade_date(existing_identity, trade_date_yyyymmdd)
+                except DOWNLOAD_RESULT_REPORT_EXCEPTIONS:
+                    existing_reusable = False
             if existing_reusable and data_type == DataType.MARGIN:
                 try:
-                    existing_df = pd.read_csv(full_path)
+                    existing_df = pd.read_csv(full_path, dtype={"date": "string"})
+                    self._require_margin_snapshot_trade_date(existing_df, trade_date_yyyymmdd)
                     _, _, existing_missing = self._margin_exchange_coverage(
                         existing_df, trade_date_yyyymmdd
                     )
@@ -711,6 +769,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
                     existing_reusable = False
             if existing_reusable and not force:
+                if check_cancelled is not None:
+                    check_cancelled()
                 self._update_snapshot_metadata_from_file(
                     data_type=data_type,
                     key=trade_date_yyyymmdd,
@@ -736,17 +796,27 @@ class UnifiedDataDownloadCore(UnifiedManager):
             df_raw = self.tushare_handler.download(
                 data_type=data_type, trade_date=trade_date_yyyymmdd
             )
+            if check_cancelled is not None:
+                check_cancelled()
             # Fail-fast (business semantics): for trade-date snapshots that are
             # expected on every trading day (e.g. stock_fundamental), an empty
             # provider result should be a FAILED download (not a "completed"
             # empty file). This avoids downstream parse errors like
             # "No columns to parse from file" and prevents fake success.
             if df_raw is None or getattr(df_raw, "empty", True):
-                if _allow_empty_snapshot(data_type):
-                    # Facts-only: write a header-only snapshot to represent "no_data" explicitly.
-                    df = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
-                    full_path.parent.mkdir(parents=True, exist_ok=True)
-                    df.to_csv(full_path, index=False, encoding="utf-8")
+                if isinstance(df_raw, pd.DataFrame) and _allow_empty_snapshot(data_type):
+                    df = _empty_snapshot_df(data_type)
+                    if existing_snapshot_present:
+                        existing = pd.read_csv(full_path, nrows=1)
+                        if not existing.empty or not {"trade_date", "ts_code"}.issubset(existing.columns):
+                            raise ValueError(
+                                f"empty event response cannot replace existing snapshot: "
+                                f"{data_type.value}/{trade_date_yyyymmdd}"
+                            )
+                        if check_cancelled is not None:
+                            check_cancelled()
+                    else:
+                        self._publish_csv(df=df, full_path=full_path, check_cancelled=check_cancelled)
                     self._update_snapshot_metadata(
                         data_type=data_type,
                         key=trade_date_yyyymmdd,
@@ -790,34 +860,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 df=df_raw,
                 trade_date_yyyymmdd=trade_date_yyyymmdd,
             )
+            if data_type == DataType.INDEX_DAILY:
+                self._require_index_daily_snapshot_coverage(df, trade_date_yyyymmdd)
             if df is None or getattr(df, "empty", True) or len(getattr(df, "columns", [])) == 0:
-                # Normalization yielding no columns/rows is treated as a hard
-                # failure for snapshot SSOT types.
-                if _allow_empty_snapshot(data_type):
-                    df2 = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
-                    full_path.parent.mkdir(parents=True, exist_ok=True)
-                    df2.to_csv(full_path, index=False, encoding="utf-8")
-                    self._update_snapshot_metadata(
-                        data_type=data_type,
-                        key=trade_date_yyyymmdd,
-                        df=df2,
-                        file_path=rel_path,
-                        start_date=trade_date_yyyymmdd,
-                        end_date=trade_date_yyyymmdd,
-                    )
-                    return DownloadResult(
-                        status=DownloadStatus.COMPLETED,
-                        data_type=data_type.value,
-                        total_symbols=1,
-                        completed_symbols=1,
-                        duration_seconds=(datetime.now() - start_time).total_seconds(),
-                        metadata={
-                            "relative_path": rel_path,
-                            "file_path": str(full_path),
-                            "record_count": 0,
-                            "no_data": True,
-                        },
-                    )
+                # A nonempty provider response that failed normalization is invalid.
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
@@ -835,6 +881,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     ),
                 )
             if data_type == DataType.MARGIN:
+                self._require_margin_snapshot_trade_date(df, trade_date_yyyymmdd)
                 observed, expected, missing = self._margin_exchange_coverage(
                     df, trade_date_yyyymmdd
                 )
@@ -889,8 +936,15 @@ class UnifiedDataDownloadCore(UnifiedManager):
                             result=completeness,
                         ),
                     )
+            if check_cancelled is not None:
+                check_cancelled()
             full_path.parent.mkdir(parents=True, exist_ok=True)
-            AtomicFileWriter.write_csv(df, full_path, backup=False, index=False)
+            publication = self._publish_csv(
+                df=df,
+                full_path=full_path,
+                check_cancelled=check_cancelled,
+                record_publication=data_type == DataType.MARGIN,
+            )
             self._update_snapshot_metadata(
                 data_type=data_type,
                 key=trade_date_yyyymmdd,
@@ -898,6 +952,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 file_path=rel_path,
                 start_date=trade_date_yyyymmdd,
                 end_date=trade_date_yyyymmdd,
+                snapshot_publication=publication,
             )
 
             return DownloadResult(
@@ -921,6 +976,48 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
                 error_message=str(e),
             )
+
+    @staticmethod
+    def _publish_csv(
+        *,
+        df: pd.DataFrame,
+        full_path: Path,
+        check_cancelled: Callable[[], None] | None,
+        append: bool = False,
+        record_publication: bool = False,
+    ) -> dict[str, str] | None:
+        writer = AtomicFileWriter(full_path, backup=False)
+        sha256 = None
+        with writer.open("w", encoding="utf-8", newline="") as temp_file:
+            out = cast(TextIO, temp_file)
+            if append:
+                with full_path.open("r", encoding="utf-8", newline="") as existing:
+                    shutil.copyfileobj(existing, out)
+                    existing.buffer.seek(-1, os.SEEK_END)
+                    if existing.buffer.read(1) not in {b"\n", b"\r"}:
+                        out.write("\n")
+            df.to_csv(out, index=False, header=not append)
+            if record_publication:
+                staged_path = writer.temp_file
+                if staged_path is None:
+                    raise RuntimeError("csv_publication_staging_file_missing")
+                out.flush()
+                with staged_path.open("rb") as staged_csv:
+                    sha256 = hashlib.file_digest(staged_csv, "sha256").hexdigest()
+            if check_cancelled is not None:
+                out.flush()
+                check_cancelled()
+        if sha256 is None:
+            return None
+        return {"sha256": sha256, "committed_at_utc": datetime.now(UTC).isoformat()}
+
+    @staticmethod
+    def _require_margin_snapshot_trade_date(frame: pd.DataFrame, trade_date_yyyymmdd: str) -> None:
+        expected_iso = datetime.strptime(trade_date_yyyymmdd, "%Y%m%d").date().isoformat()
+        if "date" not in frame.columns or not frame["date"].astype("string").str.strip().isin(
+            (trade_date_yyyymmdd, expected_iso)
+        ).all():
+            raise ValueError(f"margin_snapshot_trade_date_mismatch:{trade_date_yyyymmdd}")
 
     @staticmethod
     def _margin_exchange_coverage(
@@ -1357,6 +1454,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         trade_date_yyyymmdd: str,
         force: bool,
         start_time: datetime,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> DownloadResult:
         """从 stock_fundamental 的 daily_basic 快照派生 share_capital（日快照 SSOT）。"""
         import pandas as pd
@@ -1465,8 +1563,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     df_out[c] = None
             df_out = df_out.loc[:, cols]
 
+        if check_cancelled is not None:
+            check_cancelled()
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        df_out.to_csv(target_path, index=False, encoding="utf-8")
+        self._publish_csv(df=df_out, full_path=target_path, check_cancelled=check_cancelled)
         return DownloadResult(
             status=DownloadStatus.COMPLETED,
             data_type=DataType.SHARE_CAPITAL.value,
@@ -1486,6 +1586,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         data_type: DataType,
         *,
         trade_date: str,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict:
         """将单日 date snapshot 派生/增量更新 symbol 文件（同日期覆盖，不丢历史）。"""
         import pandas as pd
@@ -1532,6 +1633,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
         for sym, grp in df.groupby(symbol_col):
             if not isinstance(sym, str) or not sym:
                 continue
+            if check_cancelled is not None:
+                check_cancelled()
             target_rel_path = spec["symbol_rel_path"](sym)
             target_path = self.data_root / target_rel_path
             target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1607,7 +1710,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         existing_cols = []
                     if existing_cols and set(existing_cols) == set(grp.columns) and len(existing_cols) == len(grp.columns):
                         grp_out = grp.reindex(columns=existing_cols)
-                        grp_out.to_csv(target_path, mode="a", header=False, index=False, encoding="utf-8")
+                        self._publish_csv(
+                            df=grp_out, full_path=target_path, check_cancelled=check_cancelled, append=True,
+                        )
                         file_size_kb = round(target_path.stat().st_size / 1024.0, 2) if target_path.exists() else 0.0
                         if active_metadata_manager is None:
                             continue
@@ -1671,7 +1776,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             except (KeyError, TypeError, ValueError):
                 combined = combined.sort_values(by=[date_col], kind="mergesort")
 
-            combined.to_csv(target_path, index=False, encoding="utf-8")
+            self._publish_csv(df=combined, full_path=target_path, check_cancelled=check_cancelled)
             metadata_updated = self._update_dual_storage_symbol_metadata(
                 data_type=data_type,
                 key=sym,
@@ -1691,6 +1796,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         start_date: str,
         end_date: str,
+        trade_dates: Sequence[str] | None = None,
     ) -> JsonDict:
         """将一段日期范围内的 date snapshot 回放为 symbol 文件（用于初始下载后处理）。
 
@@ -1705,11 +1811,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if spec is None:
             return {"status": "skipped", "reason": "not_dual_storage"}
 
-        trade_dates = self._list_snapshot_trade_dates(
-            data_type=data_type,
-            start_date=start_date,
-            end_date=end_date,
-        )
+        if trade_dates is None:
+            trade_dates = self._list_snapshot_trade_dates(
+                data_type=data_type,
+                start_date=start_date,
+                end_date=end_date,
+            )
+        else:
+            trade_dates = sorted({day.replace("-", "") for day in trade_dates})
         if not trade_dates:
             return {"status": "success", "processed_trade_dates": 0, "updated_symbols": 0}
 
@@ -1868,7 +1977,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 except (KeyError, TypeError, ValueError):
                     combined = combined.sort_values(by=[date_col], kind="mergesort")
 
-                combined.to_csv(target_path, index=False, encoding="utf-8")
+                AtomicFileWriter.write_csv(combined, target_path)
                 metadata_updated = self._update_dual_storage_symbol_metadata(
                     data_type=data_type,
                     key=sym,
@@ -1923,39 +2032,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     @staticmethod
     def _get_snapshot_path_spec(data_type: DataType) -> tuple[str, str] | None:
-        if data_type == DataType.CYQ_PERF:
-            return "stock/cyq_perf/daily", "{trade_date}_cyq_perf.csv"
-        if data_type == DataType.STOCK:
-            return "stock/stock_daily/daily", "{trade_date}_stock_daily.csv"
-        if data_type == DataType.STOCK_FUNDAMENTAL:
-            return "stock/fundamental/daily", "{trade_date}_fundamental.csv"
-        if data_type == DataType.SHARE_CAPITAL:
-            return "stock/share_capital/daily", "{trade_date}_share_capital.csv"
-        if data_type == DataType.INDEX_DAILY:
-            return "index/daily", "{trade_date}_index_daily.csv"
-        if data_type == DataType.FUND_DATA:
-            return "fund/flow", "fund_flow_{trade_date}.csv"
-        if data_type == DataType.ENHANCED_MONEY_FLOW:
-            return "fund/moneyflow", "{trade_date}_moneyflow.csv"
-        if data_type == DataType.DRAGON_TIGER_LIST:
-            return "dragon_tiger", "{trade_date}_dragon_tiger.csv"
-        if data_type == DataType.INSTITUTIONAL_FLOW:
-            return "fund/institutional_flow/daily", "{trade_date}_institutional_flow.csv"
-        if data_type == DataType.STK_LIMIT:
-            return "stock/stk_limit/daily", "{trade_date}_stk_limit.csv"
-        if data_type == DataType.SUSPEND:
-            return "stock/suspend/daily", "{trade_date}_suspend.csv"
-        if data_type == DataType.ADJ_FACTOR:
-            return "stock/adj_factor/daily", "{trade_date}_adj_factor.csv"
-        if data_type == DataType.MARGIN:
-            return "stock/margin/daily", "{trade_date}_margin.csv"
-        if data_type == DataType.THS_DAILY:
-            return "sector/ths_daily/daily", "{trade_date}_ths_daily.csv"
-        if data_type == DataType.MONEYFLOW_IND_THS:
-            return "sector/moneyflow_ind_ths/daily", "{trade_date}_moneyflow_ind_ths.csv"
-        if data_type == DataType.MONEYFLOW_CNT_THS:
-            return "sector/moneyflow_cnt_ths/daily", "{trade_date}_moneyflow_cnt_ths.csv"
-        return None
+        from share.contracts.unified_storage_layout import get_daily_snapshot_path_spec
+
+        return get_daily_snapshot_path_spec(data_type)
 
     @classmethod
     def _get_snapshot_scan_spec(cls, data_type: DataType) -> tuple[str, re.Pattern[str]] | None:
@@ -2020,12 +2099,40 @@ class UnifiedDataDownloadCore(UnifiedManager):
         out["trade_date"] = td.dt.strftime("%Y-%m-%d")
         return out
 
-    @classmethod
-    def _normalize_ohlcv_trade_date_snapshot_df(cls, df):
-        df = df.rename(columns={"ts_code": "symbol", "vol": "volume"})
-        df = cls._normalize_trade_date_column(df)
-        cols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
-        return df[[c for c in cols if c in df.columns]]
+    @staticmethod
+    def _require_ohlcv_snapshot_trade_date(
+        frame: pd.DataFrame, *, data_type: DataType, trade_date_yyyymmdd: str,
+    ) -> str:
+        identity = f"{data_type.value}/{trade_date_yyyymmdd}"
+        if "trade_date" not in frame.columns:
+            raise ValueError(f"ohlcv_snapshot_columns_missing:{identity}")
+        expected_iso = datetime.strptime(trade_date_yyyymmdd, "%Y%m%d").date().isoformat()
+        observed_dates = frame["trade_date"].astype("string").str.strip()
+        if observed_dates.empty or not observed_dates.isin((trade_date_yyyymmdd, expected_iso)).all():
+            raise ValueError(f"ohlcv_snapshot_trade_date_mismatch:{identity}")
+        return expected_iso
+
+    @staticmethod
+    def _require_index_daily_snapshot_coverage(frame: pd.DataFrame, trade_date_yyyymmdd: str) -> None:
+        if not {"symbol", "volume"}.issubset(frame.columns):
+            raise ValueError(f"index_daily_snapshot_columns_missing:{trade_date_yyyymmdd}")
+        counts = frame["symbol"].value_counts()
+        missing = [symbol for symbol in DEFAULT_INDEX_SYMBOLS if counts.get(symbol, 0) == 0]
+        duplicate = [symbol for symbol in DEFAULT_INDEX_SYMBOLS if counts.get(symbol, 0) > 1]
+        if missing or duplicate:
+            raise ValueError(
+                f"index_daily_snapshot_coverage_invalid:{trade_date_yyyymmdd}:"
+                f"missing={','.join(missing)}:duplicate={','.join(duplicate)}"
+            )
+
+    @staticmethod
+    def _require_dragon_tiger_snapshot_trade_date(df: pd.DataFrame, trade_date_yyyymmdd: str) -> None:
+        if not {"trade_date", "ts_code"}.issubset(df.columns):
+            raise ValueError(f"dragon_tiger_snapshot_columns_missing:{trade_date_yyyymmdd}")
+        expected_iso = datetime.strptime(trade_date_yyyymmdd, "%Y%m%d").date().isoformat()
+        observed_dates = df["trade_date"].astype("string").str.strip()
+        if not observed_dates.isin((trade_date_yyyymmdd, expected_iso)).all():
+            raise ValueError(f"dragon_tiger_snapshot_trade_date_mismatch:{trade_date_yyyymmdd}")
 
     @staticmethod
     def _normalize_snapshot_df(*, data_type: DataType, df, trade_date_yyyymmdd: str):
@@ -2037,12 +2144,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         df = df.copy()
 
-        if data_type == DataType.STOCK:
-            return UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
-
-        if data_type == DataType.INDEX_DAILY:
-            normalized = UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
-            return filter_valid_index_daily_ohlcv_rows(normalized).reset_index(drop=True)
+        if data_type in {DataType.STOCK, DataType.INDEX_DAILY}:
+            df["trade_date"] = UnifiedDataDownloadCore._require_ohlcv_snapshot_trade_date(
+                df, data_type=data_type, trade_date_yyyymmdd=trade_date_yyyymmdd,
+            )
+            df = df.rename(columns={"ts_code": "symbol", "vol": "volume"})
+            cols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
+            df = df[[c for c in cols if c in df.columns]]
+            if data_type == DataType.INDEX_DAILY:
+                return filter_valid_index_daily_ohlcv_rows(df).reset_index(drop=True)
+            return df
 
         if data_type == DataType.STOCK_FUNDAMENTAL:
             cols = [
@@ -2122,6 +2233,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return df[[c for c in cols if c in df.columns]]
 
         if data_type == DataType.DRAGON_TIGER_LIST:
+            UnifiedDataDownloadCore._require_dragon_tiger_snapshot_trade_date(df, trade_date_yyyymmdd)
             df = df.rename(columns={"pct_chg": "pct_change"})
             cols = [
                 "trade_date",
@@ -2334,8 +2446,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
         data_type: DataType,
         symbol: str,
         date_range: tuple[datetime, datetime] | None,
-        **kwargs
-    ):
+        *,
+        check_cancelled: Callable[[], None] | None = None,
+        **kwargs,
+    ) -> None:
         """下载单个股票数据并保存
 
         Args:
@@ -2371,6 +2485,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 end_date=end_date,
                 trade_date=trade_date
             )
+            if check_cancelled is not None:
+                check_cancelled()
 
             # 3. 处理下载结果
             if df is None or df.empty:
@@ -2402,7 +2518,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 return
 
             # 4. 保存数据到文件
-            file_path = self._save_data(data_type, symbol, df, trade_date)
+            file_path = self._save_data(data_type, symbol, df, trade_date, check_cancelled=check_cancelled)
             metadata_df = self._load_saved_data_for_metadata(data_type=data_type, file_path=file_path, fallback_df=df)
 
             # 5. 更新元数据
@@ -2438,8 +2554,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
         self,
         data_type: DataType,
         symbol: str,
-        df,
-        trade_date: str | None
+        df: pd.DataFrame,
+        trade_date: str | None,
+        *,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> str:
         """保存数据到文件
 
@@ -2448,6 +2566,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             symbol: 标的代码或日期
             df: DataFrame
             trade_date: 交易日期（用于date-based数据）
+            check_cancelled: 可选的任务超时检查，原子提交前调用
 
         Returns:
             相对文件路径
@@ -2511,11 +2630,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
             combined = pd.concat([existing, df], ignore_index=True)
             combined = sanitize_index_daily_ohlcv_frame(combined)
             combined["date"] = combined["date"].dt.strftime("%Y-%m-%d")
-            AtomicFileWriter.write_csv(combined, full_path, backup=False, index=False)
+            self._publish_csv(df=combined, full_path=full_path, check_cancelled=check_cancelled)
         elif storage_mode == "symbol_based" and full_path.exists():
-            self._write_symbol_based_file(full_path=full_path, rel_path=rel_path, df=df)
+            self._write_symbol_based_file(full_path=full_path, df=df, check_cancelled=check_cancelled)
         else:
-            self._write_dataframe_csv(df=df, full_path=full_path)
+            self._publish_csv(df=df, full_path=full_path, check_cancelled=check_cancelled)
 
         # ===== 临时调试日志 START =====
         file_size_kb = full_path.stat().st_size / 1024
@@ -2554,17 +2673,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
         file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
         return f"{subdir}/{file_name}"
 
-    @staticmethod
-    def _write_dataframe_csv(*, df, full_path) -> None:
-        df.to_csv(full_path, index=False, encoding="utf-8")
-
     def _write_symbol_based_file(
-        self, *, full_path: Path, rel_path: str, df: pd.DataFrame,
+        self, *, full_path: Path, df: pd.DataFrame, check_cancelled: Callable[[], None] | None,
     ) -> None:
         """Preserve existing history if reading, merging or publishing fails."""
         existing = pd.read_csv(full_path)
         merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
-        AtomicFileWriter.write_csv(merged, full_path, backup=False, index=False)
+        self._publish_csv(df=merged, full_path=full_path, check_cancelled=check_cancelled)
 
     @staticmethod
     def _merge_symbol_based_data(*, existing_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:
@@ -2958,6 +3073,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         file_path: str,
         start_date: str,
         end_date: str,
+        snapshot_publication: dict[str, str] | None = None,
     ) -> None:
         metadata_manager = getattr(self, "metadata_manager", None)
         if metadata_manager is None:
@@ -2990,6 +3106,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date=start_date,
             end_date=end_date,
         )
+        if snapshot_publication is not None:
+            extra_metadata = _dict_or_empty(payload.get("extra_metadata"))
+            payload["extra_metadata"] = {**extra_metadata, "snapshot_publication": snapshot_publication}
         self._persist_metadata_payload(payload=payload, downloaded=True)
 
     def _update_snapshot_metadata_from_file(

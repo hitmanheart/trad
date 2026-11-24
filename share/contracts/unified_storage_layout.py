@@ -77,3 +77,40 @@ def get_raw_subdir(data_type: DataType) -> str:
 
 def get_file_suffix(data_type: DataType) -> str:
     return FILE_SUFFIX_BY_TYPE.get(data_type, "data")
+
+
+def get_daily_snapshot_path_spec(data_type: DataType) -> tuple[str, str] | None:
+    """Return the writer layout for an exact-date raw snapshot."""
+    if data_type == DataType.CYQ_PERF:
+        return "stock/cyq_perf/daily", "{trade_date}_cyq_perf.csv"
+    if data_type == DataType.STOCK:
+        return "stock/stock_daily/daily", "{trade_date}_stock_daily.csv"
+    if data_type == DataType.STOCK_FUNDAMENTAL:
+        return "stock/fundamental/daily", "{trade_date}_fundamental.csv"
+    if data_type == DataType.SHARE_CAPITAL:
+        return "stock/share_capital/daily", "{trade_date}_share_capital.csv"
+    if data_type == DataType.INDEX_DAILY:
+        return "index/daily", "{trade_date}_index_daily.csv"
+    if data_type == DataType.FUND_DATA:
+        return "fund/flow", "fund_flow_{trade_date}.csv"
+    if data_type == DataType.ENHANCED_MONEY_FLOW:
+        return "fund/moneyflow", "{trade_date}_moneyflow.csv"
+    if data_type == DataType.DRAGON_TIGER_LIST:
+        return "dragon_tiger", "{trade_date}_dragon_tiger.csv"
+    if data_type == DataType.INSTITUTIONAL_FLOW:
+        return "fund/institutional_flow/daily", "{trade_date}_institutional_flow.csv"
+    if data_type == DataType.STK_LIMIT:
+        return "stock/stk_limit/daily", "{trade_date}_stk_limit.csv"
+    if data_type == DataType.SUSPEND:
+        return "stock/suspend/daily", "{trade_date}_suspend.csv"
+    if data_type == DataType.ADJ_FACTOR:
+        return "stock/adj_factor/daily", "{trade_date}_adj_factor.csv"
+    if data_type == DataType.MARGIN:
+        return "stock/margin/daily", "{trade_date}_margin.csv"
+    if data_type == DataType.THS_DAILY:
+        return "sector/ths_daily/daily", "{trade_date}_ths_daily.csv"
+    if data_type == DataType.MONEYFLOW_IND_THS:
+        return "sector/moneyflow_ind_ths/daily", "{trade_date}_moneyflow_ind_ths.csv"
+    if data_type == DataType.MONEYFLOW_CNT_THS:
+        return "sector/moneyflow_cnt_ths/daily", "{trade_date}_moneyflow_cnt_ths.csv"
+    return None

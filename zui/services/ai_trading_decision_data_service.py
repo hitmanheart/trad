@@ -435,6 +435,14 @@ def _outbox_matches_current_policy(
     return not expected_bundle_sha
 
 
+def _verified_outbox_digest(envelope: Mapping[str, object]) -> str | None:
+    content = dict(envelope)
+    recorded_digest = str(content.pop("outbox_sha256", None) or "")
+    if _SHA256_PATTERN.fullmatch(recorded_digest) and recorded_digest == _content_digest(content):
+        return recorded_digest
+    return None
+
+
 def _build_no_ai_plan_failure_audit(
     *, research_root: Path, plan_date: str, execution_date: str
 ) -> JsonRows:
@@ -453,10 +461,8 @@ def _build_no_ai_plan_failure_audit(
             or clock.get("execution_date") != execution_date
         ):
             continue
-        recorded_digest = str(envelope.get("outbox_sha256") or "")
-        content = dict(envelope)
-        content.pop("outbox_sha256", None)
-        if not _SHA256_PATTERN.fullmatch(recorded_digest) or recorded_digest != _content_digest(content):
+        recorded_digest = _verified_outbox_digest(envelope)
+        if recorded_digest is None:
             continue
         inbox = research_root / "inbox" / request_id
         runner = _dict_or_empty(_read_json_dict(inbox / "runner_receipt.json"))
@@ -665,6 +671,7 @@ def _resolve_unsealed_fallback_status(
             str(clock.get("as_of_date") or "") == as_of_date
             and _valid_iso_date(execution_date)
             and execution_date > as_of_date
+            and _verified_outbox_digest(envelope) is not None
         ):
             cutoff: datetime | None = None
             raw_cutoff = str(clock.get("decision_cutoff") or "").strip()
@@ -707,6 +714,16 @@ def _resolve_unsealed_fallback_status(
     outbox_path, outbox, _ = selected
     compact = _dict_or_empty(outbox.get("compact_request"))
     clock = _dict_or_empty(compact.get("decision_clock"))
+    execution_date = str(clock.get("execution_date") or "").strip()
+    selection_path = research_root / "execution_selections" / "A" / f"{execution_date}.json"
+    if selection_path.exists():
+        return {
+            **_unavailable(
+                as_of_date=as_of_date,
+                blockers=["ai_execution_selection_missing_or_invalid"],
+            ),
+            "execution_date": execution_date,
+        }
     outbox_audit = [
         {
             "request_id": str(item[1].get("request_id") or item[0].stem),
@@ -720,7 +737,7 @@ def _resolve_unsealed_fallback_status(
         "status": "prepared_unsealed",
         "enabled": False,
         "as_of_date": as_of_date,
-        "execution_date": str(clock.get("execution_date") or ""),
+        "execution_date": execution_date,
         "research_only": True,
         "source_lane": "F_RAW",
         "base_plan_source": "formal_F_raw_projection",
@@ -767,11 +784,7 @@ def _outbox_compact_request(
         return None, ["ai_outbox_missing_or_invalid"]
     errors: list[str] = []
     recorded_digest = str(envelope.get("outbox_sha256") or "")
-    without_digest = dict(envelope)
-    without_digest.pop("outbox_sha256", None)
-    if not _SHA256_PATTERN.fullmatch(recorded_digest) or recorded_digest != _content_digest(
-        without_digest
-    ):
+    if _verified_outbox_digest(envelope) is None:
         errors.append("ai_outbox_digest_invalid")
     if (
         not _SHA256_PATTERN.fullmatch(expected_outbox_sha256)

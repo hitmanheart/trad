@@ -2,6 +2,7 @@
 """Runtime import-surface and retired-architecture regression tests."""
 
 import importlib
+from importlib.util import find_spec
 
 import pytest
 
@@ -39,6 +40,9 @@ def test_retired_duplicate_mapping_and_di_surfaces_stay_deleted() -> None:
     assert not Path("trad_data/data_mapper.py").exists()
     assert not Path("zinfra/di/service_container.py").exists()
     assert not Path("zinfra/di/audit_container.py").exists()
+    assert find_spec("zinfra.di.service_factory") is None
+    assert find_spec("zinfra.di.service_locator") is None
+    assert find_spec("share.di") is None
     assert not Path("zinfra/adapters/service_factory_adapter.py").exists()
     assert not Path("zinfra/adapters/logger_adapter.py").exists()
     assert not Path("zinfra/adapters/audit_service_adapter.py").exists()

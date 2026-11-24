@@ -1134,21 +1134,24 @@ def test_task_request_inbox_canonical_download_mode_overrides_extra_metadata(
     assert metadata["request_id"] != "forged"
 
 
+@pytest.mark.parametrize("extra_date", ["", "2026-06-03"])
 def test_task_request_inbox_promotes_top_level_data_download_date_into_task_metadata(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    extra_date: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
     paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
     scheduler = _FakeScheduler()
 
-    _ = submit_task_request(
+    req = submit_task_request(
         request_type="data_download",
         payload={
             "download_mode": "daily",
             "date": "2026-06-04",
             "data_types": ["margin", "index_minute_30m"],
+            "extra_metadata": {"date": extra_date} if extra_date else {},
         },
         source="test",
         paths=paths,
@@ -1167,6 +1170,9 @@ def test_task_request_inbox_promotes_top_level_data_download_date_into_task_meta
     assert task_type == DataUpdateTaskType.STOCK_PRICE
     assert priority == TaskPriority.HIGH
     assert md.get("download_mode") == "daily"
+    receipt = try_read_task_request_receipt(request_id=req["request_id"], paths=paths)
+    assert receipt is not None
+    assert receipt["resolved"]["date"] == "2026-06-04"
     assert md.get("date") == "2026-06-04"
     assert md.get("data_types") == ["margin", "index_minute_30m"]
 
@@ -1354,6 +1360,49 @@ def test_list_active_data_download_tasks_ignores_stale_running_snapshot(
 
     rows = list_active_data_download_tasks(history_dir=str(history_dir), limit=20)
     assert [row.get("task_id") for row in rows] == ["task_fresh"]
+
+
+def test_data_download_conflict_respects_running_task_timeout_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    history_dir = tmp_path / "history"
+    scheduler = DataUpdateScheduler(config=DataUpdateSchedulerConfig(history_dir=str(history_dir)))
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    history_dir.mkdir(exist_ok=True)
+    now = datetime.now(timezone.utc)
+    started_at = (now - timedelta(minutes=35)).isoformat()
+    task_path = history_dir / "daily_collection.json"
+    snapshot = {
+        "task_id": "daily_collection",
+        "task_type": "stock_price",
+        "status": "running",
+        "created_at": started_at,
+        "started_at": started_at,
+        "metadata": {
+            "download_mode": "daily",
+            "data_types": ["stock"],
+            "task_timeout_seconds": 3000,
+        },
+    }
+    task_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    payload = {"date": "2026-11-18", "download_mode": "daily", "data_types": ["stock"]}
+    submit_task_request(request_type="data_download", request_id="while_running", payload=payload, paths=paths)
+    process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=5, dedupe_ttl_seconds=0)
+    receipt = try_read_task_request_receipt(request_id="while_running", paths=paths)
+    assert receipt is not None
+    assert receipt.get("status") == "skipped"
+    assert receipt.get("reasons") == ["active_data_download_conflict"]
+    assert not scheduler.task_queues[TaskPriority.HIGH]
+
+    snapshot["status"] = "completed"
+    task_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    submit_task_request(request_type="data_download", request_id="after_completion", payload=payload, paths=paths)
+    process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=5, dedupe_ttl_seconds=0)
+    receipt = try_read_task_request_receipt(request_id="after_completion", paths=paths)
+    assert receipt is not None
+    assert receipt.get("status") == "accepted"
+    assert len(scheduler.task_queues[TaskPriority.HIGH]) == 1
 
 
 def test_list_active_data_download_tasks_uses_file_mtime_for_legacy_naive_running_snapshot(

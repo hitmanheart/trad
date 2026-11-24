@@ -1,4 +1,7 @@
-"""IModelEvaluator 的最小实现（zservices 侧）。
+"""已弃用并保留的 IModelEvaluator 注入适配器。
+
+旧调用方可沿原接口注入评估函数。新的交易计划离线评估调用方使用
+UnifiedTrainingEvaluator，路由见 docs/howto/evaluation_entrypoints.md。
 
 约束：
 - 训练域不可直接依赖 zcore/zinfra/config/news 等实现层；

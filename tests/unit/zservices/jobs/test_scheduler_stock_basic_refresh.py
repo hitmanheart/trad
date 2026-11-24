@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
 
+from share.types import DataType
 from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
     DataUpdateSchedulerHandlersMixin,
 )
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask, DataUpdateTaskType
 
 
 class _Core:
@@ -20,7 +23,11 @@ class _Core:
         self.stock_status = stock_status
         self.namechange_status = namechange_status
 
-    def download_global_versioned(self, data_type, *, force: bool):  # noqa: ANN001, ARG002
+    def download_global_versioned(
+        self, data_type: DataType, *, force: bool, check_cancelled: Callable[[], None] | None = None,
+    ) -> SimpleNamespace:
+        if check_cancelled is not None:
+            check_cancelled()
         status = self.stock_status if data_type.value == "stock_basic" else self.namechange_status
         return SimpleNamespace(
             status=SimpleNamespace(value=status),
@@ -30,7 +37,7 @@ class _Core:
         )
 
 
-def _run(monkeypatch: pytest.MonkeyPatch, core: _Core) -> SimpleNamespace:
+def _run(monkeypatch: pytest.MonkeyPatch, core: _Core, task: DataUpdateTask | None = None) -> DataUpdateTask:
     import zservices.data.core.unified_download_core as core_module
 
     monkeypatch.setattr(core_module, "UnifiedDataDownloadCore", lambda **kwargs: core)
@@ -38,7 +45,8 @@ def _run(monkeypatch: pytest.MonkeyPatch, core: _Core) -> SimpleNamespace:
         "zservices.data.gap_analysis_service.get_gap_analysis_service",
         lambda: object(),
     )
-    task = SimpleNamespace(task_id="stock-basic-test", metadata={}, error_message=None)
+    if task is None:
+        task = DataUpdateTask(task_id="stock-basic-test", task_type=DataUpdateTaskType.STOCK_BASIC)
     DataUpdateSchedulerHandlersMixin()._handle_stock_basic_refresh(
         task,
         SimpleNamespace(metadata={}),
@@ -56,3 +64,26 @@ def test_stock_basic_refresh_succeeds_when_both_downloads_complete(monkeypatch: 
     assert task.error_message is None
     assert task.metadata["stock_basic_refresh"]["status"] == "completed"
     assert task.metadata["stock_basic_refresh"]["namechange_status"] == "completed"
+
+
+def test_stock_basic_refresh_stops_before_namechange_after_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    task = DataUpdateTask(task_id="stock-basic-test", task_type=DataUpdateTaskType.STOCK_BASIC)
+    core = _Core("failed", "completed")
+    calls: list[DataType] = []
+    download = core.download_global_versioned
+
+    def download_and_expire(
+        data_type: DataType, *, force: bool, check_cancelled: Callable[[], None] | None = None,
+    ) -> SimpleNamespace:
+        assert check_cancelled == task.check_timeout
+        calls.append(data_type)
+        result = download(data_type, force=force, check_cancelled=check_cancelled)
+        task.metadata["scheduler_timeout"] = {"timed_out": True}
+        return result
+
+    monkeypatch.setattr(core, "download_global_versioned", download_and_expire)
+    with pytest.raises(TimeoutError, match="scheduler_task_timeout:stock-basic-test"):
+        _run(monkeypatch, core, task)
+
+    assert calls == [DataType.STOCK_BASIC]
+    assert "stock_basic_refresh" not in task.metadata

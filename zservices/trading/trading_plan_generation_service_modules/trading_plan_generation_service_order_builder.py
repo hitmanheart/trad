@@ -9,13 +9,24 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from math import floor, isclose, isfinite
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
-from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION, MarketSnapshot, get_buy_quantity_rule
+from share.contracts.trading_signal_contracts import (
+    BUY_QUANTITY_CONTRACT_VERSION,
+    MarketSnapshot,
+    OrderRequest,
+    OrderSide,
+    get_buy_quantity_rule,
+)
 from share.utils.utc_time import utc_now
 
 if TYPE_CHECKING:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+_ORDER_MIN_TRADE_VALUE = 200.0
 
 _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
@@ -54,6 +65,41 @@ class _OrderRequestLike(Protocol):
     asset_id: str
     quantity: int
     side: object
+
+
+@dataclass(frozen=True, slots=True)
+class _OrderAttribution:
+    owner_trader: str
+    seat_id: str
+    policy_scope: str
+    override_reason: str
+    budget_seat_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SharedSeatExit:
+    """In-memory handoff of a team seat exit on the planning valuation."""
+
+    orders: tuple[tuple[str, int], ...]
+    price: float
+    exit_weight: float
+    reduce_bounds: tuple[tuple[str, int], ...] = ()
+    account_shares: float = 0.0
+    account_nav: float = 0.0
+    seat_targets: tuple[tuple[str, float], ...] = ()
+
+    def orders_for_target(self, target: float, lot_size: int) -> tuple[tuple[str, int], ...]:
+        if not self.reduce_bounds or self.price <= 0.0:
+            return self.orders
+        retained = target * self.account_nav / self.price
+        forced_quantity = sum(quantity for _, quantity in self.orders)
+        room = max(0, floor((self.account_shares - forced_quantity - retained) / lot_size + 1e-12)) * lot_size
+        if sum(quantity for _, quantity in self.reduce_bounds) <= room:
+            return self.orders + self.reduce_bounds
+        if len(self.reduce_bounds) == 1 and room > 0 and room * self.price >= _ORDER_MIN_TRADE_VALUE:
+            return self.orders + ((self.reduce_bounds[0][0], room),)
+        # Several seats request more lots than policy allows. No seat priority is defined.
+        return self.orders
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -393,10 +439,10 @@ def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOr
     elif order_count <= 0:
         if missing_price_count > 0:
             reason_code = "no_orders_missing_price"
-        elif (cash_before or 0.0) <= 0.0 and sell_value_total <= 0.0:
-            reason_code = "no_orders_no_cash"
         elif buy_lot_size_blocked_count > 0:
             reason_code = "no_orders_lot_size_blocked"
+        elif buy_qty_blocked_count > 0 and cash_before is not None and cash_before <= 0.0:
+            reason_code = "no_orders_no_cash"
         elif buy_qty_blocked_count > 0:
             reason_code = "no_orders_buy_qty_blocked"
         else:
@@ -439,6 +485,115 @@ def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOr
     }
 
 
+def _shared_sell_sizes(
+    *,
+    targets: Mapping[str, object],
+    holdings: Sequence[JsonDict],
+    account_shares: float,
+    plan_date: date,
+) -> list[tuple[str, int, int, float]]:
+    seats = [str(row.get("seat_id") or "") for row in holdings]
+    if "" in seats or len(set(seats)) != len(seats):
+        return []
+    if not isclose(sum(_safe_float_default(row.get("shares_total")) for row in holdings), account_shares):
+        return []
+
+    sizes: list[tuple[str, int, int, float]] = []
+    for seat, holding in zip(seats, holdings, strict=True):
+        target = _safe_float(targets.get(seat))
+        if target is None or not isfinite(target) or target < 0.0:
+            continue
+        total = _safe_int_default(holding.get("shares_total"))
+        eligible = 0
+        accounted = 0
+        for raw_lot in _list_value(holding.get("purchase_lots")):
+            lot = _dict_or_empty(raw_lot)
+            quantity = _safe_float(lot.get("quantity"))
+            if quantity is None or not isfinite(quantity) or quantity <= 0 or not quantity.is_integer():
+                return []
+            try:
+                purchased = date.fromisoformat(str(lot.get("buy_date") or ""))
+            except ValueError:
+                return []
+            accounted += int(quantity)
+            if purchased <= plan_date:
+                eligible += int(quantity)
+        if total <= 0 or accounted != total:
+            return []
+        sizes.append((seat, total, eligible, target))
+    return sizes
+
+
+def project_shared_seat_exits(
+    *,
+    as_of_date: str,
+    signals: Mapping[str, JsonDict],
+    account_positions: Mapping[str, object],
+    portfolio: Mapping[str, object],
+    shares_by_symbol: Mapping[str, float],
+    get_plan_date_close: Callable[[str], float | None],
+    risk_hard_limits: Mapping[str, object] | None = None,
+) -> tuple[dict[str, JsonDict], dict[str, SharedSeatExit]]:
+    """Hand policy an account target and retain the executable seat sell bounds."""
+    from zcore.signal_to_order import SignalConverter
+
+    result: dict[str, JsonDict] = {}
+    shared_exits: dict[str, SharedSeatExit] = {}
+    current_weights = _dict_or_empty(portfolio.get("positions"))
+    total_value = _safe_float_default(portfolio.get("total_value"))
+    allow_sell = _extract_risk_trade_permissions(risk_hard_limits)["allow_reduce_sell"]
+    plan_date = date.fromisoformat(as_of_date)
+    lot_size = SignalConverter.A_SHARE_LOT_SIZE
+    for symbol, row in signals.items():
+        retained_row = dict(row)
+        targets = _dict_or_empty(retained_row.pop("seat_sell_targets", None))
+        result[symbol] = retained_row
+        if not targets or str(row.get("policy_scope") or "seat") != "seat":
+            continue
+        account_shares = shares_by_symbol.get(symbol, 0.0)
+        position = _dict_or_empty(account_positions.get(symbol))
+        holdings = [_dict_or_empty(raw) for raw in _list_value(position.get("seat_holdings"))]
+        if len(holdings) < 2:
+            continue
+        sizes = _shared_sell_sizes(
+            targets=targets, holdings=holdings, account_shares=account_shares, plan_date=plan_date,
+        )
+        seat_targets = tuple((seat, target) for seat, _, _, target in sizes)
+        weight = _safe_float_default(current_weights.get(symbol))
+        price = get_plan_date_close(symbol) if sizes and allow_sell else None
+        if (
+            price is None or not isfinite(price) or price <= 0.0 or not isfinite(total_value) or total_value <= 0.0
+            or weight <= 0.0 or not isclose(weight * total_value, account_shares * price)
+        ):
+            shared_exits[symbol] = SharedSeatExit((), 0.0, 0.0, seat_targets=seat_targets)
+            retained_row.update(signal_action="hold", target_position=weight)
+            continue
+
+        exit_orders: list[tuple[str, int]] = []
+        reduce_bounds: list[tuple[str, int]] = []
+        for seat, total, eligible, target in sizes:
+            desired = total if target == 0.0 else total - target * total_value / price
+            quantity = max(0, floor(min(eligible, desired) / lot_size + 1e-12)) * lot_size
+            if quantity > 0 and quantity * price >= _ORDER_MIN_TRADE_VALUE:
+                destination = exit_orders if target == 0.0 else reduce_bounds
+                destination.append((seat, quantity))
+        forced_quantity = sum(quantity for _, quantity in exit_orders)
+        reduce_quantity = sum(quantity for _, quantity in reduce_bounds)
+        exit_weight = forced_quantity * price / total_value
+        sell_quantity = forced_quantity + reduce_quantity
+        if forced_quantity < account_shares:
+            retained_row.update(
+                signal_action="reduce" if sell_quantity else "hold",
+                target_position=max(0.0, (account_shares - sell_quantity) * price / total_value),
+            )
+        shared_exits[symbol] = SharedSeatExit(
+            tuple(exit_orders), price, exit_weight, tuple(reduce_bounds), account_shares, total_value,
+            seat_targets=seat_targets,
+        )
+    return result, shared_exits
+
+
+
 def _build_executable_orders_from_signals(
     *,
     as_of_date: str,
@@ -450,6 +605,8 @@ def _build_executable_orders_from_signals(
     risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
     frozen_price_by_symbol: Mapping[str, object] | None = None,
+    shared_seat_exits: Mapping[str, SharedSeatExit] | None = None,
+    policy_gross_exposure_cap: float | None = None,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Build executable A-share orders using symbol-specific buy submissions.
 
@@ -519,16 +676,19 @@ def _build_executable_orders_from_signals(
     )
     latest_market_data: MarketSnapshot = {}
     missing_price: list[str] = []
+    shared_exits = shared_seat_exits or {}
     for sym in syms:
-        p = (
-            _safe_float(frozen_price_by_symbol.get(sym))
-            if frozen_price_by_symbol is not None
-            else try_get_last_close_price(
+        partial = shared_exits.get(sym)
+        if partial is not None and partial.price > 0.0:
+            p = partial.price
+        elif frozen_price_by_symbol is not None:
+            p = _safe_float(frozen_price_by_symbol.get(sym))
+        else:
+            p = try_get_last_close_price(
                 data_manager=dm,
                 symbol=str(sym),
                 as_of_date=str(as_of_date),
             )
-        )
         if p is None or p <= 0.0:
             missing_price.append(str(sym))
             continue
@@ -730,7 +890,9 @@ def _build_executable_orders_from_signals(
                     price = _safe_float(md.get("last_price")) or 0.0
                     if price <= 0.0:
                         continue
-                    cur_pos_w[s] = float(shares) * float(price) / float(decision_value_for_sched)
+                    partial = shared_exits.get(s)
+                    shares_after_exit = shares - sum(q for _, q in partial.orders) if partial else shares
+                    cur_pos_w[s] = float(shares_after_exit) * float(price) / float(decision_value_for_sched)
 
             # Scheduling should operate on already-capped targets (cfg + risk hard limits).
             capped_for_sched: dict[str, JsonDict] = {}
@@ -835,7 +997,7 @@ def _build_executable_orders_from_signals(
         diag["reason"] = "no_valid_signals"
         return [], cast(ExecutableOrdersDiagnostics, diag)
 
-    converter = cast(_SignalConverterLike, SignalConverter(min_trade_value=200.0))
+    converter = cast(_SignalConverterLike, SignalConverter(min_trade_value=_ORDER_MIN_TRADE_VALUE))
 
     # Generate orders sequentially (sell then buy), simulating fills so buys can use cash
     # released from sells. This avoids "signals exist but zero orders" when cash is low
@@ -873,8 +1035,19 @@ def _build_executable_orders_from_signals(
     except ValueError:
         exec_time = utc_now()
 
+    resolved_seat_orders = {
+        signal.symbol: shared_exits[signal.symbol].orders_for_target(
+            signal.target_position, SignalConverter.A_SHARE_LOT_SIZE,
+        )
+        for signal in sig_objs
+        if signal.symbol in shared_exits
+    }
+
     def _is_sell_target(signal: Signal) -> bool:
         sym = str(getattr(signal, "symbol", "") or "")
+        partial = shared_exits.get(sym)
+        if partial is not None:
+            return bool(resolved_seat_orders[sym])
         if not sym:
             return False
         price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
@@ -892,7 +1065,30 @@ def _build_executable_orders_from_signals(
 
     sorted_signals = sorted(sig_objs, key=_is_sell_target, reverse=True)
 
-    reqs = []
+    # The account target may ask for reductions the named seats did not authorize.
+    # Use their retained exposure here; never release capacity for an unbuilt sell.
+    account_equity = _safe_float_default(portfolio.get("total_value"))
+    account_weights = _dict_or_empty(portfolio.get("positions"))
+    gross_cap_value: float | None = None
+    gross_value = 0.0
+    if policy_gross_exposure_cap is not None and isfinite(account_equity) and account_equity > 0.0 and any(
+        _safe_float_default(account_weights.get(symbol)) - (exit_plan.exit_weight if symbol in signals else 0.0)
+        > _safe_float_default(_dict_or_empty(signals.get(symbol)).get("target_position")) + 1e-12
+        for symbol, exit_plan in shared_exits.items()
+    ):
+        gross_cap_value = policy_gross_exposure_cap * account_equity
+        held_weights = {
+            symbol: _safe_float_default(account_weights.get(symbol))
+            for symbol, shares in shares_by_symbol.items()
+            if shares > 0.0
+        }
+        if all(isfinite(weight) and weight > 0.0 for weight in held_weights.values()):
+            gross_value = sum(held_weights.values()) * account_equity
+        else:
+            # An unmarked position cannot release buy capacity.
+            gross_value = float("inf")
+
+    reqs: list[tuple[_OrderRequestLike, _OrderAttribution]] = []
     cost_rate = float(cfg.transaction_cost_rate())
     diag["transaction_cost_rate"] = float(cost_rate)
     try:
@@ -941,12 +1137,38 @@ def _build_executable_orders_from_signals(
             "consumer": "order_builder",
         }
 
+    order_inputs: list[tuple[Signal, _OrderAttribution, int | None]] = []
     for signal_obj in sorted_signals:
+        symbol = signal_obj.symbol
+        signal_meta = _dict_or_empty(signals_for_orders.get(symbol))
+        scope = str(signal_meta.get("policy_scope") or "").strip()
+        reason = str(signal_meta.get("override_reason") or "").strip()
+        partial = shared_exits.get(symbol)
+        if partial is not None:
+            for seat, quantity in resolved_seat_orders[symbol]:
+                attribution = _OrderAttribution(seat, seat, "seat", "", seat)
+                order_inputs.append((signal_obj, attribution, quantity))
+            continue
+        attribution = _OrderAttribution(
+            owner_trader=str(signal_meta.get("owner_trader") or "").strip(),
+            seat_id=str(signal_meta.get("seat_id") or "").strip(),
+            policy_scope=scope,
+            override_reason=reason,
+            budget_seat_id=_resolve_signal_seat_id(
+                signal_meta=signal_meta,
+                seat_budget_remaining=seat_budget_remaining,
+                seat_owner_alias=seat_owner_alias,
+            ),
+        )
+        order_inputs.append((signal_obj, attribution, None))
+
+    for signal_obj, attribution, exit_quantity in order_inputs:
+        signal_seat_id = attribution.budget_seat_id
         # SignalConverter intentionally returns None for a positive target whose
         # share delta is below one A-share lot.  Count that known execution fact
         # here so the existing facts-only diagnostic does not report a silent
         # zero-order plan when one-lot cash was available.
-        if bool(risk_trade_permissions.get("allow_new_buy")):
+        if exit_quantity is None and bool(risk_trade_permissions.get("allow_new_buy")):
             try:
                 symbol = str(getattr(signal_obj, "symbol", "") or "")
                 signal_price = converter._get_latest_price(symbol, latest_market_data)  # noqa: SLF001
@@ -962,12 +1184,6 @@ def _build_executable_orders_from_signals(
                 if 0 < buy_delta < minimum_buy_quantity:
                     cash_now = float(getattr(pt, "get_cash", lambda: 0.0)() or 0.0)
                     max_cash = float(cash_now) * 0.99
-                    signal_meta = _dict_or_empty(signals_for_orders.get(symbol))
-                    signal_seat_id = _resolve_signal_seat_id(
-                        signal_meta=signal_meta,
-                        seat_budget_remaining=seat_budget_remaining,
-                        seat_owner_alias=seat_owner_alias,
-                    )
                     if signal_seat_id and signal_seat_id in seat_budget_remaining:
                         max_cash = min(max_cash, float(seat_budget_remaining.get(signal_seat_id) or 0.0))
                     one_lot_value = float(signal_price or 0.0) * float(minimum_buy_quantity)
@@ -1003,12 +1219,15 @@ def _build_executable_orders_from_signals(
                             )
             except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
-        req_obj = converter._create_order_request_for_signal(  # noqa: SLF001
-            signal_obj,
-            pt,
-            latest_market_data,
-            float(decision_value),
-        )
+        if exit_quantity is None:
+            req_obj = converter._create_order_request_for_signal(  # noqa: SLF001
+                signal_obj,
+                pt,
+                latest_market_data,
+                float(decision_value),
+            )
+        else:
+            req_obj = OrderRequest(asset_id=signal_obj.symbol, side=OrderSide.SELL, quantity=exit_quantity)
         if req_obj is None:
             # The converter can exhaust account cash before the later fee/seat
             # checks run. Count this actual early return without changing it.
@@ -1041,12 +1260,6 @@ def _build_executable_orders_from_signals(
             side = getattr(req, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
-            signal_meta = _dict_or_empty(signals_for_orders.get(sym))
-            signal_seat_id = _resolve_signal_seat_id(
-                signal_meta=signal_meta,
-                seat_budget_remaining=seat_budget_remaining,
-                seat_owner_alias=seat_owner_alias,
-            )
 
             if side_s == "buy" and not bool(risk_trade_permissions.get("allow_new_buy")):
                 diag["risk_permission_buy_blocked_count"] = _safe_int_default(
@@ -1081,6 +1294,24 @@ def _build_executable_orders_from_signals(
                     max_qty = get_buy_quantity_rule(sym).floor(float(max_qty))
                 else:
                     max_qty = 0
+                gross_bound = False
+                if gross_cap_value is not None:
+                    gross_qty = get_buy_quantity_rule(sym).floor(max(0.0, gross_cap_value - gross_value) / price_value)
+                    if gross_qty < min(max_qty, qty):
+                        gross_bound = True
+                        seat_budget_binding = False
+                        max_qty = gross_qty
+                        gross_preview = diag.get("buy_qty_adjusted_preview")
+                        if isinstance(gross_preview, list) and len(gross_preview) < 10:
+                            gross_preview.append(
+                                {
+                                    "symbol": sym,
+                                    "price": price_value,
+                                    "qty_before": int(qty),
+                                    "qty_after": max_qty,
+                                    "reason": "unallocated_shared_exit_gross_cap",
+                                }
+                            )
 
                 if max_qty <= 0:
                     diag["buy_qty_blocked_count"] = _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
@@ -1099,7 +1330,7 @@ def _build_executable_orders_from_signals(
                         pass
                     diag["buy_qty_adjusted_count"] = _safe_int_default(diag.get("buy_qty_adjusted_count")) + 1
                     prev = diag.get("buy_qty_adjusted_preview")
-                    if isinstance(prev, list) and len(prev) < 10:
+                    if not gross_bound and isinstance(prev, list) and len(prev) < 10:
                         prev.append(
                                 {
                                     "symbol": str(sym),
@@ -1137,10 +1368,18 @@ def _build_executable_orders_from_signals(
                     diag["buy_qty_blocked_count"] = _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
                     continue
 
-            # Only append orders that survive feasibility checks.
-            reqs.append(req)
+            # Keep each accepted request bound to the attribution used for its budget.
+            reqs.append((req, attribution))
 
             value = float(qty) * price_value
+            if gross_cap_value is not None:
+                if side_s == "buy":
+                    gross_value += value
+                else:
+                    held_shares = _safe_float_default(shares_by_symbol.get(sym))
+                    holding_value = max(0.0, _safe_float_default(account_weights.get(sym))) * account_equity
+                    if held_shares > 0.0:
+                        gross_value -= holding_value * min(1.0, qty / held_shares)
             fee = float(value) * float(cost_rate)
             order = PaperTradingOrder(
                 asset_id=str(sym),
@@ -1184,7 +1423,7 @@ def _build_executable_orders_from_signals(
     except (AttributeError, TypeError, ValueError, OverflowError):
         diag["cash_after"] = None
     orders: list[ExecutableOrderRow] = []
-    for r in reqs:
+    for r, attribution in reqs:
         try:
             sym = str(getattr(r, "asset_id", "") or "")
             if not sym:
@@ -1201,11 +1440,6 @@ def _build_executable_orders_from_signals(
                 0.0,
             )
             value = float(qty) * float(price) if price > 0 else 0.0
-            signal_meta = _dict_or_empty(signals_for_orders.get(sym))
-            owner_trader = str(signal_meta.get("owner_trader") or "").strip()
-            seat_id = str(signal_meta.get("seat_id") or "").strip()
-            policy_scope = str(signal_meta.get("policy_scope") or "").strip()
-            override_reason = str(signal_meta.get("override_reason") or "").strip()
             order_row: dict[str, object] = {
                 "symbol": sym,
                 "action": action,
@@ -1217,14 +1451,14 @@ def _build_executable_orders_from_signals(
                 "transaction_cost_estimate": float(value) * float(cfg.transaction_cost_rate()),
                 "source": "signal_converter",
             }
-            if owner_trader:
-                order_row["owner_trader"] = str(owner_trader)
-            if seat_id:
-                order_row["seat_id"] = str(seat_id)
-            if owner_trader or seat_id or policy_scope:
-                order_row["policy_scope"] = str(policy_scope or "seat")
-            if override_reason:
-                order_row["override_reason"] = str(override_reason)
+            if attribution.owner_trader:
+                order_row["owner_trader"] = attribution.owner_trader
+            if attribution.seat_id:
+                order_row["seat_id"] = attribution.seat_id
+            if attribution.owner_trader or attribution.seat_id or attribution.policy_scope:
+                order_row["policy_scope"] = attribution.policy_scope or "seat"
+            if attribution.override_reason:
+                order_row["override_reason"] = attribution.override_reason
             orders.append(cast(ExecutableOrderRow, order_row))
         except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue

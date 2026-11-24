@@ -17,6 +17,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+from requests.exceptions import ConnectionError as ProviderConnectionError
 
 from share.types.business.data_types import DataType
 
@@ -196,25 +197,57 @@ def test_existing_symbol_download_failure_preserves_history_and_metadata_then_re
     assert metadata["end_date"] == "20260204"
 
 
-def test_technical_empty_symbol_response_does_not_abort_remaining_batch(
+@pytest.mark.parametrize(
+    ("connection_error", "fail_fast", "continues"),
+    [(False, True, True), (True, True, False), (True, False, True)],
+    ids=["one-symbol-empty", "provider-down-fail-fast", "provider-down-tolerant"],
+)
+def test_technical_download_batch_distinguishes_provider_failure_from_empty_symbol(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    connection_error: bool,
+    fail_fast: bool,
+    continues: bool,
 ) -> None:
+    from zservices.data.core.download_types import DownloadStatus
+    from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
+    # Stub only the provider; both the handler and the batch run their real logic.
+    provider = Mock()
+    first_result = ProviderConnectionError("DNS lookup failed") if connection_error else pd.DataFrame()
+    provider.stk_factor.side_effect = [
+        first_result,
+        pd.DataFrame([{"trade_date": "20260902", "close": 4.0}]),
+    ]
+    handler = TushareDownloadHandler.__new__(TushareDownloadHandler)
+    handler.tushare_loader = Mock(pro=provider, rate_limit_retry_count=1, base_retry_delay=1, max_retry_delay=1)
+    monkeypatch.setattr("zservices.data.extensions.tushare_download_handler._wait_api_slot", Mock())
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
-    core.logger = logging.getLogger("test_unified_download_core_technical_empty")
-    core.fail_fast = True
-
-    def _download(data_type, symbol, date_range, **kwargs):  # noqa: ANN001, ARG001
-        if symbol == "000001.SZ":
-            raise RuntimeError("empty provider result for symbol range: stock_technical/000001.SZ")
-
-    monkeypatch.setattr(core, "_download_single_symbol", _download)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.logger = logging.getLogger("test_unified_download_core_technical_batch")
+    core.fail_fast = fail_fast
+    core.tushare_handler = handler
     result = core.download_data(
         data_type=DataType.STOCK_TECHNICAL,
         symbols=["000001.SZ", "000002.SZ"],
         date_range=(datetime(2026, 9, 1), datetime(2026, 9, 2)),
     )
 
-    assert result.completed_symbols == 1
+    assert result.status == DownloadStatus.FAILED
+    assert result.completed_symbols == int(continues)
     assert result.failed_symbols == ["000001.SZ"]
+    assert [call.kwargs["ts_code"] for call in provider.stk_factor.call_args_list] == (
+        ["000001.SZ", "000002.SZ"] if continues else ["000001.SZ"]
+    )
+    assert core.metadata_manager.get_metadata(DataType.STOCK_TECHNICAL, "000001.SZ") is None
+    if continues:
+        saved = core.metadata_manager.get_metadata(DataType.STOCK_TECHNICAL, "000002.SZ")
+        assert saved is not None
+        assert saved["end_date"] == "20260902"
+        persisted = pd.read_csv(tmp_path / str(saved["file_path"]))
+        assert persisted["trade_date"].astype(str).tolist() == ["20260902"]
+    else:
+        assert result.error_message == "DNS lookup failed"

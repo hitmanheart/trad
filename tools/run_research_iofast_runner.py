@@ -112,6 +112,8 @@ def _run_worker_with_deadline(
     process = popen_factory(command, start_new_session=True)
     try:
         return_code = _wait_for_worker(process, timeout_seconds)
+        if return_code < 0:
+            raise _WorkerSignal(-return_code)
     except subprocess.TimeoutExpired:
         _terminate_worker_process_group(process)
         result = store.fail_claim_after_worker_exit(
@@ -142,7 +144,6 @@ def _run_worker_with_deadline(
             job_id=job_id,
             runner_id=runner_id,
             error_message=f"research_worker_interrupted:signal_{exc.signum}",
-            timeout_seconds=timeout_seconds,
         )
         print(
             json.dumps(
@@ -242,11 +243,11 @@ def main() -> int:
         print(json.dumps(result, ensure_ascii=False))
         return 0
     runner_id = str(args.runner_id or f"{socket.gethostname()}:{os.getpid()}")
+    _bootstrap_calendar_facades()
     if args.worker:
         result = run_research_job_once(job_id=str(args.job_id or ""), runner_id=runner_id, store=store)
         print(json.dumps(result, ensure_ascii=False), flush=True)
         return 0 if str(result.get("status") or "") in {"succeeded", "skipped"} else 1
-    _bootstrap_calendar_facades()
     job_id = str(args.job_id or "")
     if args.next:
         job_id = str(store.next_claimable_job_id() or "")

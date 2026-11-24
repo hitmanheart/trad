@@ -270,14 +270,14 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
     assert explicit_sell_summary.get("sell_order_count") == 1
     assert explicit_sell_summary.get("explicit_sell_bypass_count") == 1
     assert explicit_sell_summary.get("execution_reason_code") == "sell_only"
-    assert explicit_sell_summary.get("execution_reason_human") == "存在显式卖出信号，但今天只有部分真正落成卖单"
+    assert explicit_sell_summary.get("execution_reason_human") == "部分意图已生成卖单，未生成的原因待核实。成交以执行回执为准"
     reduce_summary = _readout_dict(readout, "reduce_summary")
     assert reduce_summary.get("reduce_signal_count") == 1
     assert reduce_summary.get("reduce_order_count") == 0
     assert reduce_summary.get("missing_reduce_order_count") == 1
     assert reduce_summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}]
     assert reduce_summary.get("execution_reason_code") == "no_orders"
-    assert reduce_summary.get("execution_reason_human") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    assert reduce_summary.get("execution_reason_human") == "计划未生成对应卖单，原因待核实"
     order_scope = _readout_dict(readout, "order_policy_scope_summary")
     assert _required_int(order_scope.get("seat_count")) == 1
     assert _required_int(order_scope.get("global_count")) == 2

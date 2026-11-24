@@ -9,7 +9,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: trad_app_test
     environment:
       - TESTING=true
       - LOG_LEVEL=DEBUG
@@ -42,7 +41,8 @@ services:
     # 保持容器运行，用于测试执行
     command: tail -f /dev/null
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
+      # Preserve subprocess coverage for pytest and keep the readiness probe outside coverage.
+      test: ["CMD", "env", "-u", "COVERAGE_PROCESS_START", "python", "-c", "import sys; sys.exit(0)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -50,21 +50,18 @@ services:
 
   mongo-test:
     image: mongo:7.0
-    container_name: trad_mongo_test
     logging: *logging_defaults
     environment:
       - MONGO_INITDB_ROOT_USERNAME=admin
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:-testpass123}
       - MONGO_INITDB_DATABASE=trad_test
-    ports:
-      - "27018:27017"  # 使用不同端口避免冲突
     volumes:
       - mongo_test_data:/data/db
       - ./tests/fixtures/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
     networks:
       - test-network
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --username admin --password $${MONGO_ROOT_PASSWORD:-testpass123} --authenticationDatabase admin --eval \"db.adminCommand('ping')\""]
+      test: ["CMD-SHELL", "mongosh --username \"$$MONGO_INITDB_ROOT_USERNAME\" --password \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand('ping')\""]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -72,10 +69,7 @@ services:
 
   redis-test:
     image: redis:7.2-alpine
-    container_name: trad_redis_test
     logging: *logging_defaults
-    ports:
-      - "6380:6379"  # 使用不同端口避免冲突
     volumes:
       - redis_test_data:/data
       - ./tests/fixtures/redis.conf:/usr/local/etc/redis/redis.conf:ro
@@ -92,7 +86,6 @@ services:
   # 测试数据库管理界面（可选）
   mongo-express-test:
     image: mongo-express:1.0.0
-    container_name: trad_mongo_express_test
     environment:
       - ME_CONFIG_MONGODB_ADMINUSERNAME=admin
       - ME_CONFIG_MONGODB_ADMINPASSWORD=${MONGO_ROOT_PASSWORD:-testpass123}
@@ -112,7 +105,6 @@ services:
   # Redis管理界面（可选）
   redis-commander-test:
     image: rediscommander/redis-commander:latest
-    container_name: trad_redis_commander_test
     environment:
       - REDIS_HOSTS=test:redis-test:6379:1
     ports:

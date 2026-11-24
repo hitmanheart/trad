@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
 from share.types import DataType
 from zservices.data.core.download_types import DownloadStatus
+from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 
@@ -21,12 +22,14 @@ def _build_service(
     enable_progress_tracking: bool = False,
     enable_async: bool = False,
 ) -> UnifiedDataDownloadService:
-    return UnifiedDataDownloadService(
-        gap_analysis_service=Mock(),
-        enable_task_management=enable_task_management,
-        enable_progress_tracking=enable_progress_tracking,
-        enable_async=enable_async,
-    )
+    # These tests exercise facade delegation without connecting to a provider.
+    with patch.object(TushareDownloadHandler, "initialize_tushare_loader", return_value=None):
+        return UnifiedDataDownloadService(
+            gap_analysis_service=Mock(),
+            enable_task_management=enable_task_management,
+            enable_progress_tracking=enable_progress_tracking,
+            enable_async=enable_async,
+        )
 
 
 def test_task_management_and_progress_extensions_delegate_to_typed_extensions() -> None:
@@ -80,6 +83,28 @@ def test_missing_extension_raises_clear_runtime_error() -> None:
 
     with pytest.raises(RuntimeError, match="Extension 'task_management' not enabled"):
         service.get_task_status("missing")
+
+
+@pytest.mark.asyncio
+async def test_async_extension_reports_stopped_batch_as_failed() -> None:
+    service = _build_service(enable_async=True)
+
+    def check_cancelled() -> None:
+        raise TimeoutError("scheduler_task_timeout:isolated")
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    with patch.object(service.core, "_download_single_symbol") as download_symbol:
+        result = await service.async_download(
+            DataType.STOCK,
+            symbols,
+            batch_size=2,
+            check_cancelled=check_cancelled,
+        )
+
+    download_symbol.assert_not_called()
+    assert result.status == DownloadStatus.FAILED
+    assert result.completed_symbols == 0
+    assert result.failed_symbols == symbols
 
 
 def test_extension_introspection_remains_string_based_public_api() -> None:

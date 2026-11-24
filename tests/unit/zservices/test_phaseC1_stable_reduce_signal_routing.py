@@ -188,6 +188,77 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
     assert str(diag.get("fallback_mode") or "") == "trader_models"
 
 
+@pytest.mark.parametrize(
+    ("trend_action", "trend_target", "trend_strength", "expected_sources"),
+    [
+        ("sell", 0.0, 0.9, ["stable", "trend"]),
+        ("sell", 0.0, 0.0, ["stable"]),
+        ("hold", 0.05, 0.9, ["stable"]),
+        ("buy", 0.12, 0.9, ["stable"]),
+        ("reduce", 0.02, 0.9, ["stable"]),
+    ],
+)
+def test_team_force_sell_sources_contain_only_explicit_exit_contributors(
+    monkeypatch: pytest.MonkeyPatch,
+    trend_action: str,
+    trend_target: float,
+    trend_strength: float,
+    expected_sources: list[str],
+) -> None:
+    from zservices.trading import trading_plan_generation_service as plan
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_team_signals as team,
+    )
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    symbol = "600111.SH"
+
+    def build(_snapshot: object, *, trader_type: str, **_kwargs: object) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        if trader_type == "stable":
+            action, target, strength = "sell", 0.0, 0.4
+        else:
+            action, target, strength = trend_action, trend_target, trend_strength
+        return {
+            symbol: {
+                "signal_action": action,
+                "target_position": target,
+                "raw_strength": strength,
+                "confidence": strength,
+                "owner_trader": trader_type,
+                "seat_id": trader_type,
+                "has_position": True,
+            },
+        }, {}
+
+    monkeypatch.setattr(plan, "get_unified_data_manager", lambda: None)
+    monkeypatch.setattr(plan, "build_trader_signals_from_stock_selection_snapshot", build)
+    # The facts-only readouts scan separate research artifacts; they do not control order intent.
+    monkeypatch.setattr(team, "_load_team_learned_fields_verify_summary", lambda *_: {})
+    monkeypatch.setattr(team, "_load_team_phase25_verify_summary", lambda **_: {})
+    cfg = plan.TradingPlanGenerationConfig(enable_local_market_data_preflight=False)
+    day = "2026-11-06"
+    signals, _ = plan.build_team_signals_from_trader_models(
+        {"stock_selection_by_trader": {"stable": {"selected_symbols": [symbol]}, "trend": {"selected_symbols": [symbol]}}},
+        as_of_date=day,
+        cfg=cfg,
+    )
+    adjusted, _ = apply_trading_policy(
+        as_of_date=day,
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence=None,
+        portfolio={"cash": 6000.0, "total_value": 10000.0, "positions": {symbol: 0.4}},
+        shares_by_symbol={symbol: 400.0},
+    )
+    for rows in (signals, adjusted):
+        row = rows[symbol]
+        assert row["rank_reason"] == "team_force_sell(owner_sell_signal_preserved)"
+        assert row["signal_action"] == "sell"
+        assert row["target_position"] == 0.0
+        assert row["source_traders"] == expected_sources
+        assert row.get("policy_scope", "seat") == "seat"
+
+
 def test_build_trader_signals_snapshot_preserves_hold_target(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

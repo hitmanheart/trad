@@ -2,7 +2,7 @@
 """
 文件路径：tools/run_ai_data_health_check.py
 文件名：run_ai_data_health_check.py
-文件职责：执行 AI 运维编排使用的事实覆盖审计，并在无并发下载时调用现有有限补缺入口。
+文件职责：执行事实覆盖审计，经既有收件入口请求 scheduler 有界补缺。
 
 本工具不是第二套下载器，也不参与交易、训练或模型裁决。AI 任务只负责触发本工具；
 实际缺口判定和下载仍由现有 coverage service 与 DataDownloadWebService 完成。
@@ -210,7 +210,7 @@ def _health_request_is_retryable_failure(request_id: str) -> bool:
     if not isinstance(tasks, list):
         return False
     return any(
-        isinstance(task, Mapping) and str(task.get("status") or "") == "failed"
+        isinstance(task, Mapping) and task.get("status") == "failed" and task.get("retryable") is not False
         for task in tasks
     )
 
@@ -448,6 +448,81 @@ def _submit_fina_indicator_repair(*, mode: str, period: str) -> dict[str, object
         return {"status": "failed", "period": period, "request_id": request_id, "error": str(exc)}
 
 
+def _submit_required_snapshot_repair(
+    *, end_day: str, max_repair_days: int, allow_initial: bool = True
+) -> dict[str, object]:
+    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        get_task_request_execution_status,
+        submit_task_request,
+    )
+
+    base_id = f"ai-data-health-required-{end_day}-{max_repair_days}d"
+    request_id = base_id
+    for attempt in range(1, MAX_HEALTH_REQUEST_ATTEMPTS + 1):
+        request_id = base_id if attempt == 1 else f"{base_id}-retry{attempt}"
+        state = get_task_request_execution_status(request_id=request_id)
+        if state is None:
+            if attempt == 1 and not allow_initial:
+                return {"status": "not_needed"}
+            break
+        if not state.get("terminal"):
+            return {"status": "already_pending", "request_id": request_id}
+        tasks = state.get("tasks")
+        task = _json_dict(tasks[0]) if isinstance(tasks, list) and len(tasks) == 1 else {}
+        if task.get("status") == "failed":
+            continue
+        if task.get("status") == "completed" or (attempt == 1 and not allow_initial):
+            return {"status": "not_needed", "request_id": request_id}
+        return {"status": "blocked", "request_id": request_id, "reason": "repair_did_not_complete"}
+    else:
+        return {"status": "retry_limit_reached", "request_id": request_id}
+
+    try:
+        submit_task_request(
+            request_type="data_download",
+            payload={
+                "download_mode": "required_snapshot_repair",
+                "date": _iso_day(end_day),
+                "max_repair_days": max_repair_days,
+                "health_request_attempt": attempt,
+            },
+            source="ai:data_health",
+            request_id=request_id,
+        )
+    except FileExistsError:
+        return {"status": "already_pending", "request_id": request_id}
+    return {"status": "submitted", "request_id": request_id}
+
+
+def _reconcile_required_snapshot_repair(
+    *, summary: Mapping[str, object], end_day: str, max_repair_days: int, recent_missing: int
+) -> dict[str, object]:
+    # Use the same five trading days as the producer. The audit cutoff may fall
+    # on a holiday, and a later audit must still see earlier unfinished attempts.
+    current_day = str(summary.get("latest_expected_open_day") or end_day)
+    trailing = summary.get("trailing_expected_open_days")
+    days = [day for day in trailing if isinstance(day, str)] if isinstance(trailing, list) else []
+    current = (current_day, max_repair_days)
+    unresolved: dict[str, object] | None = None
+    for day in days[-5:]:
+        for cap in range(1, 6):
+            if (day, cap) == current:
+                continue
+            prior = _submit_required_snapshot_repair(end_day=day, max_repair_days=cap, allow_initial=False)
+            status = prior.get("status")
+            if status in {"submitted", "already_pending"}:
+                return prior
+            if status != "not_needed" and unresolved is None:
+                unresolved = prior
+
+    repair = _submit_required_snapshot_repair(
+        end_day=current_day, max_repair_days=max_repair_days, allow_initial=recent_missing > 0,
+    )
+    if unresolved is not None and repair.get("status") == "not_needed":
+        return unresolved
+    return repair
+
+
 def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict[str, object]:
     if mode not in {"daily", "weekly"}:
         raise ValueError(f"invalid_mode:{mode}")
@@ -580,26 +655,37 @@ def run(*, mode: str, end_day: str, max_repair_days: int, dry_run: bool) -> dict
             result["period_repair"] = {"status": "not_needed", "period": None, "requests": []}
 
         has_active = active_before.get("has_active_download")
+        if not dry_run and has_active is False and service is not None:
+            has_active = _active_download_status(service).get("has_active_download")
         if dry_run:
             result["status"] = "audited"
             result["repair"] = {"status": "skipped", "reason": "dry_run"}
-        elif has_active is True:
+        elif has_active is not False:
             result["status"] = "deferred"
-            result["repair"] = {"status": "deferred", "reason": "formal_download_active"}
-        elif service is not None:
-            repair = service.repair_recent_required_open_day_snapshot_gaps(
-                end_date=resolved_end_day,
-                lookback_years=0.2,
-                max_repair_days=max(1, min(int(max_repair_days), 5)),
-                force=False,
-                trace_id=f"ai_data_health:{mode}:{resolved_end_day}",
-                write_alerts=True,
-            )
-            result["repair"] = _json_dict(repair)
-            if str(_json_dict(repair).get("status") or "") == "partial":
-                result["status"] = "partial"
+            result["repair"] = {
+                "status": "deferred",
+                "reason": "formal_download_active" if has_active is True else "formal_download_status_unavailable",
+            }
         else:
-            raise RuntimeError("data_health_download_service_unavailable")
+            missing = summary_before.get("missing_required_total")
+            recent_missing = summary_before.get("missing_required_tail5_total")
+            if (
+                audit_before.get("status") != "success"
+                or type(missing) is not int
+                or type(recent_missing) is not int
+            ):
+                result["status"] = "failed"
+                result["repair"] = {"status": "failed", "reason": "required_coverage_unavailable"}
+            else:
+                repair = _reconcile_required_snapshot_repair(
+                    summary=summary_before,
+                    end_day=resolved_end_day,
+                    max_repair_days=max(1, min(int(max_repair_days), 5)),
+                    recent_missing=recent_missing,
+                )
+                result["repair"] = repair
+                if missing > 0 or repair.get("status") != "not_needed":
+                    result["status"] = "partial"
 
         result["finished_at"] = datetime.now(timezone.utc).isoformat()
         if not dry_run:

@@ -6,9 +6,7 @@
 用途（人话）：
 - 把默认/team 计划里的 policy_entry_score（0~1）映射到“未来 N 交易日的扣费后期望收益”，
   为后续自动切换/止盈止损策略提供数字化证据；
-- 只读本地 SSOT，不触网取数；兼容写入路径仍可落盘
-  `runtime_data/score_return_calibration_last.json`（+history），但该全局产物已退役，不得当作当前正式 SSOT。
-  显式隔离输入不等于隔离输出；在 writer 完成单独迁移前，优先使用 `--no-write`，不要把本脚本当作当前正式链。
+- 读取本地证据并打印报告。全局 calibration latest/history 的写入已退役。
 - 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
@@ -16,6 +14,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+from contextlib import redirect_stdout
 
 
 def _parse_args() -> argparse.Namespace:
@@ -39,14 +39,17 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--no-write",
         action="store_true",
-        help="兼容参数：只打印，不写入任何产物（默认已是只读）。",
+        help="兼容参数。校准报告始终只打印。",
     )
     ap.add_argument(
         "--write-legacy-global",
         action="store_true",
-        help="显式写入已退役全局 calibration latest/history；仅兼容迁移使用，默认关闭。",
+        help=argparse.SUPPRESS,
     )
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.write_legacy_global:
+        ap.error("--write-legacy-global 已退役。请移除此参数，读取校准报告输出。")
+    return args
 
 
 def _split_csv(s: str) -> list[str]:
@@ -55,10 +58,16 @@ def _split_csv(s: str) -> list[str]:
 
 def main() -> int:
     args = _parse_args()
-    from zservices.trading.score_return_calibration_service import (
-        ScoreReturnCalibrationInputs,
-        generate_score_return_calibration_report,
-    )
+    # Imports and DI may emit diagnostics. Keep stdout available for the JSON report.
+    with redirect_stdout(sys.stderr):
+        from bootstrap_app_services import register_di_lifecycle_services
+        from zinfra.di.bootstrap import get_container
+        from zservices.trading.score_return_calibration_service import (
+            ScoreReturnCalibrationInputs,
+            generate_score_return_calibration_report,
+        )
+
+        register_di_lifecycle_services(get_container())
 
     inp = ScoreReturnCalibrationInputs(
         offline_eval_history_dir=str(args.offline_eval_history_dir),
@@ -76,10 +85,8 @@ def main() -> int:
         max_age_days=int(args.max_age_days),
     )
 
-    rep = generate_score_return_calibration_report(
-        inputs=inp,
-        write=bool(args.write_legacy_global) and not bool(args.no_write),
-    )
+    with redirect_stdout(sys.stderr):
+        rep = generate_score_return_calibration_report(inputs=inp, write=False)
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0
 

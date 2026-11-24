@@ -77,7 +77,7 @@ def test_leaf_produces_effective_release_identity_before_training(
             runtime_metadata=effective,
         )
         assert gate["allowed"] is False
-        assert gate["reason"] == "formal_challenger_requires_paired_policy_raw_winner"
+        assert gate["reason"] == "formal_challenger_policy_raw_qualification_missing"
     else:
         assert effective["disable_incumbent_continue"] is True
         assert effective["research_only"] is True
@@ -186,6 +186,13 @@ def _isolate_training_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding
+
+    calibration_file = Path("runtime_data/sector_env_model_last.json")
+    calibration_file.parent.mkdir(parents=True, exist_ok=True)
+    calibration_file.write_text('{"calibration":{"heat_strength_high":0.23,"heat_strength_low":-0.19}}', encoding="utf-8")
+    thresholds: list[float] = []
     calls: list[dict[str, object]] = []
 
     def _fake_run(
@@ -198,6 +205,8 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     ) -> dict[str, object]:
         payload = dict(extra_metadata or {})
         payload["market_env_judge"] = market_env_judge
+        thresholds.append(resolve_rl_sector_calibration_binding({})["heat_strength_high"])
+        calibration_file.write_text('{"calibration":{"heat_strength_high":0.31,"heat_strength_low":-0.29}}', encoding="utf-8")
         calls.append(payload)
         idx = len(calls)
         # A concurrent publisher must not change this task's seed2 baseline.
@@ -272,6 +281,8 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     ok = scheduler._execute_rl_training_task(task, "trace-repeat-1")
 
     assert ok is True
+    assert thresholds == [0.23, 0.23]
+    assert resolve_rl_sector_calibration_binding({})["heat_strength_high"] == 0.31
     seeds = [seed if isinstance(seed := item.get("seed"), int) else 0 for item in calls]
     assert seeds == [7, 9]
     assert str(calls[0].get("repeat_selection_mode") or "") == "new_pool"
@@ -775,7 +786,7 @@ def test_policy_raw_oos_handler_reuses_existing_cli_without_training(
     ) is True
     assert len(command_calls) == 1
     command = command_calls[0]
-    assert command[1] == "tools/run_rl_training_from_schedule.py"
+    assert Path(command[1]) == Path(__file__).resolve().parents[3] / "tools" / "run_rl_training_from_schedule.py"
     assert "--execute-oos-recheck" in command
     assert "--mode" not in command
     assert task.metadata["policy_raw_oos_recheck"]["result_path"].endswith(

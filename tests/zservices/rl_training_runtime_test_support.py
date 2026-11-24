@@ -20,6 +20,8 @@ import zservices.training.rl_training_runtime as rl_runtime
 
 from share.contracts.model_version_contracts import (
     POLICY_RAW_EQUAL_SEAT_PER_SEAT_CAPITAL,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_REWARD_MODE_FORMAL,
@@ -260,8 +262,6 @@ def _build_training_runtime_metadata(
         "data_root": str(data_root),
         "universe_symbols": list(universe_symbols),
         "as_of_date": "2026-04-18",
-        "enable_sector_features": False,
-        "enable_cyq_features": False,
         "max_broad_symbols": len(universe_symbols),
         "max_fine_symbols": len(universe_symbols),
         "stage1_timesteps": int(stage1_timesteps),
@@ -271,6 +271,13 @@ def _build_training_runtime_metadata(
         "initial_balance": float(initial_balance),
         "seed": int(seed),
     }
+    explicit_metadata = extra_metadata or {}
+    schema = explicit_metadata.get("observation_schema_version") or explicit_metadata.get("observation_profile")
+    if schema not in (
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+        RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
+    ):
+        metadata.update(enable_sector_features=False, enable_cyq_features=False)
     metadata.update(extra_metadata or {})
     return metadata
 

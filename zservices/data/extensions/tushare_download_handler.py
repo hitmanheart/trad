@@ -533,9 +533,7 @@ class TushareDownloadHandler:
         else:
             return None
 
-        if isinstance(df, pd.DataFrame):
-            return df
-        return pd.DataFrame()
+        return df if isinstance(df, pd.DataFrame) else None
 
     # ========== 具体下载方法 ==========
 
@@ -585,22 +583,18 @@ class TushareDownloadHandler:
     def _download_stock_technical(
         self, symbol: str | None, start_date: str | None, end_date: str | None
     ) -> pd.DataFrame | None:
-        """下载技术指标数据"""
+        """下载技术指标，保留供应商异常与单票空响应的区别。"""
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
         wait = getattr(loader, "_wait_rate_limit", None)
-        try:
-            df = self._call_with_retries(
-                api_name="stk_factor",
-                call=lambda: loader.pro.stk_factor(ts_code=symbol, start_date=start_date, end_date=end_date),
-                wait=wait,
-                log_label=f"stk_factor {symbol}",
-            )
-            return df if df is not None and not df.empty else None
-        except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
-            logger.warning(f"Download stock technical failed for {symbol}: {e}")
-            return None
+        df = self._call_with_retries(
+            api_name="stk_factor",
+            call=lambda: loader.pro.stk_factor(ts_code=symbol, start_date=start_date, end_date=end_date),
+            wait=wait,
+            log_label=f"stk_factor {symbol}",
+        )
+        return df if df is not None and not df.empty else None
 
     def _download_cyq_perf(
         self, symbol: str | None, start_date: str | None, end_date: str | None

@@ -14,6 +14,7 @@ import pytest
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_LOT_CANDIDATE,
+    RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE,
     RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -956,30 +957,34 @@ def test_build_trader_plan_context_rejects_action_mean_init_for_non_explorer() -
         )
 
 
-def test_build_trader_plan_context_keeps_promoted_v11_smoke_research_only() -> None:
-    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE)
-
+@pytest.mark.parametrize(
+    ("trader", "schema", "expected_guard"),
+    [
+        ("trend", RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE, "non_formal_schema_research_only"),
+        ("trend", RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE, None),
+        ("stable", RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE, None),
+    ],
+)
+def test_smoke_plan_respects_trader_schema_lifecycle(
+    trader: str, schema: str, expected_guard: str | None,
+) -> None:
     meta, planned, repeat_plan = _build_trader_plan_context(
-        trader_type="trend",
+        trader_type=trader,
         cfg={"action_space_family": "continuous_target_position"},
-        args=args,
+        args=_build_args(observation_schema_version=schema),
         mode="smoke",
-        batch_id="batch_v11_candidate",
+        batch_id="batch_schema_lifecycle_smoke",
         as_of_date="2026-07-17",
         reuse_selection_map={},
         compare_baseline_map={},
     )
 
-    assert (
-        meta["observation_schema_version"]
-        == RL_OBSERVATION_SCHEMA_VERSION_GLOBAL_MARKET_ENV_CANDIDATE
-    )
-    assert "observation_schema_release_guard" not in meta
-    assert meta["training_release_lane"] == "research_only"
-    assert meta["registry_write_enabled"] is False
-    assert meta["disable_incumbent_continue"] is True
-    assert planned["meta"]["training_release_lane"] == "research_only"
-    assert repeat_plan[0]["extra_metadata"]["training_release_lane"] == "research_only"
+    for binding in (meta, planned["meta"], repeat_plan[0]["extra_metadata"]):
+        assert binding["observation_schema_version"] == schema
+        assert binding.get("observation_schema_release_guard") == expected_guard
+        assert binding["training_release_lane"] == "research_only"
+        assert binding["registry_write_enabled"] is False
+        assert binding["disable_incumbent_continue"] is True
 
 
 @pytest.mark.parametrize("schema", [RL_OBSERVATION_SCHEMA_VERSION_HOLDING_AGE_CANDIDATE,
@@ -1436,6 +1441,43 @@ def test_build_training_preflight_treats_stale_plans_as_advisory_for_explicit_sn
     assert refresh_calls["plan"] is False
     assert plan_check["blocked"] is False
     assert plan_check["reason"] == ""
+
+
+def test_batch_market_env_preflight_checks_explicit_and_default_versions_separately(monkeypatch) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def read_cache(
+        *, index_symbols: list[str], as_of_date: str, required_start_date: str | None,
+        model_version_id: str = "",
+    ) -> dict[str, object]:
+        assert as_of_date == "2026-11-17"
+        assert required_start_date
+        calls.append((model_version_id, index_symbols))
+        return {
+            "pit_model_version_id": model_version_id or "latest_pit",
+            "ready": not model_version_id,
+            "success": not model_version_id,
+        }
+
+    monkeypatch.setattr(mod, "ensure_pit_market_env_daily_facts_ready", read_cache)
+    _, facts = mod._inspect_batch_market_env_cache(
+        schedule={
+            "trend": {"market_env_index_symbol": "000001.SH", "market_env_model_version_id": "frozen_v1"},
+            "stable": {"market_env_index_symbol": "000300.SH"},
+        },
+        traders=["trend", "stable"],
+        as_of_date="2026-11-17",
+    )
+
+    assert calls == [("frozen_v1", ["000001.SH"]), ("", ["000300.SH"])]
+    assert facts["status"] == "attention"
+    assert facts["ready"] is False
+    by_trader = facts["by_trader"]
+    assert isinstance(by_trader, dict)
+    assert by_trader["trend"]["pit_model_version_id"] == "frozen_v1"
+    assert by_trader["stable"]["pit_model_version_id"] == "latest_pit"
 
 
 def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_design(

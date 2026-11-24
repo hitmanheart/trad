@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
+from tests.zservices.rl_training_runtime_test_support import _prepare_training_runtime_fixture
 from zservices.training.rl_training_runtime import _split_broad_symbols_for_training, run_scheduled_trader_rl_training_job
 
 RL_TRAINING_HOLDOUT_CALLBACK_EXCEPTIONS = (
@@ -146,48 +148,20 @@ def test_split_broad_symbols_for_training_keeps_semantics_but_centralizes_logic(
     assert set(out["holdout_symbols"]).isdisjoint(set(out["broad_train_symbols"]))
 
 
-def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
-    dates = pd.date_range("2025-01-01", periods=int(n), freq="D")
-    close = pd.Series(range(10, 10 + int(n)), index=dates, dtype=float)
-    df = pd.DataFrame(
-        {
-            "symbol": symbol,
-            "date": dates.date.astype(str),
-            "open": close * 1.0,
-            "high": close * 1.01,
-            "low": close * 0.99,
-            "close": close,
-            "volume": 1000.0,
-            "amount": 1000.0,
-        }
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(path, index=False)
-
-
-def test_holdout_split_recorded_in_manifest(tmp_path: Path, monkeypatch) -> None:
+def test_holdout_split_recorded_in_manifest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Manifest selection must record holdout_count and broad_train_count."""
     _install_fast_training_stub(monkeypatch)
     _install_fast_eval_flow_stub(monkeypatch, tmp_path)
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
     monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "rl_training_prepared_cache"))
+    monkeypatch.chdir(tmp_path)
 
     # Need enough symbols for a meaningful holdout split (20% of 10 = 2)
-    symbols = [f"{i:06d}.SZ" for i in range(1, 11)]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    cand = {
-        "request": {
-            "as_of_date": "2025-08-01",
-            "trader_types": ["stable"],
-        },
-        "candidate_symbols_by_trader": {"stable": symbols},
-    }
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        json.dumps(cand) + "\n", encoding="utf-8"
+    holdout_universe = [f"{i:06d}.SZ" for i in range(1, 11)]
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        symbols=holdout_universe,
+        candidate_symbols_by_trader={"stable": holdout_universe},
+        candidate_snapshot_as_of_date="2025-08-01",
     )
 
     res = run_scheduled_trader_rl_training_job(

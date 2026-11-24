@@ -4,6 +4,8 @@
 定义所有数据类型的下载策略、API配置等
 """
 
+from collections.abc import Set
+
 from share.types import DataType
 
 # 指数日线：默认维护的指数列表（小集合，允许按 ts_code 下载与双存储维护）。
@@ -30,7 +32,6 @@ INDEX_MINUTE_30M_SYMBOLS = [
 DAILY_UPDATE_DATA_TYPES = [
     DataType.STOCK,  # 股票日线
     DataType.STOCK_FUNDAMENTAL,  # 股票基本面
-    DataType.STOCK_TECHNICAL,  # 技术指标（候选/selector/watchlist/RL 有界范围）
     DataType.SHARE_CAPITAL,  # 股本/市值/估值（复用 daily_basic 快照派生）
     DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
     DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
@@ -46,6 +47,11 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.MARGIN,  # 融资融券（margin_detail 个股级别；现役 LGBM selector 可选特征，日更仍非阻塞）
     DataType.CYQ_PERF,  # 筹码分布表现（当前按基础股票池做当日增量更新，不走全市场）
 ]
+
+def is_full_daily_download_scope(selected: Set[str], default: Set[str]) -> bool:
+    """识别当前默认清单及仍含逐股技术指标的旧全量请求。"""
+    return selected == default or selected == default | {DataType.STOCK_TECHNICAL.value}
+
 
 # 默认日更中允许"下载失败但不阻断正式交易计划"的 facts-only/shadow 数据。
 # margin_detail 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；

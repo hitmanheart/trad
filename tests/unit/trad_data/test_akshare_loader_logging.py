@@ -55,7 +55,7 @@ def test_fetch_stock_data_logs_parameterized_error() -> None:
     error = ValueError("hist failed")
 
     with (
-        patch("akshare.stock_zh_a_hist", side_effect=error),
+        patch("trad_data.sources.akshare.akshare_loader._stock_history", side_effect=error),
         patch("trad_data.sources.akshare.akshare_loader.logger.error") as mock_error,
     ):
         out = loader.fetch_stock_data("000001.SZ")

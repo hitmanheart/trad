@@ -12,7 +12,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess
 import time
 import uuid
@@ -23,6 +25,8 @@ from datetime import date as _date, datetime, timezone
 from pathlib import Path
 from typing import SupportsIndex, SupportsInt
 
+from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+from share.contracts.unified_storage_layout import get_daily_snapshot_path_spec
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
@@ -99,11 +103,15 @@ def read_snapshot_generation_marker(*, unified_root: Path) -> JsonDict:
             "status": "invalid",
             "schema_version": "trad_data_snapshot_generation_v1",
         }
+    status = payload.get("status")
+    schema_version = payload.get("schema_version")
+    generation_id = payload.get("generation_id")
+    required_end_ymd = payload.get("required_end_ymd")
     return {
-        "status": str(payload.get("status") or "invalid"),
-        "schema_version": str(payload.get("schema_version") or ""),
-        "generation_id": str(payload.get("generation_id") or ""),
-        "required_end_ymd": str(payload.get("required_end_ymd") or ""),
+        "status": status if isinstance(status, str) and status else "invalid",
+        "schema_version": schema_version if isinstance(schema_version, str) else "",
+        "generation_id": generation_id if isinstance(generation_id, str) else "",
+        "required_end_ymd": required_end_ymd if isinstance(required_end_ymd, str) else "",
     }
 
 
@@ -305,15 +313,40 @@ def _iso_to_ymd(iso_date: str) -> str:
     return _date.fromisoformat(str(iso_date)).isoformat().replace("-", "")
 
 
-def _find_latest_dated_snapshot_ymd(*, daily_dir: Path, suffix: str) -> str:
-    if not daily_dir.exists():
-        return ""
-    best = ""
-    for item in daily_dir.glob(f"*{suffix}"):
-        prefix = item.name.split("_", 1)[0]
-        if len(prefix) == 8 and prefix.isdigit() and prefix > best:
-            best = prefix
-    return best
+_STOCK_DAILY_SOURCE = (Path("raw/stock/stock_daily/daily"), "_stock_daily.csv")
+_INDEX_DAILY_SOURCE = (Path("raw/index/daily"), "_index_daily.csv")
+
+
+def has_snapshot_daily_market_files(*, unified_root: Path, trade_date: str) -> bool:
+    """Check both nonempty exact-day files without scanning snapshot history."""
+    return _has_nonempty_daily_market_files(unified_root=unified_root, ymd=_iso_to_ymd(trade_date))
+
+
+def _has_nonempty_daily_market_files(*, unified_root: Path, ymd: str) -> bool:
+    if not ymd:
+        return False
+    for directory, suffix in (_STOCK_DAILY_SOURCE, _INDEX_DAILY_SOURCE):
+        try:
+            file_stat = (unified_root / directory / f"{ymd}{suffix}").stat()
+        except OSError:
+            return False
+        if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size == 0:
+            return False
+    return True
+
+
+def _dated_snapshot_days(*, daily_dir: Path, suffix: str) -> set[str]:
+    if not daily_dir.is_dir():
+        return set()
+    days: set[str] = set()
+    with os.scandir(daily_dir) as entries:
+        for entry in entries:
+            if not entry.name.endswith(suffix):
+                continue
+            day = entry.name.removesuffix(suffix)
+            if len(day) == 8 and day.isascii() and day.isdigit() and entry.is_file():
+                days.add(day)
+    return days
 
 
 def _collect_trading_calendar_diag(*, unified_root: Path) -> JsonDict:
@@ -394,11 +427,15 @@ def _collect_global_versioned_snapshot_diag(
 
 
 def collect_unified_data_latest_dates(*, unified_root: Path) -> JsonDict:
-    stock_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
-    index_daily_dir = unified_root / "raw" / "index" / "daily"
-    stock_latest = _find_latest_dated_snapshot_ymd(daily_dir=stock_daily_dir, suffix="_stock_daily.csv")
-    index_latest = _find_latest_dated_snapshot_ymd(daily_dir=index_daily_dir, suffix="_index_daily.csv")
-    common_latest = min([x for x in [stock_latest, index_latest] if x], default="")
+    stock_directory, stock_suffix = _STOCK_DAILY_SOURCE
+    index_directory, index_suffix = _INDEX_DAILY_SOURCE
+    stock_daily_dir = unified_root / stock_directory
+    index_daily_dir = unified_root / index_directory
+    stock_days = _dated_snapshot_days(daily_dir=stock_daily_dir, suffix=stock_suffix)
+    index_days = _dated_snapshot_days(daily_dir=index_daily_dir, suffix=index_suffix)
+    stock_latest = max(stock_days, default="")
+    index_latest = max(index_days, default="")
+    common_days = stock_days & index_days
     return {
         "unified_root": str(unified_root.as_posix()),
         "exists": bool(unified_root.exists()),
@@ -425,7 +462,7 @@ def collect_unified_data_latest_dates(*, unified_root: Path) -> JsonDict:
             ),
         },
         "trading_calendar": _collect_trading_calendar_diag(unified_root=unified_root),
-        "latest_common_trade_date": common_latest,
+        "latest_common_trade_date": max(common_days, default=""),
     }
 
 
@@ -437,12 +474,34 @@ def _resolve_required_end_ymd(*, required_end_date: str | None, host_diag: JsonD
     return common_latest
 
 
-def _is_ready_for_end_ymd(*, diag: JsonDict, required_end_ymd: str) -> bool:
-    if not required_end_ymd:
-        return False
-    stock_latest = str(_json_dict(diag.get("stock_daily")).get("latest_trade_date") or "").strip()
-    index_latest = str(_json_dict(diag.get("index_daily")).get("latest_trade_date") or "").strip()
-    return bool(stock_latest) and bool(index_latest) and stock_latest >= required_end_ymd and index_latest >= required_end_ymd
+def _published_snapshot_generation_id(*, snapshot_root: Path, status: JsonDict) -> str | None:
+    """Return the published generation that passed the coverage check."""
+    if not status.get("snapshot_ready"):
+        return None
+    marker = read_snapshot_generation_marker(unified_root=snapshot_root)
+    generation_id = marker.get("generation_id")
+    coverage = marker.get("required_end_ymd")
+    required = status.get("required_end_ymd")
+    if (
+        marker.get("schema_version") != "trad_data_snapshot_generation_v1"
+        or marker.get("status") != "ready"
+        or not isinstance(generation_id, str)
+        or not generation_id.strip()
+        or not isinstance(coverage, str)
+        or not isinstance(required, str)
+    ):
+        return None
+    try:
+        if coverage == _iso_to_ymd(coverage) and coverage >= required:
+            return generation_id
+    except ValueError:
+        return None
+    return None
+
+
+def published_snapshot_covers(*, snapshot_root: Path, status: JsonDict) -> bool:
+    """Check the published generation against an existing coverage diagnostic."""
+    return _published_snapshot_generation_id(snapshot_root=snapshot_root, status=status) is not None
 
 
 def _is_trading_calendar_ready(*, diag: JsonDict, required_end_ymd: str) -> bool:
@@ -469,7 +528,25 @@ def _is_trading_calendar_in_sync(*, host_diag: JsonDict, snapshot_diag: JsonDict
     )
 
 
-def _are_sector_global_snapshots_in_sync(*, host_diag: JsonDict, snapshot_diag: JsonDict) -> bool:
+def _sector_publications(*, unified_root: Path, source_name: str) -> dict[str, tuple[object, JsonDict]]:
+    """Compare publication records without treating refreshed statistics as a data change."""
+    metadata_path = unified_root / "metadata" / f"{source_name}.meta.json"
+    try:
+        metadata = _json_dict(json.loads(metadata_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return {}
+    publications: dict[str, tuple[object, JsonDict]] = {}
+    for version, value in _json_dict(metadata.get("version_index")).items():
+        entry = _json_dict(value)
+        publication = _json_dict(entry.get("snapshot_publication"))
+        if publication:
+            publications[version] = (entry.get("file_path"), publication)
+    return publications
+
+
+def _are_sector_global_snapshots_in_sync(
+    *, host_root: Path, snapshot_root: Path, host_diag: JsonDict, snapshot_diag: JsonDict
+) -> bool:
     host_sector = _json_dict(host_diag.get("sector_global_snapshots"))
     snapshot_sector = _json_dict(snapshot_diag.get("sector_global_snapshots"))
     for source_name in ("ths_index", "ths_member"):
@@ -485,6 +562,45 @@ def _are_sector_global_snapshots_in_sync(*, host_diag: JsonDict, snapshot_diag: 
             return False
         if _int_or_zero(host_item.get("size_bytes")) != _int_or_zero(snapshot_item.get("size_bytes")):
             return False
+        if _sector_publications(unified_root=host_root, source_name=source_name) != (
+            _sector_publications(unified_root=snapshot_root, source_name=source_name)
+        ):
+            return False
+        relative_path = Path("raw", "sector", source_name, host_filename)
+        try:
+            if _sha256_file(host_root / relative_path) != _sha256_file(snapshot_root / relative_path):
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _target_day_files_in_sync(*, host_root: Path, snapshot_root: Path, ymd: str) -> bool:
+    """Compare available SSOT daily inputs without scanning historical files."""
+    if host_root == snapshot_root:
+        return True
+    for data_type in DAILY_UPDATE_DATA_TYPES:
+        spec = get_daily_snapshot_path_spec(data_type)
+        if spec is None:
+            continue
+        directory, template = spec
+        relative_path = Path("raw") / directory / template.format(trade_date=ymd)
+        source = host_root / relative_path
+        try:
+            source_stat = source.stat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(source_stat.st_mode) or not source_stat.st_size:
+            continue
+        target = snapshot_root / relative_path
+        try:
+            target_stat = target.stat()
+            if not stat.S_ISREG(target_stat.st_mode) or target_stat.st_size != source_stat.st_size:
+                return False
+            if _sha256_file(source) != _sha256_file(target):
+                return False
+        except FileNotFoundError:
+            return False
     return True
 
 
@@ -498,12 +614,14 @@ def build_snapshot_status(
     host_diag = collect_unified_data_latest_dates(unified_root=host_root)
     snapshot_diag = collect_unified_data_latest_dates(unified_root=snapshot_root)
     required_end_ymd = _resolve_required_end_ymd(required_end_date=required_end_date, host_diag=host_diag)
-    host_market_ready = _is_ready_for_end_ymd(diag=host_diag, required_end_ymd=required_end_ymd) if required_end_ymd else False
-    snapshot_market_ready = _is_ready_for_end_ymd(diag=snapshot_diag, required_end_ymd=required_end_ymd) if required_end_ymd else False
+    host_market_ready = _has_nonempty_daily_market_files(unified_root=host_root, ymd=required_end_ymd)
+    snapshot_market_ready = _has_nonempty_daily_market_files(unified_root=snapshot_root, ymd=required_end_ymd)
     host_calendar_ready = _is_trading_calendar_ready(diag=host_diag, required_end_ymd=required_end_ymd)
     snapshot_calendar_ready = _is_trading_calendar_ready(diag=snapshot_diag, required_end_ymd=required_end_ymd)
     calendar_in_sync = _is_trading_calendar_in_sync(host_diag=host_diag, snapshot_diag=snapshot_diag)
     sector_global_snapshots_in_sync = _are_sector_global_snapshots_in_sync(
+        host_root=host_root,
+        snapshot_root=snapshot_root,
         host_diag=host_diag,
         snapshot_diag=snapshot_diag,
     )
@@ -513,6 +631,11 @@ def build_snapshot_status(
         and bool(snapshot_calendar_ready)
         and bool(calendar_in_sync)
         and bool(sector_global_snapshots_in_sync)
+        and _target_day_files_in_sync(
+            host_root=host_root,
+            snapshot_root=snapshot_root,
+            ymd=required_end_ymd,
+        )
     )
     return {
         "generated_at_utc": _utc_now_iso_z(),
@@ -529,8 +652,8 @@ def build_snapshot_status(
         "sector_global_snapshots_in_sync": bool(sector_global_snapshots_in_sync),
         "host_ready": bool(host_ready),
         "snapshot_ready": bool(snapshot_ready),
-        "status": "ready" if snapshot_ready else "host_not_ready" if required_end_ymd and not host_ready else "stale",
-        "note": "数据层快照状态：host 指宿主机 SSOT，snapshot 指 Docker 快照卷；ready 同时要求行情、交易日历及 ths_index/ths_member 全量维表与 host 同步。",
+        "status": "ready" if snapshot_ready else "stale" if host_ready else "host_not_ready",
+        "note": "ready 要求目标日行情、交易日历和板块维表就绪，并与 host 已有的目标日日更文件一致。",
     }
 
 
@@ -613,14 +736,38 @@ def refresh_unified_snapshot(
     snapshot_root: Path = SNAPSHOT_UNIFIED_ROOT,
     required_end_date: str | None = None,
     refresh_reason: str,
+    force_refresh: bool = True,
 ) -> JsonDict:
-    receipt_id = f"{int(time.time())}_{int(time.time_ns() % 1000000):06d}"
+    source_path = source_root.resolve()
+    destination_path = snapshot_root.resolve()
+    if (
+        source_path.is_relative_to(destination_path)
+        or destination_path.is_relative_to(source_path)
+        or (source_path.exists() and destination_path.exists() and source_path.samefile(destination_path))
+    ):
+        out: JsonDict = {
+            "status": "overlapping_snapshot_paths",
+            "required_end_date": str(required_end_date or ""),
+            "refresh_reason": str(refresh_reason),
+        }
+        _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+        return out
+
     pre_status = build_snapshot_status(
         host_root=source_root,
         snapshot_root=snapshot_root,
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
+    # A concurrent writer may have published this window before we got the lock.
+    if not force_refresh:
+        generation_id = _published_snapshot_generation_id(snapshot_root=snapshot_root, status=pre_status)
+        if generation_id is not None:
+            out = {**pre_status, "status": "ready", "generation_id": generation_id}
+            _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+            return out
+
+    receipt_id = f"{int(time.time())}_{int(time.time_ns() % 1000000):06d}"
     required_end_ymd = str(pre_status.get("required_end_ymd") or "")
     if not source_root.exists():
         out = {
@@ -652,6 +799,10 @@ def refresh_unified_snapshot(
             payload={"status": "snapshot_root_not_found", "snapshot_root": str(snapshot_root.as_posix()), "required_end_ymd": required_end_ymd},
         )
         return out
+    if not pre_status.get("host_ready"):
+        out = {**pre_status, "status": "host_not_ready"}
+        _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+        return out
 
     best_effort_write_run_receipt(
         tool="trad_data_unified_snapshot_refresh",
@@ -676,14 +827,14 @@ def refresh_unified_snapshot(
 
     started = time.time()
     generation_marker = snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME
+    # Only this publisher may create the destination's generation marker.
+    source_entries = sorted(
+        path.as_posix() for path in source_root.iterdir() if path.name != SNAPSHOT_GENERATION_MARKER_NAME
+    )
     # Revoke the old identity before the first mutation, including a partial wipe.
     generation_marker.unlink(missing_ok=True)
-    try:
-        wipe_diag = _wipe_dir_contents(snapshot_root)
-        subprocess.run(["sh", "-lc", f"cp -a {source_root.as_posix()}/. {snapshot_root.as_posix()}/"], check=True)
-    finally:
-        # A failed copy must not publish a ready marker carried by the live source.
-        generation_marker.unlink(missing_ok=True)
+    wipe_diag = _wipe_dir_contents(snapshot_root)
+    subprocess.run(["cp", "-a", "--", *source_entries, snapshot_root.as_posix()], check=True)
     elapsed = float(time.time() - started)
     post_status = build_snapshot_status(
         host_root=source_root,
@@ -691,7 +842,14 @@ def refresh_unified_snapshot(
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
-    if bool(post_status.get("snapshot_ready")):
+    snapshot_ready = bool(post_status.get("snapshot_ready"))
+    if snapshot_ready:
+        snapshot_diag = _json_dict(post_status.get("snapshot"))
+        calendar_diag = _json_dict(snapshot_diag.get("trading_calendar"))
+        coverage_end_ymd = min(
+            str(snapshot_diag.get("latest_common_trade_date") or ""),
+            str(calendar_diag.get("max_trade_date") or ""),
+        )
         _write_json(
             generation_marker,
             {
@@ -699,7 +857,7 @@ def refresh_unified_snapshot(
                 "status": "ready",
                 "generation_id": receipt_id,
                 "generated_at": _utc_now_iso_z(),
-                "required_end_ymd": required_end_ymd,
+                "required_end_ymd": coverage_end_ymd,
                 "source_latest_stock_daily_ymd": str(
                     _json_dict(
                         _json_dict(post_status.get("host")).get("stock_daily")
@@ -717,11 +875,13 @@ def refresh_unified_snapshot(
         )
     out = {
         **dict(post_status),
-        "status": "ready_after_refresh" if bool(post_status.get("snapshot_ready")) else "stale_after_refresh",
+        "status": "ready_after_refresh" if snapshot_ready else "stale_after_refresh",
         "receipt_id": receipt_id,
         "elapsed_sec": round(elapsed, 3),
         "wipe": dict(wipe_diag),
     }
+    if snapshot_ready:
+        out["generation_id"] = receipt_id
     _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
     best_effort_write_run_receipt(
         tool="trad_data_unified_snapshot_refresh",
@@ -775,12 +935,16 @@ def ensure_snapshot_ready(
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
-    generation_marker = snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME
-    if bool(status.get("snapshot_ready")) and not generation_marker.is_file():
+    generation_id = _published_snapshot_generation_id(snapshot_root=snapshot_root, status=status)
+    if bool(status.get("snapshot_ready")) and generation_id is None:
         # Coverage can survive a failed partial wipe; only a published generation is ready.
-        status = {**dict(status), "snapshot_ready": False, "status": "stale"}
-    if bool(status.get("snapshot_ready")) and not force_refresh:
-        out = {**dict(status), "status": "ready"}
+        status = {
+            **status,
+            "snapshot_ready": False,
+            "status": "stale" if status.get("host_ready") else "host_not_ready",
+        }
+    if generation_id is not None and not force_refresh:
+        out = {**dict(status), "status": "ready", "generation_id": generation_id}
         _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
         return out
     if str(status.get("status") or "") == "host_not_ready":
@@ -802,6 +966,11 @@ def ensure_snapshot_ready(
 
     lock = try_acquire_process_lock(path=SNAPSHOT_REFRESH_LOCK_PATH)
     if lock is None:
+        if force_refresh:
+            # The current marker cannot prove a forced refresh copied new content.
+            out = {**dict(status), "status": "refresh_lock_busy"}
+            _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
+            return out
         deadline = time.time() + max(int(wait_timeout_seconds), 1)
         while time.time() < deadline:
             time.sleep(max(float(wait_poll_seconds), 0.2))
@@ -811,8 +980,9 @@ def ensure_snapshot_ready(
                 required_end_date=required_end_date,
                 refresh_reason=refresh_reason,
             )
-            if bool(polled.get("snapshot_ready")) and generation_marker.is_file():
-                out = {**dict(polled), "status": "ready_after_wait"}
+            generation_id = _published_snapshot_generation_id(snapshot_root=snapshot_root, status=polled)
+            if generation_id is not None:
+                out = {**dict(polled), "status": "ready_after_wait", "generation_id": generation_id}
                 _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
                 return out
         out = {
@@ -839,6 +1009,7 @@ def ensure_snapshot_ready(
             snapshot_root=snapshot_root,
             required_end_date=required_end_date,
             refresh_reason=refresh_reason,
+            force_refresh=force_refresh,
         )
         return dict(refreshed)
     except (RuntimeError, OSError, TypeError, ValueError, subprocess.CalledProcessError) as exc:
@@ -880,5 +1051,6 @@ __all__ = [
     "collect_unified_data_latest_dates",
     "ensure_snapshot_ready",
     "hold_unified_snapshot_read_lease",
+    "published_snapshot_covers",
     "refresh_unified_snapshot",
 ]

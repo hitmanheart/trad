@@ -1,5 +1,6 @@
-"""统一数据下载器
-提供统一的数据下载接口，支持多种数据源的下载和处理。
+"""旧通用下载接口，已弃用并保留以兼容现有调用。
+
+正式行情下载与缺口修复使用 zservices.data.download_facade.DataDownloadFacade。
 """
 
 from abc import ABC, abstractmethod

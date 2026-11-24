@@ -125,7 +125,7 @@ def _compute_local_volatility_evidence(
         try:
             close = pd.to_numeric(df["close"], errors="coerce").astype("float64")
             rets = close.pct_change().dropna()
-            rets = rets[rets.replace([float("inf"), float("-inf")], pd.NA).notna()]
+            rets = rets.replace([float("inf"), float("-inf")], float("nan")).dropna()
             n = int(len(rets))
             obs_by_symbol[str(sym)] = n
             if n < int(min_return_obs):

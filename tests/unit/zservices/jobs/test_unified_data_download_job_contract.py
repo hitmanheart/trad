@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pandas as pd
+import pytest
 
 from zservices.jobs import unified_data_download_job as job
 
@@ -84,7 +85,9 @@ def test_execute_daily_data_update_returns_no_gap_payload(monkeypatch) -> None:
                 "total_gaps": "0",
                 "total_estimated_time_minutes": "0.0",
             },
-            "analysis_results": {},
+            "analysis_results": {
+                "stock": SimpleNamespace(gaps=[], total_gaps=0, total_symbols=1),
+            },
         },
     )
     status_updates: list[dict[str, object]] = []
@@ -150,8 +153,22 @@ def test_execute_daily_data_update_closes_mongodb_task_when_analysis_fails(monke
     ]
 
 
-def test_execute_daily_data_update_marks_analysis_failure_as_incomplete(monkeypatch) -> None:
+@pytest.mark.parametrize("total_gaps", [0, 1])
+def test_execute_daily_data_update_marks_analysis_failure_as_incomplete(
+    monkeypatch: pytest.MonkeyPatch, total_gaps: int
+) -> None:
     """缺口分析未能给出可执行结果时，不能伪装成成功下载。"""
+    analysis_results: dict[str, object] = {
+        "stock": {"error": "provider unavailable", "success": False, "total_gaps": 0},
+    }
+    incomplete_types = ["stock"]
+    if total_gaps:
+        analysis_results["index"] = SimpleNamespace(
+            gaps=[SimpleNamespace(metadata={"status": "metadata_unavailable"})],
+            total_gaps=1,
+            total_symbols=1,
+        )
+        incomplete_types = ["index", "stock"]
     monkeypatch.setattr(job.audit_logger, "log", lambda **kwargs: None)
     monkeypatch.setattr(job, "_load_symbol_universe", lambda trace_id: (["000001.SZ"], ["000001.SH"]))
     monkeypatch.setattr(
@@ -159,11 +176,13 @@ def test_execute_daily_data_update_marks_analysis_failure_as_incomplete(monkeypa
         "_run_gap_analysis",
         lambda **kwargs: {
             "success": True,
-            "summary": {"total_gaps": "1", "total_estimated_time_minutes": "1.0"},
-            "analysis_results": {
-                "stock": {"error": "provider unavailable", "success": False},
-            },
+            "summary": {"total_gaps": total_gaps, "total_estimated_time_minutes": 0.0},
+            "analysis_results": analysis_results,
         },
+    )
+    download_core = Mock(side_effect=AssertionError("no confirmed gaps to download"))
+    monkeypatch.setattr(
+        "zservices.data.core.unified_download_core.UnifiedDataDownloadCore", download_core
     )
     status_updates: list[dict[str, object]] = []
     monkeypatch.setattr(
@@ -182,10 +201,20 @@ def test_execute_daily_data_update_marks_analysis_failure_as_incomplete(monkeypa
     assert isinstance(download, dict)
     summary = download.get("summary")
     assert isinstance(summary, dict)
-    assert summary.get("total_failed") == 1
+    assert summary.get("total_failed") == len(incomplete_types)
+    assert summary.get("incomplete_types") == incomplete_types
+    details = download.get("details")
+    assert isinstance(details, dict)
+    assert details.get("stock") == {
+        "success": False,
+        "skipped": True,
+        "reason": "analysis_failed",
+        "error": "provider unavailable",
+    }
     assert status_updates[-1]["status"] == "failed"
-    assert "failed_items=1" in str(status_updates[-1]["error"])
-    assert "incomplete_types=stock" in str(status_updates[-1]["error"])
+    assert f"failed_items={len(incomplete_types)}" in str(status_updates[-1]["error"])
+    assert f"incomplete_types={','.join(incomplete_types)}" in str(status_updates[-1]["error"])
+    download_core.assert_not_called()
 
 
 def test_execute_daily_data_update_detects_failed_result_without_failed_symbols(monkeypatch) -> None:

@@ -49,11 +49,6 @@ def _patch_offline_eval_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         "get_calendar_service",
         lambda: _DummyCalendarService(["2026-01-01", "2026-01-02", "2026-01-03"]),
     )
-    monkeypatch.setattr(
-        svc,
-        "_resolve_cost_model_for_report",
-        lambda **kwargs: type("CostModel", (), {"commission": 0.0, "slippage": 0.0, "source": "test"})(),
-    )
     monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
     monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (list(kwargs["universe"]), []))
     monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *args, **kwargs: object())
@@ -118,6 +113,8 @@ def test_offline_eval_pandera_warning_is_readonly(
         trader_types=["explorer"],
         horizons=[3],
         index_symbol=None,
+        commission=0.0,
+        slippage=0.0,
         write=False,
     )
 
@@ -153,6 +150,8 @@ def test_offline_eval_can_disable_pandera_per_call(
         trader_types=["explorer"],
         horizons=[3],
         index_symbol=None,
+        commission=0.0,
+        slippage=0.0,
         write=False,
         pandera_enabled=False,
     )
@@ -199,6 +198,8 @@ def test_offline_eval_can_fail_fast_on_pandera_error(
             trader_types=["explorer"],
             horizons=[3],
             index_symbol=None,
+            commission=0.0,
+            slippage=0.0,
             write=False,
             pandera_strictness="fail-fast",
         )

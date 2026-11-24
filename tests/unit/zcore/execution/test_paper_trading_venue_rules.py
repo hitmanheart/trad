@@ -333,26 +333,47 @@ def test_buy_fill_never_exceeds_cash_or_requested_lot_quantity(
     assert venue.portfolio.get_cash() + order.executed_quantity * price == pytest.approx(initial_cash)
 
 
-@given(
-    sellable_lots=st.integers(min_value=0, max_value=20),
-    locked_lots=st.integers(min_value=1, max_value=20),
-    requested_lots=st.integers(min_value=1, max_value=40),
+@pytest.mark.parametrize(
+    ("sellable_lots", "locked_lots", "requested_lots", "expected_status", "expected_rejection"),
+    [
+        pytest.param(3, 2, 1, OrderStatus.FILLED, None, id="partial-sellable-position"),
+        pytest.param(3, 2, 3, OrderStatus.FILLED, None, id="all-sellable-position"),
+        pytest.param(
+            3, 2, 4, OrderStatus.REJECTED,
+            "T+1 rule violation: shares bought today cannot be sold today",
+            id="one-lot-above-sellable",
+        ),
+        pytest.param(
+            3, 2, 5, OrderStatus.REJECTED,
+            "T+1 rule violation: shares bought today cannot be sold today",
+            id="all-position-includes-locked-lots",
+        ),
+        pytest.param(
+            0, 2, 1, OrderStatus.REJECTED,
+            "T+1 rule violation: shares bought today cannot be sold today",
+            id="only-locked-position",
+        ),
+        pytest.param(3, 2, 6, OrderStatus.REJECTED, "Insufficient position", id="one-lot-above-total"),
+        pytest.param(0, 2, 3, OrderStatus.REJECTED, "Insufficient position", id="only-locked-and-above-total"),
+    ],
 )
 def test_t1_rule_never_consumes_locked_same_day_lots(
     sellable_lots: int,
     locked_lots: int,
     requested_lots: int,
+    expected_status: OrderStatus,
+    expected_rejection: str | None,
 ) -> None:
     """卖单只能消费前一交易日已可卖仓位，不能穿透当日锁定 lot。"""
     venue = PaperTradingVenue(name="property-t1", config={"initial_capital": 100_000.0})
-    now = datetime(2026, 1, 3, 9, 30)
+    now = datetime(2026, 1, 5, 9, 30)
     venue.set_time(now)
     if sellable_lots:
         venue.portfolio.add_position_lot(
             asset_id="000001.SZ",
             quantity=float(sellable_lots * 100),
             cost_price=10.0,
-            purchase_date=date(2026, 1, 2),
+            purchase_date=date(2025, 12, 31),
         )
     venue.portfolio.add_position_lot(
         asset_id="000001.SZ",
@@ -363,22 +384,26 @@ def test_t1_rule_never_consumes_locked_same_day_lots(
     requested_quantity = float(requested_lots * 100)
     total_before = venue.portfolio.get_total_position("000001.SZ")
 
-    order_id = venue.send_order(_mk_order(symbol="000001.SZ", qty=requested_quantity, price=10.0, side="sell"))
+    sell_order = PaperTradingOrder(
+        asset_id="000001.SZ",
+        quantity=requested_quantity,
+        limit_price=10.0,
+        order_type="limit",
+        side="sell",
+        timestamp=now,
+    )
+    order_id = venue.send_order(sell_order)
     order = venue.get_order_status(order_id)
 
     assert order is not None
-    sellable_quantity = float(sellable_lots * 100)
-    if requested_quantity <= sellable_quantity:
-        assert order.status == OrderStatus.FILLED
-        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before - requested_quantity)
-    elif requested_quantity <= total_before:
-        assert order.status == OrderStatus.REJECTED
-        assert order.tags.get("rejection_reason") == "T+1 rule violation: shares bought today cannot be sold today"
-        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before)
-    else:
-        assert order.status == OrderStatus.REJECTED
-        assert order.tags.get("rejection_reason") == "Insufficient position"
-        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before)
+    assert order.status == expected_status
+    assert order.tags.get("rejection_reason") == expected_rejection
+    expected_fill = requested_quantity if expected_status == OrderStatus.FILLED else 0.0
+    assert order.executed_quantity == expected_fill
+    total_after = venue.portfolio.get_total_position("000001.SZ")
+    sellable_after = venue.portfolio.get_sellable_position("000001.SZ", now.date())
+    assert total_after == pytest.approx(total_before - expected_fill)
+    assert total_after - sellable_after == pytest.approx(locked_lots * 100)
 
 
 @given(

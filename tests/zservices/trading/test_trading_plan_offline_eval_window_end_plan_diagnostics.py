@@ -174,6 +174,7 @@ def test_explicit_sell_summary_does_not_count_reduce_sell_orders() -> None:
     assert explicit_sell_summary.get("sell_signal_count") == 1
     assert explicit_sell_summary.get("sell_order_count") == 1
     assert explicit_sell_summary.get("missing_sell_order_count") == 0
+    assert explicit_sell_summary.get("execution_reason_human") == "计划已生成对应卖单，成交以执行回执为准"
     assert explicit_sell_summary.get("sell_order_symbols_preview") == ["000001.SZ"]
 
     assert reduce_summary is not None
@@ -182,6 +183,38 @@ def test_explicit_sell_summary_does_not_count_reduce_sell_orders() -> None:
     assert reduce_summary.get("missing_reduce_order_count") == 0
     assert reduce_summary.get("reduce_order_symbols_preview") == ["000002.SZ"]
     assert reduce_summary.get("target_positions_preview") == [{"symbol": "000002.SZ", "target_position": 0.03}]
+
+
+def test_shared_symbol_intents_exclude_global_sell_from_seat_formation() -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _build_explicit_sell_summary_from_plan_payload,
+        _build_reduce_summary_from_plan_payload,
+    )
+
+    symbol = "600111.SH"
+    payload = {
+        "signals": [{
+            "symbol": symbol,
+            "seat_id": "stable",
+            "signal_action": "reduce",
+            "target_position": 0.15,
+            "seat_sell_targets": {"stable": 0.0, "trend": 0.1},
+        }],
+        "trading_plan": {"orders": [
+            {"symbol": symbol, "seat_id": "stable", "action": "sell", "policy_scope": "seat"},
+            {"symbol": symbol, "seat_id": "trend", "action": "sell", "policy_scope": "global",
+             "override_reason": "risk_limit"},
+        ]},
+    }
+
+    exits = _build_explicit_sell_summary_from_plan_payload(payload)
+    reductions = _build_reduce_summary_from_plan_payload(payload)
+    assert exits is not None and reductions is not None
+    assert exits["owner_traders_preview"] == ["stable"]
+    assert exits["sell_order_count"] == 1
+    assert reductions["owner_traders_preview"] == ["trend"]
+    assert reductions["reduce_order_count"] == 0
+    assert reductions["missing_reduce_order_count"] == 1
 
 
 def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_path: Path) -> None:
@@ -246,7 +279,7 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_pat
     assert _as_int(summary.get("missing_reduce_order_count")) == 1
     assert summary.get("target_positions_preview") == [{"symbol": "000001.SZ", "target_position": 0.03}]
     assert str(summary.get("execution_reason_code") or "") == "no_orders"
-    assert str(summary.get("execution_reason_human") or "") == "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    assert summary.get("execution_reason_human") == "计划未生成对应卖单，原因待核实"
 
 
 def test_build_window_end_plan_diagnostics_snapshot_keeps_order_policy_scope_summary(tmp_path: Path) -> None:

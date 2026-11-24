@@ -6,7 +6,7 @@
 - 仅做检查，不做自动修复（避免改动超出预期）
 
 检查规则：
-1) 文件必须可用 UTF-8 解码
+1) 传入的每个文件必须可读，并可用 UTF-8 解码
 2) 文件不得包含 UTF-8 BOM（EF BB BF）
 """
 
@@ -19,11 +19,6 @@ from pathlib import Path
 
 def _check_one(path: Path) -> list[str]:
     issues: list[str] = []
-
-    if not path.exists():
-        return issues
-    if not path.is_file():
-        return issues
 
     try:
         data = path.read_bytes()

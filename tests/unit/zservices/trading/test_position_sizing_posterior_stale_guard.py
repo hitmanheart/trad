@@ -32,6 +32,19 @@ def test_position_sizing_posterior_rejects_retired_global_history() -> None:
         )
 
 
+def test_position_sizing_posterior_rejects_retired_global_write() -> None:
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    with pytest.raises(ValueError, match="legacy_global_position_sizing_posterior_write_retired"):
+        generate_position_sizing_posterior_report(
+            inputs=PositionSizingPosteriorInputs(offline_eval_history_dir="isolated"),
+            write=True,
+        )
+
+
 def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}

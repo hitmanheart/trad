@@ -124,16 +124,19 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
         commission=0.00012,
         slippage=0.0002,
     )
-    offline = svc._build_official_order_based_paper_replay(
-        execution_meta_by_date={
-            "2026-01-06": {"plan_day": "2026-01-05", "orders": orders}
-        },
-        days=["2026-01-05", "2026-01-06"],
-        initial_capital=200000.0,
-        commission=0.00012,
-        slippage=0.0002,
-        evaluation_seat_id="stable",
-    )
+    def run_offline_replay() -> dict[str, object]:
+        return svc._build_official_order_based_paper_replay(
+            execution_meta_by_date={
+                "2026-01-06": {"plan_day": "2026-01-05", "orders": orders}
+            },
+            days=["2026-01-05", "2026-01-06"],
+            initial_capital=200000.0,
+            commission=0.00012,
+            slippage=0.0002,
+            evaluation_seat_id="stable",
+        )
+
+    offline = run_offline_replay()
 
     shared_fill = _require_json_rows(shared["fills"])[0]
     offline_trade = _require_json_rows(offline["trade_history"])[0]
@@ -142,6 +145,44 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
     assert float(offline_trade["executed_price"]) == pytest.approx(float(shared_fill["price"]))
     assert float(offline_trade["executed_quantity"]) == float(shared_fill["quantity"])
     assert float(offline_trade["fees"]) == pytest.approx(float(shared_fill["fees_total"]))
+    diagnostics = svc._extract_execution_diagnostics(result=offline, signals_by_date={}, window_end="2026-01-06")
+    cost = _require_json_dict(diagnostics["cost"])
+    assert cost["slippage_cost_abs"] == pytest.approx(0.22)
+    assert cost["fees_total"] == pytest.approx(float(shared_fill["fees_total"]))
+
+    missing_fee_fill = dict(shared_fill)
+    del missing_fee_fill["fees_total"]
+    with monkeypatch.context() as patched:
+        patched.setattr(svc, "execute_named_seat_orders_at_open", lambda **_kwargs: {**shared, "fills": [missing_fee_fill]})
+        missing_fee_replay = run_offline_replay()
+    missing_fee_cost = _require_json_dict(svc._extract_execution_diagnostics(
+        result=missing_fee_replay, signals_by_date={}, window_end="2026-01-06",
+    )["cost"])
+    assert missing_fee_cost["fees_total"] is None
+    assert missing_fee_cost["slippage_cost_abs"] == cost["slippage_cost_abs"]
+
+    zero_fee = svc._extract_execution_diagnostics(
+        result={**offline, "trade_history": [{**offline_trade, "fees": 0.0, "fee": 9.0}]},
+        signals_by_date={},
+        window_end="2026-01-06",
+    )
+    assert _require_json_dict(zero_fee["cost"])["fees_total"] == 0.0
+
+    incomplete_trade = dict(offline_trade)
+    incomplete_trade.pop("slippage")
+    incomplete = svc._extract_execution_diagnostics(
+        result={**offline, "trade_history": [offline_trade, incomplete_trade]},
+        signals_by_date={},
+        window_end="2026-01-06",
+    )
+    assert _require_json_dict(incomplete["cost"])["slippage_cost_abs"] is None
+
+    zero_slippage = svc._extract_execution_diagnostics(
+        result={**offline, "trade_history": [{**offline_trade, "slippage": 0.0}]},
+        signals_by_date={},
+        window_end="2026-01-06",
+    )
+    assert _require_json_dict(zero_slippage["cost"])["slippage_cost_abs"] == 0.0
     assert offline["capital_scope"] == "named_seat"
     assert offline["evaluation_seat_id"] == "stable"
     assert offline["evaluation_initial_capital"] == pytest.approx(50000.0)
@@ -266,9 +307,22 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
             "signals": [{"symbol": "000001.SZ", "target_position": 0.02}],
             "trading_plan": {"orders": orders if day == "2026-01-05" else []},
         })
+    def configured_zero_cost() -> svc.ResolvedCostModel:
+        return svc.ResolvedCostModel(0.0, 0.0, "current_default", "fixture")
+
+    monkeypatch.setattr(svc, "_get_ssot_default_cost_model", configured_zero_cost)
+    unfrozen_report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
+        index_symbol=None, write=False, evidence_mode="production_aligned_replay",
+        alignment_mode="formal-current", evaluation_target_source="policy_raw_seat_local",
+        frozen_execution_market_snapshots=frozen,
+    )
+    baseline_metrics = _require_json_path(unfrozen_report, "results", "stable__2", "candidate", "metrics")
+    assert baseline_metrics["total_return"] == pytest.approx(40.0 / 50000.0)
     report = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
-        commission=0.00012, slippage=0.0002, index_symbol=None, write=True,
+        index_symbol=None, write=True,
+        frozen_execution_cost_model=svc.ResolvedCostModel(0.00012, 0.0002, "frozen_fixture", "frozen_replay_request"),
         evidence_mode="production_aligned_replay", alignment_mode="formal-current",
         evaluation_target_source="policy_raw_seat_local", frozen_execution_market_snapshots=frozen,
         trajectory_output_dir=str(tmp_path / "trajectory"),
@@ -279,6 +333,8 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
     trajectory = json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8"))
     assert trajectory["portfolio_history"][-1]["portfolio_value"] == pytest.approx(50039.68)
     assert trajectory["trade_history"][0]["executed_price"] == pytest.approx(10.002)
+    assert trajectory["trade_history"][0]["fees"] == pytest.approx(0.12)
+    assert _require_json_dict(report["config"])["cost_model_id"] == "frozen_fixture"
     rejected = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
         commission=0.00012, slippage=0.0002, index_symbol=None, write=True,
@@ -1044,6 +1100,7 @@ def test_replay_signals_with_trading_policy_strategy_skips_policy_when_day_has_n
 
 def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
+    from zservices.trading.offline_eval_history_source_policy import stamp_offline_eval_artifact_identity
 
     # Make the calendar fail to force directory-day fallback.
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
@@ -1093,6 +1150,13 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
         plan_root / "2026-01-03" / "trading_plan_default.json",
         {"plan_metadata": {"cost_model": {"commission": 0.001, "slippage": 0.002}}},
     )
+    monkeypatch.chdir(tmp_path)
+    index_path = tmp_path / "trad_data/unified/raw/index/daily/000300.SH_daily.csv"
+    index_path.parent.mkdir(parents=True)
+    index_path.write_text(
+        "date,open,high,low,close,volume\n2026-01-02,100,100,100,100,1000\n2026-01-03,99,99,99,99,1000\n",
+        encoding="utf-8",
+    )
 
     report = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plan_root),
@@ -1100,7 +1164,6 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
         horizons=[2],
         equal_weight=svc.EqualWeightConfig(enabled=True),
         write=False,
-        index_symbol=None,
     )
 
     assert report["window_end"] == "2026-01-03"
@@ -1135,6 +1198,19 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     eq = _require_json_path(row, "baselines", "equal_weight", "metrics")
     assert eq["success"] is True
     assert eq["total_return"] == pytest.approx(0.1)
+
+    stamped = stamp_offline_eval_artifact_identity(
+        report,
+        evaluation_target_source="policy_raw_seat_local",
+        runtime_channel="research_short_window",
+        alignment_mode="formal-current",
+    )
+    index_metrics = _require_json_path(stamped, "results", key, "baselines", "index", "metrics")
+    assert index_metrics["success"] is True
+    assert index_metrics["total_return"] == pytest.approx(-0.01)
+    assert index_metrics["max_drawdown"] == pytest.approx(-0.01)
+    assert index_metrics["volatility"] is None
+    assert index_metrics["sharpe_ratio"] is None
 
 
 def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_writes(

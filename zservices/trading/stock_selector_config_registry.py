@@ -1231,10 +1231,13 @@ def get_stock_selector_config_registry(*, bootstrap: bool = False) -> StockSelec
     return registry
 
 
-def load_effective_stock_selector_config(base_config: Mapping[str, object], *, env_tag: str | None = None) -> tuple[JsonDict, str | None]:
-    reg = get_stock_selector_config_registry(bootstrap=True)
+def load_effective_stock_selector_config(
+    base_config: Mapping[str, object], *, env_tag: str | None = None, bootstrap: bool = True,
+) -> tuple[JsonDict, str | None]:
+    reg = get_stock_selector_config_registry(bootstrap=bootstrap)
     tag = str(env_tag or "global")
-    reg.ensure_bootstrap_defaults(env_tag=tag)
+    if bootstrap:
+        reg.ensure_bootstrap_defaults(env_tag=tag)
     current = reg.get_current(tag) or {}
     version_id = current.get("version_id")
     cfg = dict(base_config) if isinstance(base_config, Mapping) else {}

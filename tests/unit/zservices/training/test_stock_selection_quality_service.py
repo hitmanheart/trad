@@ -949,6 +949,9 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
     raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     raw_daily_dir.mkdir(parents=True, exist_ok=True)
     (raw_daily_dir / "20260326_stock_daily.csv").write_text("symbol,open\nS1,101\n", encoding="utf-8")
+    raw_index_dir = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    raw_index_dir.mkdir(parents=True, exist_ok=True)
+    (raw_index_dir / "20260326_index_daily.csv").write_text("ts_code,open\n000300.SH,4000\n", encoding="utf-8")
 
     model_path = models_dir / "stable__demo.pkl"
     model_path.write_bytes(

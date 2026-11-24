@@ -3,6 +3,8 @@ Default values for DataUpdateScheduler to keep config in one place and avoid sca
 hardcoded paths/thresholds. Behavior is unchanged; this module only centralizes defaults.
 """
 
+from collections.abc import Mapping
+
 # Core scheduler settings
 DEFAULT_MAX_CONCURRENT_TASKS = 3
 DEFAULT_QUEUE_CHECK_INTERVAL = 10
@@ -15,6 +17,21 @@ DEFAULT_SCHEDULE_MISFIRE_GRACE_TIME = 300
 DEFAULT_HISTORY_DIR = "data_cache/data_update_history"
 DEFAULT_SIGNAL_OUTPUT_DIR = "runtime_data/daily_signals"
 DEFAULT_TRADER_PLAN_ROOT = "reports/trader_plans"
+
+
+def resolve_task_timeout_seconds(
+    metadata: Mapping[str, object] | None, *, default_timeout: int,
+) -> int:
+    """Use the task's positive timeout override or the scheduler default."""
+    override = metadata.get("task_timeout_seconds") if metadata is not None else None
+    if isinstance(override, (int, float, str)):
+        try:
+            seconds = int(override)
+        except (ValueError, OverflowError):
+            return default_timeout
+        if seconds > 0:
+            return seconds
+    return default_timeout
 
 # ---- Path resolution helpers (to keep UI and scheduler consistent) ----
 def resolve_history_dir(*, history_dir: str | None = None) -> str:

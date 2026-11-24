@@ -47,6 +47,14 @@ def build_trad_data_asset_documents(*args: object, **kwargs: object) -> JsonRows
     return _dict_rows_or_empty(builder(*args, **kwargs))
 
 
+def describe_exit_order_formation(*, order_count: object, missing_count: object) -> str:
+    from zservices.trading.promotion_evidence_readout_helpers import (
+        describe_exit_order_formation as describe,
+    )
+
+    return describe(order_count=order_count, missing_count=missing_count)
+
+
 def generate_context_hub_manifest(*args: object, **kwargs: object) -> JsonDict:
     from zservices.preflight.asset_manifest.index_service import (
         generate_context_hub_manifest as _generate_context_hub_manifest,
@@ -112,6 +120,7 @@ def summarize_trad_data_asset_index(*args: object, **kwargs: object) -> JsonDict
 __all__ = [
     "ServiceOrchestrator",
     "build_trad_data_asset_documents",
+    "describe_exit_order_formation",
     "generate_context_hub_manifest",
     "get_context_hub_mongo_collection",
     "get_service_factory",

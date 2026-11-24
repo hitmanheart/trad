@@ -19,6 +19,7 @@ from typing import TypedDict
 
 import streamlit as st
 
+from share.types import DataType
 from zinfra.logging import get_logger
 from zui.services.data_download_operations import DataDownloadWebService, get_web_service
 
@@ -783,7 +784,7 @@ def render_simplified_download_tab() -> None:
                     + quarterly_types
                     + safe_types
                 )
-                all_types = default_types + optional_types
+                all_types = default_types + optional_types + [DataType.STOCK_TECHNICAL]
                 all_type_values = list(dict.fromkeys([_data_type_value(dt) for dt in all_types]))
                 default_type_values = list(dict.fromkeys([_data_type_value(dt) for dt in default_types]))
                 selected_type_values = st.multiselect(

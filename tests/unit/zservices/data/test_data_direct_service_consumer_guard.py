@@ -19,14 +19,6 @@ def test_data_direct_service_consumers_stay_explicitly_allowlisted() -> None:
             "zservices.data.data_download_web_service",
         ),
         (
-            "tools/diagnostics/backfill_missing_date_snapshots.py",
-            "zservices.data.data_download_web_service",
-        ),
-        (
-            "tools/diagnostics/backfill_missing_date_snapshots.py",
-            "zservices.data.gap_analysis_service",
-        ),
-        (
             "tools/diagnostics/date_range_smoke.py",
             "zservices.data.gap_analysis_service",
         ),

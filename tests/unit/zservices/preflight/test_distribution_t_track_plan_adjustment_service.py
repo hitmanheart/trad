@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from zservices.preflight.distribution_t_track_plan_adjustment_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
@@ -391,6 +393,35 @@ def test_generate_distribution_t_track_plan_adjustment_accepts_compact_dragon_ti
     dragon_tiger_readiness = _require_mapping(out["dragon_tiger_readiness"])
     assert dragon_tiger_readiness["ready"] is True
     assert dragon_tiger_readiness["file_max_trade_date"] == "2026-05-29"
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "reason"),
+    [
+        ("trade_date,ts_code\n20260528,002407.SZ\n20260529,600036.SH\n", "dragon_tiger_snapshot_trade_date_mismatch"),
+        ("trade_date,ts_code\n,002407.SZ\n20260529,600036.SH\n", "dragon_tiger_snapshot_trade_date_mismatch"),
+        ("trade_date,name\n20260529,company\n", "dragon_tiger_snapshot_columns_missing"),
+    ],
+)
+def test_t_track_keeps_baseline_when_dragon_tiger_file_identity_is_invalid(
+    tmp_path: Path, snapshot: str, reason: str,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(tmp_path)
+    _write_text(tmp_path / "trad_data/unified/raw/dragon_tiger/20260529_dragon_tiger.csv", snapshot)
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30", runtime_root=runtime_root, plan_root=plan_root,
+        repo_root=tmp_path, write=False,
+    )
+
+    assert out["status"] == "failed_closed_to_baseline"
+    dragon_tiger_readiness = _require_mapping(out["dragon_tiger_readiness"])
+    assert dragon_tiger_readiness["ready"] is False
+    assert dragon_tiger_readiness["reason"] == reason
 
 
 def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate_boundary(tmp_path: Path) -> None:

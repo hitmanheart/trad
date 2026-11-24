@@ -164,6 +164,38 @@ def test_sector_identity_requires_real_consumed_parameters(case: str) -> None:
     assert bool(resolve_policy_raw_sector_calibration_digest(compare)) is (case in {"normal", "unused"})
 
 
+def test_daily_sector_identity_requires_every_date_in_persisted_execution_axis() -> None:
+    from tests.zservices.training.rl_training_runtime_gate_extracted_tests import _shared_execution_identity
+
+    execution = _shared_execution_identity()
+    transitions = _require_object_rows(execution["transition_market_identities"])
+    days = [str(transitions[0]["plan_date"]), *(str(row["execution_date"]) for row in transitions)]
+    archive = {
+        "model_version_id": "sector_env_calibration_20260609_013000_1_1",
+        "manifest_sha256": "a" * 64,
+        "fit_end": "2026-06-08",
+        "published_at": "2026-06-09T10:00:00+08:00",
+        "heat_strength_high": 0.2,
+        "heat_strength_low": -0.2,
+    }
+    timeline = dict.fromkeys(days, archive)
+    sector = {
+        lane: {"trend": {"binding_version": "legacy_runtime_plan_date_v1", "by_plan_date": timeline}}
+        for lane in ("challenger", "incumbent")
+    }
+    result = {
+        "compare_window_start": days[1],
+        "compare_window_end": days[-1],
+        "shared_execution_condition_identity": execution,
+        "sector_calibration": sector,
+    }
+    digest = resolve_policy_raw_sector_calibration_digest(result)
+    assert digest == resolve_policy_raw_sector_calibration_digest({"replay_trading_days": days, "sector_calibration": sector})
+    assert digest
+    timeline.pop(days[5])
+    assert not resolve_policy_raw_sector_calibration_digest(result)
+
+
 @pytest.mark.parametrize("case", ["same", "changed", "seed2", "prior_changed", "missing_prior", "legacy", "failed_write"])
 def test_sector_identity_binding_survives_resume_and_rejects_changed_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str,
@@ -343,7 +375,8 @@ def test_policy_raw_repeat_preliminary_consumes_bound_market_env(
         lambda version_id: {
             "status": "ready",
             "model_version_id": version_id,
-            "model_training_sample_end_date": "2026-06-10",
+            "model_training_sample_end_date": "2026-06-09",
+            "model_created_at": "2026-06-09T20:00:00+08:00",
         },
     )
     compare = _policy_raw_compare()

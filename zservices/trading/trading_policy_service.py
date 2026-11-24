@@ -1380,6 +1380,7 @@ def apply_trading_policy(
     plan_context: str = "team",
     per_name_cap: float | None = None,
     policy_config_override: Mapping[str, object] | None = None,
+    explicit_seat_exit_weight: Mapping[str, float] | None = None,
 ) -> tuple[SignalsBySymbol, JsonDict]:
     """Apply TradingPolicy to produce adjusted target positions (weights).
     Notes:
@@ -2115,6 +2116,8 @@ def apply_trading_policy(
     deltas: dict[str, float] = {}
     buy_request_symbols: set[str] = set()
     regular_sell_request_symbols: set[str] = set()
+    forced_sell_by_symbol: dict[str, float] = {}
+    exit_weights = explicit_seat_exit_weight or {}
     buy_turn = 0.0
     sell_turn = 0.0
     forced_sell_turn = 0.0
@@ -2126,9 +2129,12 @@ def apply_trading_policy(
             buy_request_symbols.add(str(sym))
         elif d < 0.0:
             sell_turn += -d
-            if sym in forced_sell_symbols:
-                forced_sell_turn += -d
-            else:
+            # A named seat may exit while the account retains the other seats.
+            # Only the exit portion bypasses ordinary sell pacing.
+            forced = -d if sym in forced_sell_symbols else min(-d, max(0.0, exit_weights.get(sym, 0.0)))
+            forced_sell_by_symbol[sym] = forced
+            forced_sell_turn += forced
+            if -d - forced > 1e-12:
                 regular_sell_request_symbols.add(str(sym))
     max_buy_base = float(params.max_daily_turnover_buy)
     max_buy = float(max_buy_base)
@@ -2236,9 +2242,9 @@ def apply_trading_policy(
             ):
                 turnover_buy_micro_blocked_symbols.add(str(sym))
                 diagnostic_delta = 0.0
-        elif d < 0.0:
-            if sym not in forced_sell_symbols:
-                d *= scale_sell_regular
+        elif d < 0.0 and sym in regular_sell_request_symbols:
+            forced = forced_sell_by_symbol.get(sym, 0.0)
+            d = (d + forced) * scale_sell_regular - forced
         w = float(cur_w.get(sym, 0.0)) + float(d)
         if w < 0.0:
             w = 0.0
@@ -2251,7 +2257,7 @@ def apply_trading_policy(
             turnover_buy_budget_capped_symbols.add(str(sym))
         elif (
             float(deltas.get(sym, 0.0)) < -1e-12
-            and sym not in forced_sell_symbols
+            and sym in regular_sell_request_symbols
             and float(scale_sell_regular) < 1.0 - 1e-12
             and float(w) > float(diagnostic_target_weight) + 1e-12
         ):

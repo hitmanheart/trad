@@ -10,23 +10,13 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 # Change apt source to Tsinghua mirror
 RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list.d/debian.sources
 
-# Install build dependencies for TA-Lib
+# Install tools for Python packages that ship source distributions
 RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     build-essential \
     gcc \
     g++ \
     && rm -rf /var/lib/apt/lists/*
-
-# Download and install TA-Lib from a reliable source
-RUN wget -O ta-lib-0.4.0-src.tar.gz https://prdownloads.sourceforge.net/ta-lib/ta-lib-0.4.0-src.tar.gz
-RUN tar -xzf ta-lib-0.4.0-src.tar.gz && \
-    cd ta-lib/ && \
-    ./configure --prefix=/usr && \
-    make && \
-    make install && \
-    cd .. && \
-    rm -r ta-lib ta-lib-0.4.0-src.tar.gz
 
 # Copy requirements files
 COPY requirements.txt requirements-dev.txt ./
@@ -37,16 +27,12 @@ RUN pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_MIRROR_URL} || \
     (echo "Failed to install numpy from mirror, trying primary..." && pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_PRIMARY_URL})
 
 # Then, install other dependencies from requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install from mirror, trying primary..." && pip install --no-cache-dir -r requirements.txt -i ${PIP_PRIMARY_URL})
+RUN pip install --no-cache-dir --only-binary=TA-Lib -r requirements.txt -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install from mirror, trying primary..." && pip install --no-cache-dir --only-binary=TA-Lib -r requirements.txt -i ${PIP_PRIMARY_URL})
 
 # Install dev dependencies
-RUN pip install --no-cache-dir -r requirements-dev.txt -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install dev deps from mirror, trying primary..." && pip install --no-cache-dir -r requirements-dev.txt -i ${PIP_PRIMARY_URL})
-
-# Install TA-Lib python wrapper
-RUN pip install --no-cache-dir TA-Lib -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install TA-Lib wrapper from mirror, trying primary..." && pip install --no-cache-dir TA-Lib -i ${PIP_PRIMARY_URL})
+RUN pip install --no-cache-dir --only-binary=TA-Lib -r requirements-dev.txt -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install dev deps from mirror, trying primary..." && pip install --no-cache-dir --only-binary=TA-Lib -r requirements-dev.txt -i ${PIP_PRIMARY_URL})
 
 # Apply the source-verified local SDK HTTP fix after all dependency installers.
 COPY tools/apply_tushare_http_status_patch.py /tmp/apply_tushare_http_status_patch.py
@@ -78,15 +64,6 @@ RUN sed -i '/zh_CN.UTF-8/s/^# //g' /etc/locale.gen && \
 
 # Copy installed python packages from builder stage
 COPY --from=builder /usr/local /usr/local
-# Copy TA-Lib library and headers from builder stage
-COPY --from=builder /usr/lib/libta_lib* /usr/lib/
-RUN mkdir -p /usr/include/ta-lib/
-COPY --from=builder /usr/include/ta-lib/* /usr/include/ta-lib/
-
-# Download required NLTK data (vader_lexicon) at build time
-RUN mkdir -p /usr/local/share/nltk_data && \
-    python -c "import nltk; nltk.download('vader_lexicon', download_dir='/usr/local/share/nltk_data')"
-
 # Copy project code into an image-owned release directory. The formal
 # scheduler mounts runtime state separately and never imports from that mount.
 COPY . /opt/trad_release

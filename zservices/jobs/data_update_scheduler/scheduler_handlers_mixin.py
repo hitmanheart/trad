@@ -47,6 +47,7 @@ SCHEDULER_DATA_DOWNLOAD_MODES = {
     "initial_download",
     "weekly_redownload",
     "quarterly_repair",
+    "required_snapshot_repair",
     "sector_snapshot",
     "global_snapshot",
 }
@@ -117,6 +118,7 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         post_process_symbol: bool = True,
         *,
         post_process_daily: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict: ...
 
     def repair_recent_stock_daily_snapshot_gaps(
@@ -128,6 +130,7 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict: ...
 
     def repair_recent_required_open_day_snapshot_gaps(
@@ -139,6 +142,10 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
+        check_cancelled: Callable[[], None] | None = None,
+        end_day_only: bool = False,
+        resume_plan: JsonRows | None = None,
+        record_plan: Callable[[JsonRows], None] | None = None,
     ) -> JsonDict: ...
 
     def refresh_trading_calendar(
@@ -356,11 +363,11 @@ class DataUpdateSchedulerHandlersMixin:
         sync_meta = _as_dict(sync_result)
         if not sync_meta:
             sync_meta = {"status": "invalid_snapshot_sync_result"}
-        task.metadata["trad_data_snapshot_sync"] = sync_meta
         status = str(sync_meta.get("status") or "").strip()
         is_ready = status in {"ready", "ready_after_refresh", "ready_after_wait"}
         sync_meta["blocking_scope"] = "daily_workflow_data_collection" if strict else "post_success_best_effort"
         sync_meta["non_blocking_for_downstream"] = not strict
+        task.metadata["trad_data_snapshot_sync"] = sync_meta
         if strict and not is_ready:
             raise RuntimeError(
                 f"trad_data snapshot not ready after stock price update for today={today}: {status or 'unknown'}"
@@ -756,6 +763,51 @@ class DataUpdateSchedulerHandlersMixin:
                 f"initial_download failed: {result.get('error') or 'unknown'}"
             )
 
+    def _handle_required_snapshot_repair(
+        self, *, task: DataUpdateTask, svc: _SchedulerDataDownloadServiceLike
+    ) -> None:
+        # The health coordinator owns the bounded request retries.
+        task.max_retries = 0
+        date = str(task.metadata.get("date") or "")
+        max_days = task.metadata.get("max_repair_days")
+        if isinstance(max_days, bool) or not isinstance(max_days, int) or not 1 <= max_days <= 5:
+            raise ValueError("invalid_required_snapshot_repair_max_days")
+        if not bool(svc.calendar.is_trading_day(date)):
+            raise ValueError("required_snapshot_repair_requires_open_day")
+        _ensure_scheduler_write_download_env()
+        task.check_timeout()
+        resume = task.metadata.get("required_snapshot_repair_plan")
+
+        def record_plan(rows: JsonRows) -> None:
+            task.check_timeout()
+            task.metadata["required_snapshot_repair_plan"] = rows
+            persist = getattr(self, "persist_task_history", None)
+            if not callable(persist):
+                raise RuntimeError("required_snapshot_repair_history_unavailable")
+            persist(task, strict=True)
+
+        repair = svc.repair_recent_required_open_day_snapshot_gaps(
+            end_date=date,
+            lookback_years=0.2,
+            max_repair_days=max_days,
+            force=False,
+            trace_id=str(task.metadata.get("request_id") or task.task_id),
+            write_alerts=True,
+            check_cancelled=task.check_timeout,
+            resume_plan=_as_rows(resume) if isinstance(resume, list) else None,
+            record_plan=record_plan,
+        )
+        task.check_timeout()
+        task.metadata["required_open_day_snapshot_gap_repair"] = repair
+        publication = _as_dict(repair.get("ssot_write"))
+        published_or_retained = publication.get("ok") is True or publication.get("status") == "skipped_older_as_of"
+        if (
+            repair.get("status") != "success"
+            or repair.get("end_day") != date.replace("-", "")
+            or not published_or_retained
+        ):
+            raise RuntimeError(f"required_snapshot_repair_unverified:{repair.get('error') or repair.get('status')}")
+
     def _handle_quarterly_repair_mode(
         self,
         *,
@@ -924,11 +976,13 @@ class DataUpdateSchedulerHandlersMixin:
                 ok = 0
                 results: JsonRows = []
                 for day in days:
+                    task.check_timeout()
                     rr = svc.download_single_day(
                         date=day,
                         data_types=daily_update_data_types,
                         force=True,
                         post_process_symbol=True,
+                        check_cancelled=task.check_timeout,
                     )
                     rr_meta = _as_dict(rr)
                     results.append(rr_meta)
@@ -947,12 +1001,14 @@ class DataUpdateSchedulerHandlersMixin:
                     }
                 )
         except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort fallback
+            task.check_timeout()
             auto_weekly.update({"attempted": True, "success": False, "error": str(exc)})
         return auto_weekly
 
     def _run_previous_day_retry_if_needed(
         self,
         *,
+        task: DataUpdateTask,
         svc: _SchedulerDataDownloadServiceLike,
         prev_day: str | None,
         auto_weekly: JsonDict,
@@ -993,11 +1049,13 @@ class DataUpdateSchedulerHandlersMixin:
                 }
             )
             if bool(prev_failed):
+                task.check_timeout()
                 r_prev = svc.download_single_day(
                     date=prev_day,
                     data_types=daily_update_data_types,
                     force=True,
                     post_process_symbol=True,
+                    check_cancelled=task.check_timeout,
                 )
                 prev_retry.update(
                     {
@@ -1007,6 +1065,7 @@ class DataUpdateSchedulerHandlersMixin:
                     }
                 )
         except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - depends on persistence state
+            task.check_timeout()
             prev_retry.update({"date": prev_day, "error": str(exc)})
         return prev_retry
 
@@ -1033,11 +1092,12 @@ class DataUpdateSchedulerHandlersMixin:
         if retryable_margin_failure is None:
             return day_ok, margin_retry
         margin_error = str(retryable_margin_failure.get("error") or "").strip().lower()
-        retry_reason = (
-            "margin_exchange_coverage_partial"
-            if "incomplete exchange coverage" in margin_error
-            else "empty_provider_result"
-        )
+        if "margin_snapshot_trade_date_mismatch:" in margin_error:
+            retry_reason = "margin_snapshot_trade_date_mismatch"
+        elif "incomplete exchange coverage" in margin_error:
+            retry_reason = "margin_exchange_coverage_partial"
+        else:
+            retry_reason = "empty_provider_result"
         if not targeted_daily_retry or margin_retry_attempt < 2:
             retry = self._schedule_margin_retry_request(
                 task=task,
@@ -1091,8 +1151,12 @@ class DataUpdateSchedulerHandlersMixin:
             }
             return day_ok
 
+        workflow_collection = bool(task.metadata.get("workflow_id"))
+        task.check_timeout()
         try:
             lookback_td = _int_or_default(task.metadata.get("auto_repair_stock_daily_lookback_trading_days"), 10)
+            if workflow_collection:
+                lookback_td = min(lookback_td, 1)
             max_repair = _int_or_default(task.metadata.get("auto_repair_stock_daily_max_repair_days"), 5)
             enabled = task.metadata.get("auto_repair_stock_daily_enabled")
             enabled = True if enabled is None else bool(enabled)
@@ -1103,6 +1167,7 @@ class DataUpdateSchedulerHandlersMixin:
                 force=False,
                 trace_id=str(trace_id) if trace_id else None,
                 write_alerts=True,
+                check_cancelled=task.check_timeout,
             )
             task.metadata["stock_daily_snapshot_gap_repair"] = gap_diag
             if enabled and str(today) in _string_set(_as_dict(gap_diag).get("still_missing_after")):
@@ -1111,28 +1176,31 @@ class DataUpdateSchedulerHandlersMixin:
         except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
             task.metadata["stock_daily_snapshot_gap_repair"] = {"status": "failed", "error": str(exc)}
 
+        task.check_timeout()
+        required_repair_setting = task.metadata.get("auto_repair_required_open_day_enabled")
+        required_repair_enabled = True if required_repair_setting is None else bool(required_repair_setting)
         try:
-            enabled = task.metadata.get("auto_repair_required_open_day_enabled")
-            enabled = True if enabled is None else bool(enabled)
             max_repair = _int_or_default(task.metadata.get("auto_repair_required_open_day_max_repair_days"), 3)
             lookback_years = _float_or_default(task.metadata.get("auto_repair_required_open_day_lookback_years"), 0.2)
             req_diag = svc.repair_recent_required_open_day_snapshot_gaps(
                 end_date=str(today),
                 lookback_years=float(lookback_years),
-                max_repair_days=int(max_repair) if enabled else 0,
+                max_repair_days=int(max_repair) if required_repair_enabled else 0,
                 force=False,
                 trace_id=str(trace_id) if trace_id else None,
                 write_alerts=True,
+                check_cancelled=task.check_timeout,
+                end_day_only=workflow_collection,
             )
             task.metadata["required_open_day_snapshot_gap_repair"] = req_diag
-            miss_keys = _string_set(_as_dict(req_diag).get("missing_required_end_day_keys"))
-            if enabled and miss_keys:
-                day_ok = False
-                raise RuntimeError(
-                    f"required open-day snapshots still missing for today={today}: {sorted(list(miss_keys))}"
-                )
         except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
-            task.metadata["required_open_day_snapshot_gap_repair"] = {"status": "failed", "error": str(exc)}
+            req_diag = {"status": "failed", "error": str(exc)}
+            task.metadata["required_open_day_snapshot_gap_repair"] = req_diag
+        task.check_timeout()
+        if required_repair_enabled:
+            miss_keys = _string_set(req_diag.get("missing_required_end_day_keys"))
+            if req_diag.get("status") == "failed" or miss_keys:
+                return False
         return day_ok
 
     def _refresh_quarterly_snapshot_best_effort(
@@ -1205,6 +1273,7 @@ class DataUpdateSchedulerHandlersMixin:
             from config.data_download_config import (
                 DAILY_UPDATE_DATA_TYPES,
                 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
+                is_full_daily_download_scope,
             )
             raw_mode = task.metadata.get("download_mode", "daily")
             mode = str(raw_mode).strip()
@@ -1233,6 +1302,10 @@ class DataUpdateSchedulerHandlersMixin:
                     svc=svc,
                     mode=mode,
                 )
+                return
+
+            if mode == "required_snapshot_repair":
+                self._handle_required_snapshot_repair(task=task, svc=svc)
                 return
 
             if mode == "quarterly_repair":
@@ -1266,18 +1339,21 @@ class DataUpdateSchedulerHandlersMixin:
             )
             selected_daily_type_values = {dt.value for dt in selected_daily_types}
             default_daily_type_values = {dt.value for dt in DAILY_UPDATE_DATA_TYPES}
-            targeted_daily_retry = selected_daily_type_values != default_daily_type_values
+            original_retry_types = current_data_collection.get("retry_original_data_types")
+            original_retry_values = _string_set(original_retry_types) if isinstance(original_retry_types, list) else set()
+            retry_from_full_scope = is_full_daily_download_scope(original_retry_values, default_daily_type_values)
+            # A narrowed legacy retry can match the new default list exactly.
+            targeted_daily_retry = (
+                not is_full_daily_download_scope(selected_daily_type_values, default_daily_type_values)
+                or (retry_from_full_scope and selected_daily_type_values < original_retry_values)
+            )
             request_id = task.metadata.get("request_id")
-            original_retry_types = _as_dict(task.metadata.get("data_collection")).get("retry_original_data_types")
             standalone_targeted_request = (
                 targeted_daily_retry
                 and isinstance(request_id, str)
                 and bool(request_id.strip())
                 and not task.metadata.get("workflow_id")
-                and not (
-                    isinstance(original_retry_types, list)
-                    and _string_set(original_retry_types) == default_daily_type_values
-                )
+                and not retry_from_full_scope
             )
             non_blocking_daily_type_values = (
                 {dt.value for dt in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES}
@@ -1318,7 +1394,7 @@ class DataUpdateSchedulerHandlersMixin:
 
             _ensure_scheduler_write_download_env()
 
-            if not targeted_daily_retry:
+            if not targeted_daily_retry and not task.metadata.get("workflow_id"):
                 prev_day, prev2_day, prev_candidates = self._resolve_previous_trading_days(
                     svc=svc,
                     today=str(today),
@@ -1331,18 +1407,22 @@ class DataUpdateSchedulerHandlersMixin:
                     prev_candidates=prev_candidates,
                     daily_update_data_types=DAILY_UPDATE_DATA_TYPES,
                 )
+                task.check_timeout()
                 prev_retry = self._run_previous_day_retry_if_needed(
+                    task=task,
                     svc=svc,
                     prev_day=prev_day,
                     auto_weekly=auto_weekly,
                     daily_update_data_types=DAILY_UPDATE_DATA_TYPES,
                 )
             else:
-                prev_retry = {"attempted": False, "skipped": True, "reason": "targeted_daily_retry"}
-                auto_weekly = {"attempted": False, "skipped": True, "reason": "targeted_daily_retry"}
+                skip_reason = "targeted_daily_retry" if targeted_daily_retry else "daily_workflow_exact_date"
+                prev_retry = {"attempted": False, "skipped": True, "reason": skip_reason}
+                auto_weekly = {"attempted": False, "skipped": True, "reason": skip_reason}
 
             _metadata_section(task, "data_collection")["auto_weekly_redownload"] = dict(auto_weekly)
 
+            task.check_timeout()
             if standalone_targeted_request:
                 r = svc.download_single_day(
                     date=today,
@@ -1350,6 +1430,7 @@ class DataUpdateSchedulerHandlersMixin:
                     force=force_download,
                     post_process_symbol=True,
                     post_process_daily=False,
+                    check_cancelled=task.check_timeout,
                 )
             else:
                 r = svc.download_single_day(
@@ -1357,7 +1438,9 @@ class DataUpdateSchedulerHandlersMixin:
                     data_types=selected_daily_types,
                     force=force_download,
                     post_process_symbol=True,
+                    check_cancelled=task.check_timeout,
                 )
+            task.check_timeout()
             failed_rows = _extract_failed_rows(r)
             blocking_failed_rows = _blocking_failed_rows(
                 failed_rows,
@@ -1406,7 +1489,8 @@ class DataUpdateSchedulerHandlersMixin:
                 {
                     "mode": mode,
                     "date": today,
-                    "success": bool(day_ok),
+                    # A queued margin follow-up can complete the task with data still missing.
+                    "success": day_ok and not blocking_failed_rows,
                     "skipped": False,
                     "prev_trading_day_retry": prev_retry,
                     "auto_weekly_redownload": auto_weekly,
@@ -1436,26 +1520,39 @@ class DataUpdateSchedulerHandlersMixin:
                     for row in blocking_failed_rows[:5]
                     if isinstance(row, dict)
                 ]
+                required_repair = _as_dict(task.metadata.get("required_open_day_snapshot_gap_repair"))
+                required_error = required_repair.get("error")
+                required_missing = _string_set(required_repair.get("missing_required_end_day_keys"))
+                required_details = ""
+                if required_error or required_missing:
+                    required_details = f"; required_snapshot_repair={required_error or sorted(required_missing)}"
                 raise RuntimeError(
                     "daily_data_collection_incomplete:"
-                    f" date={today}; failed_types={len(blocking_failed_rows)}; preview={failed_preview}"
+                    f" date={today}; failed_types={len(blocking_failed_rows)}; preview={failed_preview}{required_details}"
                 )
             margin_only_retry = targeted_daily_retry and selected_daily_type_values <= {
                 DataType.MARGIN.value
             }
             if bool(day_ok) and not margin_only_retry and not standalone_targeted_request:
+                task.check_timeout()
                 self._refresh_stock_behavior_after_stock_price_update(
                     task=task,
                     today=str(today),
                 )
-                self._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
-                    task=task,
-                    today=str(today),
-                )
-                self._refresh_trad_data_asset_index_after_stock_price_update(
-                    task=task,
-                    today=str(today),
-                )
+                task.check_timeout()
+                def _post_success() -> None:
+                    self._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
+                        task=task,
+                        today=str(today),
+                    )
+                    self._refresh_trad_data_asset_index_after_stock_price_update(
+                        task=task,
+                        today=str(today),
+                    )
+                    self._persist_task_history_best_effort(task)
+
+                # Keep this handoff in memory; only the runner may confirm completion.
+                context.metadata["stock_price_post_success"] = _post_success
         except (
             ImportError,
             OSError,
@@ -1465,7 +1562,8 @@ class DataUpdateSchedulerHandlersMixin:
             RuntimeError,
         ) as e:  # pragma: no cover - depends on external services
             logger.error("STOCK_PRICE download failed: %s", e, exc_info=True)
-            task.error_message = str(e)
+            if not task.timed_out:
+                task.error_message = str(e)
             raise
 
     def _handle_stock_basic_refresh(self, task: DataUpdateTask, context: TaskContext) -> None:
@@ -1476,9 +1574,14 @@ class DataUpdateSchedulerHandlersMixin:
             from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
             from zservices.data.gap_analysis_service import get_gap_analysis_service
 
+            task.check_timeout()
             core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
-            result = core.download_global_versioned(DataType.STOCK_BASIC, force=True)
-            namechange_result = core.download_global_versioned(DataType.STOCK_NAMECHANGE, force=True)
+            result = core.download_global_versioned(DataType.STOCK_BASIC, force=True, check_cancelled=task.check_timeout)
+            task.check_timeout()
+            namechange_result = core.download_global_versioned(
+                DataType.STOCK_NAMECHANGE, force=True, check_cancelled=task.check_timeout
+            )
+            task.check_timeout()
 
             meta = getattr(result, "metadata", None) or {}
             if not isinstance(meta, dict):

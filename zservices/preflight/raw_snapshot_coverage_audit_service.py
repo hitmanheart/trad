@@ -406,16 +406,20 @@ def _present_days_for_dataset(
     root_dir: Path,
     spec: DatasetSpec,
     cyq_expected_symbols: list[str] | None = None,
+    exact_day: str | None = None,
 ) -> set[str]:
     root = root_dir / spec.rel_dir
     if not root.exists():
         return set()
     pat = re.compile(spec.filename_regex)
     out: set[str] = set()
-    for p in root.glob("*.csv"):
+    pattern = f"*{exact_day}*.csv" if exact_day else "*.csv"
+    for p in root.glob(pattern):
         m = pat.match(p.name)
         if m:
             day = m.group(1)
+            if exact_day is not None and (day != exact_day or not p.is_file() or p.stat().st_size == 0):
+                continue
             if spec.key == "ths_daily_snapshot":
                 data_root = root_dir / "trad_data" / "unified" / "raw"
                 completeness = assess_ths_daily_file(
@@ -437,6 +441,17 @@ def _present_days_for_dataset(
                     continue
             out.add(day)
     return out
+
+
+def has_required_snapshot_coverage_for_day(*, trade_date: str) -> bool:
+    """Read the existing required datasets for one exact trading day."""
+    day = datetime.strptime(trade_date, "%Y-%m-%d").strftime("%Y%m%d")
+    open_days = _read_open_days_upto(calendar_ssot=Path(CALENDAR_SSOT_DEFAULT), end_day=day)
+    return bool(open_days and open_days[-1] == day) and all(
+        day in _present_days_for_dataset(root_dir=Path("."), spec=spec, exact_day=day)
+        for spec in DATASETS_DEFAULT
+        if spec.required_each_open_day
+    )
 
 
 def _resolve_cyq_reference_count(*, root_dir: Path) -> int | None:
@@ -496,12 +511,15 @@ def _audit_one(
         "missing_days_omitted": bool(len(missing) > 100),
     }
     if spec.key == "margin_detail_snapshot":
-        def _read_exchange_coverage(path: Path) -> tuple[int, list[str]]:
+        def _read_exchange_coverage(path: Path, day: str) -> tuple[int, list[str]]:
             observed: set[str] = set()
             record_count = 0
+            expected_iso = f"{day[:4]}-{day[4:6]}-{day[6:]}"
             try:
                 with path.open("r", encoding="utf-8", newline="") as handle:
                     for row in csv.DictReader(handle):
+                        if (row.get("date") or "").strip() not in (day, expected_iso):
+                            return 0, []
                         record_count += 1
                         symbol = str(row.get("symbol") or row.get("ts_code") or "").strip()
                         match = re.search(r"\.([A-Za-z]{2})$", symbol)
@@ -521,7 +539,7 @@ def _audit_one(
                 trailing_missing_exchanges[day] = ["SH", "SZ"] + (["BJ"] if day >= "20211115" else [])
                 trailing_coverage_status[day] = "missing_file"
                 continue
-            _, observed = _read_exchange_coverage(path)
+            _, observed = _read_exchange_coverage(path, day)
             expected = ["SH", "SZ"] + (["BJ"] if day >= "20211115" else [])
             missing = [exchange for exchange in expected if exchange not in observed]
             trailing_exchange_coverage[day] = observed
@@ -536,6 +554,22 @@ def _audit_one(
                 "trailing_coverage_status": trailing_coverage_status,
             }
         )
+        if latest:
+            path = root_dir / spec.rel_dir / f"{latest}_margin.csv"
+            record_count_latest, observed_latest = _read_exchange_coverage(path, latest)
+            expected = ["SH", "SZ"] + (["BJ"] if latest >= "20211115" else [])
+            missing_exchanges = [item for item in expected if item not in observed_latest]
+            result.update(
+                {
+                    "latest_record_count": record_count_latest,
+                    "latest_exchange_coverage": observed_latest,
+                    "latest_expected_exchanges": expected,
+                    "latest_missing_exchanges": missing_exchanges,
+                    "latest_coverage_status": (
+                        "unknown" if not observed_latest else "partial" if missing_exchanges else "complete"
+                    ),
+                }
+            )
 
     if spec.key == "cyq_perf_snapshot" and latest_expected_open_day:
         cyq_path = root_dir / spec.rel_dir / f"{latest_expected_open_day}_cyq_perf.csv"
@@ -557,34 +591,6 @@ def _audit_one(
                 }
             )
 
-    if spec.key == "margin_detail_snapshot" and latest:
-        path = root_dir / spec.rel_dir / f"{latest}_margin.csv"
-        observed_latest: set[str] = set()
-        record_count_latest = 0
-        try:
-            with path.open("r", encoding="utf-8", newline="") as handle:
-                for row in csv.DictReader(handle):
-                    record_count_latest += 1
-                    symbol = str(row.get("symbol") or row.get("ts_code") or "").strip()
-                    match = re.search(r"\.([A-Za-z]{2})$", symbol)
-                    if match and match.group(1).upper() in {"SH", "SZ", "BJ"}:
-                        observed_latest.add(match.group(1).upper())
-        except (OSError, UnicodeDecodeError, csv.Error, TypeError, ValueError):
-            observed_latest = set()
-            record_count_latest = 0
-        expected = ["SH", "SZ"] + (["BJ"] if latest >= "20211115" else [])
-        missing_exchanges = [item for item in expected if item not in observed_latest]
-        result.update(
-            {
-                "latest_record_count": record_count_latest,
-                "latest_exchange_coverage": sorted(observed_latest),
-                "latest_expected_exchanges": expected,
-                "latest_missing_exchanges": missing_exchanges,
-                "latest_coverage_status": (
-                    "unknown" if not observed_latest else "partial" if missing_exchanges else "complete"
-                ),
-            }
-        )
     return result
 
 

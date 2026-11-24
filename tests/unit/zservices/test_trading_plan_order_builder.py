@@ -747,9 +747,26 @@ def test_order_builder_records_account_cash_blocked_buy_without_double_counting(
     assert _float_or_zero(diag.get("cash_after")) >= 0.0
     assert repeated_orders == orders
     assert repeated_diag == diag
-    if expected_blocked and cash > 0:
+    if expected_blocked:
         summary = m.build_executable_orders_summary(diag)
-        assert summary["reason_code"] == "no_orders_buy_qty_blocked"
+        assert summary["reason_code"] == ("no_orders_no_cash" if cash == 0 else "no_orders_buy_qty_blocked")
+
+
+def test_order_builder_does_not_attribute_unchanged_holdings_to_zero_cash() -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    orders, diag = m.build_executable_orders_from_signals(
+        as_of_date="2026-01-05",
+        cfg=m.TradingPlanGenerationConfig(max_position_size=1.0, enable_local_market_data_preflight=False),
+        portfolio={"cash": 0.0, "total_value": 10_000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={"000001.SZ": {"target_position": 1.0}},
+        enable_rebalance=False,
+        frozen_price_by_symbol={"000001.SZ": 10.0},
+    )
+
+    assert orders == []
+    assert m.build_executable_orders_summary(diag)["reason_code"] == "no_orders"
 
 
 def test_order_builder_records_cash_feasible_sub_lot_buy_as_blocked_diagnostic(

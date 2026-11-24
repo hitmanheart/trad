@@ -92,6 +92,7 @@ _REQUEST_DATA_DOWNLOAD_MODES: set[str] = {
     "initial_download",
     "weekly_redownload",
     "quarterly_repair",
+    "required_snapshot_repair",
 }
 _SCHEDULER_DATA_DOWNLOAD_MODES: set[str] = {
     *_REQUEST_DATA_DOWNLOAD_MODES,
@@ -490,13 +491,16 @@ def get_task_request_execution_status(
         if task_payload is None:
             task_rows.append({"task_id": task_id, "status": "not_found"})
             continue
-        task_rows.append(
-            {
-                "task_id": task_id,
-                "status": str(task_payload.get("status") or "unknown"),
-                "error_message": str(task_payload.get("error_message") or ""),
-            }
-        )
+        task_row: JsonDict = {
+            "task_id": task_id,
+            "status": str(task_payload.get("status") or "unknown"),
+            "error_message": str(task_payload.get("error_message") or ""),
+        }
+        metadata = _dict_or_empty(task_payload.get("metadata"))
+        quarterly_repair = _dict_or_empty(metadata.get("quarterly_repair"))
+        if task_row["status"] == "failed" and quarterly_repair.get("retryable") is False:
+            task_row["retryable"] = False
+        task_rows.append(task_row)
         artifact_paths.extend(_collect_path_references(task_payload.get("metadata")))
 
     receipt_status = str((receipt or {}).get("status") or "").strip()
@@ -585,9 +589,9 @@ def list_active_data_download_tasks(
     limit: int = 50,
     stale_running_seconds: int | None = None,
 ) -> JsonRows:
-    """读取当前 scheduler 进程下仍活跃的数据下载任务快照。"""
+    """读取当前 scheduler 的活跃下载快照，任务时限优先于默认时限。"""
 
-    from .defaults import DEFAULT_TASK_TIMEOUT, resolve_history_dir
+    from .defaults import DEFAULT_TASK_TIMEOUT, resolve_history_dir, resolve_task_timeout_seconds
 
     if history_dir == "":
         return []
@@ -599,10 +603,7 @@ def list_active_data_download_tasks(
     scheduler_started_at = runtime_identity.started_at_utc
     scheduler_boot_id = runtime_identity.boot_id
     now_utc = datetime.now(timezone.utc)
-    timeout_seconds = max(
-        60,
-        int(stale_running_seconds if stale_running_seconds is not None else DEFAULT_TASK_TIMEOUT),
-    )
+    default_timeout = stale_running_seconds if stale_running_seconds is not None else DEFAULT_TASK_TIMEOUT
     snapshots: JsonRows = []
 
     for file in sorted(history_path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -618,6 +619,7 @@ def list_active_data_download_tasks(
             continue
 
         metadata = _dict_or_empty(data.get("metadata"))
+        timeout_seconds = resolve_task_timeout_seconds(metadata, default_timeout=default_timeout)
         mode = str(metadata.get("download_mode") or "").strip()
         if mode not in _SCHEDULER_DATA_DOWNLOAD_MODES:
             continue
@@ -640,7 +642,7 @@ def list_active_data_download_tasks(
             continue
         if (
             status == "running"
-            and snapshot_seen_at is not None
+            and timeout_seconds > 0
             and (now_utc - snapshot_seen_at).total_seconds() > float(timeout_seconds)
         ):
             continue
@@ -663,7 +665,12 @@ def _list_active_downloads_for_scheduler(
     """Read active downloads from the scheduler's own history root only."""
     config = getattr(scheduler, "config", None)
     history_dir = str(getattr(config, "history_dir", "") or "").strip()
-    return list_active_data_download_tasks(history_dir=history_dir, limit=limit)
+    default_timeout = getattr(config, "task_timeout", None)
+    return list_active_data_download_tasks(
+        history_dir=history_dir,
+        limit=limit,
+        stale_running_seconds=default_timeout if isinstance(default_timeout, int) else None,
+    )
 
 
 def _utc_now_iso() -> str:
@@ -1052,6 +1059,7 @@ def process_task_request_inbox(
                     # NOTE: weekly_redownload 的自动 cron 已默认关闭；此模式用于应急回填或被 daily handler 自动触发。
                     "weekly_redownload": "应急回填：最近N个交易日 force 重拉（无 cron）",
                     "quarterly_repair": "单季度财务指标有界修复（仅 FINA_INDICATOR）",
+                    "required_snapshot_repair": "按覆盖审计补齐近期必需快照",
                 }
                 md: JsonDict = {
                     "download_mode": mode,
@@ -1061,12 +1069,12 @@ def process_task_request_inbox(
                 }
                 if years is not None:
                     md["years"] = years
-                if target_date:
-                    md["date"] = target_date
                 if isinstance(data_types, list):
                     md["data_types"] = data_types
                 if isinstance(extra_metadata, dict):
                     md.update(dict(extra_metadata))
+                if target_date:
+                    md["date"] = target_date
                 md.update(
                     {
                         "download_mode": mode,
@@ -1113,6 +1121,49 @@ def process_task_request_inbox(
                     md["period"] = period
                     md["data_types"] = ["fina_indicator"]
 
+                if mode == "required_snapshot_repair":
+                    if set(payload) != {"download_mode", "date", "max_repair_days", "health_request_attempt"}:
+                        raise RuntimeError("invalid_required_snapshot_repair_scope")
+                    try:
+                        day = datetime.strptime(target_date, "%Y-%m-%d").date()
+                    except ValueError as exc:
+                        raise RuntimeError("invalid_required_snapshot_repair_date") from exc
+                    if day.isoformat() != target_date or day > datetime.now().date():
+                        raise RuntimeError("invalid_required_snapshot_repair_date")
+                    max_days = payload.get("max_repair_days")
+                    if isinstance(max_days, bool) or not isinstance(max_days, int) or not 1 <= max_days <= 5:
+                        raise RuntimeError("invalid_required_snapshot_repair_max_days")
+                    attempt = payload.get("health_request_attempt")
+                    if isinstance(attempt, bool) or not isinstance(attempt, int) or not 1 <= attempt <= 3:
+                        raise RuntimeError("invalid_required_snapshot_repair_attempt")
+                    md["max_repair_days"] = max_days
+                    if attempt > 1:
+                        compact = target_date.replace("-", "")
+                        base_id = f"ai-data-health-required-{compact}-{max_days}d"
+                        previous_id = base_id if attempt == 2 else f"{base_id}-retry{attempt - 1}"
+                        if rid != f"{base_id}-retry{attempt}":
+                            raise RuntimeError("invalid_required_snapshot_retry_identity")
+                        previous = get_task_request_execution_status(request_id=previous_id, paths=p)
+                        previous_rows = previous.get("tasks") if previous is not None else None
+                        if not isinstance(previous_rows, list) or len(previous_rows) != 1:
+                            raise RuntimeError("required_snapshot_retry_predecessor_unavailable")
+                        previous_task = _dict_or_empty(previous_rows[0])
+                        if previous_task.get("status") != "failed":
+                            raise RuntimeError("required_snapshot_retry_predecessor_not_failed")
+                        previous_task_id = str(previous_task.get("task_id") or "")
+                        earlier = _safe_read_json_dict(_resolve_task_history_dir() / f"{previous_task_id}.json")
+                        earlier_meta = _dict_or_empty(_dict_or_empty(earlier).get("metadata"))
+                        if (
+                            earlier_meta.get("request_id") != previous_id
+                            or earlier_meta.get("download_mode") != mode
+                            or earlier_meta.get("date") != target_date
+                            or earlier_meta.get("max_repair_days") != max_days
+                        ):
+                            raise RuntimeError("required_snapshot_retry_predecessor_mismatch")
+                        plan = earlier_meta.get("required_snapshot_repair_plan")
+                        if isinstance(plan, list):
+                            md["required_snapshot_repair_plan"] = plan
+
                 requested_types = _normalize_data_type_values(md.get("data_types"))
                 active_downloads = _list_active_downloads_for_scheduler(scheduler, limit=50)
                 conflicting_downloads: JsonRows = []
@@ -1133,7 +1184,8 @@ def process_task_request_inbox(
                         }
                     )
 
-                if conflicting_downloads:
+                # Allow bounded repair to queue behind other downloads. Dispatch serializes STOCK_PRICE workers.
+                if conflicting_downloads and mode != "required_snapshot_repair":
                     # Provider-empty follow-ups are transient recovery requests.  Do not
                     # consume them as permanently skipped merely because the daily batch
                     # currently owns the same data type; defer the same request and let
@@ -1175,7 +1227,7 @@ def process_task_request_inbox(
                 created_task_id = str(
                     scheduler.create_task(
                         DataUpdateTaskType.STOCK_PRICE,
-                        priority=TaskPriority.HIGH,
+                        priority=TaskPriority.NORMAL if mode == "required_snapshot_repair" else TaskPriority.HIGH,
                         metadata=md,
                     )
                 )

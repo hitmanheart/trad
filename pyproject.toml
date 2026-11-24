@@ -84,6 +84,7 @@ ignore = ["E402"]                   # 临时忽略导入位置风格问题；F82
 [tool.ruff.lint.isort]
 # import 排序策略
 known-first-party = ["zcore", "zinfra", "zservices", "zui", "share", "strategies", "config", "trad_data", "news", "traders", "backtest", "indicators", "my"]
+known-third-party = ["talib"]
 combine-as-imports = true
 
 [tool.black]
@@ -135,17 +136,6 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Service Factory Pattern"
-type = "forbidden"
-source_modules = [
-    "zcore",
-    "zservices"
-]
-forbidden_modules = [
-    "zinfra.di.service_factory"
-]
-
-[[tool.importlinter.contracts]]
 name = "Training Layer Boundaries"
 type = "forbidden"
 source_modules = [
@@ -169,40 +159,4 @@ source_modules = [
 ]
 forbidden_modules = [
     "zservices"
-]
-
-[[tool.importlinter.contracts]]
-name = "No Service Locator (Retired)"
-type = "forbidden"
-source_modules = [
-    "zui",
-    "zservices",
-    "zcore",
-    "zinfra",
-    "strategies",
-    "share",
-    "config",
-    "trad_data",
-    "news"
-]
-forbidden_modules = [
-    "zinfra.di.service_locator"
-]
-
-[[tool.importlinter.contracts]]
-name = "No share.di (Retired)"
-type = "forbidden"
-source_modules = [
-    "zui",
-    "zservices",
-    "zcore",
-    "zinfra",
-    "strategies",
-    "share",
-    "config",
-    "trad_data",
-    "news"
-]
-forbidden_modules = [
-    "share.di"
 ]

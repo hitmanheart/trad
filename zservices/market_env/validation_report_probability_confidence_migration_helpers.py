@@ -556,6 +556,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
         index_parsed = 0
         rows_for_sampling: JsonRows = []
         if probability_column is not None:
+            valid_trade_dates = frame["trade_date"].notna() if "trade_date" in frame.columns else None
             for idx, raw_distribution in frame[probability_column].items():
                 distribution = _parse_probability_distribution(raw_distribution)
                 if not distribution:
@@ -566,9 +567,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
                     "index_symbol": str(symbol),
                     "trade_date": (
                         str(pd.Timestamp(str(frame.at[idx, "trade_date"])).date())
-                        if "trade_date" in frame.columns
-                        and idx in frame.index
-                        and not pd.isna(frame.at[idx, "trade_date"])
+                        if valid_trade_dates is not None and idx in frame.index and valid_trade_dates.at[idx]
                         else ""
                     ),
                     "probability_distribution": distribution,

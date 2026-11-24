@@ -140,7 +140,9 @@
 ## 当前显式暂停的 data 直连消费者
 
 - `zui/components/data_status_display.py`、`zui/mixins/download_mixin.py` -> `unified_data_status_service`：UI 状态读板与下载状态混合入口，迁移前需先定义 data/status canonical 边界。
-- `zui/pages/data_management_page.py`、`zui/pages/data_management_page_modules/*`、`tools/diagnostics/archive_sector_snapshot_once.py`、`tools/diagnostics/backfill_missing_date_snapshots.py` -> `data_download_web_service`：web adapter / 手动诊断入口，涉及下载 UI 行为，暂不自动迁移。
+- `zui/pages/data_management_page.py`、`zui/pages/data_management_page_modules/*` -> `data_download_web_service`：数据管理 UI 的下载入口。
+- `tools/diagnostics/archive_sector_snapshot_once.py` 为 `deprecated/retained`，用于复读历史操作。
+- `tools/diagnostics/backfill_missing_date_snapshots.py` 保留 `--dry-run` 供只读盘点按日快照缺口，原直写和进度文件选项已退役。按日补缺通过 `scheduler` 的 `data_download` 收件入口提交明确的日期和类型，并以该请求的回执、任务终态和同日期文件复核结果。
 - `zui/pages/data_management_page_modules/download_business_logic.py` -> `data_operation_service` / `unified_symbol_service`：数据操作与 symbol 服务入口，迁移前需确认不会改变下载参数、schema、缓存或数据库写入。
 - `zui/services/shared_resources.py`、`tools/diagnostics/date_range_smoke.py`、`tools/diagnostics/gap_analysis_smoke.py` -> `gap_analysis_service`：gap analysis UI/diagnostics 入口，后续可单独评估 readout/status canonical。
 - `zui/services/shared_resources.py` -> `unified_download_service`：下载 facade 资源入口，属于下载 Core 相邻边界，暂不自动迁移。

@@ -1,9 +1,7 @@
 """
 文件路径：tools/trad_data_unified_snapshot_check.py
 文件名：trad_data_unified_snapshot_check.py
-文件职责：稳妥版快照 runner 的 freshness check（人话：快照是否足够新）。
-        读取最近一次 trad_data_unified_snapshot_refresh 的 finish 回执（runtime_data/tmp/run_receipts，facts-only），
-        并校验快照的 latest_stock_daily_ymd 覆盖到本次 end_date。
+文件职责：只读检查研究快照的行情覆盖和已发布代次是否达到本次截止日。
 
 设计约束：
 - 只读检查：不写入 SSOT，不改变任何业务语义。
@@ -16,7 +14,11 @@ import argparse
 from datetime import date as _date
 from pathlib import Path
 
-from zservices.data.trad_data_snapshot_runtime import build_snapshot_status
+from zservices.data.trad_data_snapshot_runtime import (
+    HOST_UNIFIED_ROOT,
+    build_snapshot_status,
+    published_snapshot_covers,
+)
 
 
 def _dict_or_empty(value: object) -> dict[str, object]:
@@ -42,30 +44,28 @@ def _parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def _ymd_from_iso(iso: str) -> str:
-    return _date.fromisoformat(str(iso)).isoformat().replace("-", "")
-
-
 def main() -> int:
     args = _parse_args()
     end_iso = str(args.end_date or "").strip() or _date.today().isoformat()
-    end_ymd = _ymd_from_iso(end_iso)
     _ = Path(str(args.receipts_dir))  # backward-compatible arg; currently unused
+    # iofast mounts the frozen volume at this path. The source tree is absent here.
+    snapshot_root = HOST_UNIFIED_ROOT
     status = build_snapshot_status(
-        host_root=Path("/app/trad_data/unified"),
-        snapshot_root=Path("/app/trad_data/unified"),
+        host_root=snapshot_root,
+        snapshot_root=snapshot_root,
         required_end_date=end_iso,
         refresh_reason="manual_snapshot_check",
     )
+    end_ymd = str(status.get("required_end_ymd") or "")
     snapshot = _dict_or_empty(status.get("snapshot"))
     latest_stock = str(_dict_or_empty(snapshot.get("stock_daily")).get("latest_trade_date") or "")
     latest_index = str(_dict_or_empty(snapshot.get("index_daily")).get("latest_trade_date") or "")
     if not latest_stock or not latest_index:
         print("snapshot_invalid: latest_trade_date missing in snapshot contents; inspect /app/trad_data/unified")
         return 2
-    if latest_stock < end_ymd or latest_index < end_ymd:
+    if not published_snapshot_covers(snapshot_root=snapshot_root, status=status):
         print(
-            "snapshot_stale: snapshot latest trade date is older than required end_date; "
+            "snapshot_stale: published generation or snapshot coverage does not meet required end_date; "
             f"required_end_date={end_iso} required_end_ymd={end_ymd} "
             f"snapshot_latest_stock={latest_stock} snapshot_latest_index={latest_index}"
         )

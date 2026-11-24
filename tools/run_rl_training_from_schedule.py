@@ -94,6 +94,7 @@ from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.market_env.daily_facts_runtime import ensure_pit_market_env_daily_facts_ready
+from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
 from zservices.training.rl_training_runtime import (
     run_scheduled_trader_rl_training_job as run_scheduled_trader_rl_training_job_runtime,
 )
@@ -1319,8 +1320,8 @@ def _build_parallel_child_command(
     mode: str,
 ) -> list[str]:
     command = [
-        "python",
-        "tools/run_rl_training_from_schedule.py",
+        sys.executable,
+        str(Path(__file__).resolve()),
         "--mode",
         str(mode),
         "--device",
@@ -2095,6 +2096,51 @@ def _build_formal_reference_selector_snapshot_preflight_block(
     )
 
 
+def _inspect_batch_market_env_cache(
+    *,
+    schedule: dict[str, Any],
+    traders: list[str],
+    as_of_date: str,
+) -> tuple[dict[str, Any], dict[str, object]]:
+    targets = _collect_market_env_cache_targets(schedule=schedule, traders=traders, as_of_date=as_of_date)
+    traders_by_version: dict[str, list[str]] = {}
+    for trader in traders:
+        node = _as_dict(schedule.get(trader))
+        version = str(node.get("market_env_model_version_id") or "").strip()
+        traders_by_version.setdefault(version, []).append(trader)
+    if not traders_by_version or set(traders_by_version) == {""}:
+        return targets, ensure_pit_market_env_daily_facts_ready(
+            index_symbols=list(targets["index_symbols"]),
+            as_of_date=as_of_date,
+            required_start_date=str(targets["required_start_date"] or "") or None,
+        )
+
+    facts_by_trader: dict[str, dict[str, object]] = {}
+    for version, group in traders_by_version.items():
+        group_targets = _collect_market_env_cache_targets(schedule=schedule, traders=group, as_of_date=as_of_date)
+        facts = ensure_pit_market_env_daily_facts_ready(
+            index_symbols=list(group_targets["index_symbols"]),
+            as_of_date=as_of_date,
+            required_start_date=str(group_targets["required_start_date"] or "") or None,
+            model_version_id=version,
+        )
+        if len(traders_by_version) == 1:
+            return targets, facts
+        for trader in group:
+            facts_by_trader[trader] = facts
+
+    ready = all(facts.get("ready") is True for facts in facts_by_trader.values())
+    return targets, {
+        "status": "ready" if ready else "attention",
+        "ready": ready,
+        "success": all(facts.get("success") is True for facts in facts_by_trader.values()),
+        "source": "pit_bound_range_by_trader",
+        "required_start_date": targets["required_start_date"],
+        "by_trader": facts_by_trader,
+        "active_pointer_updated": False,
+    }
+
+
 def _build_training_preflight_or_blocked(
     *,
     args: argparse.Namespace,
@@ -2238,13 +2284,8 @@ def _build_training_preflight_or_blocked(
             coverage=index_daily_coverage,
             as_of_date=str(as_of_date),
         )
-        market_env_cache_targets = _collect_market_env_cache_targets(
+        market_env_cache_targets, market_env_daily_facts_preflight = _inspect_batch_market_env_cache(
             schedule=sched, traders=traders, as_of_date=str(as_of_date)
-        )
-        market_env_daily_facts_preflight = ensure_pit_market_env_daily_facts_ready(
-            index_symbols=list(market_env_cache_targets.get("index_symbols") or ["000001.SH"]),
-            as_of_date=str(as_of_date or "").strip(),
-            required_start_date=str(market_env_cache_targets.get("required_start_date") or "").strip() or None,
         )
         curriculum_window_design_preflight = _build_curriculum_window_design_preflight(
             sched=sched,
@@ -2811,7 +2852,12 @@ def main() -> int:
                         and not bool(args.dry_run)
                         else nullcontext()
                     )
-                    with batch_lease:
+                    sector_scope = (
+                        freeze_sector_env_calibration_snapshot()
+                        if str(mode) in {"formal", "regression"} and not bool(args.dry_run)
+                        else nullcontext()
+                    )
+                    with batch_lease, sector_scope:
                         _run_serial_trader_training_batches(
                             traders=traders,
                             trader_plan_contexts=trader_plan_contexts,

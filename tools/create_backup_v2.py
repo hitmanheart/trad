@@ -12,10 +12,29 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER,
+    STOCK_SELECTION_LGBM_DEFAULT_MARKET_ENV_INDEX_SYMBOL,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+)
+
+
+def _is_iso_day(value: str) -> bool:
+    try:
+        return datetime.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 class ProjectBackupV2:
@@ -41,6 +60,7 @@ class ProjectBackupV2:
         self.skipped_deleted_tracked_files: list[str] = []
         self.plan_hash_mismatches: list[dict[str, str]] = []
         self.plan_parse_errors: int = 0
+        self.a_recovery_digests: dict[str, str] = {}
 
     def _get_porcelain_status(self) -> dict[str, str]:
         try:
@@ -204,7 +224,7 @@ class ProjectBackupV2:
                 group_entries.append(rel_s)
 
     def _collect_formal_state_files(self) -> tuple[list[Path], dict[str, Any]]:
-        """Collect formal accounting state and plans needed to explain executions."""
+        """Collect formal accounting state, plans, and their trading calendar."""
         self.plan_hash_mismatches = []
         self.plan_parse_errors = 0
         files: list[Path] = []
@@ -213,9 +233,16 @@ class ProjectBackupV2:
             "accounting": [],
             "current_plan": [],
             "referenced_plans": [],
+            "trading_calendar": [],
             "missing_referenced_plans": [],
             "missing_required_files": [],
         }
+        calendar_rel = "trad_data/unified/trading_calendar.csv"
+        calendar = self.project_root / calendar_rel
+        if calendar.is_file() and calendar.resolve() == calendar:
+            self._append_existing_file(files, seen, calendar, group_entries=groups["trading_calendar"])
+        if not groups["trading_calendar"]:
+            groups["missing_required_files"].append(calendar_rel)
         accounting_dir = self.project_root / "runtime_data" / "accounting"
         for required_name in ("account_epoch.json", "account_events.jsonl", "account_snapshot_last.json"):
             required_path = accounting_dir / required_name
@@ -267,6 +294,50 @@ class ProjectBackupV2:
         groups["plan_parse_errors"] = self.plan_parse_errors
         return files, groups
 
+    def _collect_incumbent_market_env_files(
+        self, manifest_path: Path | None, files: list[Path], seen: set[Path],
+    ) -> tuple[list[str], list[str]]:
+        paths: list[str] = []
+        missing: list[str] = []
+        if manifest_path is None:
+            return paths, missing
+        manifest = self._read_json_if_exists(manifest_path)
+        meta = manifest.get("metadata")
+        if not isinstance(meta, dict):
+            return paths, missing
+        contract = meta.get("observation_contract")
+        counts = contract.get("feature_group_counts") if isinstance(contract, dict) else None
+        count = counts.get("market_env") if isinstance(counts, dict) else None
+        try:
+            declared = int(count or 0) > 0
+        except (TypeError, ValueError, OverflowError):
+            declared = False
+        if meta.get("enable_market_env_features") is not True and not declared:
+            return paths, missing
+
+        features = meta.get("market_env_features")
+        index = str(features.get("index_symbol") or "").strip() if isinstance(features, dict) else ""
+        version = str(meta.get("market_env_model_version_id") or "").strip()
+        if not index or not version:
+            return paths, [f"{manifest_path.relative_to(self.project_root).as_posix()} (MarketEnv binding)"]
+        return self._collect_bound_market_env_files(index=index, version=version, files=files, seen=seen)
+
+    def _collect_bound_market_env_files(
+        self, *, index: str, version: str, files: list[Path], seen: set[Path],
+    ) -> tuple[list[str], list[str]]:
+        paths: list[str] = []
+        missing: list[str] = []
+        for relative_path in (
+            f"models/registry/models/{version}.pkl",
+            f"runtime_data/market_env_daily_facts/market_env_daily_facts__{index}__{version}.csv",
+        ):
+            path = self._resolve_project_path(relative_path)
+            if path is None or not path.is_file() or not path.stat().st_size:
+                missing.append(relative_path)
+                continue
+            self._append_existing_file(files, seen, path, group_entries=paths)
+        return paths, missing
+
     def _collect_rl_incumbent_files(self) -> tuple[list[Path], dict[str, Any]]:
         registry_path = self.project_root / "runtime_data" / "trader_rl_incumbent_registry.json"
         files: list[Path] = []
@@ -287,9 +358,12 @@ class ProjectBackupV2:
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
             self._append_existing_file(files, seen, metadata_path, group_entries=trader_group)
             self._append_existing_file(files, seen, manifest_path, group_entries=trader_group)
+            market_env_paths, missing_market_env = self._collect_incumbent_market_env_files(manifest_path, files, seen)
             groups["traders"][str(trader_type)] = {
                 "artifact_id": artifact_id,
                 "paths": trader_group,
+                "market_env_paths": market_env_paths,
+                "missing_market_env": missing_market_env,
             }
 
         return files, groups
@@ -311,6 +385,7 @@ class ProjectBackupV2:
         model_version_id = str(pointer.get("model_version_id") or "").strip()
         model_version_ids_by_trader: dict[str, str] = {}
         model_version_id_mismatches: dict[str, dict[str, str]] = {}
+        missing_selector_bound_files: set[str] = set()
         if model_version_id:
             self._append_existing_file(
                 files,
@@ -341,17 +416,20 @@ class ProjectBackupV2:
                 if not version_id:
                     continue
                 model_version_ids_by_trader[str(trader_type)] = version_id
-                self._append_existing_file(
-                    files,
-                    seen,
-                    self._resolve_project_path(f"models/registry/models/{version_id}.pkl"),
-                    group_entries=groups["paths"],
+                bound_paths, missing = self._collect_bound_market_env_files(
+                    index=STOCK_SELECTION_LGBM_DEFAULT_MARKET_ENV_INDEX_SYMBOL,
+                    version=version_id,
+                    files=files,
+                    seen=seen,
                 )
+                groups["paths"].extend(path for path in bound_paths if path not in groups["paths"])
+                missing_selector_bound_files.update(missing)
 
         return files, {
             "model_version_id": model_version_id,
             "model_version_id_by_trader": model_version_ids_by_trader,
             "model_version_id_mismatches": model_version_id_mismatches,
+            "missing_selector_bound_files": sorted(missing_selector_bound_files),
             "paths": groups["paths"],
         }
 
@@ -377,16 +455,20 @@ class ProjectBackupV2:
         auto_promotion_last_path = self.project_root / "runtime_data" / "stock_selector_auto_promotion_last.json"
         files: list[Path] = []
         seen: set[Path] = set()
+        missing_required_files: list[str] = []
         groups: dict[str, Any] = {
             "traders": {},
             "manifests": [],
             "history": [],
             "registry": [],
+            "missing_required_files": missing_required_files,
             "auto_promotion": [],
             "style_fit": {"status": "shadow_research_only", "manifest": [], "models": []},
         }
 
         self._append_existing_file(files, seen, registry_path, group_entries=groups["registry"])
+        if not groups["registry"]:
+            missing_required_files.append(registry_path.relative_to(self.project_root).as_posix())
         self._append_existing_file(
             files,
             seen,
@@ -400,17 +482,22 @@ class ProjectBackupV2:
         matrix = metadata.get("selector_model_matrix_by_trader") if isinstance(metadata, dict) else {}
         if not isinstance(matrix, dict):
             matrix = {}
-        for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
             trader_group: list[str] = []
             node = matrix.get(trader_type) if isinstance(matrix.get(trader_type), dict) else {}
             model_path = self._resolve_project_path(node.get("model_path"))
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
             selected_manifest_path = self._resolve_project_path(node.get("manifest_path"))
             self._append_existing_file(files, seen, selected_manifest_path, group_entries=groups["manifests"])
+            if groups["registry"]:
+                for field, path in (("model_path", model_path), ("manifest_path", selected_manifest_path)):
+                    if path not in seen:
+                        binding = f"{trader_type}.{field}"
+                        missing_required_files.append(path.relative_to(self.project_root).as_posix() if path else binding)
             groups["traders"][trader_type] = {
                 "model_path": (
                     model_path.relative_to(self.project_root).as_posix()
-                    if model_path is not None and model_path.exists()
+                    if model_path is not None and model_path in seen
                     else ""
                 ),
                 "paths": trader_group,
@@ -434,6 +521,140 @@ class ProjectBackupV2:
 
         return files, groups
 
+    def _collect_a_recovery_files(self) -> tuple[list[Path], dict[str, object]]:
+        """Collect the current research epoch and the inputs consumed by its sealed executions."""
+        root = self.project_root / "ai_trading/runtime"
+        account = root / "accounts/A"
+        self.a_recovery_digests.clear()
+        if not account.exists():
+            return [], {}
+
+        files: set[Path] = set()
+        missing: set[str] = set()
+        invalid: set[str] = set()
+
+        def include(path: Path, content: bytes | None = None) -> bytes | None:
+            relative = path.relative_to(self.project_root).as_posix()
+            if not path.is_file() or path.resolve() != path:
+                missing.add(relative)
+                return None
+            content = path.read_bytes() if content is None else content
+            files.add(path)
+            digest = hashlib.sha256(content).hexdigest()
+            if self.a_recovery_digests.setdefault(relative, digest) != digest:
+                raise ValueError(f"备份期间 A 轨原件内容发生变化: {relative}")
+            return content
+
+        def read_object(content: bytes | None, path: Path) -> dict[str, object]:
+            try:
+                value = json.loads(content) if content is not None else None
+            except (ValueError, UnicodeError):
+                value = None
+            if not isinstance(value, dict):
+                invalid.add(path.relative_to(self.project_root).as_posix())
+                return {}
+            return value
+
+        epoch_path = account / "account_epoch.json"
+        epoch_bytes = include(epoch_path)
+        epoch = read_object(epoch_bytes, epoch_path)
+        epoch_id = epoch.get("epoch_id")
+        if epoch.get("research_only") is not True or epoch.get("lane_id") != "A" or not epoch_id:
+            invalid.add(epoch_path.relative_to(self.project_root).as_posix())
+        include(account / "account_snapshot_last.json")
+        snapshots = sorted((account / "account_snapshot_history").glob("*_account_snapshot.json"))
+        if not snapshots:
+            missing.add((account / "account_snapshot_history").relative_to(self.project_root).as_posix())
+        for path in snapshots:
+            include(path)
+
+        ledger_path = account / "account_events.jsonl"
+        ledger_bytes = include(ledger_path)
+        plan_root = root / "plans/A"
+        plan_filenames = tuple(
+            f"trading_plan_{name}.json" for name in (*RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER, "final")
+        )
+        for line in (ledger_bytes or b"").splitlines():
+            event = read_object(line, ledger_path)
+            if event.get("type") not in {"fill", "execution_receipt"}:
+                continue
+            payload = event.get("payload")
+            if not isinstance(payload, dict):
+                invalid.add(ledger_path.relative_to(self.project_root).as_posix())
+                continue
+            reference = self._resolve_project_path(str(payload.get("source_plan_path") or ""))
+            if reference is None or not reference.is_relative_to(plan_root) or reference.name != "trading_plan_final.json":
+                invalid.add(ledger_path.relative_to(self.project_root).as_posix())
+                continue
+            relative = reference.relative_to(self.project_root).as_posix()
+            if reference not in files:
+                include(reference)
+            digest = self.a_recovery_digests.get(relative)
+            if digest is not None and digest != payload.get("source_plan_sha256"):
+                invalid.add(relative)
+            if event.get("type") == "execution_receipt":
+                execution_day = str(payload.get("source_execution_date") or "")
+                if _is_iso_day(execution_day):
+                    include(root / "execution_market_snapshots" / f"{execution_day}.json")
+                else:
+                    invalid.add(ledger_path.relative_to(self.project_root).as_posix())
+
+        for selection in sorted((root / "execution_selections/A").glob("*.json")):
+            if selection.resolve() != selection:
+                invalid.add(selection.relative_to(self.project_root).as_posix())
+                continue
+            content = selection.read_bytes()
+            record = read_object(content, selection)
+            if not epoch_id or record.get("account_epoch_id") != epoch_id:
+                continue
+            include(selection, content)
+            plan_day = str(record.get("plan_date") or "")
+            request = str(record.get("request_id") or "")
+            selected = Path(str(record.get("selected_plan_path") or ""))
+            source = record.get("selection_source")
+            if not _is_iso_day(plan_day) or not _is_iso_day(selection.stem) or record.get("execution_date") != selection.stem:
+                invalid.add(selection.relative_to(self.project_root).as_posix())
+                continue
+            if request and (request in {".", ".."} or Path(request).name != request):
+                invalid.add(selection.relative_to(self.project_root).as_posix())
+                continue
+            if source == "validated" and request:
+                expected = Path("plans/A/validated") / plan_day / request
+            elif source == "fallback":
+                expected = Path("plans/A/fallback") / plan_day
+            else:
+                invalid.add(selection.relative_to(self.project_root).as_posix())
+                continue
+            if selected != expected:
+                invalid.add(selection.relative_to(self.project_root).as_posix())
+                continue
+            selected_root = root / selected
+            for filename in plan_filenames:
+                include(selected_root / filename)
+            if request:
+                include(root / "outbox" / f"{request}.json")
+            if source == "validated":
+                history_root = root / "history" / plan_day / request
+                for filename in ("manifest.json", "response.validated.json", "target_portfolio.json"):
+                    include(history_root / filename)
+                fallback_root = plan_root / "fallback" / plan_day
+                for filename in plan_filenames:
+                    if fallback_root / filename not in files:
+                        include(fallback_root / filename)
+                include(root / "inbox" / request / "validator_receipt.json")
+                if record.get("revision_scope"):
+                    include(root / "inbox" / request / "runner_receipt.json")
+                    include(account / "revision_history" / selection.stem / request / "manifest.json")
+            frozen_market = root / "execution_market_snapshots" / selection.name
+            if frozen_market.is_file():
+                include(frozen_market)
+
+        return list(files), {
+            "files": sorted(self.a_recovery_digests),
+            "missing": sorted(missing),
+            "invalid": sorted(invalid),
+        }
+
     def collect_key_model_files(self) -> tuple[list[Path], dict[str, Any]]:
         files: list[Path] = []
         seen: set[Path] = set()
@@ -443,6 +664,12 @@ class ProjectBackupV2:
         for item in formal_files:
             self._append_existing_file(files, seen, item)
         groups["formal_state"] = formal_group
+
+        a_files, a_group = self._collect_a_recovery_files()
+        if a_group:
+            groups["ai_a_recovery"] = a_group
+            for item in a_files:
+                self._append_existing_file(files, seen, item)
 
         rl_files, rl_group = self._collect_rl_incumbent_files()
         for item in rl_files:
@@ -480,6 +707,22 @@ class ProjectBackupV2:
             by_ext[ext] = by_ext.get(ext, 0) + 1
 
         key_model_files = list(key_model_files or [])
+        groups = dict(key_model_groups or {})
+        formal_state = groups.get("formal_state", {})
+        a_recovery = groups.get("ai_a_recovery", {})
+        rl_incumbents = groups.get("rl_incumbents", {})
+        market_env = groups.get("market_env", {})
+        lgbm_selector = groups.get("stock_selection_lgbm_ranker", {})
+        rl_traders = rl_incumbents.get("traders", {})
+        # Every formal RL seat needs an incumbent and its three recovery files.
+        rl_incomplete = self.include_key_models and (
+            not rl_incumbents.get("registry")
+            or not RL_OBSERVATION_SCHEMA_VERSION_FORMAL_BY_TRADER.keys() <= rl_traders.keys()
+            or any(
+                len(entry.get("paths", [])) != 3 or entry.get("missing_market_env")
+                for entry in rl_traders.values()
+            )
+        )
         return {
             "backup_date": datetime.datetime.now().isoformat(),
             "backup_mode": self.mode,
@@ -495,13 +738,18 @@ class ProjectBackupV2:
             "key_model_total_size_mb": (
                 sum(f.stat().st_size for f in key_model_files if f.exists()) / 1024 / 1024 if key_model_files else 0.0
             ),
-            "key_model_groups": dict(key_model_groups or {}),
+            "key_model_groups": groups,
             "backup_status": (
                 "incomplete"
-                if (key_model_groups or {}).get("formal_state", {}).get("missing_referenced_plans")
-                or (key_model_groups or {}).get("formal_state", {}).get("plan_hash_mismatches")
-                or (key_model_groups or {}).get("formal_state", {}).get("missing_required_files")
-                or (key_model_groups or {}).get("formal_state", {}).get("plan_parse_errors")
+                if rl_incomplete
+                or market_env.get("missing_selector_bound_files")
+                or lgbm_selector.get("missing_required_files")
+                or formal_state.get("missing_referenced_plans")
+                or formal_state.get("plan_hash_mismatches")
+                or formal_state.get("missing_required_files")
+                or formal_state.get("plan_parse_errors")
+                or a_recovery.get("missing")
+                or a_recovery.get("invalid")
                 else "complete"
             ),
             "layer_file_counts": {
@@ -511,9 +759,11 @@ class ProjectBackupV2:
                     - len(key_model_files)
                     - (1 if self.include_dotenv and any(fp.name == ".env" for fp in files) else 0),
                 ),
-                "formal_state": len((key_model_groups or {}).get("formal_state", {}).get("accounting", []))
-                + len((key_model_groups or {}).get("formal_state", {}).get("current_plan", []))
-                + len((key_model_groups or {}).get("formal_state", {}).get("referenced_plans", [])),
+                "formal_state": len(formal_state.get("accounting", []))
+                + len(formal_state.get("current_plan", []))
+                + len(formal_state.get("referenced_plans", []))
+                + len(formal_state.get("trading_calendar", [])),
+                "ai_a_recovery": len(a_recovery.get("files", [])),
                 "key_models_and_manifests": len(key_model_files),
                 "secrets": 1 if self.include_dotenv and any(fp.name == ".env" for fp in files) else 0,
             },
@@ -525,6 +775,11 @@ class ProjectBackupV2:
 
     def create_backup(self) -> str:
         """创建备份包并返回路径"""
+        path, _ = self._create_backup()
+        return path
+
+    def _create_backup(self) -> tuple[str, bool]:
+        """Return the published path and whether the manifest is complete."""
         files_to_backup = self._get_git_tracked_files()
         dotenv = self._maybe_get_dotenv_file()
         if dotenv is not None:
@@ -541,45 +796,62 @@ class ProjectBackupV2:
                     continue
                 files_to_backup.append(path)
                 existing.add(resolved)
+            runner_release = self.project_root / "runtime_data" / "trad_scheduler_release.compose.yml"
+            if runner_release.is_file() and runner_release.resolve() == runner_release:
+                self._append_existing_file(files_to_backup, existing, runner_release)
             files_to_backup.sort(key=lambda p: str(p.relative_to(self.project_root)))
         if not files_to_backup:
             print("❌ 没有文件需要备份")
-            return ""
+            return "", False
 
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_filename = f"trad_{self.mode}_{timestamp}.zip"
         backup_path = self.backup_dir / backup_filename
 
-        manifest = self.create_backup_manifest(
-            files_to_backup,
-            key_model_groups=key_model_groups,
-            key_model_files=key_model_files,
-        )
-
         print(f"开始创建备份: {backup_filename}")
         try:
-            with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as archive:
-                for file_path in files_to_backup:
-                    archive.write(file_path, file_path.relative_to(self.project_root))
-                archive.writestr("BACKUP_MANIFEST.json", json.dumps(manifest, indent=2))
-                archive.writestr(
-                    "RESTORE.md",
-                    "# Restore\n\n"
-                    "1. Extract this ZIP into the project root.\n"
-                    "2. Review BACKUP_MANIFEST.json and verify file_checksums.\n"
-                    "3. Rebuild with `docker compose build` and start with `docker compose up -d`.\n"
-                    "4. Re-download market data through the project collector; it is intentionally not in this archive.\n",
-                )
+            manifest = self.create_backup_manifest(
+                files_to_backup,
+                key_model_groups=key_model_groups,
+                key_model_files=key_model_files,
+            )
+            if any(manifest["file_checksums"].get(path) != digest for path, digest in self.a_recovery_digests.items()):
+                raise ValueError("备份期间 A 轨恢复原件内容发生变化")
+            with TemporaryDirectory(prefix=".backup-", dir=self.backup_dir) as staging_dir:
+                staged_archive = Path(staging_dir) / backup_filename
+                with zipfile.ZipFile(staged_archive, "w", zipfile.ZIP_DEFLATED) as archive:
+                    for file_path in files_to_backup:
+                        entry_name = file_path.relative_to(self.project_root).as_posix()
+                        archive.write(file_path, entry_name)
+                        with archive.open(entry_name) as entry:
+                            actual_digest = hashlib.file_digest(entry, "sha256").hexdigest()
+                        if actual_digest != manifest["file_checksums"][entry_name]:
+                            raise ValueError(f"备份期间源文件内容发生变化: {entry_name}")
+                    archive.writestr("BACKUP_MANIFEST.json", json.dumps(manifest, indent=2))
+                    archive.writestr(
+                        "RESTORE.md",
+                        "# Restore\n\n"
+                        "1. For migration or an environment rebuild, extract this ZIP into a separate directory.\n"
+                        "2. Review BACKUP_MANIFEST.json and verify file_checksums.\n"
+                        "3. Follow the [backup recovery guide](docs/howto/project_backup_key_models.md) for that environment.\n"
+                        "4. For a stopped or missing runner on the original host, follow the "
+                        "[container recovery guide](docs/architecture/TRAINING_CONTAINER_ROUTING.md). "
+                        "Recovering deployed runner images and Docker volumes requires separate backup material.\n",
+                    )
+                # Both paths share a filesystem. Linking publishes a closed ZIP without replacing a same-name backup.
+                os.link(staged_archive, backup_path)
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             print(f"❌ 备份失败: {exc}")
-            return ""
+            return "", False
 
         size_mb = backup_path.stat().st_size / 1024 / 1024
-        print(f"✅ 备份完成: {backup_path} ({size_mb:.2f} MB)")
-        self._print_restore_instructions(backup_path)
-        return str(backup_path)
+        complete = manifest["backup_status"] == "complete"
+        status_text = "✅ 备份完成" if complete else "备份材料不完整"
+        print(f"{status_text}: {backup_path} ({size_mb:.2f} MB)")
+        self._print_restore_instructions(backup_path, dotenv_archived=".env" in manifest["file_checksums"])
+        return str(backup_path), complete
 
-    def _print_restore_instructions(self, backup_path: Path) -> None:
+    def _print_restore_instructions(self, backup_path: Path, *, dotenv_archived: bool) -> None:
         print("\n" + "=" * 60)
         print("恢复说明:")
         print("=" * 60)
@@ -588,24 +860,16 @@ class ProjectBackupV2:
 1. 解压备份包:
    unzip {backup_path.name} -d /new/location
 
-2. 安装依赖:
-   pip install -r requirements.txt
-
-3. 配置环境变量:
-   # 本包已包含 .env；已有 .env 时保留并先按清单校验，不要覆盖。
-   # 仅当备份没有 .env 时，才从 .env.example 复制并补齐密钥。
-
-4. 启动系统:
-   docker compose build
-   docker compose up -d
-
-⚠️ 数据/模型需按业务流程单独恢复或重新下载。
+2. 校验 BACKUP_MANIFEST.json，按包内 RESTORE.md 恢复对应环境。
+   原主机的 runner 停止或丢失时，查看 docs/architecture/TRAINING_CONTAINER_ROUTING.md。
 """
         )
         if self.include_key_models:
-            print("- 本次已附带四层恢复材料：代码重建材料 + 正式账户/计划 + registry current 绑定模型 + .env")
-        if self.include_dotenv:
+            print("- 完整备份范围包含代码、F 正式账户/计划、已建立的 A 账户恢复材料、在位模型与 .env")
+        if dotenv_archived:
             print("- 本次已附带本地 .env：恢复时可按需直接使用，但请注意其中可能包含敏感密钥")
+        elif self.include_dotenv:
+            print("- 本次归档未包含 .env，恢复时需从受控来源另行提供")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -650,7 +914,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
+def main() -> int:
     parser = build_arg_parser()
     args = parser.parse_args()
 
@@ -678,21 +942,24 @@ def main() -> None:
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")
-                return
+                return 0
         elif args.include_dotenv:
             answer = input(
                 "⚠️ include-dotenv 是兼容旧参数；当前正式推荐改用 --include-key-models。继续仅打包 .env? [y/N]: "
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")
-                return
+                return 0
         answer = input(f"确认创建 {args.mode} 模式备份? [y/N]: ").strip().lower()
         if answer != "y":
             print("备份已取消")
-            return
+            return 0
 
-    backup_tool.create_backup()
+    path, complete = backup_tool._create_backup()
+    if not path:
+        return 1
+    return 0 if complete else 2
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

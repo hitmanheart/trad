@@ -7,8 +7,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -26,7 +27,9 @@ from zservices.training.rl_training_runtime_schedule import (
     normalize_repeat_selection_mode,
     primary_policy_raw_repeat_preliminary_passed,
     resolve_canonical_repeat_result,
+    resolve_policy_raw_sector_calibration_digest,
 )
+from zservices.training.rl_training_runtime_training_setup_helpers import read_policy_raw_snapshot_input_receipt
 
 __all__ = [
     '_resolve_batch_input_context',
@@ -154,6 +157,18 @@ def _load_formal_repeat_resume_context(
     request = _read_json(request_path) if request_path.is_file() else {}
     if not isinstance(request, dict) or str(result.get("request_sha256") or "") != _json_sha256(request):
         raise ValueError("formal_repeat_resume_request_digest_mismatch")
+    from zservices.training.rl_training_runtime_eval_flow_helpers import (
+        _resolve_formal_reference_replay_trading_days,
+        _validate_policy_raw_compare_report_identity,
+    )
+
+    result_identity = _validate_policy_raw_compare_report_identity(result)
+    if result_identity.get("status") != "ok":
+        raise ValueError(f"formal_repeat_resume_report_identity_invalid:{result_identity.get('reason')}")
+
+    request_snapshot_receipt = request.get("evaluation_snapshot_input_receipt")
+    if not request_snapshot_receipt or request_snapshot_receipt != result.get("evaluation_snapshot_input_receipt"):
+        raise ValueError("formal_repeat_resume_snapshot_receipt_mismatch")
     stages = manifest.get("stages")
     artifact_stage = stages.get("artifact") if isinstance(stages, dict) else None
     artifact_id = artifact_stage.get("artifact_id") if isinstance(artifact_stage, dict) else None
@@ -192,6 +207,20 @@ def _load_formal_repeat_resume_context(
         or str(result.get("promotion_metric_scope") or "") != promotion_scope
     ):
         raise ValueError("formal_repeat_resume_evaluation_dates_invalid")
+    replay_days = _resolve_formal_reference_replay_trading_days(evaluation_trading_days=canonical_days)
+    if (
+        len(replay_days) != 26
+        or request.get("replay_trading_days") != replay_days
+        or request.get("replay_preroll_date") != replay_days[0]
+    ):
+        raise ValueError("formal_repeat_resume_evaluation_dates_invalid")
+    if (
+        not resolve_policy_raw_sector_calibration_digest(request)
+        or request.get("sector_calibration") != result.get("sector_calibration")
+    ):
+        raise ValueError("formal_repeat_resume_sector_calibration_identity_mismatch")
+    if request.get("bound_market_env") != result.get("bound_market_env"):
+        raise ValueError("formal_repeat_resume_bound_market_env_identity_mismatch")
     if promotion_scope == "recent_fair25d":
         request_facts = request.get("promotion_metric_scope_facts")
         result_facts = result.get("promotion_metric_scope_facts")
@@ -224,6 +253,12 @@ def _load_formal_repeat_resume_context(
             raise ValueError("formal_repeat_resume_recent_fair25d_freshness_invalid")
     else:
         raise ValueError("formal_repeat_resume_evaluation_scope_invalid")
+    from zservices.trading.replay.index_service import replay_cost_model_snapshot_matches_execution
+
+    if not replay_cost_model_snapshot_matches_execution(
+        request.get("evaluation_cost_model_snapshot"), result.get("shared_execution_condition_identity"),
+    ):
+        raise ValueError("formal_repeat_resume_cost_model_snapshot_mismatch")
     rolling = result.get("rolling_research_account_evidence")
     rolling = dict(rolling) if isinstance(rolling, dict) else {}
     if (
@@ -1070,6 +1105,19 @@ def _run_serial_trader_training_batches(
                 result=resume_primary
             ):
                 raise RuntimeError("formal_repeat_resume_primary_precheck_failed")
+            if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast":
+                # The batch holds a reader lease here, so the checked generation
+                # will stay in place for the second seed.
+                compare = resume_primary.get("policy_raw_compare")
+                frozen_receipt = compare.get("evaluation_snapshot_input_receipt") if isinstance(compare, Mapping) else None
+                if not isinstance(frozen_receipt, Mapping):
+                    raise ValueError("formal_repeat_resume_snapshot_receipt_invalid")
+                current_receipt = read_policy_raw_snapshot_input_receipt(
+                    start_date=str(frozen_receipt.get("coverage_start_date") or ""),
+                    end_date=str(frozen_receipt.get("coverage_end_date") or ""),
+                )
+                if current_receipt != frozen_receipt:
+                    raise ValueError("policy_raw_snapshot_generation_changed_recheck_required")
             primary_result = dict(resume_primary)
             first_repeat = repeat_plan[0]
             repeat_results.append(

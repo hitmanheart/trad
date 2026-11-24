@@ -42,8 +42,13 @@ $dayArg = if ([string]::IsNullOrWhiteSpace($EndDay)) { "" } else {
 $command = "cd /app && python tools/run_ai_data_health_check.py --mode $Mode --max-repair-days $MaxRepairDays$dayArg"
 
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$output = & $docker compose exec -T app sh -lc $command 2>&1
-$exitCode = $LASTEXITCODE
+Push-Location -LiteralPath $root
+try {
+    $output = & $docker compose exec -T app sh -lc $command 2>&1
+    $exitCode = $LASTEXITCODE
+} finally {
+    Pop-Location
+}
 $payload = @($output | Where-Object { [string]$_ -match '^\s*\{' }) | Select-Object -Last 1
 if ($payload) {
     Write-Output $payload

@@ -152,12 +152,12 @@ def build_baseline_delta(
             "status": "missing_offline_eval",
             "horizon_days": 20,
             "window_end": "",
-            "facts_scope": "current_trading_plan_candidate_vs_equal_weight",
+            "facts_scope": "historical_plan_candidate_vs_equal_weight",
             "total_return_delta": None,
             "max_drawdown_delta": None,
             "turnover_delta": None,
             "trade_count_delta": None,
-            "summary_line": "业务基线缺少 offline_eval_last，暂时无法判断当前交易计划相对 equal_weight 的差距。",
+            "summary_line": "指定报告中没有可用的历史等权比较。",
         },
         "incumbent": {
             "status": "no_incumbent_baseline",
@@ -171,11 +171,6 @@ def build_baseline_delta(
         },
     }
 
-    if explicit_historical_diagnostic and resolved_offline_path is not None and resolved_offline_path.exists():
-        try:
-            current_offline_obj = _read_json(resolved_offline_path)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            current_offline_obj = {}
     if isinstance(current_offline_obj, dict):
         current_node = _as_dict(
             _as_dict(current_offline_obj.get("results")).get(f"{str(trader)}__25")
@@ -236,13 +231,13 @@ def build_baseline_delta(
                 "status": "ready",
                 "horizon_days": 20,
                 "window_end": str(node.get("window_end") or offline_obj.get("window_end") or ""),
-                "facts_scope": "current_trading_plan_candidate_vs_equal_weight",
+                "facts_scope": "historical_plan_candidate_vs_equal_weight",
                 "total_return_delta": ew_total_return_delta,
                 "max_drawdown_delta": ew_max_drawdown_delta,
                 "turnover_delta": None,
                 "trade_count_delta": ew_trade_count_delta,
                 "summary_line": (
-                    "当前交易计划近20日相对 equal_weight："
+                    "历史报告20日窗口相对 equal_weight："
                     f"超额收益{_fmt_signed(ew_total_return_delta, 4)}，"
                     f"回撤差{_fmt_signed(ew_max_drawdown_delta, 4)}，"
                     f"成交笔数差{_fmt_signed(ew_trade_count_delta, 1)}。"

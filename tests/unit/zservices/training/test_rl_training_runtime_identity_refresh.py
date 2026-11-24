@@ -7,8 +7,10 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+from tests.unit.zservices.market_env_training_runtime_test_helpers import install_market_env_test_calendar
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _refresh_candidate_lane_identity_snapshot,
 )
@@ -69,7 +71,7 @@ def test_refresh_candidate_lane_identity_snapshot_updates_only_matching_candidat
 
 
 def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
-    tmp_path: Path, monkeypatch: object,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.trading.replay import index_service
@@ -77,8 +79,8 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
         build_replay_bound_market_env_identity,
     )
 
-    monkeypatch.chdir(tmp_path)  # type: ignore[attr-defined]
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
         index_service,
         "_load_replay_generation_base_config",
         lambda: type("Config", (), {"candidate_ohlcv_lookback_days": 7})(),
@@ -102,19 +104,7 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
         json.dumps({"incumbents": {"stable": {"manifest_path": str(manifest_path)}}}),
         encoding="utf-8",
     )
-    calendar = pd.read_csv(
-        facts._resolve_trading_calendar_path(), dtype={"cal_date": str, "is_open": str}
-    )
-    calendar_dates = pd.to_datetime(calendar["cal_date"], format="%Y%m%d", errors="coerce")
-    open_days = calendar.loc[
-        (calendar["is_open"].astype(str) == "1")
-        & (calendar_dates >= pd.Timestamp("2025-09-01"))
-        & (calendar_dates <= pd.Timestamp("2026-01-08")),
-        "cal_date",
-    ]
-    dates = pd.DatetimeIndex(
-        pd.to_datetime(open_days, format="%Y%m%d"), name="trade_date"
-    )
+    dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-09-01", "2026-01-08")
     frame = pd.DataFrame(
         {
             "market_env_model_version_id": "research_model_v1",
@@ -122,12 +112,12 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
         },
         index=dates,
     )
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         facts,
         "load_bound_market_env_daily_facts_frame",
         lambda **_kwargs: (pd.DataFrame(), {"status": "bound_range_not_covered_end"}),
     )
-    monkeypatch.setattr(  # type: ignore[attr-defined]
+    monkeypatch.setattr(
         facts,
         "build_market_env_daily_facts_frame_for_model_version",
         lambda **_kwargs: (frame, {"status": "ready", "pointer_updated": False}),
@@ -144,3 +134,64 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
     assert identity["stable"]["frame"]["sha256"]
     assert ("000001.SH", "research_model_v1") in bound_frames
     assert not (tmp_path / "market_env_daily_facts_last.json").exists()
+
+
+def test_paired_market_env_shares_full_range_and_preserves_lane_digests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.trading.replay import index_service
+    from zservices.training.rl_training_runtime_training_setup_helpers import (
+        build_replay_bound_market_env_identity,
+        freeze_replay_bound_market_env_inputs,
+    )
+
+    monkeypatch.setattr(
+        index_service, "_load_replay_generation_base_config",
+        lambda: type("Config", (), {"candidate_ohlcv_lookback_days": 7})(),
+    )
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-08-01", "2026-01-08")
+    version, index = "research_model_v1", "000001.SH"
+    source = pd.DataFrame({
+        "trade_date": dates,
+        "market_env_model_version_id": version,
+        **{name: 0.2 for name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES},
+    })
+    facts_path = tmp_path / f"market_env_daily_facts__{index}__{version}.csv"
+    source.to_csv(facts_path, index=False)
+    registries = []
+    for lookback_days in (20, 60):
+        manifest = tmp_path / f"manifest_{lookback_days}.json"
+        manifest.write_text(json.dumps({
+            "metadata": {
+                "enable_market_env_features": True,
+                "market_env_model_version_id": version,
+                "market_env_features": {"index_symbol": index, "lookback_days": lookback_days},
+                "observation_contract": {"feature_group_counts": {"market_env": 1}},
+            },
+        }), encoding="utf-8")
+        registry = tmp_path / f"registry_{lookback_days}.json"
+        registry.write_text(json.dumps({
+            "incumbents": {"stable": {"manifest_path": str(manifest)}},
+        }), encoding="utf-8")
+        registries.append(str(registry))
+    inputs = {"trader_types": ["stable"], "plan_dates": ["2026-01-07", "2026-01-08"]}
+    expected = {path: build_replay_bound_market_env_identity(registry_path=path, **inputs) for path in registries}
+    assert expected[registries[0]]["stable"] != expected[registries[1]]["stable"]
+    for paths in (registries, list(reversed(registries))):
+        with freeze_replay_bound_market_env_inputs(registry_paths=paths, **inputs) as result:
+            assert result == expected
+            frame, diag = facts.load_bound_market_env_daily_facts_frame(
+                index_symbol=index, model_version_id=version,
+                required_start_date="2025-09-09", required_end_date="2026-01-08",
+                validate_trade_date_coverage=True,
+            )
+            assert diag["status"] == "ready"
+            assert not frame.empty
+    source.iloc[:-1].to_csv(facts_path, index=False)
+    with pytest.raises(ValueError, match="replay_bound_market_env_rebuild_lookback_conflict"):
+        with freeze_replay_bound_market_env_inputs(
+            registry_paths=registries, allow_research_bound_facts=True, **inputs,
+        ):
+            pytest.fail("ambiguous facts generation must stop before replay")

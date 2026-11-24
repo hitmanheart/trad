@@ -6,18 +6,18 @@
 
 from __future__ import annotations
 
-import argparse
+import sys
 from pathlib import Path
 
 import tools.trad_data_unified_snapshot_refresh as tool
 
 
-def _mock_args(tmp_path: Path, *, force: bool = False) -> argparse.Namespace:
-    return argparse.Namespace(
-        source=str(tmp_path / "source"),
-        dest=str(tmp_path / "snapshot"),
-        force=force,
-    )
+def _refresh_argv(tmp_path: Path) -> list[str]:
+    return [
+        "trad_data_unified_snapshot_refresh",
+        "--source", str(tmp_path / "source"),
+        "--dest", str(tmp_path / "snapshot"),
+    ]
 
 
 def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
@@ -25,7 +25,7 @@ def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
     monkeypatch,
     capsys,
 ) -> None:
-    monkeypatch.setattr(tool, "_parse_args", lambda: _mock_args(tmp_path))
+    monkeypatch.setattr(sys, "argv", [*_refresh_argv(tmp_path), "--end-date", "2026-07-10"])
     calls: list[dict[str, object]] = []
 
     def _refresh(**kwargs: object) -> dict[str, object]:
@@ -44,7 +44,7 @@ def test_main_reads_nested_snapshot_and_numeric_elapsed_from_mock_refresh(
         {
             "host_root": tmp_path / "source",
             "snapshot_root": tmp_path / "snapshot",
-            "required_end_date": None,
+            "required_end_date": "2026-07-10",
             "refresh_reason": "manual_cli_refresh",
             "force_refresh": True,
         }
@@ -60,7 +60,7 @@ def test_main_defaults_malformed_snapshot_and_elapsed_without_real_refresh(
     monkeypatch,
     capsys,
 ) -> None:
-    monkeypatch.setattr(tool, "_parse_args", lambda: _mock_args(tmp_path))
+    monkeypatch.setattr(sys, "argv", _refresh_argv(tmp_path))
     monkeypatch.setattr(
         tool,
         "ensure_snapshot_ready",
@@ -84,7 +84,7 @@ def test_main_returns_nonzero_when_snapshot_has_active_readers(
     monkeypatch,
     capsys,
 ) -> None:
-    monkeypatch.setattr(tool, "_parse_args", lambda: _mock_args(tmp_path))
+    monkeypatch.setattr(sys, "argv", _refresh_argv(tmp_path))
     monkeypatch.setattr(
         tool,
         "ensure_snapshot_ready",

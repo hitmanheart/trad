@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from zui.services.system_overview_operations import describe_exit_order_formation
+
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -94,9 +96,7 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: JsonDict | None) -> Jso
             _build_team_trader_seat_state_action_evidence_rows,
             _build_team_trader_seat_state_action_rows,
             _build_trader_team_seat_feedback_rows,
-            _humanize_explicit_sell_execution_reason,
             _humanize_override_reason_counts,
-            _humanize_reduce_execution_reason,
         )
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return None
@@ -107,20 +107,17 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: JsonDict | None) -> Jso
     out = _dict_or_empty(out)
     explicit_sell_summary = _dict_or_empty(diagnostics.get("explicit_sell_summary"))
     if explicit_sell_summary:
-        if not str(explicit_sell_summary.get("execution_reason_human") or "").strip():
-            explicit_sell_summary["execution_reason_human"] = _humanize_explicit_sell_execution_reason(
-                reason_code=str(explicit_sell_summary.get("execution_reason_code") or ""),
-                missing_sell_order_count=_int_or_zero(explicit_sell_summary.get("missing_sell_order_count")),
-                explicit_sell_bypass_count=_int_or_zero(explicit_sell_summary.get("explicit_sell_bypass_count")),
-            )
+        explicit_sell_summary["execution_reason_human"] = describe_exit_order_formation(
+            order_count=explicit_sell_summary.get("sell_order_count"),
+            missing_count=explicit_sell_summary.get("missing_sell_order_count"),
+        )
         out["explicit_sell_summary"] = explicit_sell_summary
     reduce_summary = _dict_or_empty(diagnostics.get("reduce_summary"))
     if reduce_summary:
-        if not str(reduce_summary.get("execution_reason_human") or "").strip():
-            reduce_summary["execution_reason_human"] = _humanize_reduce_execution_reason(
-                reason_code=str(reduce_summary.get("execution_reason_code") or ""),
-                missing_reduce_order_count=_int_or_zero(reduce_summary.get("missing_reduce_order_count")),
-            )
+        reduce_summary["execution_reason_human"] = describe_exit_order_formation(
+            order_count=reduce_summary.get("reduce_order_count"),
+            missing_count=reduce_summary.get("missing_reduce_order_count"),
+        )
         out["reduce_summary"] = reduce_summary
     out["window_end"] = payload.get("window_end")
     out["generated_at"] = payload.get("generated_at")

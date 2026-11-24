@@ -538,6 +538,37 @@ def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str,
     return references
 
 
+def _prequential_evidence_paths_for_research_job(payload: object) -> set[str]:
+    if not isinstance(payload, dict):
+        return set()
+    task = payload.get("task")
+    if not isinstance(task, dict) or task.get("task_type") != "lgbm_weekly_training":
+        return set()
+    metadata = task.get("metadata")
+    if not isinstance(metadata, dict) or metadata.get("research_only_oos") is not True:
+        return set()
+    run_id = metadata.get("research_run_id")
+    traders = metadata.get("trader_types")
+    lookaheads = metadata.get("label_lookahead_by_trader")
+    if not isinstance(run_id, str) or not run_id.strip():
+        return set()
+    if not isinstance(traders, list) or not isinstance(lookaheads, dict):
+        return set()
+
+    stem = f"runtime_data/stock_selector_prequential_oos/{run_id.strip()}__prequential_oos"
+    paths = {stem}
+    for trader in traders:
+        if not isinstance(trader, str):
+            continue
+        try:
+            days = int(str(lookaheads.get(trader) or ""))
+        except ValueError:
+            continue
+        if days > 0:
+            paths.add(f"{stem}__lookahead_{days}d")
+    return paths
+
+
 def _collect_training_manifest_candidate_references(
     *,
     project_root: Path,
@@ -548,6 +579,9 @@ def _collect_training_manifest_candidate_references(
     normalized_candidates = {path.rstrip("/") for path in candidate_paths if path.strip()}
     if not normalized_candidates:
         return references
+    prequential_candidates = {
+        path for path in normalized_candidates if path.startswith("runtime_data/stock_selector_prequential_oos/")
+    }
     pattern = re.compile(
         "|".join(
             re.escape(path)
@@ -580,10 +614,16 @@ def _collect_training_manifest_candidate_references(
     }
     for manifest_path, source_type in sorted(source_paths.items()):
         try:
-            raw_text = manifest_path.read_text(encoding="utf-8").replace("\\\\", "/")
+            raw_text = manifest_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        matches = set(pattern.findall(raw_text))
+        matches = set(pattern.findall(raw_text.replace("\\\\", "/")))
+        if prequential_candidates and source_type == "research_job_candidate_reference":
+            try:
+                job = json.loads(raw_text)
+            except ValueError:
+                job = None
+            matches.update(prequential_candidates & _prequential_evidence_paths_for_research_job(job))
         if not matches:
             continue
         source_path = _safe_rel(manifest_path, project_root)

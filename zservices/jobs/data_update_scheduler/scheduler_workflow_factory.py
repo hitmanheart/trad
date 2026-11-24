@@ -54,6 +54,55 @@ _DAILY_WORKFLOW_TASK_TYPES = frozenset(
 _DAILY_WORKFLOW_TASK_TYPE_VALUES = frozenset(item.value for item in _DAILY_WORKFLOW_TASK_TYPES)
 
 
+class DailyWorkflowResumeHistoryInvalid(ValueError):
+    """A persisted task cannot establish the original workflow frontier."""
+
+
+def _restore_completed_workflow_tasks(
+    *,
+    collection: DataUpdateTask,
+    children: list[DataUpdateTask],
+    history: Mapping[str, JsonDict],
+    as_of_date: str,
+) -> dict[str, DataUpdateTask]:
+    from zservices.preflight.local_data_coverage_service import resolve_effective_as_of_date_from_snapshot_paths
+
+    completed = {collection.task_id: collection}
+    for task in children:
+        payload = history.get(task.task_id)
+        if payload is None:
+            continue
+        md = payload.get("metadata")
+        if (
+            not isinstance(md, dict)
+            or payload.get("task_id") != task.task_id
+            or payload.get("task_type") != task.task_type.value
+            or payload.get("depends_on") != task.depends_on
+            or payload.get("dependent_tasks") != task.dependent_tasks
+            or payload.get("status") != TaskStatus.COMPLETED.value
+            or payload.get("error_message")
+            or md.get("workflow_id") != task.metadata["workflow_id"]
+            or ("as_of_date" in task.metadata and md.get("as_of_date") != as_of_date)
+            or not all(dep in completed for dep in task.depends_on)
+        ):
+            raise DailyWorkflowResumeHistoryInvalid(task.task_id)
+        if task.task_type == DataUpdateTaskType.STOCK_SELECTION:
+            paths = md.get("stock_selection_snapshot_paths")
+            history_path = paths.get("runtime_history") if isinstance(paths, dict) else None
+            if not isinstance(history_path, str) or md.get("as_of_date_effective") != as_of_date:
+                raise DailyWorkflowResumeHistoryInvalid(task.task_id)
+            day, _ = resolve_effective_as_of_date_from_snapshot_paths(snapshot_paths={"runtime_history": history_path})
+            if day != as_of_date:
+                raise DailyWorkflowResumeHistoryInvalid(task.task_id)
+            md = {**md, "stock_selection_snapshot_paths": {"runtime_history": history_path}}
+        task.metadata = dict(md)
+        task.status = TaskStatus.COMPLETED
+        completed[task.task_id] = task
+    if not history.keys() <= completed.keys():
+        raise DailyWorkflowResumeHistoryInvalid("unexpected_workflow_history")
+    return completed
+
+
 class _WorkflowFactoryHost(Protocol):
     lock: Lock
     pending_workflow_tasks: dict[str, DataUpdateTask]
@@ -62,6 +111,10 @@ class _WorkflowFactoryHost(Protocol):
     task_queues: dict[TaskPriority, list[DataUpdateTask]]
 
     def queue_task(self, task: DataUpdateTask) -> None: ...
+
+    def _schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
+        self, *, task: DataUpdateTask, today: str,
+    ) -> JsonDict: ...
 
     def _queue_task(self, task: DataUpdateTask) -> None: ...
 
@@ -245,6 +298,9 @@ class SchedulerWorkflowFactory:
         as_of_date: str | None = None,
         workflow_id: str | None = None,
         force: bool = False,
+        completed_collection: DataUpdateTask | None = None,
+        downstream_history: Mapping[str, JsonDict] | None = None,
+        retry_collection: DataUpdateTask | None = None,
     ) -> str:
         parsed_date = self._parse_workflow_date(as_of_date) if as_of_date else datetime.date.today()
         if parsed_date is None:
@@ -256,7 +312,10 @@ class SchedulerWorkflowFactory:
         lock = self._acquire_daily_workflow_lock()
         try:
             explicit_workflow_id = str(workflow_id or "").strip()
-            if not force or explicit_workflow_id.endswith("_startup_recovery"):
+            if (
+                not force or explicit_workflow_id.endswith("_startup_recovery")
+                or completed_collection is not None or retry_collection is not None
+            ):
                 existing = self._find_existing_daily_workflow(
                     as_of_date=parsed_date, active_only=force,
                 )
@@ -271,6 +330,9 @@ class SchedulerWorkflowFactory:
             return self._create_daily_workflow_unlocked(
                 as_of_date=parsed_date.isoformat(),
                 workflow_id=resolved_workflow_id,
+                completed_collection=completed_collection,
+                downstream_history=downstream_history,
+                retry_collection=retry_collection,
             )
         finally:
             if lock is not None:
@@ -281,6 +343,9 @@ class SchedulerWorkflowFactory:
         *,
         as_of_date: str | None = None,
         workflow_id: str | None = None,
+        completed_collection: DataUpdateTask | None = None,
+        downstream_history: Mapping[str, JsonDict] | None = None,
+        retry_collection: DataUpdateTask | None = None,
     ) -> str:
         logger.info("=" * 60)
         logger.info("创建每日工作流DAG任务链")
@@ -298,14 +363,14 @@ class SchedulerWorkflowFactory:
         )
         plan_generation_mode = (
             "generate_if_missing"
-            if workflow_id.endswith("_startup_recovery")
+            if workflow_id.endswith("_startup_recovery") or completed_collection is not None or retry_collection is not None
             else "force_regenerate"
         )
         # Keep the default daily scope explicit on the workflow task. The
         # handler already uses DAILY_UPDATE_DATA_TYPES when this field is
         # absent, but retry governance needs the original scope to prove that
-        # a targeted retry is safe instead of conservatively rerunning all
-        # 17 data types.
+        # a targeted retry is safe instead of conservatively rerunning the
+        # entire daily scope.
         from config.data_download_config import DAILY_UPDATE_DATA_TYPES
 
         daily_data_type_values = [data_type.value for data_type in DAILY_UPDATE_DATA_TYPES]
@@ -493,6 +558,17 @@ class SchedulerWorkflowFactory:
         )
 
         task_data_collection.dependent_tasks = [task_market_env_daily_facts.task_id]
+        if retry_collection is not None and (
+            completed_collection is not None
+            or retry_collection.task_id != task_data_collection.task_id
+            or retry_collection.task_type != task_data_collection.task_type
+            or retry_collection.status != TaskStatus.PENDING
+            or retry_collection.depends_on != task_data_collection.depends_on
+            or retry_collection.dependent_tasks != task_data_collection.dependent_tasks
+            or retry_collection.metadata.get("workflow_id") != workflow_id
+            or retry_collection.metadata.get("date") != effective_as_of_date
+        ):
+            raise DailyWorkflowResumeHistoryInvalid(retry_collection.task_id)
         task_market_env_daily_facts.dependent_tasks = [
             task_stock_pool.task_id,
             task_market_env_regime_similarity.task_id,
@@ -505,20 +581,38 @@ class SchedulerWorkflowFactory:
         ]
         task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
 
-        self._queue_task(task_data_collection)
-
+        children = [
+            task_market_env_daily_facts, task_market_env_regime_similarity,
+            task_stock_pool, task_selection, task_trader_plan,
+            task_trading_plan_brief, task_d1d2_evidence_check, task_signal,
+        ]
+        restored = (
+            _restore_completed_workflow_tasks(
+                collection=completed_collection, children=children,
+                history=downstream_history or {}, as_of_date=effective_as_of_date,
+            )
+            if completed_collection is not None else {}
+        )
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
-            pending[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
-            pending[task_market_env_regime_similarity.task_id] = task_market_env_regime_similarity
-            pending[task_stock_pool.task_id] = task_stock_pool
-            pending[task_selection.task_id] = task_selection
-            pending[task_trader_plan.task_id] = task_trader_plan
-            pending[task_trading_plan_brief.task_id] = task_trading_plan_brief
-            pending[task_d1d2_evidence_check.task_id] = task_d1d2_evidence_check
-            pending[task_signal.task_id] = task_signal
+            pending.update({task.task_id: task for task in children if task.task_id not in restored})
 
-        self._persist_workflow_claim(task_data_collection)
+        if retry_collection is not None:
+            # The persisted retry owns the root and its original delay. Only rebuild its children.
+            return workflow_id
+        if completed_collection is None:
+            self._queue_task(task_data_collection)
+            self._persist_workflow_claim(task_data_collection)
+        else:
+            from .runner import _process_dependent_tasks
+
+            with self._host.lock:
+                self._host.completed_tasks.update(restored)
+                for completed_task in restored.values():
+                    _process_dependent_tasks(self._host, completed_task)
+            self._host._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
+                task=completed_collection, today=effective_as_of_date,
+            )
 
         logger.info("每日工作流已创建: %s", workflow_id)
         logger.info("  - 任务1: 数据采集（起点）")

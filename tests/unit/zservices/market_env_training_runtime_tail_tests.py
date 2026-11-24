@@ -14,8 +14,9 @@ import pytest
 
 from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 from tests.unit.zservices.market_env_training_runtime_test_helpers import (
-    load_index_daily_sample_path,
+    install_market_env_test_calendar,
     market_env_probability_json,
+    write_market_env_index_daily_sample,
 )
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
@@ -29,9 +30,12 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
-def test_market_env_trade_date_coverage_rejects_internal_open_day_gap() -> None:
+def test_market_env_trade_date_coverage_rejects_internal_open_day_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.market_env import daily_facts_runtime as facts
 
+    install_market_env_test_calendar(tmp_path, monkeypatch, "2026-04-01", "2026-04-03")
     result = facts._validate_market_env_trade_date_coverage(
         ["2026-04-01", "2026-04-03"],
         required_start_date="2026-04-01",
@@ -281,6 +285,41 @@ def test_load_bound_market_env_daily_facts_frame_scopes_explicit_range(
     assert loaded["value"].tolist() == [2.0]
 
 
+def test_strict_bound_market_env_read_validates_duplicate_dates_before_deduplication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env import daily_facts_runtime as facts
+
+    install_market_env_test_calendar(tmp_path, monkeypatch, "2026-04-01", "2026-04-03")
+    monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
+    path = tmp_path / "market_env_daily_facts__000001.SH__bound_v1.csv"
+    path.write_text(
+        "trade_date,market_env_model_version_id,value\n"
+        "2026-04-01,bound_v1,1\n2026-04-02,bound_v1,2\n2026-04-02,bound_v1,3\n",
+        encoding="utf-8",
+    )
+
+    def read(start: str, end: str) -> tuple[pd.DataFrame, dict[str, object]]:
+        return facts.load_bound_market_env_daily_facts_frame(
+            index_symbol="000001.SH", model_version_id="bound_v1",
+            required_start_date=start, required_end_date=end, validate_trade_date_coverage=True,
+        )
+
+    outside_window, outside_diag = read("2026-04-01", "2026-04-01")
+    assert outside_diag["status"] == "ready"
+    assert outside_window["value"].tolist() == [1]
+
+    result, diag = read("2026-04-01", "2026-04-02")
+    assert diag["status"] == "bound_trade_date_coverage_invalid"
+    assert diag["duplicate_days"] == 1
+    assert diag["missing_days"] == []
+    assert result.empty
+
+    _, tail_diag = read("2026-04-01", "2026-04-03")
+    assert tail_diag["missing_days"] == ["2026-04-03"]
+    assert not facts.is_bound_market_env_coverage_missing_tail(tail_diag)
+
+
 def test_load_market_env_daily_fact_for_model_version_rejects_stale_bound_file(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -316,10 +355,7 @@ def test_load_market_env_daily_fact_for_model_version_rejects_stale_bound_file(
 
 
 def test_ensure_active_market_env_daily_facts_ready_rejects_missing_pointer(tmp_path: Path, monkeypatch) -> None:
-    src = load_index_daily_sample_path()
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
@@ -976,10 +1012,7 @@ def test_market_env_daily_facts_output_can_disable_pandera_validation_per_call(
 
 
 def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: Path, monkeypatch) -> None:
-    src = load_index_daily_sample_path()
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     import zservices.market_env.training_runtime as runtime
@@ -1016,10 +1049,7 @@ def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: P
 def test_market_env_training_runtime_marks_formal_pit_backfill_as_historical(
     tmp_path: Path, monkeypatch
 ) -> None:
-    src = load_index_daily_sample_path()
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     import zservices.market_env.training_runtime as runtime
@@ -1080,10 +1110,7 @@ def test_market_env_training_runtime_marks_formal_pit_backfill_as_historical(
 
 
 def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model_features(tmp_path: Path, monkeypatch) -> None:
-    src = load_index_daily_sample_path()
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     from zservices.market_env.daily_facts_runtime import refresh_market_env_daily_facts_for_model
@@ -1125,10 +1152,7 @@ def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model
 def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_provenance_columns(
     tmp_path: Path, monkeypatch
 ) -> None:
-    src = load_index_daily_sample_path()
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     from zservices.market_env.daily_facts_runtime import refresh_market_env_daily_facts_for_model
@@ -1391,10 +1415,11 @@ def test_ensure_pit_market_env_daily_facts_ready_uses_bound_version_not_active(
 
 
 def test_ensure_pit_market_env_daily_facts_ready_checks_both_bounds_when_start_is_given(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
 
+    trade_dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2026-01-01", "2026-04-09")
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(
         facts,
@@ -1404,7 +1429,7 @@ def test_ensure_pit_market_env_daily_facts_ready_checks_both_bounds_when_start_i
 
     def bound_reader(**kwargs: object) -> tuple[pd.DataFrame, dict[str, object]]:
         calls.append(dict(kwargs))
-        return pd.DataFrame({"value": [1.0]}), {"status": "ready", "model_version_id": "pit-v1"}
+        return pd.DataFrame({"value": 1.0}, index=trade_dates), {"status": "ready", "model_version_id": "pit-v1"}
 
     monkeypatch.setattr(facts, "load_bound_market_env_daily_facts_frame", bound_reader)
 
@@ -1423,6 +1448,7 @@ def test_ensure_pit_market_env_daily_facts_ready_checks_both_bounds_when_start_i
             "model_version_id": "pit-v1",
             "required_start_date": "2026-01-01",
             "required_end_date": "2026-04-09",
+            "validate_trade_date_coverage": False,
         }
     ]
 

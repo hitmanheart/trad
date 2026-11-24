@@ -8,7 +8,13 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
+
+from zservices.trading.promotion_evidence_readout_helpers import (
+    collect_sell_intent_formation,
+    describe_exit_order_formation,
+)
 
 JsonDict = dict[str, object]
 
@@ -167,58 +173,6 @@ def shrink_trade_gate_fact(v: object) -> JsonDict | None:
     return out if out else None
 
 
-def humanize_explicit_sell_execution_reason(
-    *,
-    reason_code: str | None,
-    missing_sell_order_count: int,
-    explicit_sell_bypass_count: int,
-) -> str | None:
-    code = str(reason_code or "").strip().lower()
-    missing = int(max(0, int(missing_sell_order_count or 0)))
-    bypass = int(max(0, int(explicit_sell_bypass_count or 0)))
-    if missing <= 0:
-        if code == "sell_only":
-            return "显式卖出已真正落成卖单"
-        if code == "buy_and_sell":
-            return "当天同时生成了买卖单，显式卖出已进入执行"
-        return None
-    if code == "no_orders_missing_price":
-        return "缺少价格，今天无法生成卖单"
-    if code == "no_orders_no_cash":
-        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
-    if code == "no_orders" and bypass <= 0:
-        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
-    if code == "no_orders":
-        return "执行层今天没有形成卖单，请继续检查订单转换摘要"
-    if code == "buy_only":
-        return "当天只生成了买单，显式卖出尚未真正落地"
-    return f"执行摘要={code}" if code else None
-
-
-def humanize_reduce_execution_reason(
-    *,
-    reason_code: str | None,
-    missing_reduce_order_count: int,
-) -> str | None:
-    code = str(reason_code or "").strip().lower()
-    missing = int(max(0, int(missing_reduce_order_count or 0)))
-    if missing <= 0:
-        if code == "sell_only":
-            return "减仓信号已真正落成卖单"
-        if code == "buy_and_sell":
-            return "当天同时生成了买卖单，减仓已进入执行"
-        return None
-    if code == "no_orders_missing_price":
-        return "缺少价格，今天无法生成减仓卖单"
-    if code == "no_orders_no_cash":
-        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
-    if code == "no_orders":
-        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
-    if code == "buy_only":
-        return "当天只生成了买单，减仓尚未真正落地"
-    return f"执行摘要={code}" if code else None
-
-
 def build_reduce_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
     """Extract a compact reduce execution summary from a plan artifact."""
     obj = _as_dict(payload)
@@ -228,48 +182,27 @@ def build_reduce_summary_from_plan_payload(payload: Mapping[str, object] | None)
     diagnostics = _as_dict(obj.get("diagnostics"))
     exec_diag = _as_dict(diagnostics.get("executable_orders"))
     exec_summary = _as_dict(exec_diag.get("summary"))
-    sched = _as_dict(exec_diag.get("rebalance_scheduler"))
-    sched_per_symbol = _as_dict(sched.get("per_symbol"))
-
-    reduce_signals = [
-        row
-        for row in signals
-        if isinstance(row, Mapping) and str(row.get("signal_action") or "").strip().lower() == "reduce"
-    ]
-    if not reduce_signals:
+    intents = collect_sell_intent_formation(signals, orders, action="reduce")
+    if not intents:
         return None
 
-    reduce_signal_symbols = []
-    owner_preview = []
+    reduce_signal_symbols = [intent.symbol for intent in intents]
+    owner_preview = [intent.seat_id for intent in intents if intent.seat_id]
     target_positions_preview: list[JsonDict] = []
-    for row in reduce_signals:
-        sym = str(row.get("symbol") or "").strip()
-        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
-        target_position = None
-        target_position_raw = row.get("local_intended_target_position_before_position_sizing")
-        if target_position_raw is not None:
-            target_position = _try_float(target_position_raw)
-        if sym:
-            reduce_signal_symbols.append(sym)
-            _ = _as_dict(sched_per_symbol.get(sym))
-            if target_position is not None:
-                target_positions_preview.append({"symbol": str(sym), "target_position": float(target_position)})
-        if owner:
-            owner_preview.append(owner)
+    for intent in intents:
+        if intent.shared_seat_target is None:
+            legacy_target = _try_float(intent.signal.get("local_intended_target_position_before_position_sizing"))
+            if legacy_target is not None:
+                target_positions_preview.append({"symbol": intent.symbol, "target_position": legacy_target})
 
-    sell_order_rows = [
-        row for row in orders if isinstance(row, Mapping) and str(row.get("action") or "").strip().lower() == "sell"
-    ]
-    sell_order_symbols = [
-        str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
-    ]
-    reduce_signal_count = int(len(reduce_signal_symbols))
-    reduce_order_count = int(sum(1 for sym in reduce_signal_symbols if sym in sell_order_symbols))
-    missing_reduce_order_count = int(max(0, reduce_signal_count - reduce_order_count))
+    matched = [intent.symbol for intent in intents if intent.has_order]
+    reduce_signal_count = len(intents)
+    reduce_order_count = len(matched)
+    missing_reduce_order_count = reduce_signal_count - reduce_order_count
     execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
-    execution_reason_human = humanize_reduce_execution_reason(
-        reason_code=execution_reason_code,
-        missing_reduce_order_count=missing_reduce_order_count,
+    execution_reason_human = describe_exit_order_formation(
+        order_count=reduce_order_count,
+        missing_count=missing_reduce_order_count,
     )
 
     return {
@@ -277,9 +210,7 @@ def build_reduce_summary_from_plan_payload(payload: Mapping[str, object] | None)
         "reduce_signal_count": reduce_signal_count,
         "reduce_signal_symbols_preview": list(dict.fromkeys([x for x in reduce_signal_symbols if x]))[:5],
         "reduce_order_count": reduce_order_count,
-        "reduce_order_symbols_preview": list(
-            dict.fromkeys([x for x in sell_order_symbols if x in reduce_signal_symbols])
-        )[:5],
+        "reduce_order_symbols_preview": list(dict.fromkeys(matched))[:5],
         "owner_traders_preview": list(dict.fromkeys([x for x in owner_preview if x]))[:5],
         "target_positions_preview": list(target_positions_preview)[:5],
         "missing_reduce_order_count": missing_reduce_order_count,
@@ -300,41 +231,26 @@ def build_explicit_sell_summary_from_plan_payload(payload: Mapping[str, object] 
     sched = _as_dict(exec_diag.get("rebalance_scheduler"))
     sched_per_symbol = _as_dict(sched.get("per_symbol"))
 
-    sell_signals = [
-        row for row in signals if isinstance(row, Mapping) and str(row.get("signal_action") or "").strip().lower() == "sell"
-    ]
-    if not sell_signals:
+    intents = collect_sell_intent_formation(signals, orders, action="sell")
+    if not intents:
         return None
 
-    sell_signal_symbols = []
-    owner_preview = []
-    explicit_sell_bypass_count = 0
-    for row in sell_signals:
-        sym = str(row.get("symbol") or "").strip()
-        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
-        if sym:
-            sell_signal_symbols.append(sym)
-            sched_row = _as_dict(sched_per_symbol.get(sym))
-            if str(sched_row.get("local_urgency_source") or "").strip() == "explicit_sell_bypass":
-                explicit_sell_bypass_count += 1
-        if owner:
-            owner_preview.append(owner)
-
-    sell_order_rows = [
-        row for row in orders if isinstance(row, Mapping) and str(row.get("action") or "").strip().lower() == "sell"
-    ]
-    sell_order_symbols = [
-        str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
-    ]
-    sell_signal_count = int(len(sell_signal_symbols))
-    matched_sell_order_symbols = [sym for sym in sell_order_symbols if sym in sell_signal_symbols]
-    sell_order_count = int(len(matched_sell_order_symbols))
-    missing_sell_order_count = int(max(0, sell_signal_count - sell_order_count))
+    sell_signal_symbols = [intent.symbol for intent in intents]
+    owner_preview = [intent.seat_id for intent in intents if intent.seat_id]
+    explicit_sell_bypass_count = sum(
+        intent.shared_seat_target is None
+        and str(_as_dict(sched_per_symbol.get(intent.symbol)).get("local_urgency_source") or "").strip()
+        == "explicit_sell_bypass"
+        for intent in intents
+    )
+    sell_signal_count = len(intents)
+    matched_sell_order_symbols = [intent.symbol for intent in intents if intent.has_order]
+    sell_order_count = len(matched_sell_order_symbols)
+    missing_sell_order_count = sell_signal_count - sell_order_count
     execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
-    execution_reason_human = humanize_explicit_sell_execution_reason(
-        reason_code=execution_reason_code,
-        missing_sell_order_count=missing_sell_order_count,
-        explicit_sell_bypass_count=int(explicit_sell_bypass_count),
+    execution_reason_human = describe_exit_order_formation(
+        order_count=sell_order_count,
+        missing_count=missing_sell_order_count,
     )
 
     return {
@@ -800,23 +716,23 @@ def extract_execution_diagnostics(
                     )
             elif status == "PARTIALLY_FILLED":
                 orders_partial += 1
+                if _as_dict(row.get("tags")).get("cash_constrained_partial_fill"):
+                    cash_constrained_partial += 1
             elif status == "FILLED":
                 orders_filled += 1
-
-            tags = _as_dict(row.get("tags"))
-            if bool(tags.get("cash_constrained_partial_fill")):
-                cash_constrained_partial += 1
 
     buy_trades = 0
     sell_trades = 0
     turnover = 0.0
-    fee_total = 0.0
-    slippage_cost_abs = 0.0
+    fee_total: float | None = 0.0 if isinstance(trade_history, list) else None
+    slippage_cost_abs: float | None = 0.0 if isinstance(trade_history, list) else None
     trade_days: set[str] = set()
 
     if isinstance(trade_history, list):
         for row in trade_history:
             if not isinstance(row, Mapping):
+                fee_total = None
+                slippage_cost_abs = None
                 continue
             side = str(row.get("action") or row.get("side") or "").lower()
             if side == "buy":
@@ -829,16 +745,30 @@ def extract_execution_diagnostics(
                 turnover += abs(qty * px)
             except (TypeError, ValueError, OverflowError):
                 pass
-            try:
-                fee_total += float(row.get("fees") or row.get("fee") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                pass
-            try:
-                slip = float(row.get("slippage") or 0.0)
-                qty = float(row.get("executed_quantity") or 0.0)
-                slippage_cost_abs += abs(slip) * abs(qty)
-            except (TypeError, ValueError, OverflowError):
-                pass
+            if fee_total is not None:
+                raw_fee = row.get("fees", row.get("fee"))
+                fee = _try_float(raw_fee)
+                if isinstance(raw_fee, bool) or fee is None or fee < 0:
+                    fee_total = None
+                else:
+                    total_fee = fee_total + fee
+                    fee_total = total_fee if math.isfinite(total_fee) else None
+            if slippage_cost_abs is not None:
+                raw_slippage = row.get("slippage")
+                raw_quantity = row.get("executed_quantity")
+                slippage = _try_float(raw_slippage)
+                quantity = _try_float(raw_quantity)
+                if (
+                    isinstance(raw_slippage, bool)
+                    or isinstance(raw_quantity, bool)
+                    or slippage is None
+                    or quantity is None
+                    or quantity == 0
+                ):
+                    slippage_cost_abs = None
+                else:
+                    total = slippage_cost_abs + abs(slippage) * abs(quantity)
+                    slippage_cost_abs = total if math.isfinite(total) else None
 
             ts = row.get("execution_time") or row.get("timestamp") or row.get("ts")
             if ts is not None:
@@ -1003,8 +933,8 @@ def extract_execution_diagnostics(
         },
         "cost": {
             "turnover": float(turnover),
-            "fees_total": float(fee_total),
-            "slippage_cost_abs": float(slippage_cost_abs),
+            "fees_total": fee_total,
+            "slippage_cost_abs": slippage_cost_abs,
             "buy_trades": int(buy_trades),
             "sell_trades": int(sell_trades),
         },

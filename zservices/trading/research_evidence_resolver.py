@@ -318,6 +318,18 @@ def resolve_research_evidence(
             "as_of_date": target.isoformat(),
             "requested_path": requested.as_posix(),
         }
+    legacy_history_dirs = {"score_return_calibration_history", "position_sizing_posterior_history"}
+    if any(
+        parent == "runtime_data" and child in legacy_history_dirs
+        for parent, child in zip(normalized_parts[:-1], normalized_parts[1:-1], strict=False)
+    ):
+        return {
+            "status": "missing",
+            "reason": "legacy_global_history_rejected",
+            "kind": kind,
+            "as_of_date": target.isoformat(),
+            "requested_path": requested.as_posix(),
+        }
     payload = _read_json(resolved)
     if payload is None:
         return {

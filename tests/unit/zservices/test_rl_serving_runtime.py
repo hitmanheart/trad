@@ -75,6 +75,16 @@ def _build_price_df(close_values: list[float]) -> pd.DataFrame:
     )
 
 
+@pytest.fixture
+def local_serving_calendar(monkeypatch, tmp_path) -> None:
+    """Provide an isolated calendar for tests with synthetic weekday price bars."""
+    path = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    path.parent.mkdir(parents=True)
+    days = pd.bdate_range("2025-01-01", "2026-12-31")
+    pd.DataFrame({"cal_date": days.strftime("%Y%m%d"), "is_open": 1}).to_csv(path, index=False)
+    monkeypatch.chdir(tmp_path)
+
+
 def test_serving_cyq_validation_rejects_missing_real_bar_features() -> None:
     from zservices.training.rl_serving_runtime_observation import _validate_serving_cyq_features
 
@@ -359,7 +369,6 @@ def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
 
     from strategies.ai_traders.trader_stable_observation import D1_SECTOR_FEATURE_NAMES
     from tests.unit.zservices.sector.test_sector_feature_provider import (
-        _build_cached_stock,
         _FakeUdm,
         _write_sector_calibration,
     )
@@ -387,8 +396,12 @@ def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
     original_owned = json.dumps(owned, sort_keys=True)
     producers = []
 
-    def produce_and_predict():
-        produced = _build_cached_stock(SectorFeatureProvider(_FakeUdm(), cache_root=tmp_path / "cache"))
+    def produce_and_predict(expected_high):
+        sector_provider = SectorFeatureProvider(_FakeUdm(), cache_root=tmp_path / "cache")
+        stock = pd.DataFrame({"close": [10.0, 10.0]}, index=pd.to_datetime(["2026-02-27", "2026-02-28"]))
+        produced = sector_provider.attach_sector_features_to_stock_df(
+            stock_df=stock, con_code="000001.SZ", member_date="20260228",
+        )
         producers.append(produced.copy(deep=True))
         frame = prices.copy(deep=True)
         # Synthetic observation history: repeat the two real producer rows over
@@ -396,9 +409,13 @@ def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
         row_indices = np.arange(len(frame)) % len(produced)
         for column in D1_SECTOR_FEATURE_NAMES:
             frame[column] = produced[column].to_numpy()[row_indices]
+        frame.attrs.update(produced.attrs)
         original_frame = frame.copy(deep=True)
         result = predict({"000001.SZ": frame}, as_of=str(prices["date"].iloc[-1].date()), owned=owned)
         assert result["diagnostics"]["sector_calibration_binding"]["status"] == "legacy_external_input"
+        assert result["diagnostics"]["sector_calibration_binding"]["model_version_id"] == f"sector_env_{expected_high}"
+        assert result["diagnostics"]["sector_calibration_binding"]["heat_strength_high"] == expected_high
+        assert result["diagnostics"]["sector_calibration_binding"]["heat_strength_low"] == -0.2
         pd.testing.assert_frame_equal(frame, original_frame)
         env = captured["envs"][-1]._get_or_create_symbol_env("000001.SZ")
         np.testing.assert_array_equal(env.data["sector_heat_level_code"], original_frame["sector_heat_level_code"])
@@ -406,9 +423,9 @@ def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
 
     scope = freeze_sector_env_calibration_snapshot() if freeze_inputs else nullcontext()
     with scope:
-        first = produce_and_predict()
+        first = produce_and_predict(0.2)
         _write_sector_calibration(latest, high=0.8)
-        second = produce_and_predict()
+        second = produce_and_predict(0.2 if freeze_inputs else 0.8)
 
     assert producers[0].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == 1.0
     assert producers[1].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == (1.0 if freeze_inputs else 0.0)
@@ -417,7 +434,7 @@ def test_sector_producer_calibration_reaches_legacy_public_serving_observation(
         producers[0][list(D1_SECTOR_FEATURE_NAMES)].drop(columns="sector_heat_level_code"),
         producers[1][list(D1_SECTOR_FEATURE_NAMES)].drop(columns="sector_heat_level_code"),
     )
-    third = produce_and_predict()
+    third = produce_and_predict(0.8)
     assert producers[2].loc[pd.Timestamp("2026-02-27"), "sector_heat_level_code"] == 0.0
     assert not np.array_equal(first, third)
     assert captured["live_states"][0] == captured["live_states"][1] == captured["live_states"][2]
@@ -1105,7 +1122,9 @@ def test_rl_serving_runtime_fail_closed_when_held_symbols_exceed_seat_capacity(m
         )
 
 
-def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
+def test_rl_serving_runtime_builds_live_target_rows(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1219,7 +1238,9 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     assert projection["projection_loss_status"] == "no_ranked_projection_loss"
 
 
-def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> None:
+def test_rl_serving_runtime_records_projection_loss_diagnostics(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1292,7 +1313,9 @@ def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> 
     assert abs(_require_float(projection["dropped_ranked_score_sum"]) - 0.9) < 1e-9
 
 
-def test_rl_serving_runtime_converts_seat_local_targets_to_account_ratios_and_limits_buy_delta(monkeypatch) -> None:
+def test_rl_serving_runtime_converts_seat_local_targets_to_account_ratios_and_limits_buy_delta(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1432,7 +1455,9 @@ def test_equal_seat_explicit_position_scale_is_independent_of_other_seats() -> N
     assert source == "seat_snapshot_explicit_position_scale"
 
 
-def test_seat_local_reduce_cannot_reverse_to_account_rebalance_buy(monkeypatch) -> None:
+def test_seat_local_reduce_cannot_reverse_to_account_rebalance_buy(
+    monkeypatch, local_serving_calendar,
+) -> None:
     """同一标的在统一比例换算后，rebalancer 不得把席位减仓反向为全账户买入。"""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_rebalance_scheduler as scheduler,
@@ -1530,7 +1555,9 @@ def test_seat_local_reduce_cannot_reverse_to_account_rebalance_buy(monkeypatch) 
     assert _require_float(per_symbol["scheduled_delta_today"]) < 0.0
 
 
-def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
+def test_rl_serving_runtime_explains_budget_block_reason(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1599,7 +1626,9 @@ def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
     assert _require_float(row["local_urgency_before_rebalance_scheduler"]) <= 0.15
 
 
-def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkeypatch) -> None:
+def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1710,7 +1739,9 @@ def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkey
     assert str(summary["attribution_hint"]) == "selection_scores_raw_only_affects_diagnostics"
 
 
-def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(monkeypatch) -> None:
+def test_rl_serving_runtime_does_not_mutate_input_symbol_frames(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -1844,7 +1875,7 @@ def test_rl_serving_attaches_manifest_bound_market_env_without_mutating_input(mo
 
 
 def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path,
+    monkeypatch: pytest.MonkeyPatch, tmp_path, local_serving_calendar,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.training import rl_serving_runtime as mod
@@ -1927,7 +1958,7 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
 
 
 def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
-    monkeypatch: pytest.MonkeyPatch, tmp_path,
+    monkeypatch: pytest.MonkeyPatch, tmp_path, local_serving_calendar,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.training import rl_serving_runtime as mod
@@ -2216,7 +2247,9 @@ def test_rl_serving_runtime_sanitizes_portfolio_context_before_live_state(monkey
     assert "capital_scale_hint" not in safe_ctx
 
 
-def test_rl_serving_runtime_emits_portfolio_context_guard_summary(monkeypatch) -> None:
+def test_rl_serving_runtime_emits_portfolio_context_guard_summary(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -2348,7 +2381,9 @@ def test_portfolio_context_guard_marks_posterior_and_order_outputs_as_terminal_l
     ]
 
 
-def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates_local_frames(monkeypatch) -> None:
+def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates_local_frames(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -2443,7 +2478,9 @@ def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates
     assert _require_int(summary["difference_symbol_count"]) == 0
 
 
-def test_effective_scores_shadow_summary_allows_only_post_processing_differences(monkeypatch) -> None:
+def test_effective_scores_shadow_summary_allows_only_post_processing_differences(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(
@@ -3157,7 +3194,9 @@ def test_deterministically_migrated_model_rejects_partial_active_slots() -> None
         )
 
 
-def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features(monkeypatch) -> None:
+def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     called: dict[str, object] = {}
@@ -4113,7 +4152,9 @@ def test_execution_lot_serving_rejects_forged_contract_profile_or_schema(executi
         )
 
 
-def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold(monkeypatch) -> None:
+def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold(
+    monkeypatch, local_serving_calendar,
+) -> None:
     from zservices.training import rl_serving_runtime as mod
 
     monkeypatch.setattr(

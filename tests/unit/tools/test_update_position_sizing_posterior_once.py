@@ -26,13 +26,9 @@ def test_research_evidence_generators_default_to_no_write() -> None:
     assert signature(generate_score_return_calibration_report).parameters["write"].default is False
 
 
-@pytest.mark.parametrize(
-    ("extra_args", "expected_write"),
-    [([], False), (["--write-legacy-global"], True), (["--write-legacy-global", "--no-write"], False)],
-)
-def test_posterior_cli_legacy_global_write_requires_explicit_flag(
+@pytest.mark.parametrize("extra_args", [[], ["--no-write"]])
+def test_posterior_cli_is_read_only(
     extra_args: list[str],
-    expected_write: bool,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -50,5 +46,20 @@ def test_posterior_cli_legacy_global_write_requires_explicit_flag(
         ["update_position_sizing_posterior_once.py", "--offline-eval-history-dir", "isolated", *extra_args],
     )
     cli.main()
-    assert calls == [expected_write]
+    assert calls == [False]
     assert '"status": "ok"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("extra_args", [[], ["--no-write"]])
+def test_posterior_cli_rejects_retired_global_writer(
+    extra_args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["update_position_sizing_posterior_once.py", "--offline-eval-history-dir", "isolated", "--write-legacy-global", *extra_args],
+    )
+    with pytest.raises(SystemExit) as failure:
+        cli.main()
+    assert failure.value.code == 2
+    assert "--write-legacy-global 已退役" in capsys.readouterr().err

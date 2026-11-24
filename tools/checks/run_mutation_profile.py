@@ -136,14 +136,15 @@ def _build_coverage_command(profile: MutationProfile) -> list[str]:
     return ["coverage", "run", "-m", *shlex.split(profile.runner)]
 
 
-def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
-    if os.name == "posix":
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        return
-    proc.terminate()
+def _kill_mutation_process_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        if os.name == "posix":
+            # A worker can ignore SIGTERM and keep the output pipes open.
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass
 
 
 def _run_mutmut_command(*, command: list[str], repo_root: Path, timeout_seconds: int) -> CommandResult:
@@ -163,15 +164,19 @@ def _run_mutmut_command(*, command: list[str], repo_root: Path, timeout_seconds:
             stderr=stderr,
             timed_out=False,
         )
-    except subprocess.TimeoutExpired as exc:
-        _terminate_process_group(proc)
+    except subprocess.TimeoutExpired:
+        _kill_mutation_process_group(proc)
         stdout, stderr = proc.communicate()
         return CommandResult(
             return_code=124,
-            stdout=str(exc.stdout or "") + (stdout or ""),
-            stderr=str(exc.stderr or "") + (stderr or ""),
+            stdout=stdout,
+            stderr=stderr,
             timed_out=True,
         )
+    except KeyboardInterrupt:
+        _kill_mutation_process_group(proc)
+        proc.communicate()
+        raise
 
 
 def run_profile(*, repo_root: Path, profile_name: str, timeout_seconds: int) -> dict[str, object]:

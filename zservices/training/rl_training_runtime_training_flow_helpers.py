@@ -63,6 +63,15 @@ def _formal_repeat_training_selection_identity(meta: Mapping[str, object] | None
     return None
 
 
+def resolve_formal_repeat_market_env_version(*, meta: Mapping[str, object]) -> str:
+    """Read the MarketEnv version that actually supplied the first seed."""
+    selection = _formal_repeat_training_selection_identity(meta)
+    prepared = selection.get("prepared_training_data_identity") if selection is not None else None
+    market_env = prepared.get("market_env_bound_input") if isinstance(prepared, Mapping) else None
+    version = market_env.get("model_version_id") if isinstance(market_env, Mapping) else None
+    return version.strip() if isinstance(version, str) else ""
+
+
 def _resolve_training_risk_config_snapshot(*, meta: Mapping[str, object] | None = None) -> tuple[JsonDict, JsonDict]:
     metadata = meta or {}
     selection = _formal_repeat_training_selection_identity(meta)
@@ -479,7 +488,7 @@ def run_training_flow(
             "symbol_map_source": "stage2_fine_map_effective",
             "recent_eval_semantics": "compatibility_alias_of_eval_metrics",
             "window_sweep_semantics": "not_run_same_trajectory_not_independent",
-            "promotion_authority": "paired_policy_raw_recent_fair25d_or_post_training_oos",
+            "promotion_authority": "paired_policy_raw_recent_fair25d",
             "reason": "reuse_validated_stage2_daily_selector_projection",
         }
     trader_style_profile = _build_trader_style_profile(

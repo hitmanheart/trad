@@ -6,9 +6,9 @@
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
 - 当前默认状态：Bayes/Kelly 自动维护已退役。其历史生产计划 offline-eval 输入与 `refresh_bayes_evidence_closure.py` 已同步退役，不能再被重建为仓位证据。
 - 当前可保留的显式研究入口仅限有独立、可审计输入的仓位模式 compare；`update_position_sizing_posterior_once.py` 不得以已退役历史目录作为默认输入。
-- `tools/calibrate_score_return_once.py` 默认只读；若要兼容写入旧全局 calibration latest/history，必须显式传 `--write-legacy-global`，且该产物仍不是当前正式 SSOT。
-- `tools/update_position_sizing_posterior_once.py` 同样默认只读打印；只有显式 `--write-legacy-global` 才写入已退役 posterior latest/history。两个底层生成服务的 `write` 默认值均为 `False`，防止调用方遗漏参数时重建脑裂产物。
-- 研究 compare 的证据绑定由 `zservices/trading/research_evidence_resolver.py` 统一校验：调用方必须显式指定 run-scoped 路径；报告声明日期晚于当前 `window_end`、路径无效或误指旧全局 latest 时均 fail-closed。该解析只读，不扫描或恢复退役的全局 latest/history。
+- `tools/calibrate_score_return_once.py` 仅读取显式隔离历史并打印校准报告。旧 `--write-legacy-global` 请求会报错，历史 calibration latest/history 保留供追溯。
+- `tools/update_position_sizing_posterior_once.py` 读取显式隔离历史并打印报告。旧 `--write-legacy-global` 请求会报错，历史 posterior latest/history 保留供追溯。
+- 研究 compare 通过 `zservices/trading/research_evidence_resolver.py` 校验证据。调用方必须显式指定本次研究的路径。报告日期晚于当前 `window_end`、路径无效或指向旧全局 latest/history 时，证据不可用。
 - 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
 - 历史/隔离研究产物（不是当前正式 SSOT）：
   - 由显式研究命令指定的隔离 score-return 校准报告（不得默认读取全局 latest）

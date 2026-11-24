@@ -36,9 +36,6 @@ from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
 )
 
-RUNTIME_DIR = Path("runtime_data")
-OUT_LAST = RUNTIME_DIR / "score_return_calibration_last.json"
-OUT_HIST_DIR = RUNTIME_DIR / "score_return_calibration_history"
 GOVERNED_SAFE_EVIDENCE_MODES = {"real_weekly", "replay_weekly"}
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -61,11 +58,6 @@ class StockDataManagerLike(Protocol):
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
-
-
-def _safe_write_json(path: Path, payload: JsonDict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _parse_day_prefix(name: str) -> date | None:
@@ -369,14 +361,9 @@ def generate_score_return_calibration_report(
     data_manager: StockDataManagerLike | None = None,
     calendar: TradingCalendarLike | None = None,
 ) -> JsonDict:
-    """Generate score->return calibration report (facts-only).
-
-    Legacy compatibility output (not current SSOT):
-    - runtime_data/score_return_calibration_last.json
-    - runtime_data/score_return_calibration_history/{window_end}_{runid}_score_return_calibration.json
-    Callers must supply an isolated history root; the global writer is retained only
-    for explicitly authorized compatibility/research migration paths.
-    """
+    """Return a facts-only calibration report from an explicitly supplied history root."""
+    if write:
+        raise ValueError("legacy_global_score_return_calibration_write_retired")
     inp = inputs
     trader_types = inp.trader_types or ["default"]
     horizons = inp.horizons_days or [25]
@@ -625,8 +612,6 @@ def generate_score_return_calibration_report(
     diagnostics_payload = _json_bucket(out, "diagnostics")
 
     if not window_ends_paper and not window_ends_governed:
-        if write:
-            write_score_return_calibration_ssot(payload=out)
         return out
 
     # Resolve cost model from SSOT config (same source as offline-eval/backtest).
@@ -699,11 +684,11 @@ def generate_score_return_calibration_report(
 
     for we in window_ends_union:
         for tr in trader_types:
-            payload, resolved_plan_root, resolution_source = _load_plan_payload_for_window(
+            window_payload, resolved_plan_root, resolution_source = _load_plan_payload_for_window(
                 window_end=str(we),
                 trader_type=str(tr),
             )
-            if payload is None:
+            if window_payload is None:
                 skipped["missing_plan_file"] += 1
                 plan_root_resolution_counts["missing"] += 1
                 continue
@@ -711,7 +696,7 @@ def generate_score_return_calibration_report(
                 plan_root_by_window_end[str(we)] = str(resolved_plan_root)
             if resolution_source in plan_root_resolution_counts:
                 plan_root_resolution_counts[str(resolution_source)] += 1
-            sigs = _extract_signals(payload)
+            sigs = _extract_signals(window_payload)
             if not sigs:
                 continue
 
@@ -956,28 +941,10 @@ def generate_score_return_calibration_report(
     diagnostics_payload["ready_for_paper_enforce"] = bool(paper_ready)
     diagnostics_payload["paper_ready_horizons"] = [int(x) for x in paper_ready_horizons]
 
-    if write:
-        write_score_return_calibration_ssot(payload=out)
     return out
-
-
-def write_score_return_calibration_ssot(*, payload: JsonDict) -> None:
-    """Write last + history SSOT (facts-only)."""
-    run_id = str(payload.get("run_id") or "").strip() or uuid.uuid4().hex[:8]
-    window_end = str(payload.get("window_end") or "").strip() or "unknown"
-    OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-    out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_score_return_calibration.json"
-
-    tmp = OUT_LAST.with_suffix(OUT_LAST.suffix + ".tmp")
-    _safe_write_json(tmp, payload)
-    tmp.replace(OUT_LAST)
-    _safe_write_json(out_hist, payload)
 
 
 __all__ = [
     "ScoreReturnCalibrationInputs",
     "generate_score_return_calibration_report",
-    "write_score_return_calibration_ssot",
-    "OUT_LAST",
-    "OUT_HIST_DIR",
 ]

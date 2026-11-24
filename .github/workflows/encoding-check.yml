@@ -23,10 +23,9 @@ jobs:
 
     - name: UTF-8 编码检查（容器内，唯一官方路径）
       run: |
-        $CI_COMPOSE run --rm --no-deps "$CI_APP_SERVICE" sh -lc '
-          git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
-            | xargs -0 python tools/checks/check_utf8_readonly.py
-        '
+        set -o pipefail
+        git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
+          | $CI_COMPOSE run --rm --no-deps -T "$CI_APP_SERVICE" xargs -0 python tools/checks/check_utf8_readonly.py
 
     - name: 检查结果
       if: failure()

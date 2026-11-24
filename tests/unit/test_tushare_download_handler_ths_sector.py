@@ -518,6 +518,7 @@ def test_sdk_http_success_keeps_provider_result_semantics(
         actual = query(api_name, fields="ts_code", trade_date="20261016")
         pd.testing.assert_frame_equal(actual, pd.DataFrame(items, columns=columns))
     assert len(calls) == 1
+    assert calls[0]["url"] == f"https://api.waditu.com/dataapi/{api_name}"
     assert calls[0]["timeout"] == 30
     payload = calls[0]["json"]
     assert isinstance(payload, dict)
@@ -525,13 +526,14 @@ def test_sdk_http_success_keeps_provider_result_semantics(
     assert payload["fields"] == "ts_code"
     params = payload["params"]
     assert isinstance(params, dict)
+    assert params["ts_type_name"] == "https://api.waditu.com/dataapi"
     assert params["trade_date"] == "20261016"
 
 
 def test_sdk_http_patch_accepts_only_verified_source_and_is_idempotent() -> None:
     source = Path(str(sdk_client.__file__)).read_bytes()
     patched = patched_client_source(source)
-    assert sha256(patched).hexdigest() == "6954781aa8a445cb6b5dc9d697a83dfb7d6ea3bc98d6bed26530ff730805557f"
+    assert sha256(patched).hexdigest() == "297956f54ce7ecd9db3365dc0be8c315a5363accb9d3820acf633b920584bb55"
     assert patched_client_source(patched) == patched
     with pytest.raises(RuntimeError, match="Unrecognized Tushare client source"):
         patched_client_source(source + b"\n# unexpected dependency change\n")

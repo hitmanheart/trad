@@ -152,7 +152,7 @@ V28 修正每日方法传递：当日 outbox 的三个 skill 和四份参考/个
 
 ## 5. 学习闭环
 
-截止封存规则补充：截止处理先解析同日已通过 validator 的 validated 计划；只有没有可用 validated 结果时，才封存不可执行的失败审计。历史 selection_source=fallback 与内部 RAW 模板目录保留原身份，但页面主状态统一为 no_ai_plan，不展示模板订单，也不把失败解释成 AI 主动持有。未封存时仍为 prepared_unsealed（请求已准备，结果待封存），不能提前断言失败。
+截止封存规则补充：截止处理先解析同日已通过 validator 的 validated 计划；只有没有可用 validated 结果时，才封存不可执行的失败审计。历史 selection_source=fallback 与内部 RAW 模板目录保留原身份，但页面主状态统一为 no_ai_plan，不展示模板订单，也不把失败解释成 AI 主动持有。同日请求摘要核验通过且执行日封存文件尚未出现时，页面为 prepared_unsealed（结果待封存）。执行日封存文件已存在但无法验证时，页面显示 unavailable（计划不可用）。
 
 无计划日的连续性由既有账户 reducer 和账本维护，不依赖 RAW 模板订单：现金、持股、成本和批次不因缺计划改变，不追加成交；持仓按当日有效行情更新市值，行情缺失时等待。页面精确日期快照缺失时，必须把“账本可确认的最近持股/现金”和“今日估值/成交是否就绪”分开展示：允许读取请求日前最近一份经过来源校验的 A 账户快照作为持仓连续性参考，明确标注参考快照日期；不得把其中旧市值冒充今日市值、不得显示为今日可卖数量或今日完成账户。页面按精确日期读取账户时，文件名与 JSON 内的字符串 `as_of_date` 必须同时匹配请求日期；内容日期缺失、类型非法或不一致时沿用 `invalid`，不修改快照，也不回退无日期约束的 latest。恢复后从连续账户继续，禁止补记过去成交。内部 fallback 文件仍供冻结请求输入、validated 编译模板和 RAW 对照审计使用，不是 A 轨正式交易计划。失败审计独立列出精确计划日及执行日的全部可核验请求和各自 runner/validator 结果；匿名 selection 不猜测唯一请求，回执身份不闭合或缺失时明确未知。
 
@@ -219,7 +219,7 @@ allowlist v10 修正板块归属预览：`ths_index.type` 只取 `I` 行业与 `
 - 当前输出机器契约：`config/schemas/trading_decision_v2.schema.json`；v1 仅保留旧历史只读兼容。
 - Windows 注册入口：`tools/windows/register_ai_trading_decision_task.ps1`。首次注册可直接启动该脚本；当前会话不是管理员时脚本自动请求一次 UAC，用户确认后完成 SYSTEM 任务注册，不需要手工拼写 CLI。UAC 被取消或非交互环境无法弹窗时必须明确失败；日常调度不依赖人工 CLI。
 - 日级 SYSTEM 任务固定在交易日盘前 `06:30` 起按默认 20 分钟间隔尝试，并增加 `09:00`、`09:05` 恢复轮询、`09:10` 截止轮询和 `09:15` 收尾轮询（常规触发序列为 `06:30/06:50/07:10/07:30/07:50/08:10/08:30/08:50/09:00/09:05/09:10/09:15`）。`09:10` 是模型决策截止时间，`09:15` 只用于收敛已在途的截止前请求，不会延长外部证据窗口或重新生成当天执行选择；固定时刻避免下午重注册把次日首轮也推迟到下午。网络类 `retryable_failure` 和截止前 validator 拒绝会由后续触发自动重试同一冻结 request；认证失败、输入/契约错误不会伪装成可重试成功。每次普通领取前先由同一 Docker producer 按交易日历和 canonical F/selector 幂等确保当日已有当前 policy/bundle outbox，因而昨晚 prepare 失败或盘前升版不会让任务只看旧 request 后空跑；已封存、非交易日或输入错误均关闭式停止，不重跑 F。重复触发由单实例和既有 request 状态收敛，不产生第二套请求。若传统计划在早晨补跑完成，下一次尚未截止的触发会读取其实际完成时间对应的新冻结输入；`09:10` 后不再改写当天执行选择。
-- Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`。注册任务会显式传入项目根目录；直接用 `-File` 手工检查时若省略 `-ProjectRoot`，runner 会在参数绑定后按自身位置解析同一仓库根目录，避免手工恢复与正式任务使用不同默认值。
+- Windows runner：`tools/windows/run_ai_trading_decision_host.ps1`。注册任务会显式传入项目根目录；直接用 `-File` 手工检查时若省略 `-ProjectRoot`，runner 会在参数绑定后按自身位置解析同一仓库根目录，避免手工恢复与正式任务使用不同默认值。 普通盘前任务调用 Docker 准备 outbox 时，传输异常会在既有 `automation/decision_shadow_last.json` 记录 `unavailable` 和可公开原因，任务以失败退出。 Docker 正常返回当前执行日的 `busy` 或 `input_unavailable` 时，同一回执记录对应的准备状态，任务仍以失败退出并沿现有计划重试。
 - 本地模型统一入口：`ai_local/run_local_model_assistant.py`；当前默认读取 `qwen3.8-codefix:27b` 和本机 Ollama。可用 `TRAD_LOCAL_MODEL`、`TRAD_OLLAMA_ENDPOINT` 或对应 CLI 参数显式覆盖；入口先检查 `/api/tags`，不自动切换模型。模型名称只是当前配置，不是长期接口名。
 - Docker 日级 producer/finalizer：`tools/run_ai_trading_decision_shadow.py`
   - 无有效 AI 计划时不执行订单。现金和持股不变，但持仓仍需按当日收盘价估值；AI 全持有和部分调仓也共用这一就绪检查，覆盖没有订单的持仓。普通当日行情缺口先等待，不写账或生成完成快照；复用现有 named-seat 行情及停牌语义与晚间导出重试，只有确认当日停牌才可沿用前收。空仓无需估值行情，买卖仍通过原执行校验；不新增任务或账户，不改冻结历史和执行行情。

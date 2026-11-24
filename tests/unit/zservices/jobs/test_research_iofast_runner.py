@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import multiprocessing as mp
+import signal
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -67,12 +69,11 @@ def _fair25d_research_task(task_id: str = "fair25d-research-task") -> DataUpdate
 def _claim_in_process(
     root: str,
     runner_id: str,
-    start_event: object,
+    ready_barrier: object,
     result_queue: object,
 ) -> None:
     """Race two independent runner processes through the public claim path."""
 
-    start_event.wait()  # type: ignore[attr-defined]
     store = ResearchJobStore(root=Path(root))
     original_write = store._write
 
@@ -81,6 +82,7 @@ def _claim_in_process(
         original_write(payload)
 
     store._write = delayed_write  # type: ignore[method-assign]
+    ready_barrier.wait(timeout=40)  # type: ignore[attr-defined]
     claimed = store.claim(job_id="research-task", runner_id=runner_id)
     result_queue.put({"runner_id": runner_id, "claimed": claimed is not None})  # type: ignore[attr-defined]
 
@@ -661,6 +663,57 @@ def test_oos_worker_timeout_kills_process_group_before_closing_claim(
     assert store.closed_after_exit is True
 
 
+def test_killed_oos_worker_closes_lease_without_timeout_continuation(tmp_path: Path) -> None:
+    runtime = tmp_path / "runtime_data"
+    store = ResearchJobStore(root=runtime / "research_runner" / "jobs")
+    task = _research_task()
+    task.metadata.update({
+        "research_only_oos": True,
+        "research_run_id": task.task_id,
+        "allow_timeout_continuation": True,
+    })
+    checkpoint = (
+        runtime / "stock_selector_prequential_oos" / f"{task.task_id}__prequential_oos__lookahead_11d"
+        / "run_state__snapshot_demo.json"
+    )
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_text(json.dumps({"status": "running"}), encoding="utf-8")
+    store.submit(task)
+    assert store.claim(job_id=task.task_id, runner_id="runner-a") is not None
+
+    def start_killed_worker(_command: list[str], *, start_new_session: bool) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"],
+            start_new_session=start_new_session,
+        )
+
+    result = _run_worker_with_deadline(
+        job_id=task.task_id,
+        runner_id="runner-a",
+        timeout_seconds=5,
+        store=store,
+        popen_factory=start_killed_worker,
+    )
+
+    assert result == 128 + signal.SIGKILL
+    persisted = store.get_job(job_id=task.task_id)
+    assert persisted is not None
+    assert persisted["status"] == "failed"
+    assert "lease_owner" not in persisted
+    finished = persisted["task"]
+    assert isinstance(finished, dict)
+    reason = f"research_worker_interrupted:signal_{signal.SIGKILL}"
+    assert finished["error_message"] == reason
+    metadata = finished["metadata"]
+    assert isinstance(metadata, dict)
+    assert "research_worker_timeout" not in metadata
+    terminal = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert terminal["status"] == "blocked"
+    assert terminal["terminal_reason"] == reason
+    with pytest.raises(ValueError, match="research_oos_timeout_continuation_requires_timeout"):
+        store.rerun(job_id=task.task_id)
+
+
 def test_oos_worker_timeout_continues_same_research_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -763,23 +816,32 @@ def test_research_job_store_allows_only_one_concurrent_claim(tmp_path: Path) -> 
     store = ResearchJobStore(root=tmp_path / "jobs")
     store.submit(_research_task())
     context = mp.get_context("spawn")
-    start_event = context.Event()
+    ready_barrier = context.Barrier(2)
     result_queue = context.Queue()
     processes = [
         context.Process(
             target=_claim_in_process,
-            args=(str(tmp_path / "jobs"), runner_id, start_event, result_queue),
+            args=(str(tmp_path / "jobs"), runner_id, ready_barrier, result_queue),
         )
         for runner_id in ("runner-a", "runner-b")
     ]
-    for process in processes:
-        process.start()
-    start_event.set()
-    for process in processes:
-        process.join(timeout=10)
-        assert process.exitcode == 0
+    started = []
+    deadline = time.monotonic() + 60
+    try:
+        for process in processes:
+            process.start()
+            started.append(process)
+        for process in started:
+            process.join(timeout=max(0, deadline - time.monotonic()))
+            assert process.exitcode == 0, f"{process.name} did not finish cleanly: {process.exitcode}"
+        results = [result_queue.get(timeout=2) for _ in started]
+    finally:
+        for process in started:
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=5)
+        result_queue.close()
 
-    results = [result_queue.get(timeout=2) for _ in processes]
     assert sum(bool(result["claimed"]) for result in results) == 1
     persisted = store._read("research-task")
     assert persisted is not None
@@ -1065,6 +1127,52 @@ def test_explicit_runner_marks_failed_fair25d_business_result_as_failed_job(
     assert history["error_message"] == expected_error
     assert callbacks == ["failed"]
     assert downstream == []
+
+
+def test_fair25d_preserves_first_claim_until_its_snapshot_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data import trad_data_snapshot_runtime as snapshots
+
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+    monkeypatch.setattr(snapshots, "HOST_UNIFIED_ROOT", tmp_path)
+    monkeypatch.setattr(
+        offline_eval_module, "_build_fair25d_baseline_refresh_plan",
+        lambda **_kwargs: {"should_generate": True, "window_end": "2026-11-20"},
+    )
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _fair25d_research_task()
+    store.submit(task)
+    job_path = tmp_path / "jobs" / f"{task.task_id}.json"
+    original = job_path.read_bytes()
+    for file_name in (
+        "raw/stock/stock_daily/daily/20261120_stock_daily.csv",
+        "raw/index/daily/20261120_index_daily.csv",
+        "trading_calendar.csv",
+    ):
+        path = tmp_path / file_name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("cal_date,is_open\n20261120,1\n", encoding="utf-8")
+
+    waiting = run_research_job_once(
+        job_id=task.task_id, runner_id="runner-test", store=store,
+        scheduler_factory=lambda: pytest.fail("waiting must precede the claim"),
+    )
+    assert waiting["status"] == "waiting"
+    assert waiting["required_end_date"] == "2026-11-20"
+    assert job_path.read_bytes() == original
+
+    (tmp_path / snapshots.SNAPSHOT_GENERATION_MARKER_NAME).write_text(json.dumps({
+        "schema_version": "trad_data_snapshot_generation_v1", "status": "ready",
+        "generation_id": "test-before-claim", "required_end_ymd": "20261120",
+    }), encoding="utf-8")
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    scheduler = _Fair25dRunnerScheduler({"generated": True, "status": "ok"}, monkeypatch)
+    result = run_research_job_once(
+        job_id=task.task_id, runner_id="runner-test", store=store, scheduler_factory=lambda: scheduler,
+    )
+    assert result["status"] == "succeeded"
+    assert json.loads(job_path.read_bytes())["attempt_count"] == 1
 
 
 @pytest.mark.parametrize(

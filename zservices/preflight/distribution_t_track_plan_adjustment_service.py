@@ -128,6 +128,7 @@ def _load_plan(path: Path | None) -> JsonDict | None:
 
 
 def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -> JsonDict:
+    expected_trade_date = normalize_iso_date(trade_date)
     trade_compact = iso_to_compact(trade_date)
     snapshot_path = repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / f"{trade_compact}_dragon_tiger.csv"
     cache_path = repo_root / "trad_data" / "metadata" / "dragon_tiger_list" / "cache.json"
@@ -136,7 +137,7 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
     cache_end = normalize_iso_date(_as_dict(cache_meta.get("date_range")).get("end_date"))
 
     result: JsonDict = {
-        "trade_date": normalize_iso_date(trade_date),
+        "trade_date": expected_trade_date,
         "snapshot_path": snapshot_path.as_posix(),
         "cache_path": cache_path.as_posix(),
         "snapshot_exists": bool(snapshot_path.exists()),
@@ -146,7 +147,7 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
         "file_max_trade_date": "",
         "empty_snapshot_completed": False,
         "cache_end_date": cache_end,
-        "cache_matches_trade_date": cache_end == normalize_iso_date(trade_date),
+        "cache_matches_trade_date": cache_end == expected_trade_date,
         "ready": False,
         "reason": "",
     }
@@ -162,19 +163,26 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
         with snapshot_path.open("r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             headers = list(reader.fieldnames or [])
-            result["header_columns"] = list(headers)
+            result["header_columns"] = headers
+            has_required_columns = {"trade_date", "ts_code"}.issubset(headers)
             max_trade = ""
             row_count = 0
+            unexpected_trade_date = False
             for row in reader:
                 row_count += 1
                 trade_raw = str(row.get("trade_date") or "").strip()
+                if trade_raw not in (trade_compact, expected_trade_date):
+                    unexpected_trade_date = True
                 trade_val = compact_to_iso(trade_raw) or normalize_iso_date(trade_raw)
                 if trade_val and trade_val > max_trade:
                     max_trade = trade_val
             result["row_count"] = int(row_count)
             result["file_max_trade_date"] = max_trade
-            result["empty_snapshot_completed"] = bool(row_count == 0 and "trade_date" in headers and "ts_code" in headers)
-        if row_count > 0 and max_trade != normalize_iso_date(trade_date):
+            result["empty_snapshot_completed"] = row_count == 0 and has_required_columns
+        if row_count > 0 and not has_required_columns:
+            result["reason"] = "dragon_tiger_snapshot_columns_missing"
+            return result
+        if unexpected_trade_date:
             result["reason"] = "dragon_tiger_snapshot_trade_date_mismatch"
             return result
         if row_count == 0 and not bool(result["empty_snapshot_completed"]):

@@ -1,100 +1,61 @@
 from __future__ import annotations
 
-from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
-
-class _FakeDownloadFacade:
-    """Test stub to avoid network/external dependencies in the formal pytest runtime."""
-
-    def download_stock_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
-        _ = args
-        dry_run = bool(kwargs.get("dry_run", False))
-        return {
-            "status": "completed",
-            "dry_run": dry_run,
-            "use_full_market": True,
-            "data_type": "stock",
-            "total_gaps": 0,
-        }
-
-    def download_fund_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
-        _ = args
-        dry_run = bool(kwargs.get("dry_run", False))
-        return {
-            "status": "completed",
-            "dry_run": dry_run,
-            "use_full_market": True,
-            "data_type": "fund",
-            "total_gaps": 0,
-        }
-
-    def download_index_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
-        _ = args
-        dry_run = bool(kwargs.get("dry_run", False))
-        return {
-            "status": "completed",
-            "dry_run": dry_run,
-            "use_full_market": True,
-            "data_type": "index",
-            "total_gaps": 0,
-        }
+from share.types import DataType
+from zservices.data.core.download_types import DownloadResult, DownloadStatus, GapAnalysisResult, GapInfo
 
 
-def test_unified_download_dry_run_returns_expected_keys() -> None:
-    # 依赖容器内已就绪，若最低环境缺失则跳过
+@pytest.mark.parametrize(
+    ("dry_run", "failed_type"),
+    [(True, None), (False, None), (False, DataType.FUND_DATA)],
+)
+def test_unified_download_uses_facade_results(dry_run: bool, failed_type: DataType | None) -> None:
     pytest.importorskip("pymongo")
     pytest.importorskip("redis")
 
     from zservices.data.data_operation_service import DataOperationService
+    from zservices.data.unified_download_service import UnifiedDataDownloadService
 
-    service = cast(Any, DataOperationService)()
-    with patch(
-        "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
-    ):
-        result = service.trigger_unified_download(dry_run=True)
+    expected = {"stock": DataType.STOCK, "fund": DataType.FUND_DATA, "index": DataType.INDEX_DAILY}
+    symbols = {
+        DataType.STOCK: ["000001.SZ"],
+        DataType.FUND_DATA: ["000002.SZ"],
+        DataType.INDEX_DAILY: ["000300.SH"],
+    }
+    downloader = Mock(spec=UnifiedDataDownloadService)
+    downloader.analyze_gaps.side_effect = [
+        GapAnalysisResult(kind.value, [symbol], [GapInfo(symbol, "2026-11-20", "2026-11-20", 1)], 1, 0.0, 0)
+        for kind, (symbol,) in symbols.items()
+    ]
+    downloader.download_data.side_effect = [
+        DownloadResult(
+            DownloadStatus.FAILED if kind == failed_type else DownloadStatus.COMPLETED,
+            kind.value,
+            total_symbols=1,
+            completed_symbols=int(kind != failed_type),
+        )
+        for kind in expected.values()
+    ]
+    with patch("zservices.data.download_facade.get_unified_data_download_service", return_value=downloader):
+        result = DataOperationService().trigger_unified_download(dry_run=dry_run, trace_id="download-test")
 
-    assert isinstance(result, dict)
-    # 统一入口返回关键字段（dry-run 返回分析结果）
-    for key in ("success", "trace_id", "stock_analysis", "fund_analysis", "index_analysis"):
-        assert key in result
+    assert result["dry_run"] is dry_run
+    assert result["success"] is (failed_type is None)
+    assert result["trace_id"] == "download-test"
+    assert result["action"] == "gap_based_download"
+    assert [call.kwargs["data_type"] for call in downloader.analyze_gaps.call_args_list] == list(expected.values())
 
-    assert result.get("dry_run") is True
-    assert result.get("action") == "gap_based_download"
-    assert isinstance(result.get("stock_analysis"), dict)
-    assert isinstance(result.get("fund_analysis"), dict)
-    assert isinstance(result.get("index_analysis"), dict)
-
-
-def test_unified_download_execute_gap_only_fields_present() -> None:
-    # 依赖容器内已就绪，若最低环境缺失则跳过
-    pytest.importorskip("pymongo")
-    pytest.importorskip("redis")
-
-    from zservices.data.data_operation_service import DataOperationService
-
-    service = cast(Any, DataOperationService)()
-    with patch(
-        "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
-    ):
-        result = service.trigger_unified_download(dry_run=False)
-
-    assert isinstance(result, dict)
-    # dry-run 必须包含下载结果
-    for key in ("success", "trace_id", "stock_result", "fund_result", "index_result"):
-        assert key in result
-
-    assert result.get("dry_run") is False
-    assert result.get("action") == "gap_based_download"
-
-    # 三类数据的返回结果应包含统一字段（由 UnifiedDataDownloader 统一注入）
-    stock_result = result.get("stock_result")  # 修复F821: 未定义的名称stock
-    fund = result.get("fund_result")
-    index = result.get("index_result")
-    for item, dtype in ((stock_result, "stock"), (fund, "fund"), (index, "index")):
+    if dry_run:
+        downloader.download_data.assert_not_called()
+    else:
+        assert [call.kwargs["symbols"] for call in downloader.download_data.call_args_list] == list(symbols.values())
+    for label, kind in expected.items():
+        item = result[f"{label}_analysis" if dry_run else f"{label}_result"]
         assert isinstance(item, dict)
-        assert item.get("dry_run") is False
-        assert item.get("use_full_market") is True
-        assert item.get("data_type") == dtype
+        assert item["data_type"] == kind.value
+        expected_status = "failed" if kind == failed_type else "completed"
+        assert item["status"] == ("dry_run" if dry_run else expected_status)
+        assert item["total_gaps"] == 1

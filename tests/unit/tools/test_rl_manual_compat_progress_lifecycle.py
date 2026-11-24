@@ -1601,7 +1601,105 @@ def test_show_rl_training_batch_summary_marks_incomplete_formal_trader_set(
     assert "missing=stable,trend,explorer" in out
 
 
-def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_current_sidecar(
+@pytest.mark.parametrize("pair_state", ["failed", "historical_summary_only", "historical_sidecar", "bound_pair"])
+def test_show_rl_training_batch_summary_reads_pair_from_its_bound_result(
+    monkeypatch, tmp_path: Path, capsys, pair_state: str
+) -> None:
+    compare = {
+        "failed": {
+            "status": "error",
+            "reason": "formal_reference_replay_not_ready",
+            "replay_report_reason": "rebuild_all_plan_generation_errors",
+        },
+        "historical_summary_only": {},
+        "historical_sidecar": {},
+        "bound_pair": {
+            "status": "ready",
+            "evaluation_target_source": "policy_raw_seat_local",
+            "promotion_metric_scope": "overlap_diagnostic",
+            "compare_window_start": "2026-05-22",
+            "compare_window_end": "2026-06-26",
+            "challenger": {"profitability_after_fee": 0.01},
+            "incumbent": {"profitability_after_fee": 0.04},
+        },
+    }[pair_state]
+    manifest_path = tmp_path / "manifest.json"
+    if pair_state == "historical_sidecar":
+        manifest_path.write_text("{}", encoding="utf-8")
+        sidecar_dir = tmp_path / "formal_reference_eval"
+        sidecar_dir.mkdir()
+        request = {"trader_type": "trend", "as_of_date": "2026-06-26"}
+        (sidecar_dir / "formal_reference_eval_request.json").write_text(json_dumps(request), encoding="utf-8")
+        (sidecar_dir / "formal_reference_eval_result.json").write_text(
+            json_dumps({
+                "request_sha256": show_batch_summary_mod._json_sha256(request),
+                "status": "executed",
+                "compare_summary": {
+                    "recent_profitability_after_fee": 0.014,
+                    "diagnostics_state": {"window_start": "2026-05-22", "window_end": "2026-06-26"},
+                },
+                "incumbent_compare_candidate": {"summary": {
+                    "recent_profitability_after_fee": 0.021,
+                    "diagnostics_state": {"window_start": "2026-05-21", "window_end": "2026-06-25"},
+                }},
+            }),
+            encoding="utf-8",
+        )
+    batch_path = tmp_path / "failed_pair.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "status": "finished",
+                "batch_id": "failed-pair",
+                "mode": "formal",
+                "trader_types": ["trend"],
+                "results_by_trader_type": {
+                    "trend": {
+                        "status": "done",
+                        "result": {
+                            "run_id": "trend-run",
+                            "manifest_path": str(manifest_path),
+                            "promotion_decision": {
+                                "decision": "keep_incumbent",
+                                "reason": "policy_raw_serving_date_semantics_invalid",
+                                "challenger_compare_summary": {"recent_profitability_after_fee": 0.03},
+                                "incumbent_compare_summary": {"recent_profitability_after_fee": 0.02},
+                                "policy_raw_compare": compare,
+                            },
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+    assert "batch_id=failed-pair mode=formal status=finished" in out
+    (pair_line,) = (line for line in out.splitlines() if line.startswith("policy_raw.trend "))
+    if pair_state == "failed":
+        assert pair_line == (
+            "policy_raw.trend comparison=unavailable status=error reason=formal_reference_replay_not_ready "
+            "replay_reason=rebuild_all_plan_generation_errors"
+        )
+    elif pair_state in {"historical_summary_only", "historical_sidecar"}:
+        assert pair_line == (
+            "policy_raw.trend comparison=unavailable status=unavailable reason=bound_paired_result_unavailable"
+        )
+        if pair_state == "historical_sidecar":
+            (reference_line,) = (line for line in out.splitlines() if line.startswith("formal_reference.trend "))
+            assert "challenger_window=2026-05-22->2026-06-26" in reference_line
+            assert "incumbent_window=2026-05-21->2026-06-25" in reference_line
+            assert "challenger_return=0.014000 incumbent_return=0.021000 promotion_input=no" in reference_line
+    else:
+        assert "scope=overlap_diagnostic" in pair_line
+        assert "window=2026-05-22->2026-06-26" in pair_line
+        assert "challenger25=0.010000 incumbent25=0.040000" in pair_line
+
+
+def test_show_rl_training_batch_summary_does_not_pair_unbound_replay_and_incumbent(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
@@ -1758,15 +1856,12 @@ def test_show_rl_training_batch_summary_omits_retired_rolling20_from_formal_curr
     assert show_batch_summary_mod.main() == 0
     out = capsys.readouterr().out
 
-    assert "policy_raw.trend scope=unavailable src=formal_reference_sidecar_recomputed" in out
-    assert "target=policy_raw_seat_local" in out
-    assert "window=2026-05-22->2026-06-26" in out
-    assert "challenger25=0.133878" in out
-    assert "incumbent25=0.066666" in out
+    assert "policy_raw.trend comparison=unavailable status=unavailable reason=bound_paired_result_unavailable" in out
+    assert "formal_reference_sidecar_recomputed" not in out
+    assert "challenger25=" not in out
+    assert "incumbent25=" not in out
     assert "challenger_p50=" not in out
     assert "incumbent_p50=" not in out
-    assert "decision=keep_incumbent" in out
-    assert "reason=max_drawdown_compensation_requirements_not_met" in out
 
 
 def test_formal_current_summary_exposes_only_complete_recovery_as_readonly(tmp_path: Path, monkeypatch) -> None:
@@ -1866,7 +1961,10 @@ def test_formal_current_summary_exposes_only_complete_recovery_as_readonly(tmp_p
 
     (candidate_root / "2026-06-25/trading_plan_trend.json").unlink()
 
-    assert show_batch_summary_mod._load_formal_current_compare_summary(result_node=result_node) == {}
+    assert show_batch_summary_mod._load_formal_current_compare_summary(result_node=result_node) == {
+        "status": "unavailable",
+        "reason": "bound_paired_result_unavailable",
+    }
     assert show_batch_summary_mod._find_recovery_only_repeat_summaries(
         trace_id="batch-trace",
         trader="trend",

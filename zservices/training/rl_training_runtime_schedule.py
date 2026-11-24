@@ -15,8 +15,9 @@ import math
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import fields
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from config.unified_schema import RiskManagementConfig
 from share.contracts.model_version_contracts import (
@@ -31,6 +32,7 @@ from zservices.training.rl_training_runtime_tradability_helpers import validate_
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+_POLICY_RAW_EXECUTION_IDENTITY_SCOPE = "named_seat_execution_input_sha256_v2"
 
 
 def validate_evaluation_risk_config_snapshot(snapshot: object) -> JsonDict:
@@ -123,12 +125,39 @@ def resolve_policy_raw_snapshot_input_digest(compare: object) -> str:
     return digest if receipt.get("content_digest") == digest else ""
 
 
+def market_env_versions_available_at_cutoff(
+    *, versions: Sequence[str], cutoff: date, first_plan_day: date | None = None,
+) -> bool:
+    from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context
+
+    for version in dict.fromkeys(versions):
+        if not version:
+            return False
+        context = resolve_market_env_model_context(version)
+        if context.get("status") != "ready":
+            return False
+        try:
+            fit_end = date.fromisoformat(str(context.get("model_training_sample_end_date") or "").strip())
+            if fit_end > cutoff:
+                return False
+            if first_plan_day is not None:
+                created = datetime.fromisoformat(str(context.get("model_created_at") or "").strip())
+                if created.tzinfo is not None:
+                    created = created.astimezone(ZoneInfo("Asia/Shanghai"))
+                if created.date() >= first_plan_day:
+                    return False
+        except (ValueError, OverflowError):
+            return False
+    return True
+
+
 def resolve_policy_raw_bound_market_env_digest(
     compare: object,
     *,
     evaluation_window_start: object | None = None,
+    first_plan_date: str | None = None,
 ) -> str:
-    """Validate bound facts and, when supplied, their PIT model cutoff."""
+    """Validate facts and, for a bound plan date, historical model availability."""
     paired = _dict_at(compare, "bound_market_env")
     if set(paired) != {"challenger", "incumbent"}:
         return ""
@@ -142,29 +171,23 @@ def resolve_policy_raw_bound_market_env_digest(
             evaluation_start = date.fromisoformat(str(evaluation_window_start).strip())
         except ValueError:
             return ""
-    model_context_by_version: dict[str, JsonDict] = {}
-    if evaluation_start is not None:
-        # Keep the resolver read-only and lazy: this helper is also used by
-        # isolated unit tests that only validate the serialized identity shape.
-        from zservices.market_env.daily_facts_runtime import resolve_market_env_model_context
-
-        for lane in lanes:
-            for value in lane.values():
-                if not isinstance(value, Mapping) or value.get("status") == "disabled":
-                    continue
-                version_id = str(value.get("model_version_id") or "").strip()
-                if version_id not in model_context_by_version:
-                    context = resolve_market_env_model_context(version_id)
-                    if str(context.get("status") or "") != "ready":
-                        return ""
-                    model_context_by_version[version_id] = dict(context)
-                fit_end = str(model_context_by_version[version_id].get("model_training_sample_end_date") or "").strip()
-                try:
-                    fit_end_day = date.fromisoformat(fit_end)
-                except ValueError:
-                    return ""
-                if fit_end_day > evaluation_start:
-                    return ""
+    plan_day = _parse_iso_date(first_plan_date)
+    if first_plan_date is not None and (
+        plan_day is None or evaluation_start is None or plan_day >= evaluation_start
+    ):
+        return ""
+    cutoff = plan_day or evaluation_start
+    if cutoff is not None:
+        versions = [
+            str(value.get("model_version_id") or "").strip()
+            for lane in lanes
+            for value in lane.values()
+            if isinstance(value, Mapping) and value.get("status") != "disabled"
+        ]
+        if not market_env_versions_available_at_cutoff(
+            versions=versions, cutoff=cutoff, first_plan_day=plan_day,
+        ):
+            return ""
     for lane in lanes:
         for value in lane.values():
             if not isinstance(value, Mapping):
@@ -208,6 +231,34 @@ def resolve_policy_raw_bound_market_env_digest(
     return hashlib.sha256(encoded).hexdigest()
 
 
+
+def _valid_daily_sector_calibration(day: str, row: object) -> bool:
+    if not isinstance(row, Mapping) or set(row) != {
+        "model_version_id", "manifest_sha256", "fit_end", "published_at",
+        "heat_strength_high", "heat_strength_low",
+    }:
+        return False
+    digest = row.get("manifest_sha256")
+    version = row.get("model_version_id")
+    if (not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest)
+            or not isinstance(version, str) or not version):
+        return False
+    try:
+        plan = date.fromisoformat(day)
+        fit_end = date.fromisoformat(str(row["fit_end"]))
+        published = datetime.fromisoformat(str(row["published_at"]))
+        if (plan.isoformat() != day or fit_end > plan or published.tzinfo is None
+                or published.astimezone(ZoneInfo("Asia/Shanghai")).date() >= plan):
+            return False
+        for key in ("heat_strength_high", "heat_strength_low"):
+            value = row[key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                return False
+    except (ValueError, OverflowError):
+        return False
+    return True
+
+
 def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
     """Validate the consumed lane-local thresholds, including explicit unused."""
     paired = _dict_at(compare, "sector_calibration")
@@ -217,6 +268,8 @@ def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
     traders = set(lanes[0])
     if not traders or traders != set(lanes[1]) or not traders <= {"stable", "trend", "opportunistic", "explorer"}:
         return ""
+    expected_days: Sequence[object] = _list_at(compare, "replay_trading_days")
+    shared_timeline: JsonDict = {}
     for lane in lanes:
         for value in lane.values():
             if not isinstance(value, Mapping):
@@ -224,6 +277,18 @@ def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
             if dict(value) == {"status": "unused"}:
                 continue
             version = value.get("binding_version")
+            if version == "legacy_runtime_plan_date_v1":
+                if not expected_days and isinstance(compare, Mapping) and "replay_trading_days" not in compare:
+                    expected_days = _resolve_policy_raw_execution_date_axis(compare)
+                timeline = _dict_at(value, "by_plan_date")
+                if (set(value) != {"binding_version", "by_plan_date"} or not timeline
+                        or not expected_days or sorted(timeline) != expected_days
+                        or (shared_timeline and timeline != shared_timeline)):
+                    return ""
+                if any(not _valid_daily_sector_calibration(day, row) for day, row in timeline.items()):
+                    return ""
+                shared_timeline = timeline
+                continue
             if (set(value) != {"binding_version", "heat_strength_high", "heat_strength_low"}
                     or not isinstance(version, str)
                     or version not in {RL_SECTOR_CALIBRATION_BINDING_VERSION, "legacy_runtime_snapshot"}):
@@ -237,6 +302,11 @@ def resolve_policy_raw_sector_calibration_digest(compare: object) -> str:
                         return ""
                 except OverflowError:
                     return ""
+    if shared_timeline and any(
+        isinstance(value, Mapping) and value.get("binding_version") == "legacy_runtime_snapshot"
+        for lane in lanes for value in lane.values()
+    ):
+        return ""
     try:
         encoded = json.dumps(paired, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError):
@@ -276,6 +346,57 @@ def resolve_policy_raw_execution_condition_digest(identity: object) -> str:
     return digest if identity.get("content_digest") == digest else ""
 
 
+def _resolve_policy_raw_execution_date_axis(compare: Mapping[str, object]) -> list[str]:
+    """Read the same 26-day axis from existing frozen T+1 evidence."""
+    frozen = compare.get("shared_execution_condition_identity")
+    if not resolve_policy_raw_execution_condition_digest(frozen):
+        return []
+    days: list[str] = []
+    for row in _list_at(frozen, "transition_market_identities"):
+        if not isinstance(row, Mapping):
+            return []
+        plan_text = row.get("plan_date")
+        execution_text = row.get("execution_date")
+        if not isinstance(plan_text, str) or not isinstance(execution_text, str):
+            return []
+        plan = _parse_iso_date(plan_text)
+        execution = _parse_iso_date(execution_text)
+        if (
+            plan is None
+            or execution is None
+            or plan.isoformat() != plan_text
+            or execution.isoformat() != execution_text
+            or plan >= execution
+        ):
+            return []
+        if not days:
+            if execution_text != compare.get("compare_window_start"):
+                return []
+            days.append(plan_text)
+        elif days[-1] != plan_text:
+            return []
+        days.append(execution_text)
+    return days if days and days[-1] == compare.get("compare_window_end") else []
+
+
+def resolve_recent_policy_raw_market_env_pit_digest(compare: Mapping[str, object]) -> str:
+    """Qualify a persisted MarketEnv binding using the frozen execution transitions."""
+    bound = _dict_at(compare, "bound_market_env")
+    lanes = [_dict_at(bound, key) for key in ("challenger", "incumbent")]
+    first_execution = compare.get("compare_window_start")
+    if all(
+        value == {"status": "disabled"} for lane in lanes for value in lane.values()
+    ):
+        return resolve_policy_raw_bound_market_env_digest(compare, evaluation_window_start=first_execution)
+
+    days = _resolve_policy_raw_execution_date_axis(compare)
+    if not days:
+        return ""
+    return resolve_policy_raw_bound_market_env_digest(
+        compare, evaluation_window_start=first_execution, first_plan_date=days[0],
+    )
+
+
 def validate_policy_raw_paired_execution_conditions(
     *, challenger: Mapping[str, object], incumbent: Mapping[str, object],
     snapshot_receipt_required: bool = False,
@@ -293,7 +414,7 @@ def validate_policy_raw_paired_execution_conditions(
         # receipt identity.  V1 remains readable for historical recovery, but
         # it cannot become new paired or promotion evidence.
         if alignment.get("execution_identity_scopes") != [
-            "named_seat_execution_input_sha256_v2"
+            _POLICY_RAW_EXECUTION_IDENTITY_SCOPE
         ]:
             return {
                 "status": "error",
@@ -635,10 +756,9 @@ def primary_policy_raw_repeat_preliminary_passed(*, result: Mapping[str, object]
     if qualification.get("can_be_used_for_model_promotion") is not True:
         return False
     identity = extract_policy_raw_consensus_identity(policy_raw_compare)
-    pit_market_env_digest = resolve_policy_raw_bound_market_env_digest(
-        policy_raw_compare,
-        evaluation_window_start=identity.get("window_start"),
-    )
+    if identity.get("execution_identity_scopes") != [_POLICY_RAW_EXECUTION_IDENTITY_SCOPE]:
+        return False
+    pit_market_env_digest = resolve_recent_policy_raw_market_env_pit_digest(policy_raw_compare)
     manifest = _read_manifest_payload(str(result.get("manifest_path") or ""))
     metadata = _dict_at(manifest, "metadata")
     training_date = _parse_iso_date(metadata.get("as_of_date"))
@@ -1762,6 +1882,30 @@ def _apply_temporal_oos_qualification(
     return out
 
 
+def _challenger_coverage_allows_recent_pair(fairness: Mapping[str, object]) -> bool:
+    if fairness.get("legacy_read_only") is True:
+        return False
+    if fairness.get("can_be_used_for_replace_decision") is True:
+        return True
+    temporal = _dict_at(fairness, "temporal_oos_qualification")
+    selector = _dict_at(fairness, "selector_temporal_identity")
+    expected = fairness.get("expected_trading_days")
+    return bool(
+        fairness.get("facts_source") == "replay_window_coverage_facts"
+        and fairness.get("required_for_replace_decision") is True
+        and fairness.get("can_be_used_for_replace_decision") is False
+        and fairness.get("status") == "research_current_overlap"
+        and temporal.get("status") == "research_current_overlap"
+        and selector.get("historical_override_only") is not True
+        and type(expected) is int
+        and expected > 0
+        and type(fairness.get("complete_trading_days")) is int
+        and fairness.get("complete_trading_days") == expected
+        and type(fairness.get("missing_days_union_count")) is int
+        and fairness.get("missing_days_union_count") == 0
+    )
+
+
 def build_policy_raw_qualification_facts(
     *,
     challenger_fairness: Mapping[str, object] | None,
@@ -1787,10 +1931,7 @@ def build_policy_raw_qualification_facts(
     eligible = bool(
         scope == "recent_fair25d"
         and recent_status == "ok"
-        and (
-            challenger.get("can_be_used_for_replace_decision") is True
-            or temporal_status == "research_current_overlap"
-        )
+        and _challenger_coverage_allows_recent_pair(challenger)
         and incumbent.get("can_be_used_for_replace_decision") is True
     )
     return {
@@ -1866,7 +2007,7 @@ def resolve_policy_raw_qualification_facts(
         if (
             not isinstance(challenger_fairness, Mapping)
             or not isinstance(incumbent_fairness, Mapping)
-            or challenger_fairness.get("can_be_used_for_replace_decision") is not True
+            or not _challenger_coverage_allows_recent_pair(challenger_fairness)
             or incumbent_fairness.get("can_be_used_for_replace_decision") is not True
         ):
             return invalid

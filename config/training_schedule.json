@@ -77,7 +77,7 @@
     "promotion_candidate_selection_policy": "pre_registered_single_candidate",
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v11_global_market_env_candidate",
+    "observation_schema_version": "d1_observation_v14_execution_quantity_candidate",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,

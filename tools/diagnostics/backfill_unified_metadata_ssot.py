@@ -21,6 +21,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import file_digest
 from pathlib import Path
 from typing import Any
 
@@ -198,7 +199,7 @@ def _derive_entry_facts_for_date_file(*, raw_root: Path, file_path: Path) -> Ent
 
 
 def _derive_margin_metadata_extras(
-    *, file_path: Path, facts: EntryFacts
+    *, file_path: Path, facts: EntryFacts, previous_metadata: MetadataManager
 ) -> dict[str, object]:
     """Reuse the download core's canonical exchange-coverage calculation."""
     if not facts.start_date:
@@ -214,6 +215,24 @@ def _derive_margin_metadata_extras(
         facts.start_date,
         facts.end_date,
     )
+    entry = previous_metadata.get_metadata(DataType.MARGIN, facts.key)
+    if not entry or entry.get("file_path") != facts.file_rel_path:
+        return dict(extras)
+    publication = entry.get("snapshot_publication")
+    if not isinstance(publication, dict):
+        return dict(extras)
+    timestamp = publication.get("committed_at_utc")
+    if not isinstance(timestamp, str):
+        return dict(extras)
+    try:
+        if datetime.fromisoformat(timestamp).utcoffset() is None:
+            return dict(extras)
+        with file_path.open("rb") as source:
+            digest = file_digest(source, "sha256").hexdigest()
+    except (ValueError, OSError):
+        return dict(extras)
+    if publication.get("sha256") == digest:
+        extras["snapshot_publication"] = {"sha256": digest, "committed_at_utc": timestamp}
     return dict(extras)
 
 
@@ -324,6 +343,7 @@ def main() -> int:
     verify_pool: list[EntryFacts] = []
 
     for dt in dts:
+        previous_metadata = MetadataManager(metadata_root=str(meta_root)) if dt == DataType.MARGIN else None
         # Rebuild-from-scratch（facts-only）：
         # - 避免历史 meta.json 的 storage_mode 错误导致"写入到错误 index_key"
         # - 避免残留的"无文件/无路径"旧条目持续污染 SSOT
@@ -361,8 +381,8 @@ def main() -> int:
                     continue
                 entries.append(facts)
                 extras = (
-                    _derive_margin_metadata_extras(file_path=fp, facts=facts)
-                    if dt == DataType.MARGIN
+                    _derive_margin_metadata_extras(file_path=fp, facts=facts, previous_metadata=previous_metadata)
+                    if previous_metadata is not None
                     else {}
                 )
                 mm.update_metadata(

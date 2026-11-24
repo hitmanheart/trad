@@ -29,12 +29,10 @@ from pathlib import Path
 JsonDict = dict[str, object]
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
-from zservices.trading.offline_eval_history_source_policy import resolve_offline_eval_artifact_path
 from zservices.trading.replay.index_service import resolve_replay_window_coverage_facts
 from zservices.training.rl_training_runtime_schedule import resolve_canonical_repeat_result
 
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
-_POLICY_RAW_TARGET_SOURCE = "policy_raw_seat_local"
 _FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 
 
@@ -206,53 +204,6 @@ def _resolve_existing_path(path_s: str) -> Path | None:
         except OSError:
             continue
     return None
-
-
-def _extract_offline_eval_current25_summary(*, payload: JsonDict, trader: str) -> JsonDict:
-    result_key = f"{str(trader or '').strip()}__25"
-    results = _as_dict(payload.get("results"))
-    node = _as_dict(results.get(result_key))
-    candidate = _as_dict(node.get("candidate"))
-    metrics = _as_dict(candidate.get("metrics"))
-    return {
-        "window_start": str(node.get("window_start") or payload.get("window_start") or "").strip(),
-        "window_end": str(node.get("window_end") or payload.get("window_end") or "").strip(),
-        "plan_coverage_ratio": _coerce_float(node.get("plan_coverage_ratio")),
-        "total_return": _coerce_float(metrics.get("total_return")),
-        "trade_count": _coerce_float(metrics.get("trade_count")),
-        "win_rate": _coerce_float(metrics.get("win_rate")),
-        "max_drawdown": _coerce_float(metrics.get("max_drawdown")),
-    }
-
-
-def _load_current_incumbent_fair25_summary(*, trader: str, as_of_date: str) -> JsonDict:
-    normalized_trader = str(trader or "").strip()
-    normalized_as_of_date = str(as_of_date or "").strip()
-    if not normalized_trader or not normalized_as_of_date:
-        return {}
-    try:
-        from zservices.trading.trading_plan_generation_service import (
-            resolve_current_research_fair25d_evidence,
-        )
-
-        source = resolve_current_research_fair25d_evidence(
-            as_of_date=normalized_as_of_date,
-            trader_types=["stable", "trend", "opportunistic", "explorer"],
-            evaluation_target_source="policy_raw_seat_local",
-            horizon=25,
-            primary_reason="show_rl_training_batch_summary_current_incumbent",
-        )
-    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-        return {}
-    if str(source.get("status") or "") != "ok":
-        return {}
-    offline_eval_path = _resolve_existing_path(str(source.get("offline_eval_report_path") or ""))
-    offline_eval_payload = source.get("offline_eval_payload")
-    if not isinstance(offline_eval_payload, dict):
-        return {}
-    summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=normalized_trader)
-    summary["source_file"] = str(offline_eval_path.as_posix()) if offline_eval_path is not None else ""
-    return summary
 
 
 def _json_sha256(payload: JsonDict) -> str:
@@ -458,41 +409,55 @@ def _find_recovery_only_repeat_summaries(
 
 def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     promotion = _as_dict(result_node.get("promotion_decision"))
-    challenger = _as_dict(promotion.get("challenger_compare_summary"))
-    incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
-    if challenger and incumbent:
-        policy_raw_compare = _as_dict(promotion.get("policy_raw_compare"))
+    policy_raw_compare = _as_dict(promotion.get("policy_raw_compare"))
+    target = str(policy_raw_compare.get("evaluation_target_source") or "").strip()
+    challenger_return = _coerce_float(_safe_get(policy_raw_compare, "challenger", "profitability_after_fee"))
+    incumbent_return = _coerce_float(_safe_get(policy_raw_compare, "incumbent", "profitability_after_fee"))
+    if (
+        policy_raw_compare.get("status") == "ready"
+        and target == "policy_raw_seat_local"
+        and challenger_return is not None
+        and incumbent_return is not None
+    ):
+        window_start = str(policy_raw_compare.get("compare_window_start") or "").strip()
+        window_end = str(policy_raw_compare.get("compare_window_end") or "").strip()
+        challenger = _as_dict(policy_raw_compare.get("compare_summary"))
+        incumbent = _as_dict(_safe_get(policy_raw_compare, "incumbent_compare_candidate", "summary"))
         return {
             "source": "promotion_decision",
-            "evaluation_target_source": str(policy_raw_compare.get("evaluation_target_source") or "unspecified").strip(),
+            "evaluation_target_source": target,
             "promotion_metric_scope": str(policy_raw_compare.get("promotion_metric_scope") or "unavailable").strip(),
             "decision": str(promotion.get("decision") or "").strip(),
             "reason": str(promotion.get("reason") or "").strip(),
             "challenger": {
-                "window_start": str(_safe_get(challenger, "diagnostics_state", "window_start") or "").strip(),
-                "window_end": str(_safe_get(challenger, "diagnostics_state", "window_end") or "").strip(),
+                "window_start": window_start,
+                "window_end": window_end,
                 "plan_coverage_ratio": _coerce_float(_safe_get(challenger, "diagnostics_state", "plan_coverage_ratio")),
-                "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
+                "total_return": challenger_return,
                 "trade_count": _coerce_float(_safe_get(challenger, "diagnostics_state", "trade_count")),
             },
             "incumbent": {
-                "window_start": str(_safe_get(incumbent, "diagnostics_state", "window_start") or "").strip(),
-                "window_end": str(_safe_get(incumbent, "diagnostics_state", "window_end") or "").strip(),
+                "window_start": window_start,
+                "window_end": window_end,
                 "plan_coverage_ratio": _coerce_float(_safe_get(incumbent, "diagnostics_state", "plan_coverage_ratio")),
-                "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
+                "total_return": incumbent_return,
                 "trade_count": _coerce_float(_safe_get(incumbent, "diagnostics_state", "trade_count")),
             },
         }
+    unavailable = {"status": "unavailable", "reason": "bound_paired_result_unavailable"}
+    has_saved_comparison = bool(policy_raw_compare) or bool(
+        promotion.get("challenger_compare_summary") and promotion.get("incumbent_compare_summary")
+    )
     manifest_path = _resolve_existing_path(str(result_node.get("manifest_path") or ""))
     if manifest_path is None:
-        return {}
+        return unavailable if has_saved_comparison else {}
     request_path = manifest_path.parent / "formal_reference_eval" / "formal_reference_eval_request.json"
     if not request_path.exists():
-        return {}
+        return unavailable if has_saved_comparison else {}
     try:
         request_payload = _read_json(request_path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {}
+        return unavailable
     try:
         request_sha256 = hashlib.sha256(
             json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
@@ -544,46 +509,31 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
     )
     if recovery_summary:
         return recovery_summary
-    trader = str(request_payload.get("trader_type") or result_node.get("trader_type") or "").strip()
-    as_of_date = str(request_payload.get("as_of_date") or "").strip()
-    runtime_channel = str(request_payload.get("runtime_channel") or "").strip()
-    if not trader or not as_of_date or not runtime_channel:
-        return {}
-    report_path = Path(f"runtime_data/production_aligned_replay_last__{runtime_channel}.json")
-    if not report_path.exists():
-        return {}
-    try:
-        report_payload = _read_json(report_path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {}
-    replay = _as_dict(_as_dict(report_payload.get("results")).get("offline_eval_replay"))
-    items = _as_list(replay.get("items"))
-    offline_eval_history_path = ""
-    offline_eval_payload: JsonDict = {}
-    for item in reversed(items):
-        if not isinstance(item, dict):
-            continue
-        artifacts = _as_dict(item.get("artifacts"))
-        offline_eval_history_path, offline_eval_payload, _ = resolve_offline_eval_artifact_path(
-            artifacts,
-            view="history",
+    return unavailable
+
+
+def _format_comparison_line(*, trader: str, comparison: JsonDict) -> str:
+    challenger = _as_dict(comparison.get("challenger"))
+    incumbent = _as_dict(comparison.get("incumbent"))
+    source = str(comparison.get("source") or "-")
+    target = str(comparison.get("evaluation_target_source") or "unspecified")
+    challenger_window = f"{challenger.get('window_start') or '-'}->{challenger.get('window_end') or '-'}"
+    challenger_return = _fmt_float(challenger.get("total_return"), 6)
+    incumbent_return = _fmt_float(incumbent.get("total_return"), 6)
+    if source == "promotion_decision":
+        return (
+            f"policy_raw.{trader} scope={comparison.get('promotion_metric_scope') or 'unavailable'} "
+            f"src={source} target={target} window={challenger_window} "
+            f"cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
+            f"challenger25={challenger_return} incumbent25={incumbent_return} "
+            f"decision={comparison.get('decision') or '-'} reason={comparison.get('reason') or '-'}"
         )
-        if offline_eval_history_path:
-            break
-    if not offline_eval_history_path:
-        return {}
-    challenger_summary = _extract_offline_eval_current25_summary(payload=offline_eval_payload, trader=trader)
-    incumbent_summary = _load_current_incumbent_fair25_summary(trader=trader, as_of_date=as_of_date)
-    if not challenger_summary or not incumbent_summary:
-        return {}
-    return {
-        "source": "formal_reference_sidecar_recomputed",
-        "evaluation_target_source": _POLICY_RAW_TARGET_SOURCE,
-        "decision": str(promotion.get("decision") or "").strip(),
-        "reason": str(promotion.get("reason") or "").strip(),
-        "challenger": dict(challenger_summary),
-        "incumbent": dict(incumbent_summary),
-    }
+    incumbent_window = f"{incumbent.get('window_start') or '-'}->{incumbent.get('window_end') or '-'}"
+    return (
+        f"formal_reference.{trader} src={source} target={target} "
+        f"challenger_window={challenger_window} incumbent_window={incumbent_window} "
+        f"challenger_return={challenger_return} incumbent_return={incumbent_return} promotion_input=no"
+    )
 
 
 def _load_live_running_run_id_for_batch_trader(*, batch_id: str, trader: str, as_of_date: str) -> str:
@@ -1084,6 +1034,27 @@ def main() -> int:
         result_node = _as_dict(resolve_canonical_repeat_result(batch_node=node))
         promotion = _as_dict(result_node.get("promotion_decision"))
         compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
+        policy_raw_compare = _as_dict(promotion.get("policy_raw_compare"))
+        reported_compare = policy_raw_compare
+        compare_status = str(reported_compare.get("status") or "").strip()
+        formal_current: JsonDict = {}
+        if not compare_status or compare_status.lower() == "ready":
+            formal_current = _load_formal_current_compare_summary(result_node=result_node)
+            if formal_current.get("status") == "unavailable":
+                reported_compare = formal_current
+                compare_status = "unavailable"
+                formal_current = {}
+            elif formal_current and formal_current.get("source") != "promotion_decision":
+                reported_compare = {"reason": "bound_paired_result_unavailable"}
+                compare_status = "unavailable"
+        if compare_status and compare_status.lower() != "ready":
+            compare_reason = str(reported_compare.get("reason") or "").strip() or "-"
+            replay_reason = str(reported_compare.get("replay_report_reason") or "").strip()
+            replay_detail = f" replay_reason={replay_reason}" if replay_reason else ""
+            print(
+                f"policy_raw.{tt} comparison=unavailable status={compare_status} "
+                f"reason={compare_reason}{replay_detail}"
+            )
         meta = _load_result_manifest_metadata(result_node)
         eval_semantics = _as_dict(
             _safe_get(result_node, "metrics", "eval", "evaluation_semantics")
@@ -1117,24 +1088,8 @@ def main() -> int:
                     f"approx_window={model_fixed20_window_human} "
                     f"approx_source={model_fixed20_source}"
                 )
-            formal_current = _load_formal_current_compare_summary(result_node=result_node)
             if formal_current:
-                challenger = _as_dict(formal_current.get("challenger"))
-                incumbent = _as_dict(formal_current.get("incumbent"))
-                print(
-                    "policy_raw."
-                    f"{tt} "
-                    f"scope={str(formal_current.get('promotion_metric_scope') or 'unavailable')} "
-                    f"src={str(formal_current.get('source') or '-')} "
-                    f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
-                    f"window={str(challenger.get('window_start') or '-')}"
-                    f"->{str(challenger.get('window_end') or '-')}"
-                    f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
-                    f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
-                    f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
-                    f"decision={str(formal_current.get('decision') or '-') or '-'} "
-                    f"reason={str(formal_current.get('reason') or '-') or '-'}"
-                )
+                print(_format_comparison_line(trader=tt, comparison=formal_current))
             continue
         optimization_summary_line = str(meta.get("optimization_summary_line") or "").strip()
         selection_reuse_summary_line = str(meta.get("selection_reuse_summary_line") or "").strip()
@@ -1204,24 +1159,8 @@ def main() -> int:
             f" cross_seed={str(_as_dict(p1.get('cross_seed_consistency')).get('summary_line') or '-')}"
             f" stage_fit={str(_as_dict(p1.get('market_stage_fit')).get('summary_line') or '-')}"
         )
-        formal_current = _load_formal_current_compare_summary(result_node=result_node)
         if formal_current:
-            challenger = _as_dict(formal_current.get("challenger"))
-            incumbent = _as_dict(formal_current.get("incumbent"))
-            print(
-                "policy_raw."
-                f"{tt} "
-                f"scope={str(formal_current.get('promotion_metric_scope') or 'unavailable')} "
-                f"src={str(formal_current.get('source') or '-')} "
-                f"target={str(formal_current.get('evaluation_target_source') or 'unspecified')} "
-                f"window={str(challenger.get('window_start') or '-')}"
-                f"->{str(challenger.get('window_end') or '-')}"
-                f" cov={_fmt_float(challenger.get('plan_coverage_ratio'), 4)} "
-                f"challenger25={_fmt_float(challenger.get('total_return'), 6)} "
-                f"incumbent25={_fmt_float(incumbent.get('total_return'), 6)} "
-                f"decision={str(formal_current.get('decision') or '-') or '-'} "
-                f"reason={str(formal_current.get('reason') or '-') or '-'}"
-            )
+            print(_format_comparison_line(trader=tt, comparison=formal_current))
         planned_meta = _as_dict(_as_dict(node.get("planned")).get("meta"))
         trace_id = str(planned_meta.get("trace_id") or "").strip()
         known_run_ids = {

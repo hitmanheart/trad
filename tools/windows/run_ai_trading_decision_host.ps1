@@ -201,8 +201,9 @@ function Write-JsonAtomic {
     Move-FileOverwrite -SourcePath $temporaryPath -DestinationPath $Path
 }
 
-function Write-IdleStatus {
+function Write-DecisionShadowStatus {
     param(
+        [Parameter(Mandatory = $true)][ValidateSet("idle", "unavailable")][string]$Status,
         [Parameter(Mandatory = $true)][string]$Reason,
         [string]$RequestId = "",
         [int]$StalePolicyRequestCount = 0
@@ -210,7 +211,7 @@ function Write-IdleStatus {
     $statusPath = Join-Path $resolvedResearchRoot "automation\decision_shadow_last.json"
     Write-JsonAtomic -Path $statusPath -Value ([ordered]@{
         schema_version = "ai_trading_decision_shadow_status_v1"
-        status = "idle"
+        status = $Status
         reason = $Reason
         observed_at = [DateTimeOffset]::Now.ToString("o")
         research_only = $true
@@ -1189,6 +1190,21 @@ function Invoke-DockerEnsureCurrentOutbox {
     }
     $stdout = $stdoutTask.GetAwaiter().GetResult().Trim()
     $stderr = $stderrTask.GetAwaiter().GetResult().Trim()
+    if ($process.ExitCode -eq 2 -and $stdout) {
+        # The container CLI returns 2 for structured retryable readiness results.
+        try {
+            $retryResult = $stdout | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            $retryResult = $null
+        }
+        if (
+            [string]$retryResult.status -in @("busy", "input_unavailable") -and
+            [string]$retryResult.execution_date -eq $ExecutionDate -and
+            $retryResult.research_only -is [bool] -and $retryResult.research_only
+        ) {
+            return $stdout
+        }
+    }
     if ($process.ExitCode -ne 0) {
         throw "docker_ensure_current_outbox_failed:$($process.ExitCode):$stderr"
     }
@@ -1222,7 +1238,7 @@ if (
 $script:Policy = Get-Content -Raw -LiteralPath $resolvedPolicyPath | ConvertFrom-Json
 $script:PolicyCompactJson = Convert-ToCompactJson -Value $script:Policy
 if ($script:Policy.enabled -ne $true) {
-    Write-IdleStatus -Reason "ai_trading_decision_disabled"
+    Write-DecisionShadowStatus -Status idle -Reason "ai_trading_decision_disabled"
     Write-Output '{"status":"idle","reason":"ai_trading_decision_disabled"}'
     exit 0
 }
@@ -1242,7 +1258,18 @@ if ($RequestId) {
     if ($AuthorizedRerun) {
         throw "authorized_rerun_requires_explicit_request_id"
     }
-    $ensureRaw = Invoke-DockerEnsureCurrentOutbox -ExecutionDate $currentExecutionDate
+    try {
+        $ensureRaw = Invoke-DockerEnsureCurrentOutbox -ExecutionDate $currentExecutionDate
+    } catch {
+        $reason = switch -Wildcard ($_.Exception.Message) {
+            "docker_ensure_current_outbox_timeout" { "docker_ensure_current_outbox_timeout" }
+            "docker_ensure_current_outbox_failed:*" { "docker_ensure_current_outbox_failed" }
+            "docker_ensure_current_outbox_output_missing" { "docker_ensure_current_outbox_output_missing" }
+            default { "docker_ensure_current_outbox_unavailable" }
+        }
+        Write-DecisionShadowStatus -Status unavailable -Reason $reason
+        throw
+    }
     Write-Output $ensureRaw
     try {
         $ensureResult = $ensureRaw | ConvertFrom-Json
@@ -1260,13 +1287,14 @@ if ($RequestId) {
             throw "ensured_outbox_missing:$ensuredRequestId"
         }
     } elseif ($ensureStatus -in @("busy", "input_unavailable")) {
+        Write-DecisionShadowStatus -Status unavailable -Reason "ensure_current_outbox_$ensureStatus"
         throw "ensure_current_outbox_retryable:$ensureStatus"
     } elseif ($ensureStatus -eq "idle" -or $ensureStatus -eq "disabled") {
         $ensureReason = [string]$ensureResult.reason
         if ([string]::IsNullOrWhiteSpace($ensureReason)) {
             $ensureReason = "no_pending_ai_trading_decision_outbox"
         }
-        Write-IdleStatus -Reason $ensureReason
+        Write-DecisionShadowStatus -Status idle -Reason $ensureReason
         exit 0
     } else {
         throw "ensure_current_outbox_status_invalid:$ensureStatus"
@@ -1371,7 +1399,7 @@ try {
         -AllowAuthorizedRerun:$hasIncidentRecovery
     $script:RecoveryKind = [string]$premarketState.recovery_kind
     if ([string]$premarketState.status -eq "before_window") {
-        Write-IdleStatus -Reason "premarket_window_not_open" -RequestId $script:SelectedRequestId
+        Write-DecisionShadowStatus -Status idle -Reason "premarket_window_not_open" -RequestId $script:SelectedRequestId
         Write-Output "{`"status`":`"idle`",`"reason`":`"premarket_window_not_open`",`"request_id`":`"$script:SelectedRequestId`"}"
         exit 0
     }

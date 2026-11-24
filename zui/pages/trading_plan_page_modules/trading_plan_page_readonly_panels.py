@@ -326,7 +326,7 @@ def _render_ai_plan_orders(
     if status != "ready":
         st.markdown(f"#### A轨计划状态 {execution_date_label}")
         if status == "no_ai_plan":
-            st.info("本日盘前未生成有效 AI 计划；不执行交易，账户无订单结转。")
+            st.info("本执行日没有可执行的 AI 订单。")
         return
     execution_allowed = research_view.get("execution_allowed") is True
     heading = (
@@ -356,8 +356,10 @@ def _render_ai_plan_orders(
             hide_index=True,
             height=_table_height(len(display_rows)),
         )
+    elif execution_allowed:
+        st.info("A 轨计划已通过校验，计划订单为空：不买、不卖、不调仓。")
     else:
-        st.info("A 轨今天计划订单为空：不买、不卖、不调仓。")
+        st.info("该历史 AI 计划没有订单。")
     if status == "ready":
         _render_execution_boundary_warning(st=st, research_view=research_view)
 
@@ -393,8 +395,7 @@ def render_ai_trading_decision_comparison_panel(
         )
         st.warning(
             f"A 轨计划日={plan_date}、执行日={execution_date} 盘前未形成可验证 AI 计划；"
-            "不执行买卖，现金、持股和成本沿用连续账户，持仓市值按当日有效行情更新；"
-            "这不能解释为 AI 主动选择持有。"
+            "没有可执行的 AI 订单，这不能解释为 AI 主动选择持有。"
         )
         audits = _dict_rows_or_empty(research_view.get("failure_audit"))
         if not audits:
@@ -461,8 +462,13 @@ def render_ai_trading_decision_comparison_panel(
             if (_float_or_none(row.get("compiled_target_position_account")) or 0.0)
             <= 1e-12
         )
+        order_summary_label = (
+            "获准执行的计划订单"
+            if research_view.get("execution_allowed") is True
+            else "只读计划记录（无执行权限）"
+        )
         st.info(
-            f"AI决策摘要：{sell_order_count}笔卖出、{buy_order_count}笔买入；"
+            f"{order_summary_label}：卖出计划 {sell_order_count} 笔、买入计划 {buy_order_count} 笔。"
             f"统一账户目标中{zero_target_count}个标的为零仓位。"
             "新增仓位必须先证明优于现金，未满足时保留现金。"
         )

@@ -1175,53 +1175,6 @@ def _build_execution_day_owner_snapshots(
     return out
 
 
-def _build_execution_day_trade_fills_from_orders(
-    *,
-    execution_meta_by_date: Mapping[str, Mapping[str, object]],
-) -> JsonRows:
-    out: JsonRows = []
-    for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
-        payload = _dict_or_empty(execution_meta_by_date.get(day))
-        orders_rows = _list_or_empty(payload.get("orders"))
-        for row in orders_rows:
-            if not isinstance(row, dict):
-                continue
-            symbol = str(row.get("symbol") or row.get("asset_id") or "").strip()
-            side = str(row.get("action") or row.get("action_type") or row.get("side") or "").strip().lower()
-            if not symbol or side not in {"buy", "sell"}:
-                continue
-            try:
-                quantity = float(row.get("quantity") or row.get("executed_quantity") or 0.0)
-                price = float(row.get("price") or row.get("executed_price") or 0.0)
-            except (TypeError, ValueError):
-                continue
-            if quantity <= 0.0 or price <= 0.0:
-                continue
-            fee_raw = row.get("transaction_cost_estimate")
-            if fee_raw is None:
-                fee_raw = row.get("fees")
-            if fee_raw is None:
-                fee_raw = row.get("fee")
-            try:
-                fees = float(fee_raw or 0.0)
-            except (TypeError, ValueError):
-                fees = 0.0
-            out.append(
-                {
-                    "asset_id": symbol,
-                    "symbol": symbol,
-                    "executed_quantity": float(quantity),
-                    "executed_price": float(price),
-                    "execution_time": f"{day}T09:30:00",
-                    "timestamp": f"{day}T09:30:00",
-                    "fees": float(fees),
-                    "action": side,
-                    "source": "official_plan_orders",
-                }
-            )
-    return out
-
-
 def _load_close_price_map_for_symbol(
     *,
     symbol: str,
@@ -1485,8 +1438,8 @@ def _build_official_order_based_paper_replay(
                         "executed_price": float(_float_or_none(fill.get("price")) or 0.0),
                         "execution_time": execution_ts,
                         "timestamp": execution_ts,
-                        "fees": float(_float_or_none(fill.get("fees_total")) or 0.0),
-                        "slippage": float(_float_or_none(fill.get("slippage")) or 0.0),
+                        "fees": fill.get("fees_total"),
+                        "slippage": fill.get("slippage"),
                         "action": str(fill.get("side") or ""),
                         "tags": {
                             "source": "named_seat_t1_open_execution_v1",
@@ -1863,8 +1816,11 @@ def _compute_index_baseline_metrics(
             return None
         rets = closes.pct_change().dropna()
         total_return = float((closes.iloc[-1] / closes.iloc[0]) - 1.0)
-        vol = float(rets.std()) if not rets.empty else 0.0
-        sharpe = float(rets.mean() / rets.std() * (252**0.5)) if (not rets.empty and rets.std() != 0) else 0.0
+        vol = None
+        sharpe = None
+        if len(rets) >= 2:
+            vol = float(rets.std())
+            sharpe = float(rets.mean() / vol * (252**0.5)) if vol != 0.0 else 0.0
         peak = closes.cummax()
         dd2 = (closes - peak) / peak
         max_drawdown = float(dd2.min()) if len(dd2) else 0.0
@@ -2128,6 +2084,7 @@ def generate_trading_plan_offline_evaluation_report(
     pandera_strictness: str = "warning-only",
     trajectory_output_dir: str | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
+    frozen_execution_cost_model: ResolvedCostModel | None = None,
 ) -> JsonDict:
     """Generate an in-memory scorecard for an explicitly isolated caller.
 
@@ -2166,6 +2123,7 @@ def generate_trading_plan_offline_evaluation_report(
         pandera_strictness=pandera_strictness,
         trajectory_output_dir=trajectory_output_dir,
         frozen_execution_market_snapshots=frozen_execution_market_snapshots,
+        frozen_execution_cost_model=frozen_execution_cost_model,
     )
 
 

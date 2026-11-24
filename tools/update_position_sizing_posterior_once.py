@@ -2,14 +2,14 @@
 文件路径：tools/update_position_sizing_posterior_once.py
 文件名：update_position_sizing_posterior_once.py
 文件职责：
-- 一次性生成 position_sizing_posterior 研究报告；默认只读打印。
+- 一次性生成 position_sizing_posterior 研究报告，输出到标准输出。
 
 用法示例：
   python tools/update_position_sizing_posterior_once.py --offline-eval-history-dir <isolated-root> --max-windows 52
 
 当前定位：
 - 不属于正式交易计划默认刷新链；
-- 旧全局 latest/history 已退役，只有显式 `--write-legacy-global` 才兼容写入；
+- 旧全局 latest/history 已退役；
 - 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
@@ -44,14 +44,17 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--no-write",
         action="store_true",
-        help="兼容参数：只打印，不写任何产物（默认已是只读）。",
+        help="兼容参数。后验报告始终只打印。",
     )
     ap.add_argument(
         "--write-legacy-global",
         action="store_true",
-        help="显式写入已退役全局 posterior latest/history；仅兼容迁移使用。",
+        help=argparse.SUPPRESS,
     )
-    return ap.parse_args()
+    args = ap.parse_args()
+    if args.write_legacy_global:
+        ap.error("--write-legacy-global 已退役。请移除此参数，读取后验报告输出。")
+    return args
 
 
 def main() -> None:
@@ -79,7 +82,7 @@ def main() -> None:
             edge_definition=str(args.edge_definition),
             bayes_cfg=BayesPosteriorConfig(z_lcb=float(args.z_lcb)),
         ),
-        write=bool(args.write_legacy_global) and not bool(args.no_write),
+        write=False,
     )
 
     print(json.dumps(rep, ensure_ascii=False, indent=2))

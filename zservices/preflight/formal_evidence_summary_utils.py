@@ -70,7 +70,7 @@ def _formal_evidence_paths(
     offline_eval_source: Mapping[str, object] | None = None,
 ) -> dict[str, Path]:
     offline_eval_path = input_root / "trading_plan_offline_eval_last.json"
-    if input_root == Path("runtime_data"):
+    if offline_eval_source is not None or input_root.resolve() == Path("runtime_data").resolve():
         source = dict(offline_eval_source) if offline_eval_source is not None else _resolve_current_fair25d_evidence_source()
         resolved_path = Path(str(source.get("offline_eval_report_path") or ""))
         offline_eval_path = (
@@ -151,7 +151,7 @@ def _load_formal_evidence_summary_inputs(
     input_root_path = Path(input_root)
     offline_eval_source = (
         _resolve_current_fair25d_evidence_source()
-        if input_root_path == Path("runtime_data")
+        if input_root_path.resolve() == Path("runtime_data").resolve()
         else None
     )
     paths = _formal_evidence_paths(input_root_path, offline_eval_source=offline_eval_source)

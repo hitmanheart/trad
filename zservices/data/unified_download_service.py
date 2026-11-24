@@ -211,6 +211,8 @@ class UnifiedDataDownloadService:
         data_type: DataType,
         symbols: list[str],
         date_range: tuple[datetime, datetime] | None = None,
+        *,
+        check_cancelled: Callable[[], None] | None = None,
         **kwargs: object,
     ) -> DownloadResult:
         """下载数据 (Core功能)
@@ -219,6 +221,7 @@ class UnifiedDataDownloadService:
             data_type: 数据类型
             symbols: 股票代码列表
             date_range: 日期范围
+            check_cancelled: 当前下载任务的取消检查
             **kwargs: 其他参数
 
         Returns:
@@ -228,6 +231,7 @@ class UnifiedDataDownloadService:
             data_type=data_type,
             symbols=symbols,
             date_range=date_range,
+            check_cancelled=check_cancelled,
             **kwargs
         )
 

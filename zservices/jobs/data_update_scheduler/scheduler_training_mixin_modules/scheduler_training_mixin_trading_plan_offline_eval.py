@@ -301,14 +301,14 @@ def _evidence_window_lag_trading_days(
     return int(max(0, latest_idx - evidence_idx))
 
 
-def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
+def _find_latest_research_current_incumbents_fair25d(*, as_of_date: str) -> JsonDict:
     try:
         from zservices.trading.trading_plan_generation_service import (
             resolve_current_research_fair25d_evidence,
         )
 
         resolved = resolve_current_research_fair25d_evidence(
-            as_of_date="9999-12-31",
+            as_of_date=as_of_date,
             trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
             evaluation_target_source=_POLICY_RAW_TARGET_SOURCE,
             horizon=25,
@@ -560,7 +560,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
         max_stale = _int_or_default(task.metadata.get("max_stale_trading_days"), 3)
 
         force_rerun = bool(task.metadata.get("force_rerun", False))
-        research = _find_latest_research_current_incumbents_fair25d()
+        research = _find_latest_research_current_incumbents_fair25d(as_of_date=latest_completed_day)
         research_usable = str(research.get("status") or "") == "ok"
         research_window_end = str(research.get("window_end") or "")
         research_lag = _evidence_window_lag_trading_days(

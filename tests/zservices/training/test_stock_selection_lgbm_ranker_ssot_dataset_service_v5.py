@@ -1309,6 +1309,9 @@ def test_iter_ssot_cross_section_ranker_groups_v5_reports_progress_and_reuses_fi
 
 
 def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_traders(monkeypatch, tmp_path) -> None:
+    from hashlib import sha256
+
+    from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
     raw_root = tmp_path / "raw"
@@ -1381,37 +1384,32 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     monkeypatch.setattr(ds, "load_suspend_snapshot", lambda _yyyymmdd: set())
     monkeypatch.setattr(ds, "load_stk_limit_snapshot", lambda _yyyymmdd: {})
 
-    class _FakeFinaProvider:
+    quarterly_path = tmp_path / "stock/fina_indicator/quarterly/2024Q4_fina_indicator.csv"
+    quarterly = pd.DataFrame(
+        [
+            {
+                "ts_code": sym,
+                "ann_date": ymds[0],
+                "end_date": "20241231",
+                "roe": 0.1,
+                "gross_margin": 0.2,
+                "debt_to_assets": 0.3,
+                "ocf_to_or": 0.4,
+                "current_ratio": 1.5,
+            }
+            for sym in symbols
+        ]
+    )
+    _write_csv(quarterly_path, quarterly)
+
+    class _FixtureFinaProvider(FinaIndicatorPitProvider):
         init_count = 0
-        build_count = 0
-        identity_digest = "quarterly-source-a"
 
         def __init__(self) -> None:
             type(self).init_count += 1
-            self.source_identity = {
-                "identity_scope": "fina_indicator_quarterly_source_bytes_v1",
-                "status": "available",
-                "digest": type(self).identity_digest,
-            }
+            super().__init__(data_root=tmp_path)
 
-        def build_snapshot_frame(self, *, as_of_date: str) -> pd.DataFrame:
-            _ = as_of_date
-            type(self).build_count += 1
-            return pd.DataFrame(
-                [
-                    {
-                        "symbol": sym,
-                        "roe": 0.1,
-                        "gross_margin": 0.2,
-                        "debt_to_assets": 0.3,
-                        "ocf_to_or": 0.4,
-                        "current_ratio": 1.5,
-                    }
-                    for sym in symbols
-                ]
-            )
-
-    monkeypatch.setattr("share.utils.fina_indicator_pit.FinaIndicatorPitProvider", _FakeFinaProvider)
+    monkeypatch.setattr("share.utils.fina_indicator_pit.FinaIndicatorPitProvider", _FixtureFinaProvider)
     monkeypatch.setattr(
         "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
         lambda: {"status": "ready", "model_version_id": "mv_test"},
@@ -1623,23 +1621,36 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     )
     assert np.isfinite(stable_market_env_values).all()
     assert np.unique(stable_market_env_values).size > 1
-    assert _FakeFinaProvider.init_count == 1
+    assert _FixtureFinaProvider.init_count == 1
     assert _FakeSectorFeatureProvider.init_count == 1
     assert _FakeSectorFeatureProvider.summary_count == 1
     assert _FakeStockBehaviorProvider.init_count == 1
     assert market_env_calls["count"] == 1
-    assert stats_by_trader["stable"]["fina_indicator_pit_source_identity"]["digest"] == "quarterly-source-a"
+    stable_roe = np.concatenate(
+        [
+            np.asarray(part)[:, feature_cols.index("roe")]
+            for part in _sequence_or_empty(stable_parts_x.get("train"))
+        ]
+    )
+    assert np.allclose(stable_roe, 0.1)
+    source_identity = stats_by_trader["stable"]["fina_indicator_pit_source_identity"]
+    assert source_identity["status"] == "available"
+    assert source_identity["files"][0]["sha256"] == sha256(quarterly_path.read_bytes()).hexdigest()
     checkpoint = ds._read_shared_scan_checkpoint(checkpoint_path)
     assert checkpoint is not None
-    assert checkpoint["identity"]["fina_indicator_pit_source_identity"]["digest"] == "quarterly-source-a"
+    assert checkpoint["identity"]["fina_indicator_pit_source_identity"] == source_identity
 
-    _FakeFinaProvider.identity_digest = "quarterly-source-b"
+    ds.build_ssot_ranker_datasets_shared_scan(requests=requests, progress_interval_days=30, checkpoint_path=checkpoint_path)
+    checkpoint_bytes = checkpoint_path.read_bytes()
+    quarterly.loc[0, "roe"] = 0.9
+    _write_csv(quarterly_path, quarterly)
     with pytest.raises(ValueError, match="shared_dataset_checkpoint_identity_mismatch"):
         ds.build_ssot_ranker_datasets_shared_scan(
             requests=requests,
             progress_interval_days=30,
             checkpoint_path=checkpoint_path,
         )
+    assert checkpoint_path.read_bytes() == checkpoint_bytes
 
 
 def test_iter_ssot_cross_section_ranker_groups_v6_keeps_stock_behavior_features(monkeypatch, tmp_path) -> None:

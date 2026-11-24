@@ -17,6 +17,7 @@ import pytest
 from config.path_manager import get_path_manager
 from share.types import DataType
 from zservices.data.core.download_types import DownloadStatus
+from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 from zservices.data.gap_analysis_service import (
     GapAnalysisService,
     clear_configured_gap_analysis_service_for_tests,
@@ -33,7 +34,7 @@ _REAL_DOWNLOAD_SKIP = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _configure_gap_analysis_provider() -> object:
     configure_gap_analysis_service(GapAnalysisService)
     yield
@@ -41,7 +42,7 @@ def _configure_gap_analysis_provider() -> object:
 
 
 @pytest.fixture
-def download_service() -> UnifiedDataDownloadService:
+def download_service(_configure_gap_analysis_provider: object) -> UnifiedDataDownloadService:
     return UnifiedDataDownloadService()
 
 
@@ -57,15 +58,12 @@ def test_data_type_enum_smoke() -> None:
     assert DataType.INSTITUTIONAL_FLOW in DataType
 
 
-def test_core_snapshot_path_mapping_smoke(
-    download_service: UnifiedDataDownloadService, trade_date_yyyymmdd: str
-) -> None:
-    rel = download_service.core._get_snapshot_rel_path(
+def test_core_snapshot_path_mapping_smoke() -> None:
+    rel = UnifiedDataDownloadCore._get_snapshot_rel_path(
         data_type=DataType.DRAGON_TIGER_LIST,
-        trade_date=trade_date_yyyymmdd,
+        trade_date="20261117",
     )
-    assert rel.startswith("dragon_tiger/")
-    assert rel.endswith("_dragon_tiger.csv")
+    assert rel == "dragon_tiger/20261117_dragon_tiger.csv"
 
 
 @_REAL_DOWNLOAD_SKIP

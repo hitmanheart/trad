@@ -23,8 +23,11 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
+from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_SELECTION_TOPK
+from share.contracts.unified_storage_layout import get_daily_snapshot_path_spec
+from share.types import DataType
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -194,10 +197,205 @@ def _request_content_file_issues(identity: Mapping[str, object]) -> list[str]:
     return issues
 
 
+def _completed_selection_task(
+    history_root: Path, decision_day: str,
+) -> tuple[str, datetime, datetime, JsonDict] | None:
+    workflow_id = f"daily_workflow_{decision_day.replace('-', '')}"
+    task_id = f"{workflow_id}_selection"
+    task = _load_json(history_root / f"{task_id}.json") or {}
+    metadata = _dict_or_empty(task.get("metadata"))
+    if (
+        task.get("task_id") != task_id
+        or task.get("task_type") != "stock_selection"
+        or task.get("status") != "completed"
+        or metadata.get("workflow_id") != workflow_id
+        or metadata.get("as_of_date") != decision_day
+    ):
+        return None
+    zone = ZoneInfo("Asia/Shanghai")
+    try:
+        started = datetime.fromisoformat(str(task.get("started_at")))
+        completed = datetime.fromisoformat(str(task.get("completed_at")))
+    except ValueError:
+        return None
+    # The formal scheduler serializes its local clock in a Shanghai-TZ container.
+    started = started.replace(tzinfo=zone) if started.tzinfo is None else started.astimezone(zone)
+    completed = completed.replace(tzinfo=zone) if completed.tzinfo is None else completed.astimezone(zone)
+    if started.date().isoformat() != decision_day or completed < started:
+        return None
+    return task_id, started, completed, metadata
+
+
+def _formal_margin_read_evidence(
+    *,
+    snapshot_root: Path,
+    day: str,
+    file_days: Sequence[str],
+    task: tuple[str, datetime, datetime, JsonDict],
+) -> JsonDict:
+    """Resolve common margin read evidence from the original decision's snapshot."""
+    task_id, started, completed, metadata = task
+    path = snapshot_root / f"{day}_stock_selection_by_trader.json"
+    paths = _dict_or_empty(metadata.get("stock_selection_snapshot_paths"))
+    history_path = paths.get("runtime_history")
+    if not isinstance(history_path, str) or Path(history_path).resolve() != path.resolve():
+        return {}
+    if paths.get("latest_updated") != "true":
+        return {}
+    archive = _load_json(path) or {}
+    by_trader = _dict_or_empty(archive.get("stock_selection_by_trader"))
+    traders = {seat: _dict_or_empty(by_trader.get(seat)) for seat in _TRADER_CANONICAL}
+    reads_by_trader = {
+        seat: _list_or_empty(_dict_or_empty(row.get("diagnostics")).get("margin_input_reads"))
+        for seat, row in traders.items()
+    }
+    if not any(reads_by_trader.values()):
+        return {}
+
+    trace = archive.get("trace_id")
+    unavailable = {"status": "unavailable", "reason": "formal_read_evidence_unavailable"}
+    evidence: JsonDict = dict.fromkeys(file_days, unavailable)
+    if (
+        archive.get("as_of_date") != day
+        or archive.get("snapshot_schema_version") != "v2"
+        or not isinstance(trace, str)
+        or not trace.strip()
+        or trace.startswith("startup_gap_repair_")
+        or any(row.get("trace_id") != trace for row in traders.values())
+    ):
+        return evidence
+
+    observed: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for seat, raw_reads in reads_by_trader.items():
+        for value in raw_reads:
+            row = _dict_or_empty(value)
+            ymd, purpose = str(row.get("file_trade_date") or ""), str(row.get("purpose") or "")
+            if ymd not in file_days:
+                continue
+            key = seat, ymd, purpose
+            try:
+                read_at = datetime.fromisoformat(str(row.get("read_at_utc")))
+            except ValueError:
+                continue
+            if (
+                key in observed
+                or read_at.tzinfo is None
+                or not started <= read_at <= completed
+                or read_at.astimezone(started.tzinfo).date() != started.date()
+            ):
+                return evidence
+            observed[key] = str(row.get("status") or ""), str(row.get("sha256") or "")
+
+    for ymd in file_days:
+        purposes = ("balance", "buy_history") if ymd == day.replace("-", "") else ("buy_history",)
+        reads = {observed.get((seat, ymd, purpose)) for seat in traders for purpose in purposes}
+        if len(reads) != 1 or None in reads:
+            continue
+        read = next(iter(reads))
+        if read is None:
+            continue
+        status, digest = read
+        provenance = {"selection_task_id": task_id, "selection_trace_id": trace}
+        if status == "missing" and not digest:
+            evidence[ymd] = {"status": "observed_missing", **provenance}
+        elif status == "read" and digest:
+            evidence[ymd] = {"status": "available", "sha256": digest, **provenance}
+    return evidence
+
+
+def _margin_replay_inputs(
+    *,
+    unified_root: Path,
+    decision_day_history: Mapping[str, Sequence[str]],
+    frozen_bytes: dict[str, dict[str, bytes | None]] | None,
+    snapshot_root: Path = Path("runtime_data/stock_selection_history"),
+) -> JsonDict:
+    from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+
+    history_root = Path(resolve_history_dir())
+    index = _load_json(unified_root / "metadata/margin.meta.json") or {}
+    date_index = _dict_or_empty(index.get("date_index"))
+    layout = get_daily_snapshot_path_spec(DataType.MARGIN)
+    if layout is None:
+        raise ValueError("selector_replay_margin_layout_missing")
+    directory, filename = layout
+    contents_by_file_day: dict[str, tuple[bytes | None, str]] = {}
+
+    def _read_file(ymd: str, relative_path: str) -> tuple[bytes | None, str]:
+        if ymd not in contents_by_file_day:
+            try:
+                data = (unified_root / "raw" / relative_path).read_bytes()
+                contents_by_file_day[ymd] = (data, hashlib.sha256(data).hexdigest())
+            except OSError:
+                contents_by_file_day[ymd] = (None, "")
+        return contents_by_file_day[ymd]
+
+    def _resolve_file(
+        ymd: str, cutoff: datetime | None, read_evidence: JsonDict,
+    ) -> tuple[JsonDict, bytes | None]:
+        def unavailable(reason: str) -> tuple[JsonDict, None]:
+            return {"status": "unavailable", "reason": reason}, None
+
+        if cutoff is None:
+            return unavailable("cutoff_unavailable")
+        relative_path = f"{directory}/{filename.format(trade_date=ymd)}"
+        if read_evidence:
+            if read_evidence.get("status") != "available":
+                return read_evidence, None
+            data, digest = _read_file(ymd, relative_path)
+            if not data or digest != read_evidence.get("sha256"):
+                return unavailable("formal_read_content_unavailable")
+            return read_evidence, data
+        entry = _dict_or_empty(date_index.get(ymd))
+        publication = _dict_or_empty(entry.get("snapshot_publication"))
+        claimed_digest = publication.get("sha256")
+        if entry.get("file_path") != relative_path or not isinstance(claimed_digest, str) or not claimed_digest:
+            return unavailable("publication_unavailable")
+        try:
+            committed = datetime.fromisoformat(str(publication.get("committed_at_utc")))
+        except ValueError:
+            return unavailable("publication_unavailable")
+        if committed.tzinfo is None:
+            return unavailable("publication_unavailable")
+        if committed >= cutoff:
+            return unavailable("publication_after_cutoff")
+        data, digest = _read_file(ymd, relative_path)
+        if not data or digest != claimed_digest:
+            return unavailable("publication_content_unavailable")
+        return {
+            "status": "available",
+            "sha256": digest,
+            "committed_at_utc": committed.astimezone(UTC).isoformat(),
+        }, data
+
+    decisions: JsonDict = {}
+    for day, file_days in decision_day_history.items():
+        task = _completed_selection_task(history_root, day)
+        cutoff = task[1].astimezone(UTC) if task else None
+        observed = (
+            _formal_margin_read_evidence(
+                snapshot_root=snapshot_root, day=day, file_days=file_days, task=task,
+            )
+            if task else {}
+        )
+        files: JsonDict = {}
+        usable_bytes: dict[str, bytes | None] = {}
+        for ymd in file_days:
+            entry, contents = _resolve_file(ymd, cutoff, _dict_or_empty(observed.get(ymd)))
+            usable_bytes[ymd] = contents
+            files[ymd] = entry
+        decisions[day] = {"cutoff_utc": cutoff.isoformat() if cutoff else None, "files": files}
+        if frozen_bytes is not None:
+            frozen_bytes[day.replace("-", "")] = usable_bytes
+    return decisions
+
+
 def build_stock_selection_replay_input_receipt(
     *,
     unified_root: Path,
     trading_days: list[str],
+    runtime_root: Path = Path("runtime_data"),
+    _frozen_margin_bytes: dict[str, dict[str, bytes | None]] | None = None,
 ) -> JsonDict:
     """Bind the frozen snapshot generation and selector replay readiness inputs."""
     from zservices.data.stock_behavior_runtime import (
@@ -209,6 +407,8 @@ def build_stock_selection_replay_input_receipt(
         SNAPSHOT_GENERATION_MARKER_NAME,
         SnapshotInputFileRequirement,
         build_snapshot_input_receipt,
+        published_snapshot_covers,
+        read_snapshot_generation_marker,
     )
 
     days = sorted({str(day).strip() for day in trading_days if str(day).strip()})
@@ -239,9 +439,13 @@ def build_stock_selection_replay_input_receipt(
         if path.is_file() and path.name[:8].isdigit()
     )
     historical_stock_paths: set[Path] = set()
-    for ymd in day_ymds:
+    margin_history: dict[str, list[str]] = {}
+    for day, ymd in zip(normalized_days, day_ymds, strict=True):
         eligible = [path for path in available_stock_days if path.name[:8] <= ymd]
         historical_stock_paths.update(eligible[-60:])
+        margin_days = {path.name[:8] for path in eligible}
+        margin_days.add(ymd)
+        margin_history[day] = sorted(margin_days)[-6:]
     for path in sorted(historical_stock_paths, key=lambda item: item.name):
         ymd = path.name[:8]
         requirements.append(
@@ -413,20 +617,36 @@ def build_stock_selection_replay_input_receipt(
         coverage_start_date=normalized_days[0],
         coverage_end_date=normalized_days[-1],
     )
-    marker_path = unified_root / SNAPSHOT_GENERATION_MARKER_NAME
-    try:
-        marker = _load_json(marker_path) or {}
-    except OSError:
-        marker = {}
-    marker_end_ymd = str(marker.get("required_end_ymd") or "")
-    if marker_end_ymd < day_ymds[-1]:
+    margin_inputs = _margin_replay_inputs(
+        unified_root=unified_root,
+        decision_day_history=margin_history,
+        frozen_bytes=_frozen_margin_bytes,
+        snapshot_root=runtime_root / "stock_selection_history",
+    )
+    receipt["margin_point_in_time"] = margin_inputs
+    receipt["content_digest"] = calculate_stock_selection_replay_fingerprint({
+        "snapshot_content_digest": receipt["content_digest"],
+        "margin_point_in_time": margin_inputs,
+    })
+    required_end_ymd = day_ymds[-1]
+    if not published_snapshot_covers(
+        snapshot_root=unified_root,
+        status={"snapshot_ready": True, "required_end_ymd": required_end_ymd},
+    ):
+        marker = read_snapshot_generation_marker(unified_root=unified_root)
+        marker_end_ymd = str(marker.get("required_end_ymd") or "")
+        reason = (
+            "snapshot_generation_coverage_before_replay_end"
+            if marker_end_ymd and marker_end_ymd < required_end_ymd
+            else "snapshot_generation_marker_invalid"
+        )
         issues = _list_or_empty(receipt.get("issues"))
         issues.append(
             {
                 "family": "snapshot_generation",
                 "relative_path": SNAPSHOT_GENERATION_MARKER_NAME,
-                "reason": "snapshot_generation_coverage_before_replay_end",
-                "required_end_ymd": day_ymds[-1],
+                "reason": reason,
+                "required_end_ymd": required_end_ymd,
                 "actual_end_ymd": marker_end_ymd,
             }
         )
@@ -465,6 +685,7 @@ def _resolve_replay_configs_for_identity(
         selector_config, resolved_version = load_effective_stock_selector_config(
             dict(base_config) if isinstance(base_config, dict) else {},
             env_tag="global",
+            bootstrap=False,
         )
         selector_config = dict(selector_config)
         selector_version = str(resolved_version or "").strip()
@@ -537,6 +758,7 @@ def build_formal_current_replay_request_identity(
     trad_data_receipt = build_stock_selection_replay_input_receipt(
         unified_root=unified_root,
         trading_days=trading_days,
+        runtime_root=runtime_root,
     )
     if str(trad_data_receipt.get("status") or "") != "ready":
         issue_rows = [
@@ -593,8 +815,12 @@ def build_formal_current_replay_request_identity(
     else:
         base_config = get_config_value("stock_selector", {})
         selector_config, selector_version_id = load_effective_stock_selector_config(
-            dict(base_config) if isinstance(base_config, dict) else {}, env_tag="global",
+            dict(base_config) if isinstance(base_config, dict) else {},
+            env_tag="global",
+            bootstrap=False,
         )
+        if not selector_version_id:
+            raise ValueError("formal_current_selector_registry_entry_missing")
         model_paths = _dict_or_empty(selector_config.get("lgbm_ranker_model_paths"))
         lgbm_models = {
             str(trader): _file_content_identity(Path(str(model_paths.get(trader) or "")))
@@ -790,6 +1016,13 @@ def _replay_request_qualification(
         receipt.get("content_digest") or ""
     ):
         missing.append("trad_data_input_receipt")
+    margin_inputs = _dict_or_empty(receipt.get("margin_point_in_time"))
+    if any(
+        _dict_or_empty(row).get("status") not in {"available", "observed_missing"}
+        for decision in margin_inputs.values()
+        for row in _dict_or_empty(_dict_or_empty(decision).get("files")).values()
+    ):
+        missing.append("margin_point_in_time_unavailable")
     return {
         "status": "qualified" if not missing else "do_not_attribute",
         "missing_fields": sorted(set(missing)),
@@ -2039,6 +2272,7 @@ def replay_stock_selection_history_for_days(
         if replay_unified_root is None:
             raise ValueError("replay_input_receipt_requires_unified_root")
         from share.utils.fina_indicator_pit import freeze_fina_indicator_pit_provider
+        from strategies.stock_selector_lgbm_ranker import freeze_selector_margin_inputs
         from zservices.data.trad_data_snapshot_runtime import (
             hold_unified_snapshot_read_lease,
         )
@@ -2116,9 +2350,12 @@ def replay_stock_selection_history_for_days(
                     "replay_artifacts_changed_before_run:"
                     + ",".join(pre_run_content_issues[:10])
                 )
+            margin_bytes: dict[str, dict[str, bytes | None]] = {}
             pre_run_receipt = build_stock_selection_replay_input_receipt(
                 unified_root=replay_unified_root,
                 trading_days=trading_days,
+                runtime_root=replay_runtime_root,
+                _frozen_margin_bytes=margin_bytes,
             )
             if (
                 str(pre_run_receipt.get("status") or "") != "ready"
@@ -2128,7 +2365,10 @@ def replay_stock_selection_history_for_days(
                 _write_failed_progress("replay_inputs_changed_before_run")
                 raise ValueError("replay_inputs_changed_before_run")
             try:
-                with freeze_fina_indicator_pit_provider(data_root=replay_unified_root / "raw"):
+                with (
+                    freeze_fina_indicator_pit_provider(data_root=replay_unified_root / "raw"),
+                    freeze_selector_margin_inputs(margin_bytes),
+                ):
                     result = replay_stock_selection_history_for_days(
                         trading_days=trading_days,
                         trader_types=trader_types,
@@ -2166,6 +2406,7 @@ def replay_stock_selection_history_for_days(
             post_run_receipt = build_stock_selection_replay_input_receipt(
                 unified_root=replay_unified_root,
                 trading_days=trading_days,
+                runtime_root=replay_runtime_root,
             )
             if (
                 str(post_run_receipt.get("status") or "") != "ready"

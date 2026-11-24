@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from share.types.market_environment_types import MarketStateFeatures
+from tests.unit.zservices.market_env_training_runtime_test_helpers import write_market_env_index_daily_sample
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
@@ -46,13 +47,7 @@ def _int_or_zero(value: object) -> int:
 
 def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
     # Arrange: run in isolated cwd so we don't pollute repo runtime_data/models
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
 
@@ -135,15 +130,9 @@ def test_market_env_shadow_training_manifest_feeds_run_scoped_oos_facts(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
+    src = write_market_env_index_daily_sample(tmp_path, monkeypatch)
     source_dates = pd.read_csv(src, usecols=["date"])["date"]
     as_of_date = str(pd.to_datetime(source_dates, errors="coerce").max().date())
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
 
     monkeypatch.chdir(tmp_path)
 
@@ -274,13 +263,7 @@ def test_market_env_shadow_training_dry_run_candidate_resampling_proxy(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
 
@@ -333,13 +316,7 @@ def test_market_env_shadow_training_dry_run_rsi_feature_slimming_profile(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
 
@@ -384,13 +361,7 @@ def test_market_env_shadow_training_dry_run_direction_axis_label_mapping_candida
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
 
@@ -943,14 +914,7 @@ def test_market_env_daily_fact_loader_normalizes_legacy_missing_probability_stat
 
 
 def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path: Path, monkeypatch) -> None:
-    repo_root = Path(__file__).resolve().parents[3]
-    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
-    assert src.exists(), f"missing local SSOT sample: {src}"
-
-    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
-    dest.mkdir(parents=True, exist_ok=True)
-    df = pd.read_csv(src)
-    df.to_csv(dest / src.name, index=False)
+    write_market_env_index_daily_sample(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
 

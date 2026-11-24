@@ -97,15 +97,15 @@ def test_resolve_account_reset_epoch_fails_closed(epoch: dict[str, object], expe
 def test_formal_execution_empty_message_distinguishes_pending_plan_from_no_fill() -> None:
     assert (
         _build_formal_execution_empty_message(
-            plan_day="2026-08-12",
+            execution_day="2026-08-13",
             snapshot_day="2026-08-12",
             order_count=2,
         )
-        == "2026年08月12日正式订单尚待下一交易日数据就绪后自动模拟执行；当前空仓或旧持仓不表示计划丢失。"
+        == "当前账本读取到2026年08月12日，预计执行日的成交结果待账本确认。"
     )
     assert (
         _build_formal_execution_empty_message(
-            plan_day="2026-08-11",
+            execution_day="2026-08-12",
             snapshot_day="2026-08-12",
             order_count=2,
         )
@@ -420,9 +420,13 @@ def test_current_holdings_vs_plan_labels_orders_as_formal_simulation_instruction
         mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
         page._render_current_holdings_vs_plan_section({"date": "2026-07-08", "display_date": "2026-07-09"})
 
-    assert any("今日计划订单" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
-    assert any("正式模拟交易指令" in str(call.args[0]) for call in mock_st.caption.call_args_list)
-    assert any("自动撮合" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    assert any("计划订单（预计执行日） 2026年07月09日" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    captions = [str(call.args[0]) for call in mock_st.caption.call_args_list]
+    order_caption = next(caption for caption in captions if "正式模拟交易指令" in caption)
+    assert "实际成交以对应执行日的正式账户账本为准" in order_caption
+    assert "盘后补生成的计划用于账务恢复" in order_caption
+    assert "将" not in order_caption
+    assert any("当前账本读取到2026年07月08日，预计执行日的成交结果待账本确认" in caption for caption in captions)
     rendered = next(call.args[0] for call in mock_st.dataframe.call_args_list if "计划动作" in list(getattr(getattr(call.args[0], "data", call.args[0]), "columns", [])))
     rendered_data = getattr(rendered, "data", rendered)
     assert "计划动作" in list(rendered_data.columns)
@@ -603,6 +607,30 @@ def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -
     assert keyed["300274.SZ"]["target_position"] == 0.3
     assert keyed["300274.SZ"]["confidence_level"] == "high"
     assert keyed["600031.SH"]["confidence_level"] == "unknown"
+
+
+def test_executable_order_summary_matches_signal_by_symbol_and_seat() -> None:
+    full_plan = {
+        "signals": [
+            {"symbol": "600111.SH", "owner_trader": "stable", "confidence": 0.9, "target_position": 0.0},
+            {"symbol": "600111.SH", "owner_trader": "trend", "confidence": 0.4, "target_position": 0.1},
+        ],
+        "trading_plan": {
+            "orders": [
+                {"symbol": "600111.SH", "action": "sell", "owner_trader": seat, "quantity": 100}
+                for seat in ("stable", "trend", "explorer")
+            ]
+        },
+    }
+
+    rows = {row["owner_trader"]: row for row in _build_executable_order_summary_rows(full_plan)}
+
+    assert rows["stable"]["confidence_text"] == "0.900"
+    assert rows["stable"]["target_position"] == 0.0
+    assert rows["trend"]["confidence_text"] == "0.400"
+    assert rows["trend"]["target_position"] == 0.1
+    assert rows["explorer"]["confidence_level"] == "unknown"
+    assert rows["explorer"]["target_position"] is None
 
 
 def test_executable_order_summary_uses_signal_confidence_not_policy_entry_score() -> None:

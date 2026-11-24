@@ -173,6 +173,7 @@ def test_ready_view_renders_ai_account_orders_and_technical_details() -> None:
 
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
     assert "### AI 业务线（A轨，隔离模拟）" in markdowns
+    assert any("获准执行的计划订单：卖出计划 0 笔、买入计划 1 笔" in str(call.args[0]) for call in mock_st.info.call_args_list)
     assert "#### A轨当前持仓-1只" in markdowns
     assert "#### A轨计划订单（预计执行日） 2026年8月27日" in markdowns
     assert mock_st.columns.call_count == 2
@@ -384,7 +385,7 @@ def test_no_ai_plan_view_labels_dates_without_fake_plan_orders() -> None:
     warning = str(mock_st.warning.call_args.args[0])
     assert "计划日=2026-09-03" in warning
     assert "执行日=2026-09-04" in warning
-    assert "现金、持股和成本沿用连续账户" in warning
+    assert "没有可执行的 AI 订单" in warning
     assert "不能解释为 AI 主动选择持有" in warning
     markdowns = [str(call.args[0]) for call in mock_st.markdown.call_args_list]
     assert "#### A轨计划状态 2026年9月4日" in markdowns
@@ -433,7 +434,10 @@ def test_no_plan_reference_snapshot_is_dated_and_hides_sellable() -> None:
         humanize_trader=str,
     )
     warnings = [str(call.args[0]) for call in mock_st.warning.call_args_list]
+    infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
     assert any("快照日 2026-08-26" in item and "估值尚未就绪" in item for item in warnings)
+    assert all("按当日有效行情更新" not in item for item in warnings)
+    assert all("账户无订单结转" not in item for item in infos)
     assert mock_st.dataframe.call_count == 1
     assert all(row["可卖(股)"] == "-" for row in mock_st.dataframe.call_args.args[0])
     assert any("快照持仓" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
@@ -486,7 +490,7 @@ def test_ready_empty_orders_are_ai_hold_decision_not_missing_plan() -> None:
         account_readout={"status": "ok", "rows": []}, order_rows=[], humanize_trader=str,
     )
     infos = [str(call.args[0]) for call in mock_st.info.call_args_list]
-    assert any("不买、不卖、不调仓" in item for item in infos)
+    assert any("已通过校验" in item and "不买、不卖、不调仓" in item for item in infos)
     assert all("未生成" not in item for item in infos)
 
 
@@ -580,6 +584,7 @@ def test_historical_validated_plan_without_execution_boundary_is_read_only() -> 
     assert any("A轨历史AI计划（仅供只读）" in item for item in markdowns)
     assert any("缺少 execution_allowed" in item for item in markdowns)
     assert not any("A轨今日计划订单" in item for item in markdowns)
+    assert any("只读计划记录（无执行权限）：卖出计划 0 笔、买入计划 1 笔" in str(call.args[0]) for call in mock_st.info.call_args_list)
 
 
 def test_late_authorized_plan_warns_without_claiming_open_execution() -> None:
@@ -760,9 +765,9 @@ def test_page_renders_ready_research_view_through_existing_panel() -> None:
 @pytest.mark.parametrize(
     ("actions", "expected_summary"),
     [
-        (["sell", "sell"], "2笔卖出、0笔买入"),
-        (["buy", "new", "add", "sell", "reduce", "clear", "hold", "", "unknown"], "3笔卖出、3笔买入"),
-        ([], "0笔卖出、0笔买入"),
+            (["sell", "sell"], "卖出计划 2 笔、买入计划 0 笔"),
+            (["buy", "new", "add", "sell", "reduce", "clear", "hold", "", "unknown"], "卖出计划 3 笔、买入计划 3 笔"),
+            ([], "卖出计划 0 笔、买入计划 0 笔"),
     ],
 )
 def test_page_summary_counts_real_converted_order_actions(

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -88,8 +89,8 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(
 
     assert ok is True
     assert captured["command"] == [
-        "python",
-        "tools/run_rl_training_from_schedule.py",
+        sys.executable,
+        str(Path(__file__).resolve().parents[2] / "tools" / "run_rl_training_from_schedule.py"),
         "--mode",
         "formal",
         "--schedule-path",

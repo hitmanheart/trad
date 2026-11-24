@@ -335,7 +335,7 @@ def test_host_runner_uses_allowlisted_provider_without_user_config_passthrough()
     assert "mcp_enabled_tools_sha256" in text
     assert '"--ignore-user-config"' not in text
     assert "ANTHROPIC" not in text
-    assert "function Write-IdleStatus" in text
+    assert "function Write-DecisionShadowStatus" in text
     assert "ai_trading_decision_shadow_status_v1" in text
     assert "decision_shadow_last.json" in text
     assert '"ensure-current-outbox", "--execution-date", $ExecutionDate' in text
@@ -553,8 +553,8 @@ def test_host_runner_defaults_to_current_codex_path_entrypoint() -> None:
 def test_docker_bootstrap_uses_official_idempotent_desktop_start() -> None:
     text = (_root() / "tools/windows/run_ai_trading_docker_bootstrap_host.ps1").read_text(encoding="utf-8")
 
-    assert "desktop status" in text
-    assert "desktop start --timeout 180" in text
+    assert "npipe:////./pipe/dockerDesktopLinuxEngine" in text
+    assert '@("desktop", "start", "--timeout", "180")' in text
     assert "ai_trading\\runtime\\automation\\docker_bootstrap_last.json" in text
     assert "identity_is_system = $identity.IsSystem" in text
     assert "docker compose up" not in text

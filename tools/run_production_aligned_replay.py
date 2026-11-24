@@ -80,13 +80,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--generated-plan-root-base",
         default="runtime_data/production_aligned_replay_generated_plans",
-        help="仅 rebuild_all_with_current_incumbents 使用：独立回放计划输出根目录",
+        help="仅 rebuild_all_with_current_incumbents 使用。计划生成逻辑变更后的新对照使用新的独立输出根",
     )
     parser.add_argument("--retention-days", type=int, default=365)
     parser.add_argument("--refresh-derived", action="store_true", help="回放完成后刷新 promotion/weekly review 等派生产物")
     parser.add_argument("--dry-run", action="store_true", help="只看计划与覆盖率，不执行回放")
     parser.add_argument("--prepare-only", action="store_true", help="只生成/检查计划，不进入 offline_eval 成绩单")
-    parser.add_argument("--no-resume", action="store_true", help="禁用同输入低风险 resume")
+    parser.add_argument("--no-resume", action="store_true", help="禁用续跑复用。首次验证新的计划生成逻辑时配合新输出根")
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
     parser.add_argument("--runtime-channel", default="official", help="运行通道；研究任务应使用独立通道")
     parser.add_argument(

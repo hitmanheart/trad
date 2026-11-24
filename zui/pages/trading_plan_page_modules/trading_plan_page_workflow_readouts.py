@@ -929,18 +929,30 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     signals = _dict_rows_or_empty(full_plan.get("signals"))
     orders = _dict_rows_or_empty(trading_plan.get("orders"))
     name_map = _load_stock_name_map_for_ui()
-    signal_map: dict[str, JsonDict] = {}
+    signals_by_symbol: dict[str, JsonRows] = {}
     for row in signals:
         symbol = str(row.get("symbol") or "").strip()
         if symbol:
-            signal_map[symbol] = row
+            signals_by_symbol.setdefault(symbol, []).append(row)
 
     rows: JsonRows = []
     for order in orders:
         symbol = str(order.get("symbol") or "").strip()
         if not symbol:
             continue
-        signal = _dict_or_empty(signal_map.get(symbol))
+        candidates = signals_by_symbol.get(symbol, [])
+        order_seat = str(order.get("seat_id") or order.get("owner_trader") or "").strip()
+        if order_seat:
+            matches = [
+                row for row in candidates
+                if str(row.get("seat_id") or row.get("owner_trader") or "").strip() == order_seat
+            ]
+            if not matches and len(candidates) == 1:
+                legacy_signal = candidates[0]
+                if not (legacy_signal.get("seat_id") or legacy_signal.get("owner_trader")):
+                    matches = candidates
+            candidates = matches
+        signal = candidates[0] if len(candidates) == 1 else {}
         confidence_view = page._build_signal_confidence_view(signal)
         supporting_traders = [str(item).strip() for item in _list_or_empty(signal.get("supporting_traders")) if str(item).strip()]
         market_bucket = str(signal.get("market_regime_position_bucket_4_state") or "").strip()

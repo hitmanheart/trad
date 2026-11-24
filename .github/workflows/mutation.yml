@@ -29,43 +29,35 @@ jobs:
           docker builder prune -af || true
           df -h || true
 
-      - name: Build & start services
-        run: |
-          $CI_COMPOSE build "$CI_APP_SERVICE"
-          $CI_COMPOSE up -d --no-build "$CI_APP_SERVICE"
+      - name: Build test image
+        run: $CI_COMPOSE build "$CI_APP_SERVICE"
         env:
           PYTHONDONTWRITEBYTECODE: 1
 
-      - name: Mutation testing (mutmut)
+      - name: Run mutation profile and enforce threshold
         run: |
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
-            'PROFILE_COMMAND="$(python tools/checks/quality_governance_gate.py --profile-command micro)" && \
-            eval "$PROFILE_COMMAND"'
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
-            'mutmut results'
-
-      - name: Enforce mutation test threshold
-        run: |
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc 'python - <<"PY"
+          $CI_COMPOSE run --rm --no-deps -T "$CI_APP_SERVICE" python - <<'PY'
+          import json
+          import shlex
           import subprocess
-          result = subprocess.run(["mutmut", "results"], capture_output=True, text=True)
-          output = result.stdout
-          import re
+          import sys
 
-          counts = {"killed": 0, "survived": 0}
-          for line in output.splitlines():
-              match = re.search(r"^(Killed|Survived)\b.*\((\d+)\)", line, re.IGNORECASE)
-              if match:
-                  counts[match.group(1).lower()] += int(match.group(2))
+          profile_command = "tools/checks/quality_governance_gate.py --profile-command micro"
+          command = subprocess.check_output(
+              [sys.executable, *shlex.split(profile_command)], text=True
+          )
+          result = subprocess.run(shlex.split(command), capture_output=True, text=True)
+          sys.stdout.write(result.stdout)
+          sys.stderr.write(result.stderr)
+          if result.returncode:
+              raise SystemExit(result.returncode)
 
-          total = counts["killed"] + counts["survived"]
-          if total <= 0:
-              raise SystemExit("无法解析 mutmut results 输出")
-          kill_rate = counts["killed"] / total
-          print(f"变异测试击杀率: {kill_rate:.2%} ({counts['killed']}/{total})")
-          assert kill_rate >= 0.60, f"变异测试击杀率 {kill_rate:.2%} < 60%"
-          print("mutation kill-rate passed")
-          PY'
+          report = json.loads(result.stdout)
+          kill_rate = report["kill_rate"]
+          if not kill_rate >= 0.60:
+              raise SystemExit(f"变异测试击杀率 {kill_rate:.2%} < 60%")
+          print(f"mutation kill-rate passed ({kill_rate:.2%})")
+          PY
 
       - name: Cleanup docker (runner)
         if: always()

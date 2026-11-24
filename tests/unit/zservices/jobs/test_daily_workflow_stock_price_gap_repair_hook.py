@@ -6,11 +6,80 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from share.tasks.task_scheduler import TaskContext
+
+
+@pytest.mark.parametrize("phase", ["stock", "required"])
+def test_daily_snapshot_repair_stops_on_task_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str,
+) -> None:
+    from zservices.data.data_download_web_service import DataDownloadWebService
+    from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import DataUpdateSchedulerHandlersMixin
+    from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+    from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zservices.data.data_download_web_service.is_offline_mode", lambda: False)
+    monkeypatch.setattr("zservices.data.data_download_web_service.write_alert_fact", lambda **_: None)
+    monkeypatch.setattr("zservices.data.gap_analysis_service.get_gap_analysis_service", object)
+    task = DataUpdateTask(task_id="repair-timeout", task_type=DataUpdateTaskType.STOCK_PRICE)
+    calls: list[str] = []
+    audit_calls: list[str] = []
+
+    def audit_stub(*, end_day: str, **_: object) -> dict[str, object]:
+        audit_calls.append(end_day)
+        return {
+            "status": "success",
+            "summary": {"missing_required_total": 2},
+            "datasets": [
+                {"key": key, "required_each_open_day": True, "missing_tail_sample": [end_day]}
+                for key in ("stock_fundamental_snapshot", "share_capital_snapshot")
+            ],
+        }
+
+    class Core:
+        data_root = tmp_path / "raw"
+
+        def download_date_snapshot(self, data_type, *, trade_date: str, **_: object):
+            calls.append(f"{data_type.value}:{trade_date}")
+            task.metadata["scheduler_timeout"] = {"timed_out": True}
+            return _DummyDownloadResult(status=_DummyStatus("failed"))
+
+    core = Core()
+    monkeypatch.setattr("zservices.data.core.unified_download_core.UnifiedDataDownloadCore", lambda **_: core)
+    monkeypatch.setattr(DataDownloadWebService, "_load_base_stock_pool_symbols", lambda self: [])
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        audit_stub,
+    )
+    service = DataDownloadWebService.__new__(DataDownloadWebService)
+    service.calendar = _DummyCalendar(["2026-02-11", "2026-02-12"])
+    service.facade = SimpleNamespace(service=SimpleNamespace(core=core))
+    if phase == "required":
+        stock_root = core.data_root / "stock" / "stock_daily" / "daily"
+        stock_root.mkdir(parents=True)
+        for day in ("20260211", "20260212"):
+            (stock_root / f"{day}_stock_daily.csv").touch()
+    receipt_path = tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json"
+    receipt_path.parent.mkdir()
+    receipt_path.write_text("previous verified receipt", encoding="utf-8")
+
+    with pytest.raises(TimeoutError, match="scheduler_task_timeout:repair-timeout"):
+        DataUpdateSchedulerHandlersMixin()._run_daily_snapshot_repairs(
+            task=task, svc=service, today="2026-02-12", trace_id=None,
+            targeted_daily_retry=False, selected_daily_type_values=set(), day_ok=True,
+        )
+
+    assert calls == (["stock:20260211"] if phase == "stock" else ["stock_fundamental:20260212"])
+    assert audit_calls == ([] if phase == "stock" else ["20260212"])
+    assert receipt_path.read_text(encoding="utf-8") == "previous verified receipt"
 
 
 @pytest.fixture(autouse=True)
@@ -71,7 +140,7 @@ class _DummyWebSvc:
         self.facade = _DummyFacade()
         self.calls: list[tuple[str, dict]] = []
 
-    def download_single_day(self, *, date: str, data_types, force: bool, post_process_symbol: bool):  # noqa: ARG002 - stub
+    def download_single_day(self, *, date: str, data_types, force: bool, post_process_symbol: bool, check_cancelled: object = None):  # noqa: ARG002 - stub
         self.calls.append(("download_single_day", {"date": date, "force": bool(force)}))
         return {
             "date": date,
@@ -88,7 +157,10 @@ class _DummyWebSvc:
         force: bool,
         trace_id: str | None,
         write_alerts: bool,
+        check_cancelled: Callable[[], None] | None = None,
     ):
+        if check_cancelled is not None:
+            check_cancelled()
         self.calls.append(
             (
                 "repair_recent_stock_daily_snapshot_gaps",
@@ -123,7 +195,11 @@ class _DummyWebSvc:
         force: bool,
         trace_id: str | None,
         write_alerts: bool,
+        check_cancelled: Callable[[], None] | None = None,
+        end_day_only: bool = False,
     ):
+        if check_cancelled is not None:
+            check_cancelled()
         self.calls.append(
             (
                 "repair_recent_required_open_day_snapshot_gaps",
@@ -153,11 +229,48 @@ class _DummyStatusMgr:
         return {"failed_types": 0}
 
 
-def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("repair_status", ["success", "partial", "failed", "exception"])
+def test_stock_price_handler_records_gap_repair_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, repair_status: str
+) -> None:
+    service = _DummyWebSvc()
+    original_repair = service.repair_recent_required_open_day_snapshot_gaps
+
+    def repair_required_snapshots(
+        *,
+        end_date: str,
+        lookback_years: float,
+        max_repair_days: int,
+        force: bool,
+        trace_id: str | None,
+        write_alerts: bool,
+        check_cancelled: Callable[[], None] | None = None,
+        end_day_only: bool = False,
+    ) -> dict[str, object]:
+        assert end_day_only is True
+        if repair_status == "exception":
+            raise OSError("coverage audit unavailable")
+        result: dict[str, object] = original_repair(
+            end_date=end_date,
+            lookback_years=lookback_years,
+            max_repair_days=max_repair_days,
+            force=force,
+            trace_id=trace_id,
+            write_alerts=write_alerts,
+            check_cancelled=check_cancelled,
+        )
+        result["status"] = repair_status
+        if repair_status == "partial":
+            result["missing_required_end_day_keys"] = ["stock_daily_snapshot"]
+        elif repair_status == "failed":
+            result["error"] = "audit_after_unavailable:calendar SSOT unavailable"
+        return result
+
+    monkeypatch.setattr(service, "repair_recent_required_open_day_snapshot_gaps", repair_required_snapshots)
     # Patch the explicit scheduler provider rather than a concrete constructor.
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
-        lambda: _DummyWebSvc(),
+        lambda: service,
     )
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
@@ -176,17 +289,33 @@ def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.
     task = DataUpdateTask(
         task_id="t",
         task_type=DataUpdateTaskType.STOCK_PRICE,
-        metadata={"download_mode": "daily", "date": "2026-02-13"},
+        metadata={"download_mode": "daily", "date": "2026-02-13", "workflow_id": "daily_workflow_20260213"},
     )
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": "t_gap_repair_hook"})
-    DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, context)
+    handler = DataUpdateSchedulerHandlersMixin()
+    if repair_status == "success":
+        handler._handle_stock_price_update(task, context)
+    else:
+        with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+            handler._handle_stock_price_update(task, context)
 
     stock_daily_snapshot_gap_repair = task.metadata.get("stock_daily_snapshot_gap_repair")
+    assert service.calls[0] == ("download_single_day", {"date": "2026-02-13", "force": False})
+    assert service.calls[1][1]["lookback_trading_days"] == 1
     assert isinstance(stock_daily_snapshot_gap_repair, dict)
     assert stock_daily_snapshot_gap_repair.get("status") in {"success", "partial", "detected", "skipped"}
     required_open_day_snapshot_gap_repair = task.metadata.get("required_open_day_snapshot_gap_repair")
     assert isinstance(required_open_day_snapshot_gap_repair, dict)
-    assert required_open_day_snapshot_gap_repair.get("status") in {"success", "partial", "skipped"}
+    expected_status = "failed" if repair_status == "exception" else repair_status
+    assert required_open_day_snapshot_gap_repair.get("status") == expected_status
+    data_collection = task.metadata.get("data_collection")
+    assert isinstance(data_collection, dict)
+    assert data_collection.get("success") is (repair_status == "success")
+    assert ("stock_behavior_refresh" in task.metadata) is (repair_status == "success")
+    if repair_status == "partial":
+        assert required_open_day_snapshot_gap_repair.get("missing_required_end_day_keys") == ["stock_daily_snapshot"]
+    if repair_status == "failed":
+        assert required_open_day_snapshot_gap_repair.get("error") == "audit_after_unavailable:calendar SSOT unavailable"
 
 
 def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.MonkeyPatch):

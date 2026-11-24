@@ -1,12 +1,14 @@
 """
 文件路径：tests/tools/test_backfill_missing_date_snapshots_import_boundary.py
 文件名：test_backfill_missing_date_snapshots_import_boundary.py
-文件职责：保护缺口补齐 diagnostics 工具的 local import 治理边界，避免轻量 share 类型导入回流到函数内。
+文件职责：验证按日快照缺口盘点的只读边界和轻量依赖。
 """
 
 from __future__ import annotations
 
 import ast
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,14 +42,44 @@ def test_backfill_missing_date_snapshots_share_types_import_stays_top_level() ->
     assert violations == []
 
 
-def test_backfill_write_rejects_research_iofast(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+def test_legacy_write_invocation_exits_before_reading_or_creating_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["backfill_missing_date_snapshots"])
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "unconfigured"))
 
-    with pytest.raises(RuntimeError, match="backfill_write_requires_scheduler_lane"):
-        backfill._ensure_writable_download_lane()
+    with pytest.raises(SystemExit) as exc:
+        backfill.main()
+
+    assert exc.value.code == 2
+    assert "scheduler data_download" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_backfill_write_allows_scheduler_lane(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "scheduler")
+def test_dry_run_checks_exact_fund_snapshot_days(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        sys, "argv",
+        ["backfill_missing_date_snapshots", "--dry-run", "--start-day", "20261119", "--end-day", "20261122"]
+    )
+    unified_dir = tmp_path / "unified"
+    fund_dir = unified_dir / "raw" / "fund" / "flow"
+    fund_dir.mkdir(parents=True)
+    calendar_path = unified_dir / "trading_calendar.csv"
+    calendar_path.write_text(
+        "cal_date,is_open\n20261118,1\n20261119,1\n20261120,1\n20261121,0\n20261122,0\n",
+        encoding="utf-8",
+    )
+    (fund_dir / "fund_flow_20261119.csv").write_text("present\n", encoding="utf-8")
+    (fund_dir / "fund_flow_20261120.csv").touch()
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*.csv")}
 
-    backfill._ensure_writable_download_lane()
+    assert backfill.main() == 0
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["data_type"] == "fund_data"
+    assert (report["open_days"], report["present"], report["missing"]) == (2, 1, 1)
+    assert report["missing_sample"] == ["20261120"]
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*.csv")} == before

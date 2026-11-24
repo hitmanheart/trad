@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_training_jobs_direct_consumer_guard.py
 文件名：test_training_jobs_direct_consumer_guard.py
-文件职责：防回流护栏；约束 tools/zui 新消费者不得继续扩散 zservices.training / zservices.jobs 直连导入。
+文件职责：约束 tools、zui 和其他 zservices 模块对 training/jobs 的直接依赖。
 """
 
 from __future__ import annotations
@@ -37,7 +37,12 @@ def _collect_imports(
                             found.add((relative_path, module))
                 elif isinstance(node, ast.ImportFrom):
                     module = str(node.module or "")
-                    if pattern.match(module):
+                    if module == module_prefix:
+                        for alias in node.names:
+                            imported_module = f"{module}.{alias.name}"
+                            if pattern.match(imported_module):
+                                found.add((relative_path, imported_module))
+                    elif pattern.match(module):
                         found.add((relative_path, module))
     return found
 
@@ -62,13 +67,20 @@ def test_training_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/rl_manual_compat_registry_helpers.py", "zservices.training.rl_training_runtime_schedule"),
         ("tools/rl_manual_compat_runtime_helpers.py", "zservices.training.rl_training_runtime_schedule"),
         ("tools/rl_manual_compat_runtime_helpers.py", "zservices.training.training_activity_runtime"),
+        # Batch repeats must use the same exact-date window and frozen incumbent as the training runtime.
+        ("tools/rl_training_schedule_batch_helpers.py", "zservices.training.rl_training_runtime_eval_flow_helpers"),
+        ("tools/rl_training_schedule_batch_helpers.py", "zservices.training.rl_training_runtime_registry"),
         ("tools/rl_training_schedule_batch_helpers.py", "zservices.training.rl_training_runtime_schedule"),
+        # Resuming seed 2 checks the same frozen snapshot receipt as the evaluation sidecar.
+        ("tools/rl_training_schedule_batch_helpers.py", "zservices.training.rl_training_runtime_training_setup_helpers"),
         ("tools/run_optuna_lgbm_research_once.py", "zservices.training.lgbm_training_runtime"),
         ("tools/run_optuna_research_once.py", "zservices.training.rl_training_runtime"),
         ("tools/run_rl_manual_compat_training.py", "zservices.training.training_activity_runtime"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_data"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_eval_flow_helpers"),
+        # The CLI and scheduler stamp the same release-lane metadata before either launches training.
+        ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_metadata"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_observation"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.rl_training_runtime_schedule"),
         ("tools/run_rl_training_from_schedule.py", "zservices.training.training_activity_runtime"),
@@ -121,14 +133,29 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
 def test_training_runtime_external_consumers_stay_explicitly_allowlisted() -> None:
     allowed_direct_imports = {
         ("zservices/bootstrap/training_contract_registration.py", "zservices.training.news_feature_provider_impl"),
+        # The scheduler owns boot recovery and delegates orphan reconciliation to the training owner.
+        ("zservices/jobs/data_update_scheduler/__main__.py", "zservices.training.training_activity_runtime"),
+        # The selection job orchestrates these existing producers after selection completes.
+        ("zservices/jobs/data_update_scheduler/scheduler_stock_selection.py", "zservices.training.stock_selection_factor_governance_service"),
+        ("zservices/jobs/data_update_scheduler/scheduler_stock_selection.py", "zservices.training.stock_selection_quality_regime_slice_service"),
+        ("zservices/jobs/data_update_scheduler/scheduler_stock_selection.py", "zservices.training.stock_selection_quality_service"),
+        ("zservices/jobs/data_update_scheduler/scheduler_stock_selection.py", "zservices.training.stock_selection_quality_weekly_rollup_service"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.lgbm_training_runtime"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py", "zservices.training.style_fit_shadow_training_service"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime"),
+        # The training task freezes candidate provenance, release metadata and incumbent before the repeats.
+        ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime_data"),
+        ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime_metadata"),
+        ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime_registry"),
         ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py", "zservices.training.rl_training_runtime_schedule"),
         ("zservices/preflight/held_action_formal_candidate_evidence_service.py", "zservices.training.held_action_shadow_shared"),
         ("zservices/preflight/held_action_score_report_service.py", "zservices.training.held_action_shadow_shared"),
         ("zservices/preflight/style_fit_shadow_report_service.py", "zservices.training.style_fit_shadow_training_service"),
+        # Both replay lanes share the serving policy/risk snapshots and manifest-bound input identities.
+        # Keep the setup helper dependency scoped here until those bindings have a stable owner.
+        ("zservices/trading/production_aligned_replay_service.py", "zservices.training.rl_serving_runtime_observation"),
+        ("zservices/trading/production_aligned_replay_service.py", "zservices.training.rl_training_runtime_training_setup_helpers"),
         ("zservices/trading/stock_selector_config_registry.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/trading/stock_selector_auto_promotion_service.py", "zservices.training.lgbm_training_runtime_ranker_config"),
         ("zservices/trading/trading_plan_generation_service.py", "zservices.training.rl_serving_runtime"),

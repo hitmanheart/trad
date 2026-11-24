@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
+from share.interfaces import CatalogSnapshot
 from zinfra.logging import get_logger
 
 _resolve_data_dir: Callable[[], str] | None
@@ -109,9 +110,16 @@ class CatalogUIDataService:
                 "time_range": {},
             }
 
-        summary = snapshot.get_summary() if hasattr(snapshot, "get_summary") else {}
-
-        mtimes_raw = [getattr(entry, 'mtime', None) for entry in getattr(snapshot, 'entries', [])]
+        if isinstance(snapshot, CatalogSnapshot):
+            summary = {
+                "total_entries": snapshot.total_files,
+                "total_size": snapshot.total_size,
+                "created_at": snapshot.created_at.isoformat(),
+            }
+            mtimes_raw = [entry.modified_time for entry in snapshot.entries]
+        else:
+            summary = snapshot.get_summary() if hasattr(snapshot, "get_summary") else {}
+            mtimes_raw = [getattr(entry, "mtime", None) for entry in snapshot.entries]
         mtimes: list[datetime] = [m for m in mtimes_raw if isinstance(m, datetime)]
         mtimes.sort()
 

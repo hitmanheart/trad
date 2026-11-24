@@ -89,7 +89,7 @@
 
 - **代表模块**：
   - `zservices/data/*`（统一下载服务、任务管理、缺口分析）；
-  - `zservices/services/unified_data_downloader.py`（外部 HTTP/新闻/通用金融数据下载）；
+  - `zservices/data/download_facade.py`（市场数据下载与缺口修复入口）。旧 `zservices/services/unified_data_downloader.py` 的通用 HTTP 下载接口已弃用，暂为兼容保留。
   - `trad_data/*`（统一数据目录、标准字段、缓存、质量验证）。
 - **主要职责**：
   - 与外部数据源对接（Tushare、HTTP API 等），按统一目录与标准字段存储原始/加工数据；

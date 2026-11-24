@@ -62,6 +62,11 @@ def test_list_residual_training_processes_reads_proc_cmdline(tmp_path: Path) -> 
     (pid_dir / "cmdline").write_bytes(
         b"python\x00tools/run_rl_training_from_schedule.py\x00--trader-types\x00stable\x00"
     )
+    release_dir = proc_root / "1235"
+    release_dir.mkdir()
+    (release_dir / "cmdline").write_bytes(
+        b"/usr/local/bin/python\x00/opt/trad_release/tools/run_rl_training_from_schedule.py\x00"
+    )
     other_dir = proc_root / "9"
     other_dir.mkdir(parents=True)
     (other_dir / "cmdline").write_bytes(b"python\x00other.py\x00")
@@ -72,7 +77,11 @@ def test_list_residual_training_processes_reads_proc_cmdline(tmp_path: Path) -> 
         {
             "pid": 1234,
             "cmdline": "python tools/run_rl_training_from_schedule.py --trader-types stable",
-        }
+        },
+        {
+            "pid": 1235,
+            "cmdline": "/usr/local/bin/python /opt/trad_release/tools/run_rl_training_from_schedule.py",
+        },
     ]
 
 
