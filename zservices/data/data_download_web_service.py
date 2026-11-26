@@ -1385,6 +1385,7 @@ class DataDownloadWebService:
         post_process_symbol: bool = True,
         *,
         post_process_daily: bool = True,
+        retry_original_data_types: list[DataType] | None = None,
         check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict:
         """下载单日数据
@@ -1394,7 +1395,8 @@ class DataDownloadWebService:
             data_types: 数据类型列表
             force: 强制下载（覆盖已有）
             post_process_symbol: 是否执行"日期快照 -> symbol 派生"后处理
-            post_process_daily: 是否执行日更历史准备和全局收尾；独立定向请求关闭
+            post_process_daily: 是否运行整日汇总、历史准备和全局收尾。独立定向请求关闭。
+            retry_original_data_types: 日更缩窄重试前的完整范围，仅用于整日汇总。
             check_cancelled: 由调度任务提供的中断检查，超时后抛出异常。
 
         Returns:
@@ -1443,12 +1445,21 @@ class DataDownloadWebService:
             DataType.ADJ_FACTOR,
         }
 
-        # 开始任务
-        task_id = self.status_manager.start_daily_update(
-            date=date,
-            trigger_type='manual',
-            data_types=data_types
-        )
+        # 整日汇总按日期唯一，由日更流程维护。
+        daily_update_id = None
+        if post_process_daily and retry_original_data_types:
+            daily_update_id = self.status_manager.start_daily_update(
+                date=date,
+                trigger_type="manual",
+                data_types=retry_original_data_types,
+                retrying_types=data_types,
+            )
+        elif post_process_daily:
+            daily_update_id = self.status_manager.start_daily_update(
+                date=date,
+                trigger_type="manual",
+                data_types=data_types,
+            )
 
         results: JsonRows = []
         current_data_type: DataType | None = None
@@ -1611,12 +1622,13 @@ class DataDownloadWebService:
                         status="success",
                         record_count=record_count,
                     )
-                    self.status_manager.update_daily_progress(
-                        task_id,
-                        data_type=data_type,
-                        status="success",
-                        records=record_count,
-                    )
+                    if daily_update_id is not None:
+                        self.status_manager.update_daily_progress(
+                            daily_update_id,
+                            data_type=data_type,
+                            status="success",
+                            records=record_count,
+                        )
 
                     row: JsonDict = {"data_type": data_type.value, "status": "success"}
                     if data_type == DataType.MARGIN:
@@ -1636,12 +1648,13 @@ class DataDownloadWebService:
                         status="failed",
                         error_msg=str(e),
                     )
-                    self.status_manager.update_daily_progress(
-                        task_id,
-                        data_type=data_type,
-                        status="failed",
-                        error=str(e),
-                    )
+                    if daily_update_id is not None:
+                        self.status_manager.update_daily_progress(
+                            daily_update_id,
+                            data_type=data_type,
+                            status="failed",
+                            error=str(e),
+                        )
 
                     fail_row: JsonDict = {
                         "data_type": data_type.value,
@@ -1687,7 +1700,8 @@ class DataDownloadWebService:
                 and (not failed_rows or default_daily_request)
                 else "failed"
             )
-            self.status_manager.complete_daily_update(task_id, status=final_status)
+            if daily_update_id is not None:
+                self.status_manager.complete_daily_update(daily_update_id, status=final_status)
             daily_update_completed = True
         # Cancellation-class signals must reach the caller. This boundary records
         # an interrupted terminal state only, then re-raises the original signal.
@@ -1701,12 +1715,13 @@ class DataDownloadWebService:
                             status="failed",
                             error_msg=f"interrupted:{type(exc).__name__}:{exc}",
                         )
-                        self.status_manager.update_daily_progress(
-                            task_id,
-                            data_type=current_data_type,
-                            status="failed",
-                            error=f"interrupted:{type(exc).__name__}:{exc}",
-                        )
+                        if daily_update_id is not None:
+                            self.status_manager.update_daily_progress(
+                                daily_update_id,
+                                data_type=current_data_type,
+                                status="failed",
+                                error=f"interrupted:{type(exc).__name__}:{exc}",
+                            )
                     except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
                         _record_fallback(
                             "daily_update_interruption_progress_status_write_failed"
@@ -1715,17 +1730,18 @@ class DataDownloadWebService:
                             "failed to record interrupted daily progress",
                             exc_info=True,
                         )
-                try:
-                    self.status_manager.complete_daily_update(task_id, status="failed")
-                    daily_update_completed = True
-                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
-                    _record_fallback(
-                        "daily_update_interruption_completion_status_write_failed"
-                    )
-                    logger.warning(
-                        "failed to mark interrupted daily update failed",
-                        exc_info=True,
-                    )
+                if daily_update_id is not None:
+                    try:
+                        self.status_manager.complete_daily_update(daily_update_id, status="failed")
+                        daily_update_completed = True
+                    except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
+                        _record_fallback(
+                            "daily_update_interruption_completion_status_write_failed"
+                        )
+                        logger.warning(
+                            "failed to mark interrupted daily update failed",
+                            exc_info=True,
+                        )
             raise
 
         if not post_process_daily:

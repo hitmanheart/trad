@@ -272,6 +272,7 @@ def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_pat
     assert "--dry-run" in _require_text(refresh_plan["preflight_command"])
     formal_refresh_commands = _require_texts(refresh_plan["formal_refresh_commands_require_confirmation"])
     assert "--overwrite" in formal_refresh_commands[0]
+    assert "exec -T app" in formal_refresh_commands[1]
     assert "--plan-mode force_regenerate" in formal_refresh_commands[1]
     assert "build_evidence_chain_freshness.py" in _require_text(refresh_plan["validation_command"])
 

@@ -9,14 +9,18 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Protocol, cast
 
 import pandas as pd
 
 from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
-from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from share.utils.tradability_snapshot_loaders import (
+    NO_PRICE_LIMIT_UPPER_SENTINEL,
+    load_stk_limit_snapshot,
+    load_suspend_snapshot,
+)
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
@@ -35,11 +39,6 @@ SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES = frozenset(
         NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V2,
     }
 )
-# Tushare uses this pair for instruments without a statutory price limit on
-# their first trading day (for example, a newly listed Beijing exchange stock).
-# It is distinct from a missing/invalid lower limit: ordinary limits remain
-# strictly positive below.
-NO_PRICE_LIMIT_UPPER_SENTINEL = 99999.0
 
 
 class NamedSeatExecutionMarketSnapshotProvider(Protocol):
@@ -114,6 +113,7 @@ def _normalise_execution_market_snapshot(
     required_symbols: Sequence[str],
     plan_date: str,
     execution_date: str,
+    require_consistent_suspension: bool = False,
 ) -> JsonDict:
     schema_version = str(snapshot.get("schema_version") or "").strip()
     if schema_version != NAMED_SEAT_EXECUTION_MARKET_SNAPSHOT_SCHEMA_VERSION:
@@ -173,6 +173,11 @@ def _normalise_execution_market_snapshot(
     if not isinstance(suspended_raw, Sequence) or isinstance(suspended_raw, (str, bytes)):
         raise ValueError("named_seat_execution_market_snapshot_suspended_invalid")
     suspended_symbols = sorted({str(symbol).strip() for symbol in suspended_raw if str(symbol).strip()})
+    if require_consistent_suspension:
+        unconfirmed = daily_by_symbol.keys() - set(suspended_symbols)
+        for symbol in sorted(unconfirmed):
+            if daily_by_symbol[symbol]["suspended_without_bar"] is True:
+                raise ValueError(f"named_seat_execution_suspension_unconfirmed:{symbol}:{execution_date}")
 
     calendar_raw = snapshot.get("calendar")
     if not isinstance(calendar_raw, Mapping):
@@ -197,6 +202,18 @@ def _normalise_execution_market_snapshot(
         "calendar": {"trading_days": trading_days},
     }
 
+
+def frozen_suspension_valuation_close(
+    *, symbol: str, row: Mapping[str, object], suspended_symbols: Collection[str],
+) -> float | None:
+    """Read the verified prior close of a suspended row, never its OHLC placeholder."""
+    if symbol not in suspended_symbols or row.get("suspended_without_bar") is not True:
+        return None
+    value = row.get("previous_close")
+    if isinstance(value, bool):
+        return None
+    close = _float_or_zero(value)
+    return close if math.isfinite(close) and close > 0.0 else None
 
 def _normalise_market_frame(frame: pd.DataFrame) -> pd.DataFrame:
     data = frame.copy()
@@ -304,13 +321,17 @@ def build_named_seat_execution_market_snapshot(
     symbols: Sequence[str],
     plan_date: str,
     execution_date: str,
+    require_valid_suspension: bool = False,
 ) -> JsonDict:
     """Freeze all market facts used by named-seat execution for one T+1 transition."""
     normalised_plan_date = _normalise_iso_date(plan_date, field="plan_date")
     normalised_execution_date = _normalise_iso_date(execution_date, field="execution_date")
     yyyymmdd = normalised_execution_date.replace("-", "")
     limits = load_stk_limit_snapshot(yyyymmdd)
-    suspended = load_suspend_snapshot(yyyymmdd)
+    suspended = (
+        load_suspend_snapshot(yyyymmdd, require_valid=True)
+        if require_valid_suspension else load_suspend_snapshot(yyyymmdd)
+    )
     daily_by_symbol = _load_execution_market_context(
         symbols=symbols,
         plan_date=normalised_plan_date,
@@ -649,6 +670,16 @@ def _parse_execution_orders(orders: Sequence[Mapping[str, object]]) -> JsonRows:
     return parsed_orders
 
 
+def missing_execution_order_limits(
+    *, order_symbols: Iterable[str], market_snapshot: Mapping[str, object],
+) -> list[str]:
+    """List ordered symbols without a same-day limit or confirmed suspension."""
+    return sorted(set(order_symbols).difference(
+        _dict_or_empty(market_snapshot.get("limits")),
+        _list_of_strings(market_snapshot.get("suspended_symbols")),
+    ))
+
+
 def execute_named_seat_orders_at_open(
     *,
     prior_snapshot: Mapping[str, object],
@@ -660,6 +691,8 @@ def execute_named_seat_orders_at_open(
     execution_market_snapshot: Mapping[str, object] | None = None,
     execution_market_snapshot_provider: NamedSeatExecutionMarketSnapshotProvider | None = None,
     require_research_provenance: bool = False,
+    require_order_limit_coverage: bool = False,
+    require_consistent_suspension: bool = False,
 ) -> JsonDict:
     """Execute plan-day quantities at the next trading day's real open via PaperTradingVenue.
 
@@ -710,7 +743,12 @@ def execute_named_seat_orders_at_open(
         required_symbols=execution_symbols,
         plan_date=str(plan_date),
         execution_date=str(execution_date),
+        require_consistent_suspension=require_consistent_suspension,
     )
+    if require_order_limit_coverage:
+        missing = missing_execution_order_limits(order_symbols=execution_symbols, market_snapshot=market_snapshot)
+        if missing:
+            raise ValueError(f"named_seat_execution_order_limits_missing:{execution_date}:{','.join(missing)}")
 
     seat_cash = _dict_or_empty(prior_snapshot.get("seat_cash_by_id"))
     seat_ids = sorted(
@@ -847,4 +885,5 @@ __all__ = [
     "build_named_seat_execution_market_snapshot",
     "execute_named_seat_orders_at_open",
     "interpret_execution_input_identity",
+    "missing_execution_order_limits",
 ]

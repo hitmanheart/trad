@@ -19,6 +19,7 @@ from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 from zservices.data.data_download_web_service_helpers import load_technical_refresh_symbols
+from zservices.data.download_status_manager import DownloadStatusManager
 
 
 def _require_mapping(value: object) -> dict[str, object]:
@@ -551,8 +552,9 @@ def test_scheduler_daily_download_rejects_late_symbol_write(
     update_metadata.assert_not_called()
     next_type.assert_not_called()
     assert task.error_message == reason
-    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
-    assert status.progress[-1]["status"] == "failed"
+    assert status.completed == []
+    assert status.attempts[0]["status"] == "failed"
+    assert reason in str(status.attempts[0]["error_msg"])
 
 
 def test_download_single_day_records_status_write_failure_during_interruption(monkeypatch) -> None:
@@ -653,6 +655,98 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
     assert out["unified_metadata_recent_consistency"] == {"generated": False, "skipped": True}
 
 
+@pytest.mark.parametrize("outcome", ["success", "failed", "interrupted"])
+def test_targeted_margin_retry_preserves_daily_summary(tmp_path: Path, outcome: str) -> None:
+    day = "2026-03-12"
+    manager = DownloadStatusManager(db_path=str(tmp_path / "status.db"), retention_days=None)
+    update_id = manager.start_daily_update(day, "auto", [DataType.STOCK, DataType.MARGIN])
+    manager.record_download_attempt(date=day, data_type=DataType.STOCK, status="success")
+    manager.update_daily_progress(update_id, DataType.STOCK, "success")
+    manager.update_daily_progress(update_id, DataType.MARGIN, "failed", error="provider not ready")
+    manager.complete_daily_update(update_id)
+    before = manager.get_today_status(day)
+    assert before["status"] == "completed"
+    assert before["total_types"] == 2
+
+    expired = False
+
+    def download_margin(**kwargs: object) -> _DummyResult | _FailedDummyResult:
+        nonlocal expired
+        assert kwargs["data_type"] == DataType.MARGIN
+        assert kwargs["trade_date"] == "20260312"
+        expired = outcome == "interrupted"
+        if outcome == "failed":
+            return _FailedDummyResult("incomplete exchange coverage: missing=SZ")
+        return _DummyResult()
+
+    def check_timeout() -> None:
+        if expired:
+            raise TimeoutError("scheduler_task_timeout:isolated")
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = manager
+    svc.facade = _DummyFacade(types.SimpleNamespace(download_date_snapshot=download_margin))
+
+    if outcome == "interrupted":
+        with pytest.raises(TimeoutError, match="scheduler_task_timeout:isolated"):
+            svc.download_single_day(day, [DataType.MARGIN], post_process_daily=False, check_cancelled=check_timeout)
+    else:
+        result = svc.download_single_day(day, [DataType.MARGIN], post_process_daily=False)
+        assert result["status"] == ("completed" if outcome == "success" else "failed")
+        row, = _require_mapping_rows(result["results"])
+        assert row["status"] == outcome
+        assert row["effective_trade_date"] == "20260312"
+
+    assert manager.get_download_status(DataType.MARGIN, day) == ("success" if outcome == "success" else "failed")
+    assert manager.get_download_status(DataType.STOCK, day) == "success"
+    assert manager.get_today_status(day) == before
+    assert manager.get_download_history() == [before]
+
+
+@pytest.mark.parametrize("has_daily_summary", [False, True])
+def test_daily_retry_restores_original_summary_from_exact_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_daily_summary: bool,
+) -> None:
+    day = "2026-03-12"
+    original_types = [DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.CYQ_PERF, DataType.MARGIN]
+    manager = DownloadStatusManager(db_path=str(tmp_path / "status.db"), retention_days=None)
+    if has_daily_summary:
+        prior_id = manager.start_daily_update(day, "manual", [DataType.CYQ_PERF])
+        manager.update_daily_progress(prior_id, DataType.CYQ_PERF, "failed")
+        manager.complete_daily_update(prior_id, status="failed")
+    manager.record_download_attempt(day, DataType.STOCK, "success", record_count=10)
+    manager.record_download_attempt(day, DataType.CYQ_PERF, "failed")
+    manager.record_download_attempt(day, DataType.MARGIN, "failed", error_msg="provider not ready")
+    manager.record_download_attempt("2026-03-11", DataType.STOCK_FUNDAMENTAL, "success")
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = manager
+    svc.facade = _DummyFacade(core)
+    monkeypatch.setattr(svc, "_load_base_stock_pool_symbols", lambda: ["600000.SH"])
+    monkeypatch.setattr(svc, "_bootstrap_cyq_history_for_new_pool_symbols", lambda **_: {"status": "ok"})
+    _stub_raw_snapshot_coverage_success(monkeypatch)
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+
+    for _ in range(2):
+        result = svc.download_single_day(day, [DataType.CYQ_PERF], retry_original_data_types=original_types)
+        assert result["status"] == "completed"
+        status = manager.get_today_status(day)
+        assert (status["success_types"], status["failed_types"], status["total_types"]) == (2, 1, 4)
+        details = _require_mapping_rows(status["details"])
+        assert {row["type"]: row["status"] for row in details} == {
+            "stock": "success",
+            "cyq_perf": "success",
+            "margin": "failed",
+        }
+        assert len(details) == 3
+    assert core.calls == [
+        ("cyq_perf", "20260312"), ("cyq_perf_snapshot_to_symbol", "20260312"),
+    ] * 2
+    assert asset_index_calls == [day, day]
+
+
 @pytest.mark.parametrize("expiry", ["none", "provider", "serialization"])
 def test_download_single_day_publishes_only_while_task_is_active(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: str,
@@ -716,7 +810,8 @@ def test_download_single_day_publishes_only_while_task_is_active(
         assert path.read_bytes() == before
         assert list(path.parent.iterdir()) == [path]
         update_metadata.assert_not_called()
-        assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+        assert status.attempts[0]["status"] == "failed"
+        assert "interrupted:TimeoutError:scheduler_task_timeout:isolated" in str(status.attempts[0]["error_msg"])
     else:
         assert run_daily()["status"] == "completed"
         assert pd.read_csv(path)["ts_code"].tolist() == ["000001.SZ"]
@@ -952,7 +1047,8 @@ def test_download_single_day_preserves_global_version_after_timeout(
     assert pd.read_csv(consumer_path)["ts_code"].tolist() == ["885001.TI"]
     metadata.update_metadata.assert_not_called()
     metadata.save.assert_not_called()
-    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    assert status.attempts[0]["status"] == "failed"
+    assert "interrupted:TimeoutError:scheduler_task_timeout:isolated" in str(status.attempts[0]["error_msg"])
 
 
 def test_download_single_day_preserves_symbol_history_on_projection_timeout(
@@ -1014,7 +1110,8 @@ def test_download_single_day_preserves_symbol_history_on_projection_timeout(
     assert list(first.parent.iterdir()) == [first]
     core.metadata_manager.update_metadata.assert_not_called()
     core.metadata_manager.save.assert_not_called()
-    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    assert status.attempts[0]["status"] == "failed"
+    assert "interrupted:TimeoutError:scheduler_task_timeout:isolated" in str(status.attempts[0]["error_msg"])
 
     expired = False
     assert update()["status"] == "completed"

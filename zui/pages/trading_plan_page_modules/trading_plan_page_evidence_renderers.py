@@ -14,11 +14,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from zservices.trading.promotion_evidence_readout_helpers import (
+from zui.pages.structure_intent_display import render_structure_intent_summary
+from zui.services.trading_plan_read_model import (
     collect_sell_intent_formation,
     describe_exit_order_formation,
 )
-from zui.pages.structure_intent_display import render_structure_intent_summary
 
 __all__ = [
     "_build_signal_held_snapshot_brief",

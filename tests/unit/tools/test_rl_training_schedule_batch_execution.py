@@ -7,6 +7,7 @@
 import hashlib
 import json
 from argparse import Namespace
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -606,15 +607,17 @@ def _build_args(**overrides: object) -> Namespace:
 
 
 @pytest.fixture(autouse=True)
-def _provide_authoritative_training_date_for_batch_tests(monkeypatch) -> None:
+def _provide_authoritative_training_date_for_batch_tests(monkeypatch) -> Callable[..., str | None]:
     """Keep CLI tests explicit about having a completed snapshot date."""
     from tools import rl_training_schedule_batch_helpers as helpers
 
+    actual_resolver = helpers._latest_snapshot_trade_date_ymd_from_receipts
     monkeypatch.setattr(
         helpers,
         "_latest_snapshot_trade_date_ymd_from_receipts",
         lambda **kwargs: "20260731",
     )
+    return actual_resolver
 
 
 def test_prepare_formal_batch_freezes_one_incumbent_registry_for_all_repeats(
@@ -2674,9 +2677,21 @@ def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkey
     assert captured["compare_baseline_map"] == {"trend": "rl_trend_20260630_143434_44086"}
 
 
-def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_missing(
+@pytest.mark.parametrize(
+    ("receipt_status", "expected_date", "expected_source"),
+    [
+        ("ready_after_refresh", "2026-07-01", "unified_snapshot_receipt"),
+        ("stale_after_refresh", "2026-07-02", "stock_selection_history"),
+        (None, "2026-07-02", "stock_selection_history"),
+    ],
+)
+def test_resolve_batch_input_context_reads_snapshot_receipt_and_selection_history(
     monkeypatch,
-    tmp_path,
+    tmp_path: Path,
+    _provide_authoritative_training_date_for_batch_tests: Callable[..., str | None],
+    receipt_status: str | None,
+    expected_date: str,
+    expected_source: str,
 ) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
@@ -2685,16 +2700,26 @@ def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_mi
     snapshot_root.mkdir(parents=True, exist_ok=True)
     (snapshot_root / "2026-07-01_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
     (snapshot_root / "2026-07-02_stock_selection_by_trader.json").write_text("{}\n", encoding="utf-8")
+    if receipt_status is not None:
+        receipts = tmp_path / "runtime_data" / "tmp" / "run_receipts"
+        receipts.mkdir(parents=True)
+        receipt_path = receipts / "20260702T010000Z__trad_data_unified_snapshot_refresh__x__finish__fixture.json"
+        receipt_path.write_text(json.dumps({"payload": {
+            "status": receipt_status,
+            "latest_stock_daily_ymd": "20260701",
+            "refresh_reason": "scheduled_refresh",
+        }}), encoding="utf-8")
+        original_receipt = receipt_path.read_bytes()
     captured: dict[str, object] = {}
 
     def _fake_build_training_preflight_or_blocked(**kwargs):
         captured["as_of_date"] = str(kwargs.get("as_of_date") or "")
         return {"status": "ready"}, None
 
-    monkeypatch.setattr(helpers, "_latest_snapshot_trade_date_ymd_from_receipts", lambda **kwargs: "")
-    monkeypatch.setattr(helpers, "_ymd_to_iso", lambda ymd: None)
-    monkeypatch.setattr(helpers, "_parse_reuse_selection_mapping", lambda raw, traders: {})
-    monkeypatch.setattr(helpers, "_parse_run_id_mapping", lambda raw, traders, arg_name: {})
+    monkeypatch.setattr(
+        helpers, "_latest_snapshot_trade_date_ymd_from_receipts",
+        _provide_authoritative_training_date_for_batch_tests,
+    )
     monkeypatch.setattr(helpers, "_build_training_preflight_or_blocked", _fake_build_training_preflight_or_blocked)
 
     out = helpers._resolve_batch_input_context(
@@ -2705,24 +2730,26 @@ def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_mi
         batch_id="batch_ctx_stock_selection_date",
     )
 
-    assert out["as_of_date"] == "2026-07-02"
+    assert out["as_of_date"] == expected_date
     assert out["auto_stock_selection_as_of_date"] == "2026-07-02"
-    assert out["as_of_date_source"] == "stock_selection_history"
-    assert captured["as_of_date"] == "2026-07-02"
+    assert out["as_of_date_source"] == expected_source
+    assert captured["as_of_date"] == expected_date
+    if receipt_status is not None:
+        assert receipt_path.read_bytes() == original_receipt
 
 
 def test_resolve_batch_input_context_blocks_without_authoritative_date(
     monkeypatch,
-    tmp_path,
+    tmp_path: Path,
+    _provide_authoritative_training_date_for_batch_tests: Callable[..., str | None],
 ) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(helpers, "_latest_snapshot_trade_date_ymd_from_receipts", lambda **kwargs: "")
-    monkeypatch.setattr(helpers, "_ymd_to_iso", lambda ymd: None)
-    monkeypatch.setattr(helpers, "_latest_stock_selection_history_as_of_date", lambda **kwargs: "")
-    monkeypatch.setattr(helpers, "_parse_reuse_selection_mapping", lambda raw, traders: {})
-    monkeypatch.setattr(helpers, "_parse_run_id_mapping", lambda raw, traders, arg_name: {})
+    monkeypatch.setattr(
+        helpers, "_latest_snapshot_trade_date_ymd_from_receipts",
+        _provide_authoritative_training_date_for_batch_tests,
+    )
 
     out = helpers._resolve_batch_input_context(
         args=_build_args(as_of_date=""),

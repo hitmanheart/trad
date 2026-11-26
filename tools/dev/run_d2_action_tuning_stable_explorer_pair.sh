@@ -4,7 +4,7 @@
 # 文件职责：
 # - 按 stable / explorer 两对 control+tune 顺序执行 D2-action 正式对照；
 # - tune 组自动复用 control 组选股结果，减少变量混读；
-# - 每轮 formal 后自动执行正式 plan export + offline_eval，并把关键结果写入 summary。
+# - 每轮训练完成后按批次 ID 写入 summary。收益证据由各运行对应的 paired policy RAW 提供。
 
 set -euo pipefail
 
@@ -137,40 +137,6 @@ run_formal_batch() {
   echo "$batch_id"
 }
 
-run_eval_chain() {
-  local label="$1"
-  log "开始 ${label} 正式读板"
-  run_cmd docker compose exec -T app sh -lc "python tools/run_trader_plan_export_once.py --as-of-date ${AS_OF_DATE} --plan-mode force_regenerate" >>"$OUT_DIR/${label}.eval.stdout" 2>&1
-  log "${label} 计划导出完成；旧生产历史回放已退役，证据由 current fair25d 独立解析"
-}
-
-snapshot_eval_artifacts() {
-  local label="$1"
-  if [[ "$DRY_RUN" == "1" ]]; then
-    return 0
-  fi
-  cp "runtime_data/promotion_evidence_last.json" "$OUT_DIR/${label}.promotion_evidence_last.json"
-}
-
-snapshot_eval_summary() {
-  local label="$1"
-  snapshot_eval_artifacts "$label"
-  append_summary "${label}.batch_summary" python3 tools/show_rl_training_batch_summary.py --batch "runtime_data/tmp/rl_training_batch/$2.json"
-  append_summary "${label}.current_evidence" python3 - <<'PY'
-import json
-from pathlib import Path
-
-for path_str in ["runtime_data/promotion_evidence_last.json"]:
-    p = Path(path_str)
-    print(f"[{path_str}]")
-    if not p.exists():
-        print("missing")
-        continue
-    obj = json.loads(p.read_text(encoding="utf-8"))
-    print(json.dumps(obj, ensure_ascii=False, indent=2)[:8000])
-PY
-}
-
 run_pair() {
   local pair_label="$1"
   local control_trader="$2"
@@ -189,18 +155,16 @@ run_pair() {
     return 1
   fi
   printf '%s=%s\n' "${pair_label}_control_run_id" "${control_run_id}" >>"$STATE_PATH"
-  run_eval_chain "${pair_label}_control"
   if [[ "$DRY_RUN" != "1" ]]; then
-    snapshot_eval_summary "${pair_label}_control" "$control_batch"
+    append_summary "${pair_label}_control.batch_summary" python3 tools/show_rl_training_batch_summary.py --batch "runtime_data/tmp/rl_training_batch/${control_batch}.json"
   fi
 
   local reuse_map="${tune_trader}=${control_run_id}"
   local compare_baseline_map="${tune_trader}=${control_run_id}"
   local tune_batch
   tune_batch="$(run_formal_batch "${pair_label}_tune" "${tune_trader}" "${reuse_map}" "${compare_baseline_map}")"
-  run_eval_chain "${pair_label}_tune"
   if [[ "$DRY_RUN" != "1" ]]; then
-    snapshot_eval_summary "${pair_label}_tune" "$tune_batch"
+    append_summary "${pair_label}_tune.batch_summary" python3 tools/show_rl_training_batch_summary.py --batch "runtime_data/tmp/rl_training_batch/${tune_batch}.json"
   fi
 }
 

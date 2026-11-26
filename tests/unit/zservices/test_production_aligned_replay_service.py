@@ -1017,7 +1017,8 @@ def test_raw_rebuild_executes_frozen_market_through_rolling_account(
         "suspended_symbols": ["000001.SZ"]}
     for next_daily, reason in (
         ({"000001.SZ": {**_require_json_dict(daily["000001.SZ"]), "suspended_without_bar": True,
-            "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 0.0}}, "frozen_valuation_price_unavailable"),
+            "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 0.0, "previous_close": 0.0}},
+         "frozen_valuation_price_unavailable"),
         ({}, "symbol_coverage_missing"),
     ):
         with pytest.raises(ValueError, match=reason):
@@ -4916,17 +4917,27 @@ def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbo
         lambda *, snapshot_root, as_of: tmp_path / f"{as_of.isoformat()}.json",
     )
     captured: list[list[str]] = []
+    missing_limit_day = ""
+    suspended_on_missing_day: list[str] = []
 
-    def _build_snapshot(*, symbols, plan_date, execution_date):
+    def _build_snapshot(*, symbols, plan_date, execution_date, require_valid_suspension=False):
         normalised = list(symbols)
         captured.append(normalised)
+        limits = {
+            symbol: {"up_limit": 11.0, "down_limit": 9.0}
+            for symbol in normalised
+        }
+        suspended = []
+        if execution_date == missing_limit_day:
+            limits.pop("000001.SZ")
+            suspended = suspended_on_missing_day
         return {
             "daily_by_symbol": {
                 symbol: {"open": 10.0, "previous_close": 10.0}
                 for symbol in normalised
             },
-            "limits": {},
-            "suspended_symbols": [],
+            "limits": limits,
+            "suspended_symbols": suspended,
             "calendar": {"trading_days": [plan_date, execution_date]},
         }
 
@@ -4984,6 +4995,25 @@ def test_freeze_shared_execution_conditions_carries_forward_prior_selector_symbo
             snapshot_root=tmp_path, trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
             base_config=svc.TradingPlanGenerationConfig(), bind_serving_risk=True,
         )
+
+    missing_limit_day = "2026-01-07"
+    incomplete, partial = svc._freeze_shared_execution_conditions(
+        snapshot_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
+        base_config=svc.TradingPlanGenerationConfig(),
+    )
+    assert incomplete["status"] == "incomplete"
+    assert "shared_execution_limit_coverage_missing:2026-01-07:1:000001.SZ" in incomplete["reasons"]
+    assert set(partial) == {"2026-01-06"}
+
+    suspended_on_missing_day = ["000001.SZ"]
+    suspended, complete = svc._freeze_shared_execution_conditions(
+        snapshot_root=tmp_path,
+        trading_days=["2026-01-05", "2026-01-06", "2026-01-07"],
+        base_config=svc.TradingPlanGenerationConfig(),
+    )
+    assert suspended["status"] == "ok"
+    assert set(complete) == {"2026-01-06", "2026-01-07"}
 
 
 def test_dry_run_skips_market_snapshot_freeze(

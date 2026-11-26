@@ -132,7 +132,7 @@
 
 - `tools/diagnostics/analyze_continuation_shadow_held_windows.py` -> `structure_intent_phase1a_probe_service`：仍消费 phase1a 私有 helper，不扩大 `research_replay_sandbox` 到私有 helper 面。
 - `tools/diagnostics/build_held_action_formal_candidate_evidence.py` -> `held_action_formal_candidate_evidence_service`：formal candidate 证据入口，暂不自动迁移。
-- `tools/diagnostics/cognitive_review_smoke.py` 已通过 `zservices.preflight.readout.index_service` 消费交易简报 canonical 入口；仍暂停 `tools/run_distribution_t_track_adjustment_once.py`、`tools/run_trader_plan_export_once.py` -> `trading_plan_briefing_service`，原因是 T 轨 / 交易计划导出 CLI 与正式简报刷新相邻，迁移前需单独复核输出语义。
+- `tools/diagnostics/cognitive_review_smoke.py` 已通过 `zservices.preflight.readout.index_service` 消费交易简报 canonical 入口。`tools/run_trader_plan_export_once.py` 已改用正式请求入口。T 轨诊断 CLI 对 `trading_plan_briefing_service` 的接线仍留待复核。
 - `tools/run_distribution_t_track_adjustment_once.py` -> `distribution_t_track_plan_adjustment_service`：T 轨入口，按当前治理边界暂停。
 - `tools/diagnostics/weekly_governance_review.py` -> `weekly_governance_review_service`：周治理聚合会写 `weekly_governance_review_last/history` 并触发多项治理产物，暂不纳入普通 readout 收口。
 - 以上暂停项已由 `tests/unit/zservices/preflight/test_preflight_canonical_index_consumer_guard.py` 显式 allowlist 防新增；新增 `preflight.*_service` 直连消费者应优先接 canonical 子域入口，确需保留必须补原因。

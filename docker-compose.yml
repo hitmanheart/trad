@@ -78,6 +78,8 @@ services:
         - action: rebuild
           path: requirements-dev.txt
         - action: rebuild
+          path: constraints-reference.txt
+        - action: rebuild
           path: Dockerfile
 
   scheduler:
@@ -190,6 +192,9 @@ services:
   # 说明：不修改 scheduler 服务本身，避免把数据下载/更新任务意外跑在只读快照上。
   scheduler_iofast:
     image: ${TRAD_SCHEDULER_IOFAST_IMAGE:-trad-scheduler:latest}
+    mem_limit: 10g
+    memswap_limit: 10g
+    cpu_shares: 512  # Give formal services priority when CPU is contended.
     command: ["sh", "-lc", "sleep infinity"]
     logging: *logging_defaults
     volumes:
@@ -327,6 +332,8 @@ services:
           path: requirements.txt
         - action: rebuild
           path: requirements-dev.txt
+        - action: rebuild
+          path: constraints-reference.txt
 
   # MongoDB服务
   mongo:

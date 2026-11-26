@@ -132,6 +132,13 @@ def _is_scheduled_fair25d(metadata: Mapping[str, object]) -> bool:
     )
 
 
+def _set_scheduled_fair25d_cutoff(metadata: JsonDict, *, now: datetime) -> None:
+    if not _is_scheduled_fair25d(metadata) or metadata.get("as_of_date"):
+        return
+    local_day = now.astimezone(_SCHEDULER_TIMEZONE).date() if now.tzinfo is not None else now.date()
+    metadata["as_of_date"] = (local_day - timedelta(days=1)).isoformat()
+
+
 def _scheduled_local_date_from_payload(payload: Mapping[str, object]) -> str | None:
     """Return the scheduler-local creation date embedded in a research job."""
 
@@ -620,6 +627,12 @@ class ResearchJobStore:
                 return None
         elif status != "ready":
             return None
+        task_payload = _json_dict(payload.get("task"))
+        metadata = _json_dict(task_payload.get("metadata"))
+        if _is_scheduled_fair25d(metadata):
+            _set_scheduled_fair25d_cutoff(metadata, now=current)
+            task_payload["metadata"] = metadata
+            payload["task"] = task_payload
         payload["status"] = "leased"
         payload["attempt_count"] = _int_or_default(payload.get("attempt_count"), 0) + 1
         payload["lease_owner"] = str(runner_id)
@@ -816,7 +829,7 @@ class ResearchJobStore:
         return self.submit(task)
 
 
-def _fair25d_snapshot_wait(pending: Mapping[str, object]) -> JsonDict:
+def _fair25d_snapshot_wait(pending: Mapping[str, object], *, now: datetime) -> JsonDict:
     from zservices.data.trad_data_snapshot_runtime import (
         HOST_UNIFIED_ROOT,
         build_snapshot_status,
@@ -830,6 +843,7 @@ def _fair25d_snapshot_wait(pending: Mapping[str, object]) -> JsonDict:
     task = task_from_research_job(pending)
     if task.task_type != DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL:
         return {}
+    _set_scheduled_fair25d_cutoff(task.metadata, now=now)
     plan = _build_fair25d_baseline_refresh_plan(task=task)
     end_date = str(plan.get("window_end") or "")
     if not plan.get("should_generate") or not end_date:
@@ -858,18 +872,19 @@ def run_research_job_once(
     scheduler_factory: Callable[[], object] | None = None,
 ) -> JsonDict:
     active_store = store or ResearchJobStore()
+    claim_time = _utc_now()
     if os.environ.get("SCHEDULER_EXECUTION_LANE") == "research_iofast":
         pending = active_store.get_job(job_id=job_id)
         if pending is not None and pending.get("status") == "ready":
             task_payload = _json_dict(pending.get("task"))
             metadata = _json_dict(task_payload.get("metadata"))
             if _is_scheduled_fair25d(metadata) and _scheduled_fair25d_stale_info(
-                pending, now=_utc_now(),
+                pending, now=claim_time,
             ).get("status") != "stale":
-                waiting = _fair25d_snapshot_wait(pending)
+                waiting = _fair25d_snapshot_wait(pending, now=claim_time)
                 if waiting:
                     return waiting
-    claimed = active_store.claim(job_id=job_id, runner_id=runner_id)
+    claimed = active_store.claim(job_id=job_id, runner_id=runner_id, now=claim_time)
     if claimed is None:
         return {"status": "skipped", "reason": "job_not_claimable", "job_id": str(job_id)}
     if scheduler_factory is None:

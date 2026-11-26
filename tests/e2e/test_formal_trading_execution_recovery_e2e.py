@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Barrier
 
 import pandas as pd
 import pytest
@@ -41,14 +43,17 @@ def _prepare_formal_case(
     unchanged_holding: bool = False,
     suspended: bool = False,
     holding_bar: str = "complete",
+    starting_cash: float = 100_000.0,
+    commission: float = 0.0,
 ) -> _MarketState:
     monkeypatch.chdir(tmp_path)
     market = _MarketState()
     positions = {"000002.SZ": {"shares": 100.0, "cost_price": 10.0}} if unchanged_holding else {}
     _write_json(
         tmp_path / "runtime_data" / "accounting" / "account_epoch.json",
-        {"epoch_id": "e2e", "reset_at": "2026-01-01", "initial_capital": 100_000.0},
+        {"epoch_id": "e2e", "reset_at": "2026-01-01", "initial_capital": starting_cash},
     )
+    prior_cash = starting_cash - 1_000.0 if unchanged_holding else starting_cash
     _write_json(
         tmp_path
         / "runtime_data"
@@ -58,9 +63,9 @@ def _prepare_formal_case(
         {
             "status": "ok",
             "as_of_date": "2026-01-02",
-            "cash": 99_000.0 if unchanged_holding else 100_000.0,
+            "cash": prior_cash,
             "positions": positions,
-            "seat_cash_by_id": {"stable": 99_000.0 if unchanged_holding else 100_000.0},
+            "seat_cash_by_id": {"stable": prior_cash},
             "seat_positions_by_id": {"stable": positions},
         },
     )
@@ -70,7 +75,7 @@ def _prepare_formal_case(
             "plan_metadata": {
                 "as_of_date": "2026-01-02",
                 "trader_type": "default",
-                "cost_model": {"model_id": "cn_a_stock_v0", "commission": 0.0, "slippage": 0.0},
+                "cost_model": {"model_id": "cn_a_stock_v0", "commission": commission, "slippage": 0.0},
             },
             "trading_plan": {
                 "status": "ok",
@@ -145,7 +150,7 @@ def _prepare_formal_case(
     )
     monkeypatch.setattr(
         "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
-        lambda _day: {},
+        lambda _day: {"000001.SZ": {"up_limit": 12.0, "down_limit": 8.0}},
     )
     monkeypatch.setattr(
         "zservices.trading.named_seat_order_execution.load_suspend_snapshot",
@@ -215,6 +220,75 @@ def test_formal_plan_to_execution_ledger_snapshot_closes_single_day_loop(
     receipt = next(row["payload"] for row in events if row["type"] == "execution_receipt")
     assert receipt["execution_market_snapshot"]["daily_by_symbol"]["000001.SZ"]["close"] == 11.0
     assert receipt["execution_input_identity"]["market_snapshot_digest"]
+
+
+@pytest.mark.e2e
+def test_formal_partial_fill_books_only_executed_shares_and_fees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The formal ledger splits the initial 6,000 across four seats.
+    market = _prepare_formal_case(
+        tmp_path, monkeypatch, quantities=(300,), starting_cash=6_000.0, commission=0.001,
+    )
+
+    result = execute_formal_plan_for_date(execution_date="2026-01-05")
+
+    assert result["status"] == "ok"
+    events = AccountLedger().load_events()
+    fill, = [event["payload"] for event in events if event["type"] == "fill"]
+    receipt, = [event["payload"] for event in events if event["type"] == "execution_receipt"]
+    assert (fill["seat_id"], fill["quantity"], fill["price"], fill["fees_total"]) == ("stable", 100, 10.0, 1.0)
+    assert (receipt["order_count"], receipt["fill_count"], receipt["rejected_count"]) == (1, 1, 0)
+    assert fill["source_plan_sha256"] == receipt["source_plan_sha256"] == result["plan_sha256"]
+    snapshot = _snapshot(tmp_path)
+    assert snapshot["cash"] == pytest.approx(4_999.0)
+    assert snapshot["seat_cash_by_id"]["stable"] == pytest.approx(499.0)
+    assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0
+
+    before = _account_bytes(tmp_path)
+    market.unavailable = True
+    duplicate = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert duplicate["fill_count"] == 1
+    assert _account_bytes(tmp_path) == before
+
+
+def test_concurrent_formal_execution_publishes_complete_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    market = _prepare_formal_case(tmp_path, monkeypatch)
+    before_append = Barrier(2, timeout=10)
+    before_publish = Barrier(2, timeout=10)
+    append_events = AccountLedger.append_events_atomically
+    replace = Path.replace
+    history_name = "2026-01-05_account_snapshot.json"
+
+    def append_together(self: AccountLedger, events: Sequence[Mapping[str, object]]) -> int:
+        before_append.wait()
+        return append_events(self, events)
+
+    def replace_together(self: Path, target: Path) -> Path:
+        if target.name == history_name:
+            before_publish.wait()
+        return replace(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AccountLedger, "append_events_atomically", append_together)
+        patch.setattr(Path, "replace", replace_together)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            pending = [executor.submit(execute_formal_plan_for_date, execution_date="2026-01-05") for _ in range(2)]
+            results = [future.result(timeout=30) for future in pending]
+
+    assert [result["status"] for result in results] == ["ok", "ok"]
+    assert results[0]["account_config"] == results[1]["account_config"]
+    assert sorted(event["type"] for event in AccountLedger().load_events()) == ["execution_receipt", "fill"]
+    published = _account_bytes(tmp_path)
+    assert published[Path("account_snapshot_last.json")] == published[Path("account_snapshot_history") / history_name]
+    assert all(path.suffix != ".tmp" for path in published)
+
+    market.unavailable = True
+    retry = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert retry["account_config"] == results[0]["account_config"]
+    assert _account_bytes(tmp_path) == published
 
 
 def _fail_snapshot_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -317,6 +391,68 @@ def test_formal_freeze_covers_holdings_and_nonfilled_slots(
     assert _account_bytes(tmp_path) == before
 
 
+@pytest.mark.parametrize("confirmed_suspension", [False, True])
+def test_missing_order_limit_preserves_unsettled_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, confirmed_suspension: bool,
+) -> None:
+    _prepare_formal_case(tmp_path, monkeypatch, suspended=confirmed_suspension)
+    formal_execution.get_account_snapshot_service().ensure_history_snapshot_current(as_of_date="2026-01-02")
+    before = _account_bytes(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot", lambda _day: {},
+    )
+    if confirmed_suspension:
+        result = execute_formal_plan_for_date(execution_date="2026-01-05")
+        assert (result["order_count"], result["fill_count"], result["rejected_count"]) == (1, 0, 1)
+        return
+    with pytest.raises(
+        RuntimeError, match=r"formal_daily_execution_order_limits_missing:2026-01-05:000001\.SZ",
+    ):
+        execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert _account_bytes(tmp_path) == before
+    monkeypatch.setattr(
+        "zservices.trading.named_seat_order_execution.load_stk_limit_snapshot",
+        lambda _day: {"000001.SZ": {"up_limit": 99999.99, "down_limit": 0.0}},
+    )
+    result = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert (result["order_count"], result["fill_count"], result["rejected_count"]) == (1, 1, 0)
+
+
+@pytest.mark.parametrize("invalid_rows", [
+    "000001.SZ,20260102,12.0,8.0\n",
+    "000001.SZ,20260105,12.0,8.0\n000001.SZ,20260105,13.0,7.0\n",
+])
+def test_unsettled_formal_slot_ignores_wrong_date_or_duplicate_limit_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid_rows: str,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loaders
+    from zservices.trading import named_seat_order_execution as execution
+
+    market = _prepare_formal_case(tmp_path, monkeypatch)
+    formal_execution.get_account_snapshot_service().ensure_history_snapshot_current(as_of_date="2026-01-02")
+    before = _account_bytes(tmp_path)
+    raw_root = tmp_path / "raw"
+    limit_path = raw_root / "stock/stk_limit/daily/20260105_stk_limit.csv"
+    limit_path.parent.mkdir(parents=True)
+    header = "symbol,date,up_limit,down_limit\n"
+    limit_path.write_text(header + invalid_rows, encoding="utf-8")
+    monkeypatch.setattr(loaders, "_resolve_raw_root", lambda: str(raw_root))
+    monkeypatch.setattr(execution, "load_stk_limit_snapshot", loaders.load_stk_limit_snapshot)
+
+    with pytest.raises(RuntimeError, match=r"formal_daily_execution_order_limits_missing:2026-01-05:000001\.SZ"):
+        execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert _account_bytes(tmp_path) == before
+
+    limit_path.write_text(header + "000001.SZ,20260105,12.0,8.0\n", encoding="utf-8")
+    result = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert (result["order_count"], result["fill_count"], result["rejected_count"]) == (1, 1, 0)
+    settled = _account_bytes(tmp_path)
+    limit_path.write_text(header + invalid_rows, encoding="utf-8")
+    market.unavailable = True
+    assert execute_formal_plan_for_date(execution_date="2026-01-05")["fill_count"] == 1
+    assert _account_bytes(tmp_path) == settled
+
+
 def test_legacy_formal_receipt_with_valid_snapshot_stays_read_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -358,3 +494,47 @@ def test_formal_suspended_holding_requires_real_previous_close(
     snapshot = _snapshot(tmp_path)
     assert snapshot["evidence"]["prices_used"] == {"000001.SZ": 11.0, "000002.SZ": 10.0}
     assert snapshot["current_portfolio_value"] == pytest.approx(100_100.0)
+
+
+def test_formal_retry_publishes_latest_after_history_was_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    market = _prepare_formal_case(tmp_path, monkeypatch)
+    accounting = tmp_path / "runtime_data/accounting"
+    last = accounting / "account_snapshot_last.json"
+    history = accounting / "account_snapshot_history/2026-01-05_account_snapshot.json"
+    ledger = accounting / "account_events.jsonl"
+    assert formal_execution.get_account_snapshot_service().try_build_account_config(as_of_date="2026-01-02") is not None
+    previous_last = last.read_bytes()
+    replace = Path.replace
+
+    def fail_last(self: Path, target: Path) -> Path:
+        if Path(target).resolve() == last.resolve():
+            raise OSError("latest snapshot publication interrupted")
+        return replace(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_last)
+        with pytest.raises(OSError, match="latest snapshot publication interrupted"):
+            execute_formal_plan_for_date(execution_date="2026-01-05")
+
+    history_bytes = history.read_bytes()
+    ledger_bytes = ledger.read_bytes()
+    assert last.read_bytes() == previous_last
+    assert sorted(event["type"] for event in AccountLedger().load_events()) == ["execution_receipt", "fill"]
+    market.unavailable = True
+
+    def unexpected_reexecution(**_kwargs: object) -> None:
+        pytest.fail("Recovery must use the validated historical snapshot without rematching")
+
+    monkeypatch.setattr(formal_execution, "execute_named_seat_orders_at_open", unexpected_reexecution)
+    monkeypatch.setattr(formal_execution, "build_named_seat_execution_market_snapshot", unexpected_reexecution)
+    retry = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert retry["status"] == "ok"
+    assert history.read_bytes() == history_bytes
+    assert ledger.read_bytes() == ledger_bytes
+    assert last.read_bytes() == history_bytes
+
+    monkeypatch.setattr(Path, "replace", fail_last)
+    assert execute_formal_plan_for_date(execution_date="2026-01-05")["status"] == "ok"
+    assert ledger.read_bytes() == ledger_bytes

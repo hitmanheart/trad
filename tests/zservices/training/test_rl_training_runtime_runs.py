@@ -306,13 +306,14 @@ def test_real_run_freezes_execution_facts_before_all_envs_and_persists_identity(
     day = pd.Timestamp(str(frame["date"].iloc[-1])).strftime("%Y%m%d")
     source = raw_root / "stock" / "suspend" / "daily" / f"{day}_suspend.csv"
     source.parent.mkdir(parents=True)
-    source.write_text("ts_code\n", encoding="utf-8")
+    source.write_text("symbol,date,suspend_timing\n", encoding="utf-8")
     limit_root = raw_root / "stock" / "stk_limit" / "daily"
     limit_root.mkdir(parents=True)
     for date_value in frame["date"]:
         date_key = pd.Timestamp(str(date_value)).strftime("%Y%m%d")
         (limit_root / f"{date_key}_stk_limit.csv").write_text(
-            "ts_code,up_limit,down_limit\n" + "".join(f"{symbol},999,1\n" for symbol in symbols),
+            "symbol,date,up_limit,down_limit\n"
+            + "".join(f"{symbol},{date_key},999,1\n" for symbol in symbols),
             encoding="utf-8",
         )
     original_instantiate = runtime._instantiate_training_env_from_factory_config
@@ -327,7 +328,7 @@ def test_real_run_freezes_execution_facts_before_all_envs_and_persists_identity(
                     date_key = pd.Timestamp(date_value).strftime("%Y%m%d")
                     assert symbol in snapshots[date_key]["stk_limit"]
             captured.append((env, deepcopy(snapshots)))
-            source.write_text(f"ts_code\n{symbols[0]}\n", encoding="utf-8")
+            source.write_text(f"symbol,date,suspend_timing\n{symbols[0]},{day},\n", encoding="utf-8")
         return env
 
     monkeypatch.setattr(runtime, "_instantiate_training_env_from_factory_config", instantiate)
@@ -1967,7 +1968,7 @@ def test_rl_training_runtime_manifest_records_runtime_code_identity(tmp_path: Pa
 
     assert isinstance(identity, dict)
     assert identity.get("status") == "ok"
-    assert identity.get("algorithm") == "python_release_tree_content_sha256_v6"
+    assert identity.get("algorithm") == "python_release_tree_content_sha256_v7"
     assert identity.get("source_root")
     assert identity.get("sha256")
     assert len(str(identity.get("sha256"))) == 64
@@ -6240,12 +6241,18 @@ def test_rl_training_runtime_reuse_artifact_requires_fine_symbols(
         )
 
 
-def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(tmp_path: Path) -> None:
+def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
         symbols=symbols,
         candidate_symbols_by_trader={"stable": symbols},
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
     )
 
     res_a = run_scheduled_trader_rl_training_job(
@@ -6401,7 +6408,7 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
         day = pd.Timestamp(str(frame["date"].iloc[-1])).strftime("%Y%m%d")
         suspend_path = raw_root / "stock" / "suspend" / "daily" / f"{day}_suspend.csv"
         suspend_path.parent.mkdir(parents=True)
-        suspend_path.write_text("ts_code\n", encoding="utf-8")
+        suspend_path.write_text("symbol,date,suspend_timing\n", encoding="utf-8")
     if scenario.startswith("risk_"):
         risk_path = tmp_path / "risk.json"
         risk_path.write_text(json.dumps({"scope": "paper_only", "params": {"max_position_size": 0.3}}))
@@ -6494,7 +6501,7 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     if scenario == "market_env_source_changed":
         monkeypatch.setattr(runtime, "_resolve_active_market_env_version_id", lambda **_kwargs: "newer_pit_version")
     if scenario == "execution_source_changed":
-        suspend_path.write_text(f"ts_code\n{symbols[0]}\n", encoding="utf-8")
+        suspend_path.write_text(f"symbol,date,suspend_timing\n{symbols[0]},{day},\n", encoding="utf-8")
     elif scenario == "execution_prior_missing":
         prior["identity"]["selection_identity"]["prepared_training_data_identity"].pop("execution_facts")
     elif scenario == "execution_prior_bad_hash":
@@ -6968,6 +6975,10 @@ def test_rl_training_runtime_prefers_explicit_compare_baseline_even_without_base
         symbols=symbols,
         candidate_symbols_by_trader={"stable": symbols},
     )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
+    )
     first, _first_manifest_path, _first_manifest, _registry_path = _run_training_and_seed_incumbent_registry(
         trader_type="stable",
         runtime_dir=runtime_dir,
@@ -7121,11 +7132,17 @@ def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path:
     assert candidate_snapshot_trader_counts.get("stable") == 2
 
 
-def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapshot_facts(tmp_path: Path) -> None:
+def test_rl_training_runtime_reused_selection_artifact_inherits_candidate_snapshot_facts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     data_root, runtime_dir, symbols_eff = _prepare_training_runtime_fixture(
         tmp_path,
         symbols=["000001.SZ", "000002.SZ", "000003.SZ"],
         candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols_eff),
     )
     reused_run_dir = runtime_dir / "training_runs" / "reused_run"
     reused_run_dir.mkdir(parents=True, exist_ok=True)

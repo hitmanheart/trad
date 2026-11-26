@@ -857,7 +857,7 @@ def _margin_retry_identity(request_type: str, payload: Mapping[str, object]) -> 
     attempt = _int_or_none(extra.get("margin_retry_attempt"))
     if attempt is None or attempt <= 0:
         return None
-    raw_day = str(extra.get("date") or payload.get("date") or "").strip()
+    raw_day = str(payload.get("date") or "").strip() or str(extra.get("date") or "").strip()
     for date_format in ("%Y-%m-%d", "%Y%m%d"):
         try:
             day = datetime.strptime(raw_day, date_format).date().isoformat()
@@ -1048,7 +1048,7 @@ def process_task_request_inbox(
                     if mode not in _REQUEST_DATA_DOWNLOAD_MODES:
                         raise RuntimeError(f"unsupported_data_download_mode:{mode}")
                 years = payload.get("years")
-                target_date = str(payload.get("date") or "").strip()
+                target_date = margin_retry[0] if margin_retry else str(payload.get("date") or "").strip()
                 data_types = payload.get("data_types")
                 extra_metadata = payload.get("extra_metadata")
                 if "data_types" in payload and not isinstance(data_types, list):

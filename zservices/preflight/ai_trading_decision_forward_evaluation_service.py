@@ -35,6 +35,9 @@ from zservices.trading.named_seat_order_execution import (
     interpret_execution_input_identity,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
+    _digest_payload,
+    _seed_account_state,
+    _seed_state_digest,
     load_unified_a_execution_receipt,
     validate_rolling_research_account_snapshot_provenance,
 )
@@ -1873,13 +1876,29 @@ def build_ai_trading_decision_forward_evaluation(
             "selection_evidence": selection_rows,
         }
     snapshots_by_lane = {lane: _load_snapshots(root, dates) for lane, root in lane_roots.items()}
-    seed_snapshots_by_lane = {lane: _load_snapshots(root, [seed_date]) for lane, root in lane_roots.items()}
-    initial_values = {
-        lane: _snapshot_value(seed_snapshots_by_lane[lane][seed_date], None)[0]
-        for lane in ("F", "A")
-    }
-    if max(initial_values.values()) - min(initial_values.values()) > 1e-6:
-        raise ValueError("ai_forward_evaluation_preroll_value_mismatch:team")
+    seeds = (
+        {lane: snapshots[seed_date] for lane, snapshots in snapshots_by_lane.items()}
+        if seed_date == preroll
+        else {lane: _load_snapshots(root, [seed_date])[seed_date] for lane, root in lane_roots.items()}
+    )
+    seed_error = None
+    if _seed_state_digest(seeds["F"]) != a_epoch["seed_state_digest"]:
+        seed_error = "ai_forward_evaluation_formal_seed_state_mismatch"
+    elif _digest_payload(_seed_account_state(seeds["A"])) != _digest_payload(_seed_account_state(seeds["F"])):
+        seed_error = "ai_forward_evaluation_a_seed_state_mismatch"
+    if seed_error is not None:
+        return {
+            "schema_version": FORWARD_EVALUATION_SCHEMA_VERSION,
+            "status": "unavailable",
+            "research_only": True,
+            "write_performed": False,
+            "reasons": [seed_error],
+            "outcome_dates": list(outcomes),
+            "outcome_day_count": len(outcomes),
+            "ai_call_valid_day_count": 0,
+            "technical_valid_day_count": 0,
+            "selection_evidence": selection_rows,
+        }
     metrics_by_lane, comparisons = _metric_views(
         lane_roots=lane_roots,
         snapshots_by_lane=snapshots_by_lane,

@@ -193,6 +193,59 @@ def test_scheduler_startup_gap_scan_detects_existing_snapshot_with_missing_plan(
     assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in _json_string_list(gap, "missing_plan_paths")
 
 
+@pytest.mark.parametrize("baseline_exists", [True, False])
+def test_startup_gap_repair_only_writes_missing_seat_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, baseline_exists: bool,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core, scheduler_trader_plan_export as export
+
+    monkeypatch.chdir(tmp_path)
+    day = "2026-11-25"
+    plan_dir = Path("reports/trader_plans") / day
+    _write_trader_plan_files(tmp_path, day, include_baseline=baseline_exists)
+    missing_seat = plan_dir / "trading_plan_stable.json"
+    missing_seat.unlink()
+    original = {path: path.read_bytes() for path in plan_dir.iterdir()}
+    snapshot = core.DataUpdateSchedulerCoreMixin._startup_gap_snapshot_path(as_of_date=day)
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text("{}", encoding="utf-8")
+    generated: list[str] = []
+
+    def generate(**kwargs: Any) -> None:
+        traders = kwargs["trader_types"]
+        filename = f"trading_plan_{traders[0] if traders else 'final'}.json"
+        generated.append(filename)
+        path = Path(kwargs["output_dir"]) / filename
+        path.write_text('{"probe_generated": true}', encoding="utf-8")
+
+    class _Host(core.DataUpdateSchedulerCoreMixin):
+        def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+            mode = task.metadata["plan_generation"]
+            trader_types = task.metadata["trader_types"]
+            assert isinstance(mode, dict) and isinstance(trader_types, list)
+            export._collect_plan_files(
+                plan_dir=str(plan_dir), mode=str(mode["mode"]), trader_types=trader_types, as_of_date=day,
+                selected_symbols=None, selected_symbols_by_trader=None, excluded_symbols=[],
+                stock_selection_snapshot_paths=None, governance_by_trader=None, account_config=None,
+                prefer_governed_output=False, generate_trading_plan_for_date=generate, market_env_judge=None,
+                trace_id=trace_id, logger=core.logger,
+            )
+            return True
+
+    host = object.__new__(_Host)
+    failed_days: list[dict[str, object]] = []
+    repaired = host._repair_single_startup_plan_gap_day(gap={"as_of_date": day}, failed_days=failed_days)
+
+    assert generated == [missing_seat.name]
+    assert missing_seat.is_file()
+    assert original == {path: path.read_bytes() for path in original}
+    if baseline_exists:
+        assert repaired == day and not failed_days
+    else:
+        assert repaired is None
+        assert failed_days[0]["missing_plan_paths"] == [(plan_dir / "trading_plan_baseline.json").as_posix()]
+
+
 def test_scheduler_gap_scan_never_repairs_live_same_day_before_daily_workflow_finishes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -344,7 +397,7 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
             _ = trace_id
             as_of_date = str(task.metadata.get("as_of_date") or "")
-            _write_trader_plan_files(tmp_path, as_of_date, include_baseline=False)
+            _write_trader_plan_files(tmp_path, as_of_date, include_baseline=True)
             return True
 
     host = object.__new__(_Host)
@@ -570,7 +623,9 @@ def test_plan_gap_waits_for_download_worker_and_retries_days_in_order(
             return True
 
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
-            exports.append(str(task.metadata["as_of_date"]))
+            as_of_date = str(task.metadata["as_of_date"])
+            exports.append(as_of_date)
+            _write_trader_plan_files(tmp_path, as_of_date, include_baseline=True)
             return True
 
         def _refresh_startup_gap_repair_evidence(self, *, latest_repaired_day: str) -> dict[str, object]:

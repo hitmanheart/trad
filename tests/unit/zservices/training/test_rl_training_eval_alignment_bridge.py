@@ -3543,16 +3543,45 @@ def test_policy_raw_oos_recheck_adapter_rejects_non_seed1_formal_run_before_writ
 
 
 @pytest.mark.parametrize(
-    ("repeat_index", "current_artifact"),
-    [(2, "trend_candidate"), (2, "trend_old"), (1, "trend_old")],
+    ("repeat_index", "current_artifact", "snapshot_case"),
+    [
+        (2, "trend_candidate", "outside_iofast"),
+        (2, "trend_old", "outside_iofast"),
+        (1, "trend_old", "outside_iofast"),
+        (2, "trend_candidate", "missing_day"),
+        (2, "trend_candidate", "ready"),
+    ],
 )
 def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     repeat_index: int,
     current_artifact: str,
+    snapshot_case: str,
 ) -> None:
+    from config.path_manager import get_path_manager
+    from zservices.data.trad_data_snapshot_runtime import SNAPSHOT_GENERATION_MARKER_NAME
+
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SCHEDULER_EXECUTION_LANE", raising=False)
+    if snapshot_case != "outside_iofast":
+        monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+        data_root = tmp_path / "market"
+        data_root.mkdir()
+        monkeypatch.setattr(get_path_manager(), "get_data_dir", lambda *_args: data_root)
+        (data_root / SNAPSHOT_GENERATION_MARKER_NAME).write_text(json.dumps({
+            "schema_version": "trad_data_snapshot_generation_v1",
+            "status": "ready",
+            "generation_id": "oos-monitor-fixture",
+            "required_end_ymd": "20260916",
+        }), encoding="utf-8")
+        daily_paths = ["raw/stock/stock_daily/daily/20260916_stock_daily.csv"]
+        if snapshot_case == "ready":
+            daily_paths.append("raw/index/daily/20260916_index_daily.csv")
+        for relative_path in daily_paths:
+            daily = data_root / relative_path
+            daily.parent.mkdir(parents=True)
+            daily.write_text("trade_date\n20260916\n", encoding="utf-8")
     monkeypatch.setattr(
         eval_flow_helpers,
         "resolve_policy_raw_sidecar_snapshot_receipt",
@@ -3566,7 +3595,10 @@ def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
     monkeypatch.setattr(
         eval_flow_helpers,
         "_resolve_formal_reference_trading_days",
-        lambda *, as_of_date, horizon_days: _fair25_days(str(as_of_date)),
+        lambda *, as_of_date, horizon_days: [
+            (date.fromisoformat(as_of_date) - timedelta(days=offset)).isoformat()
+            for offset in range(horizon_days - 1, -1, -1)
+        ],
     )
     run_dir = tmp_path / "runtime_data" / "training_runs" / "promoted_run"
     run_dir.mkdir(parents=True)
@@ -3628,12 +3660,15 @@ def test_policy_raw_oos_monitor_requires_current_promoted_repeat_two(
         dry_run=True,
         monitoring_only=True,
     )
-    if repeat_index == 2 and current_artifact == "trend_candidate":
+    if snapshot_case == "missing_day":
+        assert result["status"] == "blocked"
+        assert result["reason"] == "policy_raw_snapshot_generation_coverage_missing"
+    elif repeat_index == 2 and current_artifact == "trend_candidate":
         assert result["status"] == "preflight_ready"
     else:
         assert result["status"] == "blocked"
         assert result["reason"] == "policy_raw_oos_monitor_requires_current_promoted_repeat2"
-        assert not (run_dir / "policy_raw_compare").exists()
+    assert not (run_dir / "policy_raw_compare").exists()
 
 
 def test_policy_raw_oos_recheck_adapter_rejects_missing_selector_identity_before_writing(

@@ -88,6 +88,7 @@
 - 迁移或重建环境时，先解压到独立目录。校验备份清单后，按项目的 `Dockerfile` 和 `docker-compose.yml` 重建。Web 服务可单独用 `docker compose up -d app` 启动。`.env` 仅在受控环境恢复。
 - 原主机的 runner 容器停止或丢失时，按容器路由规范启动原容器，或用已验收的镜像恢复对应服务。迁移时若从备份取回镜像选择文件，先核对其是否为要恢复的发布版本，再用 Compose 预演目标角色。需要恢复原版本且本地镜像已丢失时，先找回发布镜像并核对摘要。见[容器路由规范](../architecture/TRAINING_CONTAINER_ROUTING.md)。
 - `BACKUP_MANIFEST.json` 的 `file_checksums` 可用于恢复前后逐文件 SHA-256 校验；账本引用的计划缺失项见 `key_model_groups.formal_state.missing_referenced_plans`。
+- 当前 `Dockerfile` 引用了 `constraints-reference.txt`。两者应随同一次 Git 变更交付。工作区备份若打包了引用此约束的 `Dockerfile` 却缺少约束文件，清单在 `missing_code_rebuild_files` 标出缺项并报告 `incomplete`。
 - CLI 退出码 0 表示按所选范围完成备份，1 表示备份失败，2 表示已保存可读的 ZIP，但清单标记 `incomplete`。对退出码 2 保留 ZIP，并按清单缺项补齐恢复材料。手动取消仍返回 0。
 - 备份写入临时文件，确认 ZIP 内各文件与清单摘要一致后发布。归档期间源文件内容发生变化时，此次备份失败，源文件稳定后可重试。同名旧备份保留。
 - 完整备份缺少 RL 冠军注册表、少了任一正式席位的在位冠军，或已登记席位缺模型、模型元数据、训练 manifest、所绑定的 MarketEnv 模型或 facts 时，清单的 `backup_status` 为 `incomplete`。ZIP 仍保存已收集的材料，按 `key_model_groups.rl_incumbents` 核对登记与各席文件。恢复后按目标计划日用既有 serving 读口核对绑定 facts 覆盖。
@@ -98,6 +99,7 @@
 - Redis 的 `trad:readout_cache_v1:*` 保存可重建的界面摘要。恢复时可从空 Redis 实例开始。系统总览和数据目录读取原始来源后会按现有有效期回填缓存。
 - 完整项目备份与 RL serving snapshot 是两类东西：前者保留当前 registry 指向的 artifact / metadata / manifest，用于整项目迁移或灾难恢复；后者只保留最近两代的瘦身 recovery bundle，用于短期 serving 恢复锚点与人工审计。两者都不能成为正常 serving 的第二个读取路径，也不能互相替代。
 - 近期 F25D 如果需要从合格首轮续跑第二轮，须单独保留原轮次的 manifest、selection、成对 request/result、冻结的 incumbent registry，以及这些文件引用的模型、回放输入和同代快盘数据。例行 ZIP 和 serving bundle 的验收范围不包含该续跑。恢复时将原件放回引用路径，由原续跑入口核对现任冠军与冻结记录、快盘数据与原回执是否一致。测试归档中的 registry 副本只供隔离核对，恢复生产时以实际现任 registry 为准。
+- 恢复 `formal_current` F25D 报告时，另取该报告的保留归档，在隔离目录按 `RETENTION_MANIFEST.json` 校验并恢复原引用路径，再用原读口核对窗口末日、请求指纹和报告摘要。2026-11-13 的 r10 归档为 `backups/p6_retained_formal_current_fair25d_20261113_r10.zip`，包括报告引用的 `temp/` 计划目录。清理该目录前，先确认原读口已采用新报告，并复核旧报告的剩余消费者。
 - recovery bundle 固定只含模型 artifact、artifact metadata、`manifest.json`、存在时的 `selection_symbols.json`，以及记录来源、文件大小和 SHA-256 的 `recovery_bundle.json`；不复制整棵 `training_run`、回放、Optuna trial 或其他研究目录。同步入口只接受 `completed` 且 artifact identity 与 registry 一致的 manifest；历史 deterministic observation migration 仅按 registry 中 `applied + source_artifact_id` 的精确映射兼容，不接受其他 artifact 别名。同一 artifact 再同步时会重新构建并替换两处 bundle，避免 index 已更新而 bundle 仍保留旧 manifest。同步失败时 registry 仍是唯一正式事实源，snapshot 只允许重建，不得反向回滚或覆盖其他席位的 registry。
 - 使用 recovery bundle 前，先在隔离目录按 `recovery_bundle.json` 核验文件名、大小和 SHA-256，再把 artifact / metadata 恢复到 persistence，并用 bundle 内原始 registry entry 与 manifest 恢复或核验 registry。恢复演练不得让 serving 从 bundle 直接读取，也不得覆盖当前 registry。
 - 索引、旧 fat snapshot 的清理前提和分批删除纪律，以 `docs/architecture/MODEL_VERSION_REGISTRY.md` 的 recovery bundle 条款为准；本文件只保留日常备份与恢复入口，避免两份文档维护两套操作流程。

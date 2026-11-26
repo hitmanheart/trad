@@ -293,6 +293,57 @@ def test_index_snapshot_preserves_existing_bytes_until_full_response(
     assert focus["close"].tolist() == [21]
 
 
+def test_stk_limit_snapshot_requires_same_day_stock_coverage_before_reuse_or_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from share.types import DataType
+    from share.utils import tradability_snapshot_loaders as loader
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    day = "20260202"
+    stock = tmp_path / core._get_snapshot_rel_path(data_type=DataType.STOCK, trade_date=day)
+    limits = tmp_path / core._get_snapshot_rel_path(data_type=DataType.STK_LIMIT, trade_date=day)
+    stock.parent.mkdir(parents=True)
+    limits.parent.mkdir(parents=True)
+    complete = pd.DataFrame({
+        "ts_code": ["000001.SZ", "920001.BJ"],
+        "trade_date": [day, day],
+        "up_limit": [11.0, 99999.99],
+        "down_limit": [9.0, 0.0],
+    })
+    partial = complete.iloc[:1]
+    core.tushare_handler = cast(Any, _StubTushareHandler(partial))
+    missing_stock = core.download_date_snapshot(DataType.STK_LIMIT, trade_date=day)
+    assert missing_stock.status.value == "failed"
+    assert "stk_limit_stock_reference_unavailable" in str(missing_stock.error_message)
+    stock.write_text("trade_date,symbol\n20260202,000001.SZ\n20260202,920001.BJ\n", encoding="utf-8")
+
+    normalised = complete.rename(columns={"ts_code": "symbol", "trade_date": "date"})
+    normalised.to_csv(limits, index=False)
+    before = limits.read_bytes()
+    rejected = core.download_date_snapshot(DataType.STK_LIMIT, trade_date=day, force=True)
+    assert "stk_limit_snapshot_coverage_missing" in str(rejected.error_message)
+    assert limits.read_bytes() == before
+
+    invalid = complete.assign(up_limit=[11.0, 12.0])
+    core.tushare_handler = cast(Any, _StubTushareHandler(invalid))
+    rejected = core.download_date_snapshot(DataType.STK_LIMIT, trade_date=day, force=True)
+    assert "stk_limit_snapshot_rows_invalid" in str(rejected.error_message)
+    assert limits.read_bytes() == before
+
+    normalised.iloc[:1].to_csv(limits, index=False)
+    core.tushare_handler = cast(Any, _StubTushareHandler(complete))
+    result = core.download_date_snapshot(DataType.STK_LIMIT, trade_date=day)
+    assert result.status.value == "completed"
+    assert not result.metadata.get("skipped")
+    monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(tmp_path))
+    assert loader.load_stk_limit_snapshot(day)["920001.BJ"] == {
+        "up_limit": 99999.99, "down_limit": 0.0,
+    }
+
+
 def test_download_date_snapshot_empty_required_snapshot_is_failed_and_does_not_leave_zero_byte_artifact(tmp_path: Path) -> None:
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
@@ -699,3 +750,51 @@ def test_get_date_based_file_name_keeps_fund_flow_special_case() -> None:
         UnifiedDataDownloadCore._get_date_based_file_name(DataType.FUND_DATA, "20260202")
         == "fund_flow_20260202.csv"
     )
+
+
+def test_suspend_download_retries_invalid_cache_and_preserves_valid_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from share.types import DataType
+    from share.utils import tradability_snapshot_loaders as loaders
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "raw"
+    handler = TushareDownloadHandler.__new__(TushareDownloadHandler)
+    core.tushare_handler = handler
+    wrong_day = pd.DataFrame({"ts_code": ["000001.SZ"], "trade_date": ["20260130"]})
+    correct_day = pd.DataFrame({"ts_code": ["000001.SZ"], "trade_date": ["20260202"]})
+    responses = iter([wrong_day, correct_day, wrong_day, correct_day.iloc[:0]])
+    calls: list[tuple[str, str]] = []
+
+    def suspend_d(*, trade_date: str, suspend_type: str) -> pd.DataFrame:
+        calls.append((trade_date, suspend_type))
+        return next(responses)
+
+    monkeypatch.setattr(
+        handler, "tushare_loader",
+        SimpleNamespace(pro=SimpleNamespace(suspend_d=suspend_d), rate_limit_retry_count=1),
+        raising=False,
+    )
+    monkeypatch.setattr(loaders, "_resolve_raw_root", lambda: str(core.data_root))
+    path = core.data_root / "stock/suspend/daily/20260202_suspend.csv"
+    path.parent.mkdir(parents=True)
+    original = b"symbol,date\n000002.SZ,20260130\n"
+    path.write_bytes(original)
+
+    assert core.download_date_snapshot(DataType.SUSPEND, trade_date="20260202").status.value == "failed"
+    assert path.read_bytes() == original
+    assert loaders.load_suspend_snapshot("20260202") == set()
+
+    assert core.download_date_snapshot(DataType.SUSPEND, trade_date="20260202").status.value == "completed"
+    saved = path.read_bytes()
+    assert loaders.load_suspend_snapshot("20260202", require_valid=True) == {"000001.SZ"}
+    assert core.download_date_snapshot(DataType.SUSPEND, trade_date="20260202").status.value == "completed"
+    assert calls == [("20260202", "S")] * 2
+
+    for _ in range(2):
+        assert core.download_date_snapshot(DataType.SUSPEND, trade_date="20260202", force=True).status.value == "failed"
+        assert path.read_bytes() == saved
+    assert calls == [("20260202", "S")] * 4

@@ -1,5 +1,8 @@
-"""zservices层服务注册模块
-将原本在zinfra.di.service_bootstrap中的zservices适配器注册逻辑移到这里，避免zinfra层对zservices层的依赖，解决循环依赖问题。"""
+"""已弃用的 zservices 注册兼容入口（deprecated/retained）。
+
+正式启动由 bootstrap_app_services.register_zservices_adapters 统一注册。
+本模块保留旧导入路径，调用时转发到同一个组合根。
+"""
 
 from __future__ import annotations
 

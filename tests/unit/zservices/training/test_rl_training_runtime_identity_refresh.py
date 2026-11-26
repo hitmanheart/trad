@@ -10,7 +10,10 @@ import pandas as pd
 import pytest
 
 from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
-from tests.unit.zservices.market_env_training_runtime_test_helpers import install_market_env_test_calendar
+from tests.unit.zservices.market_env_training_runtime_test_helpers import (
+    install_market_env_test_calendar,
+    install_replay_raw_index_sample,
+)
 from zservices.training.rl_training_runtime_eval_flow_helpers import (
     _refresh_candidate_lane_identity_snapshot,
 )
@@ -105,6 +108,7 @@ def test_research_bound_market_env_fallback_is_run_local_and_content_bound(
         encoding="utf-8",
     )
     dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-09-01", "2026-01-08")
+    install_replay_raw_index_sample(tmp_path, monkeypatch, dates)
     frame = pd.DataFrame(
         {
             "market_env_model_version_id": "research_model_v1",
@@ -153,6 +157,7 @@ def test_paired_market_env_shares_full_range_and_preserves_lane_digests(
     monkeypatch.setattr(facts, "MARKET_ENV_DAILY_FACTS_DIR", tmp_path)
     dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-08-01", "2026-01-08")
     version, index = "research_model_v1", "000001.SH"
+    install_replay_raw_index_sample(tmp_path, monkeypatch, dates, symbol=index)
     source = pd.DataFrame({
         "trade_date": dates,
         "market_env_model_version_id": version,

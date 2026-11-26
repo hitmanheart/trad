@@ -45,6 +45,7 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_SEMANTICS,
     SUPPORTED_NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPES,
     build_named_seat_execution_market_snapshot,
+    frozen_suspension_valuation_close,
     interpret_execution_input_identity,
 )
 from zservices.trading.offline_eval_history_source_policy import (
@@ -1223,12 +1224,44 @@ def _freeze_shared_execution_conditions(
                 symbols=transition_symbols,
                 plan_date=plan_date,
                 execution_date=execution_date,
+                require_valid_suspension=bind_serving_risk,
             )
         except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
             reasons.append(
                 f"shared_execution_market_freeze_failed:{plan_date}:{execution_date}:{type(exc).__name__}"
             )
             continue
+        missing_limits = set(transition_symbols).difference(
+            _dict_or_empty(market_snapshot.get("limits")),
+            _list_or_empty(market_snapshot.get("suspended_symbols")),
+        )
+        if missing_limits:
+            sample = ",".join(sorted(missing_limits)[:5])
+            reasons.append(f"shared_execution_limit_coverage_missing:{execution_date}:{len(missing_limits)}:{sample}")
+            continue
+        if bind_serving_risk:
+            previous_market = frozen_snapshots_by_execution_date.get(plan_date, {})
+            prior_daily = _dict_or_empty(previous_market.get("daily_by_symbol"))
+            prior_suspended = {str(symbol) for symbol in _list_or_empty(previous_market.get("suspended_symbols"))}
+            suspended = {str(symbol) for symbol in _list_or_empty(market_snapshot.get("suspended_symbols"))}
+            daily = _dict_or_empty(market_snapshot.get("daily_by_symbol"))
+            for symbol in suspended.intersection(daily):
+                row = _dict_or_empty(daily.get(symbol))
+                if row.get("suspended_without_bar") is not True:
+                    continue
+                if frozen_suspension_valuation_close(
+                    symbol=symbol, row=row, suspended_symbols=suspended,
+                ) is not None:
+                    continue
+                # In the RAW empty-seed window a held symbol has history in the
+                # cumulative pool. Continue an uninterrupted confirmed suspension.
+                prior_close = frozen_suspension_valuation_close(
+                    symbol=symbol, row=_dict_or_empty(prior_daily.get(symbol)),
+                    suspended_symbols=prior_suspended,
+                )
+                if prior_close is not None:
+                    daily[symbol] = {**row, "previous_close": prior_close}
+            market_snapshot = {**market_snapshot, "daily_by_symbol": daily}
         frozen_snapshots_by_execution_date[execution_date] = dict(market_snapshot)
         transition_market_identities.append(
             {

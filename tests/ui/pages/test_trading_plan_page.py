@@ -2255,7 +2255,7 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     diff_rows = _json_rows(out, "diff_rows")
     keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in diff_rows}
     assert ("阻断新买", "002407.SZ") in keyed
-    assert ("下调持仓", "688347.SH") in keyed
+    assert ("下调目标仓位", "688347.SH") in keyed
     assert ("移除订单", "002407.SZ") in keyed
     assert ("新增候选", "300308.SZ") in keyed
 

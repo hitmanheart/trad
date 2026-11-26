@@ -4,13 +4,17 @@ import os
 import subprocess
 from pathlib import Path
 
+PYTHON_RELEASE_TREE_FINGERPRINT_ALGORITHM = "python_release_tree_content_sha256_v7"
+
 _PYTHON_RELEASE_TREE_EXCLUDED_ROOTS = {
+    ".git",
     "runtime_data",
     "ai_trading/runtime",
     "ai_trading/test",
     "tmp",
     "temp",
     "backups",
+    "reports",
     "tests",
 }
 

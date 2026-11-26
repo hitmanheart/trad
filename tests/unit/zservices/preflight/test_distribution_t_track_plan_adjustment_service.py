@@ -263,7 +263,9 @@ def test_generate_distribution_t_track_plan_adjustment_generates_research_final_
     adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["adjustment_status"] == "final_generated_research_only"
     assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_baseline.json")
-    assert str(adjustment["final_plan_path"]).endswith("trading_plan_final.json")
+    preview_path = Path(str(adjustment["final_plan_path"]))
+    assert preview_path == plan_root / "2026-05-30" / "distribution_t_track_preview.json"
+    assert not (preview_path.parent / "trading_plan_final.json").exists()
     input_artifacts = _require_mapping(out["input_artifacts"])
     fact_snapshot_path = str(input_artifacts.get("distribution_risk_fact_snapshot") or "")
     assert "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__" in fact_snapshot_path
@@ -275,7 +277,7 @@ def test_generate_distribution_t_track_plan_adjustment_generates_research_final_
     assert frozen_fact["fact_map"]["002407.SZ"]["risk_level"] == "critical"
     metadata = _require_mapping(adjustment["metadata"])
     assert metadata["distribution_risk_fact_snapshot_path"] == fact_snapshot_path
-    final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
+    final_payload = json.loads(preview_path.read_text(encoding="utf-8"))
     final_signals = {row["symbol"]: row for row in final_payload["signals"]}
     assert final_signals["688347.SH"]["target_position"] == 0.425
     assert final_signals["002407.SZ"]["target_position"] == 0.0
@@ -304,7 +306,8 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_watch_li
     adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["blocked_symbols"] == ["002407.SZ"]
     assert adjustment["adjusted_symbols"] == ["002407.SZ"]
-    final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
+    preview_path = Path(str(adjustment["final_plan_path"]))
+    final_payload = json.loads(preview_path.read_text(encoding="utf-8"))
     final_signals = {row["symbol"]: row for row in final_payload["signals"]}
     assert final_signals["688347.SH"]["target_position"] == 0.5
     assert final_signals["002407.SZ"]["target_position"] == 0.0
@@ -435,6 +438,9 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
     )
     _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
     _write_json(plan_root / "2026-05-30" / "trading_plan_baseline.json", _baseline_plan())
+    formal_path = plan_root / "2026-05-30" / "trading_plan_final.json"
+    _write_json(formal_path, _baseline_plan())
+    formal_bytes = formal_path.read_bytes()
 
     out = generate_distribution_t_track_plan_adjustment(
         as_of_date="2026-05-30",
@@ -452,6 +458,10 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
     assert adjustment["usage_boundary"] == "formal_candidate"
     assert adjustment["adjustment_status"] == "final_generated_research_only"
     assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_baseline.json")
+    preview_path = Path(str(adjustment["final_plan_path"]))
+    assert preview_path != formal_path
+    assert preview_path.is_file()
+    assert formal_path.read_bytes() == formal_bytes
     baseline_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_baseline.json").read_text(encoding="utf-8"))
     assert baseline_payload["signals"][1]["target_position"] == 0.3
 

@@ -7,8 +7,8 @@
 
 说明：
 - 该脚本不会启动 APScheduler 常驻线程；
-- 默认直接调用现有 service / scheduler handler，避免新增第二套正式主链；
-- 会写入 `reports/` 与 `runtime_data/`，属于手动受控操作，不应被提交到 git。
+- 独立回放使用隔离计划目录，正式计划通过 scheduler 受控入口处理；
+- 会写入所选计划及结果目录，应为回放指定隔离输出路径。
 """
 
 from __future__ import annotations
@@ -26,7 +26,9 @@ from zservices.jobs.data_update_scheduler import (
     TaskPriority,
 )
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+from zservices.preflight.distribution_risk_shared_loader import normalize_iso_date
 from zservices.preflight.distribution_t_track_plan_adjustment_service import (
+    DEFAULT_PLAN_ROOT,
     generate_distribution_t_track_plan_adjustment,
 )
 from zservices.preflight.trading_plan_briefing_service import (
@@ -50,7 +52,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--usage-boundary",
         choices=["research_only", "formal_candidate", "formal_active"],
         default="research_only",
-        help="本次修订边界；formal_active 才允许 final 作为采用的正式结果",
+        help="回放的修订边界。formal_active 在隔离目录中复现 final 发布格式",
     )
     parser.add_argument(
         "--runtime-root",
@@ -59,8 +61,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--plan-root",
-        default="reports/trader_plans",
-        help="计划根目录（默认：reports/trader_plans）",
+        default=str(DEFAULT_PLAN_ROOT),
+        help="隔离计划根目录，禁止使用正式 reports/trader_plans",
     )
     parser.add_argument(
         "--repo-root",
@@ -200,6 +202,17 @@ def _run_signal_generation(
     return ok, dict(meta) if isinstance(meta, dict) else {}
 
 
+def _require_isolated_plan_output(plan_root: Path, repo_root: Path, as_of_date: str) -> None:
+    plan_day = normalize_iso_date(as_of_date)
+    output_root = plan_root.resolve()
+    output_day = (plan_root / plan_day).resolve()
+    for project_root in (Path.cwd(), Path(__file__).resolve().parents[1], repo_root):
+        formal_root = (project_root / DEFAULT_PLAN_ROOT).resolve()
+        formal_day = (formal_root / plan_day).resolve()
+        if output_root.is_relative_to(formal_root) or output_day.is_relative_to(formal_root) or output_day == formal_day:
+            raise ValueError("formal_plan_root_requires_scheduler: pass --plan-root with an isolated replay directory")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     repo_root_path = Path(str(args.repo_root))
@@ -213,7 +226,8 @@ def main(argv: list[str] | None = None) -> int:
             explicit_fact_path=str(args.distribution_risk_fact_path or ""),
             adjustment_history_path=str(args.adjustment_history_path or ""),
         )
-    except ValueError as exc:
+        _require_isolated_plan_output(Path(str(args.plan_root)), repo_root_path, resolved_as_of_date)
+    except (OSError, RuntimeError, ValueError) as exc:
         print("distribution_t_track_adjustment_once error")
         print(str(exc))
         return 4

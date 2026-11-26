@@ -5,6 +5,7 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
@@ -106,6 +107,19 @@ class IUnifiedDataManager(ABC):
             指数数据DataFrame
 
         """
+
+    @abstractmethod
+    def load_index_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        with_indicators: bool = False,
+        indicator_configs: list[Mapping[str, object]] | None = None,
+        use_cache: bool = True,
+        force_refresh: bool = False,
+    ) -> pd.DataFrame | None:
+        """Load index bars from the manager's configured source, without indicators by default."""
 
     @abstractmethod
     def load_sector_index(self) -> pd.DataFrame:

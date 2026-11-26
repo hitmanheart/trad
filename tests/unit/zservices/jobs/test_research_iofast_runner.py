@@ -1134,14 +1134,22 @@ def test_fair25d_preserves_first_claim_until_its_snapshot_is_published(
 ) -> None:
     from zservices.data import trad_data_snapshot_runtime as snapshots
 
+    claim_time = datetime(2026, 11, 26, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(research_iofast_runner, "_utc_now", lambda: claim_time)
     monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
     monkeypatch.setattr(snapshots, "HOST_UNIFIED_ROOT", tmp_path)
+    cutoffs: list[object] = []
+
+    def plan(*, task: DataUpdateTask) -> dict[str, object]:
+        cutoffs.append(task.metadata.get("as_of_date"))
+        return {"should_generate": True, "window_end": "2026-11-20"}
+
     monkeypatch.setattr(
-        offline_eval_module, "_build_fair25d_baseline_refresh_plan",
-        lambda **_kwargs: {"should_generate": True, "window_end": "2026-11-20"},
+        offline_eval_module, "_build_fair25d_baseline_refresh_plan", plan,
     )
     store = ResearchJobStore(root=tmp_path / "jobs")
     task = _fair25d_research_task()
+    task.created_at = datetime(2026, 11, 26, 3, 5)
     store.submit(task)
     job_path = tmp_path / "jobs" / f"{task.task_id}.json"
     original = job_path.read_bytes()
@@ -1172,7 +1180,33 @@ def test_fair25d_preserves_first_claim_until_its_snapshot_is_published(
         job_id=task.task_id, runner_id="runner-test", store=store, scheduler_factory=lambda: scheduler,
     )
     assert result["status"] == "succeeded"
-    assert json.loads(job_path.read_bytes())["attempt_count"] == 1
+    persisted = json.loads(job_path.read_bytes())
+    assert persisted["attempt_count"] == 1
+    assert cutoffs == ["2026-11-25", "2026-11-25"]
+    assert persisted["task"]["metadata"]["as_of_date"] == "2026-11-25"
+
+
+@pytest.mark.parametrize("explicit_cutoff", [None, "2026-11-20"])
+def test_fair25d_recovered_lease_keeps_cutoff_after_midnight(
+    tmp_path: Path, explicit_cutoff: str | None,
+) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    task = _fair25d_research_task()
+    task.created_at = datetime(2026, 11, 25, 3, 5)
+    if explicit_cutoff is not None:
+        task.metadata["as_of_date"] = explicit_cutoff
+    store.submit(task)
+
+    before_midnight = datetime(2026, 11, 25, 15, 50, tzinfo=timezone.utc)
+    first = store.claim(job_id=task.task_id, runner_id="first", now=before_midnight)
+    assert first is not None
+    after_expiry = before_midnight + timedelta(hours=7)
+    reopened = store.claim(job_id=task.task_id, runner_id="second", now=after_expiry)
+    assert reopened is not None
+    assert reopened["attempt_count"] == 2
+    for claimed in (first, reopened):
+        leased_task = research_iofast_runner.task_from_research_job(claimed)
+        assert leased_task.metadata["as_of_date"] == (explicit_cutoff or "2026-11-24")
 
 
 @pytest.mark.parametrize(

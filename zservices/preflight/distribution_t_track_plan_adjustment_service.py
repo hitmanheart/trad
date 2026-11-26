@@ -217,6 +217,8 @@ def _load_fact_map(
     explicit_fact_path: str | Path | None = None,
     repo_root: Path | None = None,
 ) -> tuple[JsonDictBySymbol, str | None, JsonDict | None]:
+    if not fact_as_of_date:
+        return {}, None, None
     explicit_path_str = str(explicit_fact_path or "").strip()
     if explicit_path_str:
         explicit_path = Path(explicit_path_str)
@@ -224,6 +226,8 @@ def _load_fact_map(
             explicit_path = repo_root / explicit_path
         payload = try_read_json(explicit_path)
         payload_dict = _as_dict(payload)
+        if normalize_iso_date(payload_dict.get("as_of_date")) != fact_as_of_date:
+            return {}, None, None
         fact_map = _as_dict(payload_dict.get("fact_map"))
         return {
             str(k): _as_dict(v) for k, v in fact_map.items() if isinstance(v, dict)
@@ -583,7 +587,12 @@ def generate_distribution_t_track_plan_adjustment(
     baseline_plan = _load_plan(baseline_source_path)
     baseline_effective_path = baseline_copy_path or baseline_source_path
     baseline_plan_path = baseline_effective_path.as_posix() if baseline_effective_path is not None else ""
-    final_plan_path = (plan_dir / FORMAL_FINAL_PLAN_FILE).as_posix()
+    output_filename = (
+        FORMAL_FINAL_PLAN_FILE
+        if resolved_usage_boundary == "formal_active"
+        else "distribution_t_track_preview.json"
+    )
+    final_plan_path = (plan_dir / output_filename).as_posix()
     adopted_formal_plan_path = baseline_plan_path
     adjustment_last = runtime_root_path / "distribution_plan_adjustment_last.json"
     adjustment_hist_dir = runtime_root_path / "distribution_plan_adjustment_history"

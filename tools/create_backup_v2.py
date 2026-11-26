@@ -103,18 +103,19 @@ class ProjectBackupV2:
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError("code 模式需要在 Git 仓库中运行且可执行 git ls-files") from exc
 
-        status = self._get_porcelain_status()
-
         raw = result.stdout or b""
         rel_paths = [p for p in raw.split(b"\x00") if p]
 
         files: list[Path] = []
         missing: list[str] = []
         skipped_deleted: list[str] = []
+        status: dict[str, str] | None = None
         for rel_b in rel_paths:
             rel = rel_b.decode("utf-8", errors="surrogateescape")
             file_path = self.project_root / rel
             if not file_path.exists():
+                if status is None:
+                    status = self._get_porcelain_status()
                 if "D" in status.get(rel, ""):
                     skipped_deleted.append(rel)
                     continue
@@ -702,9 +703,24 @@ class ProjectBackupV2:
     ) -> dict[str, Any]:
         """创建备份清单"""
         by_ext: dict[str, int] = {}
+        file_checksums: dict[str, str] = {}
+        dockerfile = b""
         for fp in files:
             ext = fp.suffix.lower() or "<no-ext>"
             by_ext[ext] = by_ext.get(ext, 0) + 1
+            name = fp.relative_to(self.project_root).as_posix()
+            contents = fp.read_bytes()
+            file_checksums[name] = hashlib.sha256(contents).hexdigest()
+            if name == "Dockerfile":
+                dockerfile = contents
+
+        constraint = "constraints-reference.txt"
+        missing_code_rebuild_files: list[str] = []
+        if constraint not in file_checksums and any(
+            line.split(maxsplit=2)[:2] == [b"COPY", constraint.encode()]
+            for line in dockerfile.splitlines()
+        ):
+            missing_code_rebuild_files.append(constraint)
 
         key_model_files = list(key_model_files or [])
         groups = dict(key_model_groups or {})
@@ -739,9 +755,11 @@ class ProjectBackupV2:
                 sum(f.stat().st_size for f in key_model_files if f.exists()) / 1024 / 1024 if key_model_files else 0.0
             ),
             "key_model_groups": groups,
+            "missing_code_rebuild_files": missing_code_rebuild_files,
             "backup_status": (
                 "incomplete"
-                if rl_incomplete
+                if missing_code_rebuild_files
+                or rl_incomplete
                 or market_env.get("missing_selector_bound_files")
                 or lgbm_selector.get("missing_required_files")
                 or formal_state.get("missing_referenced_plans")
@@ -767,10 +785,7 @@ class ProjectBackupV2:
                 "key_models_and_manifests": len(key_model_files),
                 "secrets": 1 if self.include_dotenv and any(fp.name == ".env" for fp in files) else 0,
             },
-            "file_checksums": {
-                str(fp.relative_to(self.project_root)).replace("\\", "/"): hashlib.sha256(fp.read_bytes()).hexdigest()
-                for fp in files
-            },
+            "file_checksums": file_checksums,
         }
 
     def create_backup(self) -> str:

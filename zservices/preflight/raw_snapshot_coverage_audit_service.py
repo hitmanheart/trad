@@ -15,14 +15,22 @@ from __future__ import annotations
 import csv
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from stat import S_ISREG
 from typing import NotRequired, TypedDict, cast
+
+import pandas as pd
 
 from config.data_download_config import STORAGE_MODE_CONFIG
 from share.types import DataType
+from share.utils.tradability_snapshot_loaders import (
+    read_same_day_stock_symbols,
+    require_stk_limit_snapshot,
+    require_suspend_snapshot,
+)
 from zservices.data.core.cyq_perf_completeness import assess_cyq_perf_file
 from zservices.data.core.ths_daily_completeness import assess_ths_daily_file
 
@@ -418,8 +426,26 @@ def _present_days_for_dataset(
         m = pat.match(p.name)
         if m:
             day = m.group(1)
-            if exact_day is not None and (day != exact_day or not p.is_file() or p.stat().st_size == 0):
+            if exact_day is not None and day != exact_day:
                 continue
+            try:
+                file_stat = p.stat()
+            except FileNotFoundError:
+                continue
+            if not S_ISREG(file_stat.st_mode) or file_stat.st_size == 0:
+                continue
+            if exact_day is not None and spec.key == "stk_limit_snapshot":
+                stock = root_dir / "trad_data/unified/raw/stock/stock_daily/daily" / f"{day}_stock_daily.csv"
+                try:
+                    symbols = read_same_day_stock_symbols(stock, day)
+                    require_stk_limit_snapshot(pd.read_csv(p, dtype={"date": "string"}), day, symbols)
+                except (OSError, ValueError):
+                    continue
+            if exact_day is not None and spec.key == "suspend_snapshot":
+                try:
+                    require_suspend_snapshot(pd.read_csv(p, dtype="string"), day)
+                except (OSError, ValueError):
+                    continue
             if spec.key == "ths_daily_snapshot":
                 data_root = root_dir / "trad_data" / "unified" / "raw"
                 completeness = assess_ths_daily_file(
@@ -443,15 +469,29 @@ def _present_days_for_dataset(
     return out
 
 
+def _missing_required_snapshot_keys(day: str) -> Iterator[str]:
+    for spec in DATASETS_DEFAULT:
+        if spec.required_each_open_day and day not in _present_days_for_dataset(
+            root_dir=Path("."), spec=spec, exact_day=day,
+        ):
+            yield spec.key
+
+
+def read_latest_required_snapshot_coverage(*, trade_date: str) -> tuple[str | None, list[str]]:
+    """Return the calendar's latest open day and its missing required datasets."""
+    day = datetime.strptime(trade_date, "%Y-%m-%d").strftime("%Y%m%d")
+    open_days = _read_open_days_upto(calendar_ssot=Path(CALENDAR_SSOT_DEFAULT), end_day=day)
+    if not open_days:
+        return None, []
+    latest_open_day = open_days[-1]
+    return latest_open_day, list(_missing_required_snapshot_keys(latest_open_day))
+
+
 def has_required_snapshot_coverage_for_day(*, trade_date: str) -> bool:
     """Read the existing required datasets for one exact trading day."""
     day = datetime.strptime(trade_date, "%Y-%m-%d").strftime("%Y%m%d")
     open_days = _read_open_days_upto(calendar_ssot=Path(CALENDAR_SSOT_DEFAULT), end_day=day)
-    return bool(open_days and open_days[-1] == day) and all(
-        day in _present_days_for_dataset(root_dir=Path("."), spec=spec, exact_day=day)
-        for spec in DATASETS_DEFAULT
-        if spec.required_each_open_day
-    )
+    return bool(open_days and open_days[-1] == day) and next(_missing_required_snapshot_keys(day), None) is None
 
 
 def _resolve_cyq_reference_count(*, root_dir: Path) -> int | None:
@@ -491,7 +531,8 @@ def _audit_one(
     missing_set = set(missing)
     latest = max(present) if present else None
     missing_latest_expected_open_day = bool(latest_expected_open_day and latest_expected_open_day in missing_set)
-    missing_trailing_open_days = [d for d in trailing_expected_open_days if d in missing_set]
+    # The trailing window is independent of the requested historical lookback.
+    missing_trailing_open_days = [d for d in trailing_expected_open_days if d not in present]
     result: DatasetCoverageAuditRow = {
         "key": spec.key,
         "dir": spec.rel_dir,
@@ -1264,6 +1305,7 @@ def generate_raw_snapshot_coverage_audit_report(
     out_last: str | Path = OUT_LAST_DEFAULT,
     datasets: list[DatasetSpec] | None = None,
     readiness_dataset_specs: list[DatasetSpec] | None = None,
+    include_related_facts: bool = True,
     cyq_expected_symbols: list[str] | None = None,
     now_fn: Callable[[], datetime] | None = None,
 ) -> RawSnapshotCoveragePayload:
@@ -1271,6 +1313,7 @@ def generate_raw_snapshot_coverage_audit_report(
 
     - 默认 end_day=昨天：避免把"今天未收盘/未落盘"误判为缺口；
     - write=True 时写入 out_last（SSOT）。
+    - include_related_facts=False 时仅输出所选日快照的覆盖结果。
     """
 
     root = Path(root_dir)
@@ -1320,23 +1363,6 @@ def generate_raw_snapshot_coverage_audit_report(
         )
         for spec in specs
     ]
-    macro = _audit_macro(root_dir=root, end_day=end_day_r)
-    period_based = _audit_period_based(root_dir=root, end_day=end_day_r)
-    registered_data_types = _audit_registered_data_types(
-        root_dir=root,
-        end_day=end_day_r,
-        datasets=results,
-        period_based=period_based,
-    )
-    market_breadth_history = _audit_market_breadth_history(
-        root_dir=root,
-        open_days=open_days,
-        start_day=start_day,
-        end_day=end_day_r,
-    )
-    sector_global_snapshots = _audit_global_versioned_sector_snapshots(root_dir=root, end_day=end_day_r)
-    rl_research_window_calendar_days = _resolve_rl_research_window_calendar_days(root_dir=root)
-
     missing_required_total = 0
     missing_required_latest_expected_total = 0
     missing_required_tail5_total = 0
@@ -1375,26 +1401,47 @@ def generate_raw_snapshot_coverage_audit_report(
             "datasets_total": len(results),
         },
         "datasets": results,
-        "macro": macro,
-        "period_based": period_based,
-        "registered_data_types": registered_data_types,
-        "market_breadth_history": market_breadth_history,
-        "sector_global_snapshots": sector_global_snapshots,
-        "rl_raw_env_facts_readiness": _build_rl_raw_env_facts_readiness(
+    }
+    if include_related_facts:
+        macro = _audit_macro(root_dir=root, end_day=end_day_r)
+        period_based = _audit_period_based(root_dir=root, end_day=end_day_r)
+        registered_data_types = _audit_registered_data_types(
+            root_dir=root,
+            end_day=end_day_r,
             datasets=results,
-            dataset_specs=readiness_specs,
-            market_breadth_history=market_breadth_history,
-            sector_global_snapshots=sector_global_snapshots,
+            period_based=period_based,
+        )
+        market_breadth_history = _audit_market_breadth_history(
             root_dir=root,
             open_days=open_days,
+            start_day=start_day,
             end_day=end_day_r,
-            research_window_calendar_days=rl_research_window_calendar_days,
-        ),
-        # dual_storage: 指"date snapshot -> symbol 文件"的派生链路可用性证据（facts-only）。
-        "dual_storage": {
-            "adj_factor": _audit_adj_factor_dual_storage(root_dir=root, end_day=end_day_r),
-        },
-    }
+        )
+        sector_global_snapshots = _audit_global_versioned_sector_snapshots(root_dir=root, end_day=end_day_r)
+        rl_research_window_calendar_days = _resolve_rl_research_window_calendar_days(root_dir=root)
+        payload.update(
+            {
+                "macro": macro,
+                "period_based": period_based,
+                "registered_data_types": registered_data_types,
+                "market_breadth_history": market_breadth_history,
+                "sector_global_snapshots": sector_global_snapshots,
+                "rl_raw_env_facts_readiness": _build_rl_raw_env_facts_readiness(
+                    datasets=results,
+                    dataset_specs=readiness_specs,
+                    market_breadth_history=market_breadth_history,
+                    sector_global_snapshots=sector_global_snapshots,
+                    root_dir=root,
+                    open_days=open_days,
+                    end_day=end_day_r,
+                    research_window_calendar_days=rl_research_window_calendar_days,
+                ),
+                # dual_storage: 指"date snapshot -> symbol 文件"的派生链路可用性证据（facts-only）。
+                "dual_storage": {
+                    "adj_factor": _audit_adj_factor_dual_storage(root_dir=root, end_day=end_day_r),
+                },
+            }
+        )
     if write:
         _publish_latest_payload(out_path=out_path, payload=payload, end_day=end_day_r)
     return payload

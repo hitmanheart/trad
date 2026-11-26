@@ -42,10 +42,10 @@ def test_tradability_snapshot_loaders_cached(monkeypatch: pytest.MonkeyPatch, tm
     raw_root = tmp_path / "test_unified" / "raw"
 
     limit_fp = raw_root / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
-    _write_text(limit_fp, "symbol,up_limit,down_limit\n000001.SZ,11.0,9.0\n")
+    _write_text(limit_fp, f"symbol,date,up_limit,down_limit\n000001.SZ,{trade_date},11.0,9.0\n")
 
     suspend_fp = raw_root / "stock" / "suspend" / "daily" / f"{trade_date}_suspend.csv"
-    _write_text(suspend_fp, "symbol\n000001.SZ\n")
+    _write_text(suspend_fp, f"symbol,date\n000001.SZ,{trade_date}\n")
 
     # Count pd.read_csv calls to confirm caching works.
     calls: dict[str, int] = {"n": 0}
@@ -98,7 +98,7 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
     monkeypatch.setenv("TRAD_DATA_DIR", str(root_a))
     raw_a = root_a / "test_unified" / "raw"
     limit_fp_a = raw_a / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
-    _write_text(limit_fp_a, "symbol,up_limit,down_limit\n000001.SZ,11.0,9.0\n")
+    _write_text(limit_fp_a, f"symbol,date,up_limit,down_limit\n000001.SZ,{trade_date},11.0,9.0\n")
     out_a = l.load_stk_limit_snapshot(trade_date)
     assert out_a.get("000001.SZ", {}).get("up_limit") == 11.0
 
@@ -107,12 +107,34 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
     monkeypatch.setenv("TRAD_DATA_DIR", str(root_b))
     raw_b = root_b / "test_unified" / "raw"
     limit_fp_b = raw_b / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
-    _write_text(limit_fp_b, "symbol,up_limit,down_limit\n000001.SZ,12.0,8.0\n")
+    _write_text(limit_fp_b, f"symbol,date,up_limit,down_limit\n000001.SZ,{trade_date},12.0,8.0\n")
     out_b = l.load_stk_limit_snapshot(trade_date)
     assert out_b.get("000001.SZ", {}).get("up_limit") == 12.0
 
     # We read two different files across two roots => two read_csv calls.
     assert calls["n"] == 2
+
+
+def test_required_suspend_snapshot_distinguishes_empty_from_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from share.utils import tradability_snapshot_loaders as loader
+
+    monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(tmp_path))
+    day = "20261123"
+    path = tmp_path / "stock" / "suspend" / "daily" / f"{day}_suspend.csv"
+    with pytest.raises(ValueError, match=f"suspend_snapshot_unavailable:{day}"):
+        loader.load_suspend_snapshot(day, require_valid=True)
+
+    _write_text(path, "symbol,date\n")
+    assert loader.load_suspend_snapshot(day, require_valid=True) == set()
+    _write_text(path, "symbol,date\n600001.SH,20261120\n600002.SH,20261123\n")
+    with pytest.raises(ValueError, match=f"suspend_snapshot_unavailable:{day}"):
+        loader.load_suspend_snapshot(day, require_valid=True)
+    assert loader.load_suspend_snapshot(day) == set()
+
+    _write_text(path, "ts_code,trade_date\n600002.SH,2026-11-23\n")
+    assert loader.load_suspend_snapshot(day, require_valid=True) == {"600002.SH"}
 
 
 @pytest.mark.parametrize("family", ["stk_limit", "suspend"])
@@ -128,9 +150,9 @@ def test_tradability_cache_tracks_actual_file_and_does_not_leak_mutation(
     loader.clear_tradability_snapshot_loader_caches()
     path = raw_root / "stock" / family / "daily" / f"20261009_{family}.csv"
     read = loader.load_stk_limit_snapshot if family == "stk_limit" else loader.load_suspend_snapshot
-    header = "symbol,up_limit,down_limit\n" if family == "stk_limit" else "symbol\n"
-    original_row = "000001.SZ,11.0,9.0\n" if family == "stk_limit" else "000001.SZ\n"
-    revised_row = "000002.SZ,12.0,8.0\n" if family == "stk_limit" else "000002.SZ\n"
+    header = "symbol,date,up_limit,down_limit\n" if family == "stk_limit" else "symbol,date\n"
+    original_row = "000001.SZ,20261009,11.0,9.0\n" if family == "stk_limit" else "000001.SZ,20261009\n"
+    revised_row = "000002.SZ,20261009,12.0,8.0\n" if family == "stk_limit" else "000002.SZ,20261009\n"
     assert not read("20261009")
     _write_text(path, header + original_row)
     first = read("20261009")
@@ -169,9 +191,9 @@ def test_source_change_between_read_and_parse_cannot_poison_cached_content(
     monkeypatch.setattr(loader, "_resolve_raw_root", lambda: str(tmp_path))
     loader.clear_tradability_snapshot_loader_caches()
     path = tmp_path / "stock" / family / "daily" / f"20261009_{family}.csv"
-    header = "symbol,up_limit,down_limit\n" if family == "stk_limit" else "symbol\n"
-    a = header + ("000001.SZ,11.0,9.0\n" if family == "stk_limit" else "000001.SZ\n")
-    b = header + ("000002.SZ,12.0,8.0\n" if family == "stk_limit" else "000002.SZ\n")
+    header = "symbol,date,up_limit,down_limit\n" if family == "stk_limit" else "symbol,date\n"
+    a = header + ("000001.SZ,20261009,11.0,9.0\n" if family == "stk_limit" else "000001.SZ,20261009\n")
+    b = header + ("000002.SZ,20261009,12.0,8.0\n" if family == "stk_limit" else "000002.SZ,20261009\n")
     _write_text(path, a)
     pandas = _loader_pandas(loader)
     original = pandas.read_csv

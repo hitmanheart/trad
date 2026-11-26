@@ -679,6 +679,7 @@ def _build_executable_orders_from_signals(
     shared_exits = shared_seat_exits or {}
     for sym in syms:
         partial = shared_exits.get(sym)
+        p: float | None
         if partial is not None and partial.price > 0.0:
             p = partial.price
         elif frozen_price_by_symbol is not None:

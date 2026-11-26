@@ -273,7 +273,7 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         (
             "tools/run_trader_plan_export_once.py",
-            "zservices.preflight.trading_plan_briefing_service",
+            "zservices.preflight.local_data_coverage_service",
         ),
         (
             "zui/services/trading_plan_operations.py",
@@ -341,7 +341,7 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "T 轨与交易简报相邻入口，当前治理边界下暂停。"
         ),
         "tools/run_trader_plan_export_once.py": (
-            "交易计划导出 CLI 依赖 briefing 输出口径，迁移前需单独复核。"
+            "请求提交前核对显式选股快照日期，复用快照日期解析入口。"
         ),
         "zui/services/trading_plan_operations.py": (
             "交易计划 UI facade 统一解析 current fair25d 的只读机会边界产物。"

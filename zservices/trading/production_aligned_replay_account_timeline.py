@@ -28,6 +28,7 @@ from zservices.trading.named_seat_order_execution import (
     build_named_seat_execution_market_snapshot,
     build_named_seat_plan_set_digest,
     execute_named_seat_orders_at_open,
+    frozen_suspension_valuation_close,
     interpret_execution_input_identity,
 )
 
@@ -45,7 +46,7 @@ STATIC_RESEARCH_SEED_SOURCES = frozenset(
     }
 )
 ROLLING_RESEARCH_SEED_SOURCE = "production_aligned_replay.rolling_research_initial_seed_v2"
-FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS = "execution_snapshot_close_source_versioned_v3"
+FROZEN_REPLAY_ACCOUNT_VALUATION_INPUT_SEMANTICS = "execution_snapshot_close_with_confirmed_suspension_v4"
 FORMAL_ACCOUNTING_ROOT = Path("runtime_data/accounting")
 _LANE_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _RESEARCH_EPOCH_SEED_DAY_PATTERN = re.compile(r"^research_[a-z0-9_-]+?_(\d{8})_")
@@ -1527,6 +1528,8 @@ def append_prior_plan_fills_and_build_next_account_config(
         execution_market_snapshot=execution_market_snapshot,
         execution_market_snapshot_provider=execution_market_snapshot_provider,
         require_research_provenance=True,
+        require_order_limit_coverage=receipt_enabled,
+        require_consistent_suspension=(str(lane_id) == "R" and execution_market_snapshot is not None),
     ) if receipt is None else {
         "execution_semantics": receipt.get("execution_semantics"),
         "execution_input_identity": receipt.get("execution_input_identity"),
@@ -1557,11 +1560,18 @@ def append_prior_plan_fills_and_build_next_account_config(
             if _digest_payload(frozen) != receipt_input.get("market_snapshot_digest"):
                 raise ValueError("unified_a_execution_receipt_market_snapshot_mismatch")
         valuation_prices = {}
+        raw_suspended = frozen.get("suspended_symbols")
+        suspended = {str(symbol) for symbol in raw_suspended} if isinstance(raw_suspended, list) else set()
         for symbol, raw in _dict_or_empty(frozen.get("daily_by_symbol")).items():
             row = _dict_or_empty(raw)
             if row.get("suspended_without_bar"):
                 if symbol in required_symbols:
-                    raise ValueError(f"rolling_research_frozen_valuation_price_unavailable:{symbol}")
+                    prior_close = frozen_suspension_valuation_close(
+                        symbol=symbol, row=row, suspended_symbols=suspended,
+                    ) if str(lane_id) == "R" else None
+                    if prior_close is None:
+                        raise ValueError(f"rolling_research_frozen_valuation_price_unavailable:{symbol}")
+                    valuation_prices[symbol] = prior_close
                 continue
             valuation_prices[symbol] = _float_or_zero(row.get("close"))
     for fill in fills:

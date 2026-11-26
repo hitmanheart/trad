@@ -14,6 +14,7 @@ jobs:
       CI_COMPOSE: docker compose -p trad-ci-test -f docker-compose.test.yml
       CI_APP_SERVICE: app-test
       E2E_PIPELINE_ENTRY: ${{ vars.E2E_PIPELINE_ENTRY }}
+      E2E_MIN_SAMPLES: ${{ vars.E2E_MIN_SAMPLES }}
     steps:
       - uses: actions/checkout@v4
 

@@ -2268,6 +2268,8 @@ def replay_stock_selection_history_for_days(
     ):
         raise ValueError("replay_request_fingerprint_mismatch")
 
+    canonical_snapshot_root = Path("runtime_data/stock_selection_history").resolve()
+    isolated_snapshot_root = snapshot_out_dir.resolve() != canonical_snapshot_root
     if input_receipt and not _snapshot_reader_lease_held:
         if replay_unified_root is None:
             raise ValueError("replay_input_receipt_requires_unified_root")
@@ -2280,6 +2282,10 @@ def replay_stock_selection_history_for_days(
         def _write_failed_progress(reason: str) -> None:
             if progress_path is None:
                 return
+            if isolated_snapshot_root:
+                existing_progress = _load_stage_progress(progress_path)
+                if existing_progress and existing_progress.get("status") == "completed":
+                    return
             _write_stage_progress(
                 progress_path,
                 stage="replay_stock_selection_history",
@@ -2477,8 +2483,6 @@ def replay_stock_selection_history_for_days(
                     )
             return result
 
-    canonical_snapshot_root = Path("runtime_data/stock_selection_history").resolve()
-    isolated_snapshot_root = snapshot_out_dir.resolve() != canonical_snapshot_root
     if request_identity:
         if progress_path is None:
             raise ValueError("replay_request_identity_requires_progress_path")

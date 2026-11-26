@@ -27,6 +27,7 @@ from zservices.trading.named_seat_order_execution import (
 from zservices.trading.production_aligned_replay_account_timeline import (
     ROLLING_RESEARCH_SEED_SOURCE,
     _build_account_snapshot_service,
+    _seed_state_digest,
 )
 
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -85,6 +86,14 @@ def _write_snapshot(account_root: Path, day: str, seat_values: dict[str, float])
             "seats": {trader: {"cash": value, "positions": {}} for trader, value in seat_values.items()},
         },
     )
+
+
+def _bind_forward_seed(research: Path, formal: Path) -> None:
+    epoch_path = research / "accounts/A/account_epoch.json"
+    epoch = json.loads(epoch_path.read_bytes())
+    formal_seed = formal / "account_snapshot_history" / f"{epoch['seed_as_of_date']}_account_snapshot.json"
+    epoch["seed_state_digest"] = _seed_state_digest(json.loads(formal_seed.read_bytes()))
+    _write_json(epoch_path, epoch)
 
 
 def _materialize_legacy_a_cash_carry(research: Path, day: str) -> None:
@@ -490,6 +499,7 @@ def _seed_days(
     for lane, root in roots.items():
         for day, values in zip(days, lane_values[lane], strict=True):
             _write_snapshot(root, day, values)
+    _bind_forward_seed(research, formal)
     for index in range(outcome_count):
         formal_plan = formal.parent / "formal-plans" / days[index] / "trading_plan_final.json"
         _write_json(formal_plan, {
@@ -746,8 +756,10 @@ def test_forward_market_binds_actual_holding_valuation(
         market["suspended_symbols"] = ["000001.SZ"]
     _bind_f_market_receipt(formal, days[1], market)
     _bind_a_market_receipt(research, days[1], market=market)
-    account = formal if lane == "F" else research / "accounts/A"
-    for day in days:
+    a_account = research / "accounts/A"
+    outcome_account = formal if lane == "F" else a_account
+    snapshots = [(formal, days[0]), (a_account, days[0]), (outcome_account, days[1])]
+    for account, day in snapshots:
         path = account / "account_snapshot_history" / f"{day}_account_snapshot.json"
         snapshot = json.loads(path.read_text())
         snapshot["positions"] = {"000001.SZ": {
@@ -758,6 +770,7 @@ def test_forward_market_binds_actual_holding_valuation(
             "000001.SZ": 11.0 if valuation_case == "wrong_used" else 10.0,
         }}
         _write_json(path, snapshot)
+    _bind_forward_seed(research, formal)
     result = _resolve(project, research, formal)
     if valuation_case in {"correct", "shares_total", "suspended"}:
         assert result["status"] == "collecting"
@@ -1171,12 +1184,55 @@ def test_preroll_only_is_collecting_without_fake_outcome(tmp_path: Path) -> None
     seed = {trader: 50_000.0 for trader in TRADERS}
     for root in (formal, research / "accounts" / "R", research / "accounts" / "A"):
         _write_snapshot(root, "2026-01-05", seed)
+    _bind_forward_seed(research, formal)
 
     result = _resolve(project, research, formal)
 
     assert result["status"] == "collecting"
     assert result["outcome_day_count"] == 0
     assert result["technical_coverage_ratio"] is None
+
+
+def test_equal_nav_cannot_hide_changed_formal_seed(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=1,
+        lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
+    )
+    assert _resolve(project, research, formal)["technical_valid_day_count"] == 1
+    path = formal / "account_snapshot_history" / f"{days[0]}_account_snapshot.json"
+    seed = json.loads(path.read_bytes())
+    seed["seats"]["stable"]["cash"] -= 5_000.0
+    seed["seats"]["trend"]["cash"] += 5_000.0
+    _write_json(path, seed)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_formal_seed_state_mismatch"]
+    assert "metrics_by_lane" not in result
+    assert result["write_performed"] is False
+
+
+def test_equal_nav_cannot_hide_changed_a_seed(tmp_path: Path) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    days = _seed_days(
+        research=research, formal=formal, outcome_count=1,
+        lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
+    )
+    assert _resolve(project, research, formal)["technical_valid_day_count"] == 1
+    path = research / "accounts/A/account_snapshot_history" / f"{days[0]}_account_snapshot.json"
+    seed = json.loads(path.read_bytes())
+    seed["seats"]["stable"]["cash"] -= 5_000.0
+    seed["seats"]["trend"]["cash"] += 5_000.0
+    _write_json(path, seed)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["ai_forward_evaluation_a_seed_state_mismatch"]
+    assert "metrics_by_lane" not in result
+    assert result["write_performed"] is False
 
 
 def test_f_a_common_missing_snapshot_cannot_bridge_t1_plan_boundary(tmp_path: Path) -> None:
@@ -1330,7 +1386,7 @@ def test_unified_a_account_compares_team_without_fake_trader_returns(
         modified_traders={"stable"},
     )
     a_root = research / "accounts" / "A"
-    for day in days:
+    for day in days[1:]:
         path = a_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         snapshot["seats"] = {
@@ -1365,7 +1421,7 @@ def test_unified_a_account_ignores_empty_legacy_named_seat_placeholders(
         modified_traders={"stable"},
     )
     a_root = research / "accounts" / "A"
-    for day in days:
+    for day in days[1:]:
         path = a_root / "account_snapshot_history" / f"{day}_account_snapshot.json"
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         snapshot["seats"] = {

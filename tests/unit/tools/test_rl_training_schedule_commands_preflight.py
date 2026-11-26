@@ -2529,16 +2529,24 @@ def test_ensure_latest_trading_plan_input_consistency_refreshes_nonformal_plan_r
     assert generate_calls["count"] >= 1
 
 
-def test_ensure_latest_trading_plan_input_consistency_blocks_formal_plan_refresh(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("aliased_day", [False, True], ids=["canonical", "aliased_day"])
+def test_ensure_latest_trading_plan_input_consistency_blocks_formal_plan_refresh(
+    monkeypatch, tmp_path, aliased_day: bool,
+) -> None:
     from tools import run_rl_training_from_schedule as mod
 
     monkeypatch.chdir(tmp_path)
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
     plan_dir.mkdir(parents=True, exist_ok=True)
-    (plan_dir / "trading_plan_default.json").write_text(
+    (plan_dir / "trading_plan_final.json").write_text(
         json.dumps({"plan_inputs": {"default": {"candidate_pool": {"count": 1}}}}, ensure_ascii=False),
         encoding="utf-8",
     )
+    plan_root = None
+    if aliased_day:
+        plan_root = tmp_path / "research_plans"
+        plan_root.mkdir()
+        (plan_root / plan_dir.name).symlink_to(plan_dir, target_is_directory=True)
     generate_calls = {"count": 0}
     monkeypatch.setattr(
         "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
@@ -2563,6 +2571,7 @@ def test_ensure_latest_trading_plan_input_consistency_blocks_formal_plan_refresh
     out = mod._ensure_latest_trading_plan_input_consistency(
         trader_types=["stable"],
         allow_refresh=True,
+        plan_root=plan_root,
     )
 
     assert out["status"] == "blocked"

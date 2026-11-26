@@ -52,6 +52,7 @@ from zservices.trading.ai_trading_decision_fallback_compiler import (
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.named_seat_order_execution import (
     build_named_seat_execution_market_snapshot,
+    missing_execution_order_limits,
 )
 from zservices.trading.production_aligned_replay_account_timeline import (
     _unified_a_receipt_summary,
@@ -1816,7 +1817,8 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
             str(symbol) for symbol, raw in _dict_or_empty(prior_a_snapshot.get("positions")).items()
             if (_finite_float(_dict_or_empty(raw).get("shares")) or 0.0) > 0.0
         }
-        execution_symbols = sorted(set(_plan_order_symbols(a_prior_plan_root)) | holding_symbols)
+        order_symbols = set(_plan_order_symbols(a_prior_plan_root))
+        execution_symbols = sorted(order_symbols | holding_symbols)
         market_snapshot_path = _execution_market_snapshot_path(
             research_root=research,
             execution_date=day,
@@ -1836,6 +1838,11 @@ def _prepare_ai_trading_decision_shadow_day_unlocked(
                 plan_date=previous_day,
                 execution_date=day,
             )
+            missing_limits = missing_execution_order_limits(
+                order_symbols=order_symbols, market_snapshot=shared_execution_market_snapshot,
+            )
+            if missing_limits:
+                raise ValueError(f"shadow_a_execution_order_limits_missing:{day}:{','.join(missing_limits)}")
             _write_immutable_json(
                 market_snapshot_path,
                 shared_execution_market_snapshot,

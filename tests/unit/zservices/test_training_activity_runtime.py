@@ -148,8 +148,8 @@ def test_reconcile_orphan_training_progress_without_manifest_closes_failed_runti
     assert receipts[0]["payload"]["manifest_present"] is False
 
 
-@pytest.mark.parametrize("blocker", ["active_task", "training_lock"])
-def test_reconcile_orphan_training_progress_without_manifest_preserves_ambiguous_state(
+@pytest.mark.parametrize("blocker", ["active_task", "training_lock", "manifest_run_id"])
+def test_reconcile_orphan_training_progress_preserves_ambiguous_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     blocker: str,
@@ -180,6 +180,13 @@ def test_reconcile_orphan_training_progress_without_manifest_preserves_ambiguous
                 "targets": ["trend"],
                 "started_at_utc": active_started_at,
             }}}) + "\n",
+            encoding="utf-8",
+        )
+    elif blocker == "manifest_run_id":
+        manifest_dir = tmp_path / "runtime_data" / "training_runs" / "legacy_directory"
+        manifest_dir.mkdir(parents=True)
+        (manifest_dir / "manifest.json").write_text(
+            json.dumps({"run_id": run_id, "status": "completed"}),
             encoding="utf-8",
         )
     monkeypatch.setattr(

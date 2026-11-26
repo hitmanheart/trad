@@ -22,17 +22,14 @@ jobs:
         $CI_COMPOSE build "$CI_APP_SERVICE"
 
     - name: UTF-8 编码检查（容器内，唯一官方路径）
+      id: utf8_check
       run: |
         set -o pipefail
         git ls-files -z "*.py" "*.md" "*.yml" "*.yaml" "*.toml" "*.ini" "*.cfg" "*.sh" "*.txt" "*.json" \
           | $CI_COMPOSE run --rm --no-deps -T "$CI_APP_SERVICE" xargs -0 python tools/checks/check_utf8_readonly.py
 
     - name: 检查结果
-      if: failure()
+      if: failure() && steps.utf8_check.outcome == 'failure'
       run: |
-        echo "❌ 发现编码问题，请修复后重新提交"
-        echo "💡 修复方法："
-        echo "  1. 使用支持 UTF-8 的编辑器重新保存文件"
-        echo "  2. 确保编辑器设置为 UTF-8（无 BOM）"
-        echo "  3. VS Code: 右下角编码 → 通过编码重新打开 → UTF-8"
+        echo "UTF-8 检查步骤未通过，请查看该步骤日志"
         exit 1

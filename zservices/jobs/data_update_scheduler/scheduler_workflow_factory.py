@@ -307,6 +307,7 @@ class SchedulerWorkflowFactory:
             return self._create_daily_workflow_unlocked(
                 as_of_date=as_of_date,
                 workflow_id=workflow_id,
+                force=force,
             )
 
         lock = self._acquire_daily_workflow_lock()
@@ -330,6 +331,7 @@ class SchedulerWorkflowFactory:
             return self._create_daily_workflow_unlocked(
                 as_of_date=parsed_date.isoformat(),
                 workflow_id=resolved_workflow_id,
+                force=force,
                 completed_collection=completed_collection,
                 downstream_history=downstream_history,
                 retry_collection=retry_collection,
@@ -343,6 +345,7 @@ class SchedulerWorkflowFactory:
         *,
         as_of_date: str | None = None,
         workflow_id: str | None = None,
+        force: bool = False,
         completed_collection: DataUpdateTask | None = None,
         downstream_history: Mapping[str, JsonDict] | None = None,
         retry_collection: DataUpdateTask | None = None,
@@ -361,11 +364,12 @@ class SchedulerWorkflowFactory:
             if isinstance(workflow_id, str) and str(workflow_id).strip()
             else f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
         )
-        plan_generation_mode = (
-            "generate_if_missing"
-            if workflow_id.endswith("_startup_recovery") or completed_collection is not None or retry_collection is not None
-            else "force_regenerate"
+        is_recovery = (
+            workflow_id.endswith("_startup_recovery")
+            or completed_collection is not None
+            or retry_collection is not None
         )
+        plan_generation_mode = "force_regenerate" if force and not is_recovery else "generate_if_missing"
         # Keep the default daily scope explicit on the workflow task. The
         # handler already uses DAILY_UPDATE_DATA_TYPES when this field is
         # absent, but retry governance needs the original scope to prove that

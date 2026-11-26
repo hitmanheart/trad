@@ -1681,17 +1681,22 @@ def test_prepare_day_uses_isolated_r_and_a_accounts_then_publishes_outbox(
 
 
 @pytest.mark.parametrize(
-    "prior_status,receipt_exists,final_permission",
-    [("ok", False, True), ("missing", False, True), ("ok", True, True),
-     ("ok", False, False), ("ok", False, None)],
+    "prior_status,receipt_exists,final_permission,has_order_limit",
+    [("ok", False, True, True), ("ok", False, True, False),
+     ("missing", False, True, True), ("ok", True, True, True),
+     ("ok", False, False, False), ("ok", False, None, False)],
 )
 def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior_status: str, receipt_exists: bool,
-    final_permission: bool | None,
+    final_permission: bool | None, has_order_limit: bool,
 ) -> None:
     import pandas as pd
 
     project, research = _project_and_research(tmp_path)
+    calendar_path = project / "trad_data" / "unified" / "trading_calendar.csv"
+    calendar_path.parent.mkdir(parents=True)
+    calendar_path.write_text("cal_date,is_open\n20260105,1\n20260106,1\n", encoding="utf-8")
+    monkeypatch.chdir(project)
     _patch_enabled_policy(monkeypatch)
     selector, formal = project / "selector.json", project / "formal.json"
     _write_json(selector, {"as_of_date": "2026-01-06"})
@@ -1738,7 +1743,8 @@ def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
             }, index=pd.to_datetime(["2026-01-05", "2026-01-06"]))
 
     monkeypatch.setattr("zservices.trading.named_seat_order_execution.get_local_unified_data_manager", lambda: Market())
-    monkeypatch.setattr("zservices.trading.named_seat_order_execution.load_stk_limit_snapshot", lambda day: {})
+    limits = {"000002.SZ": {"up_limit": 11.0, "down_limit": 9.0}} if has_order_limit else {}
+    monkeypatch.setattr("zservices.trading.named_seat_order_execution.load_stk_limit_snapshot", lambda day: limits)
     monkeypatch.setattr("zservices.trading.named_seat_order_execution.load_suspend_snapshot", lambda day: {})
     received: list[object] = []
 
@@ -1750,6 +1756,8 @@ def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
     error = "stop_after_real_freeze" if prior_status == "ok" else "shadow_a_prior_snapshot_not_ready"
     if receipt_exists:
         error = "unified_a_execution_receipt_market_snapshot_missing"
+    elif final_permission is True and prior_status == "ok" and not has_order_limit:
+        error = "shadow_a_execution_order_limits_missing:2026-01-06:000002.SZ"
     with pytest.raises((RuntimeError, ValueError), match=error):
         svc._prepare_ai_trading_decision_shadow_day_unlocked(
             as_of_date="2026-01-06", previous_as_of_date="2026-01-05",
@@ -1762,10 +1770,14 @@ def test_prepare_freezes_order_and_positive_unchanged_holding_symbols(
         assert received == [None]
         assert read_symbols == []
     elif prior_status == "ok" and not receipt_exists:
-        frozen = json.loads(snapshot_path.read_text(encoding="utf-8"))
-        assert frozen["daily_by_symbol"].keys() == {"000001.SZ", "000002.SZ"}
         assert read_symbols == ["000001.SZ", "000002.SZ"]
-        assert received == [frozen]
+        if has_order_limit:
+            frozen = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            assert frozen["daily_by_symbol"].keys() == {"000001.SZ", "000002.SZ"}
+            assert received == [frozen]
+        else:
+            assert not snapshot_path.exists()
+            assert received == []
     else:
         assert not snapshot_path.exists()
         assert received == []

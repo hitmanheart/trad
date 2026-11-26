@@ -183,8 +183,21 @@ def test_reset_initial_export_uses_real_snapshot_date_without_account_seed_injec
     monkeypatch.chdir(tmp_path)
     snapshot_path = Path("runtime_data/stock_selection_history/2026-06-10_stock_selection_by_trader.json")
     _write_selection_snapshot(snapshot_path, as_of_date="2026-06-10")
+    old_plan = Path("reports/trader_plans/2026-06-10/trading_plan_final.json")
+    old_plan.parent.mkdir(parents=True)
+    old_plan.write_text('{"account_epoch_id":"previous"}', encoding="utf-8")
 
     scheduler = _Scheduler(allow_export=True)
+    record_export = scheduler.execute_trader_plan_export
+
+    def check_archive_before_export(task: DataUpdateTask, trace_id: str) -> bool:
+        assert not old_plan.exists()
+        archived = list(Path("runtime_data/reset_archives").glob(f"*/{old_plan.as_posix()}"))
+        assert len(archived) == 1
+        assert json.loads(archived[0].read_text(encoding="utf-8")) == {"account_epoch_id": "previous"}
+        return record_export(task, trace_id)
+
+    monkeypatch.setattr(scheduler, "execute_trader_plan_export", check_archive_before_export)
     task = DataUpdateTask(
         task_id="reset_exports_when_snapshot_ready",
         task_type=DataUpdateTaskType.TRADING_ACCOUNT_RESET,

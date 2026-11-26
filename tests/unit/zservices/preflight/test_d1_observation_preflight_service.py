@@ -522,7 +522,7 @@ def test_d1_observation_preflight_does_not_let_suspended_symbol_drag_global_late
     )
     _write_csv(
         raw_root / "stock/suspend/daily/20260228_suspend.csv",
-        pd.DataFrame([{"symbol": "000002.SZ"}]),
+        pd.DataFrame([{"symbol": "000002.SZ", "date": "20260228", "suspend_timing": ""}]),
     )
 
     out = run_d1_observation_preflight(

@@ -28,6 +28,7 @@ from zservices.trading.named_seat_order_execution import (
     _normalise_execution_market_snapshot,
     build_named_seat_execution_market_snapshot,
     execute_named_seat_orders_at_open,
+    missing_execution_order_limits,
 )
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
@@ -384,6 +385,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         if (completed.get("status") == "ok" and snapshot_service.validate_snapshot_provenance(
             snapshot=completed, as_of_date=str(execution_date), require_provenance=True,
         ) is None):
+            snapshot_service.publish_latest_snapshot(snapshot=completed)
             return {
                 "status": "ok", "plan_date": plan_date,
                 "execution_date": str(execution_date), "plan_path": plan_path.as_posix(),
@@ -421,7 +423,8 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         symbol for symbol, raw in _dict_or_empty(prior_snapshot.get("positions")).items()
         if _float_or_zero(_dict_or_empty(raw).get("shares")) > 0.0
     }
-    execution_symbols = sorted(holding_symbols | {str(row["symbol"]) for row in orders})
+    order_symbols = {str(row["symbol"]) for row in orders}
+    execution_symbols = sorted(holding_symbols | order_symbols)
     market = _normalise_execution_market_snapshot(
         _dict_or_empty(receipt.get("execution_market_snapshot")) if receipt is not None
         else build_named_seat_execution_market_snapshot(
@@ -429,6 +432,12 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         ),
         required_symbols=execution_symbols, plan_date=plan_date, execution_date=str(execution_date),
     )
+    if receipt is None:
+        missing_limits = missing_execution_order_limits(order_symbols=order_symbols, market_snapshot=market)
+        if missing_limits:
+            symbols = ",".join(missing_limits)
+            raise RuntimeError(f"formal_daily_execution_order_limits_missing:{execution_date}:{symbols}")
+
     input_identity = _build_execution_input_identity(
         market_snapshot=market,
         parsed_orders=[{**row, "source_index": index} for index, row in enumerate(orders)],

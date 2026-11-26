@@ -21,18 +21,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Copy requirements files
 COPY requirements.txt requirements-dev.txt ./
 
-# Install Python dependencies
-# First, install numpy as a base dependency
-RUN pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install numpy from mirror, trying primary..." && pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_PRIMARY_URL})
-
-# Then, install other dependencies from requirements.txt
-RUN pip install --no-cache-dir --only-binary=TA-Lib -r requirements.txt -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install from mirror, trying primary..." && pip install --no-cache-dir --only-binary=TA-Lib -r requirements.txt -i ${PIP_PRIMARY_URL})
-
-# Install dev dependencies
-RUN pip install --no-cache-dir --only-binary=TA-Lib -r requirements-dev.txt -i ${PIP_MIRROR_URL} || \
-    (echo "Failed to install dev deps from mirror, trying primary..." && pip install --no-cache-dir --only-binary=TA-Lib -r requirements-dev.txt -i ${PIP_PRIMARY_URL})
+# Resolve the already combined base and development inputs together.
+COPY constraints-reference.txt /tmp/constraints-reference.txt
+RUN pip install --no-cache-dir --only-binary=TA-Lib -c /tmp/constraints-reference.txt -r requirements-dev.txt -i $PIP_MIRROR_URL || \
+    (echo "Mirror installation failed, trying primary" && pip install --no-cache-dir --only-binary=TA-Lib -c /tmp/constraints-reference.txt -r requirements-dev.txt -i $PIP_PRIMARY_URL)
 
 # Apply the source-verified local SDK HTTP fix after all dependency installers.
 COPY tools/apply_tushare_http_status_patch.py /tmp/apply_tushare_http_status_patch.py
@@ -62,7 +54,9 @@ RUN sed -i '/zh_CN.UTF-8/s/^# //g' /etc/locale.gen && \
     locale-gen zh_CN.UTF-8 en_US.UTF-8 && \
     update-locale LANG=zh_CN.UTF-8 LC_ALL=zh_CN.UTF-8
 
-# Copy installed python packages from builder stage
+# Replace the base package directory so obsolete files and metadata cannot
+# survive an upgrade performed in the builder.
+RUN python -c 'import shutil, sysconfig; shutil.rmtree(sysconfig.get_path("purelib"))'
 COPY --from=builder /usr/local /usr/local
 # Copy project code into an image-owned release directory. The formal
 # scheduler mounts runtime state separately and never imports from that mount.

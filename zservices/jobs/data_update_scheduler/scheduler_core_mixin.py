@@ -358,7 +358,7 @@ class DataUpdateSchedulerCoreMixin:
                 "trade_executability_snapshot_gate_enabled": True,
                 "as_of_date": as_of_date,
                 "plan_output_root": "reports/trader_plans",
-                "plan_generation": {"mode": "force_regenerate"},
+                "plan_generation": {"mode": "generate_if_missing"},
                 "trader_types": list(_FORMAL_TRADER_TYPES),
                 "stock_selection_snapshot_paths": dict(snapshot_paths or {}),
                 "startup_gap_repair": True,
@@ -371,6 +371,19 @@ class DataUpdateSchedulerCoreMixin:
                     "as_of_date": as_of_date,
                     "stage": "trader_plan_export",
                     "error": str(export_task.error_message or "trader_plan_export_failed"),
+                }
+            )
+            return None
+        missing_plan_paths = [
+            path.as_posix() for path in self._startup_gap_plan_paths(as_of_date=as_of_date) if not path.is_file()
+        ]
+        if missing_plan_paths:
+            failed_days.append(
+                {
+                    "as_of_date": as_of_date,
+                    "stage": "trader_plan_export",
+                    "error": "startup_gap_plan_files_still_missing",
+                    "missing_plan_paths": missing_plan_paths,
                 }
             )
             return None
@@ -596,6 +609,7 @@ class DataUpdateSchedulerCoreMixin:
 
         self.executor = self._init_executor(self.config.max_concurrent_tasks)
         self._stock_price_worker: Future[object] | None = None
+        self._formal_export_worker: Future[object] | None = None
         self.scheduler_boot_id = uuid.uuid4().hex
         self.scheduler_started_at_utc = (
             datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -766,16 +780,20 @@ class DataUpdateSchedulerCoreMixin:
     def _process_task_queues(self):
         with self.lock:
             previous_download = self._stock_price_worker
+            previous_export = self._formal_export_worker
             # A task may be marked failed by the watchdog before its worker returns.
             tasks_to_run = get_runnable_tasks(
                 self,
                 stock_price_worker_busy=previous_download is not None and not previous_download.done(),
+                formal_export_worker_busy=previous_export is not None and not previous_export.done(),
             )
             logger.debug("可运行任务数: %s", len(tasks_to_run))
             for task in tasks_to_run:
                 worker = start_task_execution(self, task)
                 if task.task_type == DataUpdateTaskType.STOCK_PRICE:
                     self._stock_price_worker = worker
+                elif task.task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT:
+                    self._formal_export_worker = worker
 
     def _create_distribution_t_track_pre_open_adjustment_task(self, *, job_id: str) -> None:
         requested_as_of_date = date.today().isoformat()

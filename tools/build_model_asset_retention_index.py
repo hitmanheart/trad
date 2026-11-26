@@ -363,6 +363,19 @@ def _collect_replay_pointer_references(project_root: Path) -> dict[str, list[dic
     return references
 
 
+def _iter_rl_registry_manifest_paths(payload: object) -> Iterator[str]:
+    registry = payload if isinstance(payload, dict) else {}
+    incumbents = registry.get("incumbents")
+    if not isinstance(incumbents, dict):
+        return
+    for trader_type in TRADER_TYPES:
+        entry = incumbents.get(trader_type)
+        if isinstance(entry, dict):
+            manifest_path = entry.get("manifest_path")
+            if isinstance(manifest_path, str):
+                yield manifest_path
+
+
 def _iter_current_pointer_references(*, rel_pointer: str, payload: object) -> Iterator[str]:
     """Yield identity-bearing paths from current pointers without history fan-out."""
     if rel_pointer == "runtime_data/stock_selector_registry__global.json":
@@ -372,15 +385,7 @@ def _iter_current_pointer_references(*, rel_pointer: str, payload: object) -> It
         return
 
     if rel_pointer == "runtime_data/trader_rl_incumbent_registry.json":
-        registry = payload if isinstance(payload, dict) else {}
-        incumbents = registry.get("incumbents")
-        current_incumbents = incumbents if isinstance(incumbents, dict) else {}
-        for trader_type in TRADER_TYPES:
-            entry = current_incumbents.get(trader_type)
-            if isinstance(entry, dict):
-                manifest_path = entry.get("manifest_path")
-                if isinstance(manifest_path, str):
-                    yield manifest_path
+        yield from _iter_rl_registry_manifest_paths(payload)
         return
 
     if rel_pointer in {
@@ -481,6 +486,54 @@ def _expand_current_reference_closure(
             )
 
 
+def _iter_frozen_rl_registry_manifest_paths(raw_path: object, *, project_root: Path) -> Iterator[str]:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return
+    try:
+        registry_path = (project_root / _normalize_reference(raw_path, project_root=project_root)).resolve()
+        registry_path.relative_to(project_root)
+    except (OSError, RuntimeError, ValueError):
+        return
+    yield from _iter_rl_registry_manifest_paths(_read_json(registry_path))
+
+
+def _iter_policy_raw_input_paths(
+    request: dict[str, object], *, project_root: Path
+) -> Iterator[str]:
+    for key in ("account_snapshot_root", "snapshot_root"):
+        raw_path = request.get(key)
+        if isinstance(raw_path, str):
+            yield raw_path
+
+    for key in (
+        "trader_rl_serving_registry_override_path",
+        "incumbent_trader_rl_serving_registry_override_path",
+    ):
+        yield from _iter_frozen_rl_registry_manifest_paths(request.get(key), project_root=project_root)
+
+    bound_market_env = request.get("bound_market_env")
+    if not isinstance(bound_market_env, dict):
+        return
+    facts_paths: set[str] = set()
+    for side in ("incumbent", "challenger"):
+        seats = bound_market_env.get(side)
+        if not isinstance(seats, dict):
+            continue
+        for seat in TRADER_TYPES:
+            binding = seats.get(seat)
+            if not isinstance(binding, dict):
+                continue
+            symbol = binding.get("index_symbol")
+            version = binding.get("model_version_id")
+            if not all(
+                isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", value)
+                for value in (symbol, version)
+            ):
+                continue
+            facts_paths.add(f"runtime_data/market_env_daily_facts/market_env_daily_facts__{symbol}__{version}.csv")
+    yield from sorted(facts_paths)
+
+
 def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str, str]]]:
     references: dict[str, list[dict[str, str]]] = defaultdict(list)
     paths: set[Path] = set()
@@ -494,11 +547,31 @@ def _collect_manifest_references(project_root: Path) -> dict[str, list[dict[str,
         for rel_path in REFERENCE_JSON_FILES
         if (project_root / rel_path).is_file()
     )
+    for run_pattern in (
+        "runtime_data/training_runs/*",
+        "runtime_data/research/rl_training_batches/*/*/training_runs/*",
+    ):
+        paths.update(project_root.glob(f"{run_pattern}/policy_raw_compare/**/policy_raw_compare_request.json"))
     for path in sorted(paths, key=lambda item: item.as_posix()):
         payload = _read_json(path)
         if payload is None:
             continue
         source_path = _safe_rel(path, project_root)
+        if path.name == "policy_raw_compare_request.json" and isinstance(payload, dict):
+            owning_run = source_path.split("/policy_raw_compare/", 1)[0]
+            for raw_path in _iter_policy_raw_input_paths(payload, project_root=project_root):
+                rel = _normalize_reference(raw_path, project_root=project_root)
+                # Run-local inputs share the owning run's lifecycle.
+                if rel == owning_run or rel.startswith(f"{owning_run}/"):
+                    continue
+                _add_reference(
+                    references,
+                    raw_path=rel,
+                    source_path=source_path,
+                    source_type="policy_raw_compare_request",
+                    project_root=project_root,
+                )
+            continue
         for raw in _walk_reference_strings(payload):
             _add_reference(
                 references,
@@ -582,6 +655,7 @@ def _collect_training_manifest_candidate_references(
     prequential_candidates = {
         path for path in normalized_candidates if path.startswith("runtime_data/stock_selector_prequential_oos/")
     }
+    rl_candidates = {path for path in normalized_candidates if path.startswith("runtime_data/training_runs/")}
     pattern = re.compile(
         "|".join(
             re.escape(path)
@@ -618,6 +692,17 @@ def _collect_training_manifest_candidate_references(
         except (OSError, UnicodeDecodeError):
             continue
         matches = set(pattern.findall(raw_text.replace("\\\\", "/")))
+        if rl_candidates and manifest_path.parent.parent.name == "training_runs" and '"frozen_incumbent_registry_path"' in raw_text:
+            manifest = _read_json(manifest_path)
+            metadata = manifest.get("metadata") if isinstance(manifest, dict) else None
+            if isinstance(metadata, dict):
+                owning_run = _safe_rel(manifest_path.parent, project_root)
+                for raw in _iter_frozen_rl_registry_manifest_paths(
+                    metadata.get("frozen_incumbent_registry_path"), project_root=project_root,
+                ):
+                    run_dir = _normalize_reference(raw, project_root=project_root).removesuffix("/manifest.json")
+                    if run_dir in rl_candidates and run_dir != owning_run:
+                        matches.add(run_dir)
         if prequential_candidates and source_type == "research_job_candidate_reference":
             try:
                 job = json.loads(raw_text)

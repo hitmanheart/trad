@@ -6,6 +6,8 @@ x-logging-defaults: &logging_defaults
 
 services:
   app-test:
+    mem_limit: 4g
+    memswap_limit: 4g
     build:
       context: .
       dockerfile: Dockerfile
@@ -14,6 +16,7 @@ services:
       - LOG_LEVEL=DEBUG
       - PYTHONPATH=/app
       - E2E_PIPELINE_ENTRY=${E2E_PIPELINE_ENTRY:-}
+      - E2E_MIN_SAMPLES=${E2E_MIN_SAMPLES:-1}
       - TRAD_MONGO_URI=mongodb://admin:${MONGO_ROOT_PASSWORD:-testpass123}@mongo-test:27017/?authSource=admin
       - TRAD_MONGO_DB_NAME=trad_test
       - TRAD_REDIS_HOST=redis-test

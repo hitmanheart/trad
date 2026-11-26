@@ -9,6 +9,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+from pathlib import Path
 from typing import Any, TypedDict
 
 import numpy as np
@@ -16,6 +17,7 @@ import pandas as pd
 import pytest
 
 from share.contracts.model_version_contracts import RL_SECTOR_CALIBRATION_BINDING_VERSION
+from tests.unit.zservices.market_env_training_runtime_test_helpers import install_replay_raw_index_sample
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -1875,7 +1877,7 @@ def test_rl_serving_attaches_manifest_bound_market_env_without_mutating_input(mo
 
 
 def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, local_serving_calendar,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, local_serving_calendar,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.training import rl_serving_runtime as mod
@@ -1896,6 +1898,7 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
         ],
         format="%Y%m%d",
     )
+    install_replay_raw_index_sample(tmp_path, monkeypatch, pd.DatetimeIndex(dates))
     facts_path = tmp_path / "market_env_daily_facts__000001.SH__market-v1.csv"
     source = pd.DataFrame({
         "trade_date": dates,
@@ -1930,7 +1933,7 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
     ]
     price_frame = pd.DataFrame({"date": price_dates.to_numpy(), "close": 10.0}, index=price_dates)
     original_price_frame = price_frame.copy(deep=True)
-    switches = {"enable_market_env_features": True}
+    switches = {"enable_market_env_features": True, "enable_market_env_raw_facts": True}
     with freeze_replay_bound_market_env_inputs(
         registry_paths=[str(registry_path)], trader_types=["stable", "trend"],
         plan_dates=[plan_date, "2026-10-20"],
@@ -1958,7 +1961,7 @@ def test_rl_serving_reads_frozen_market_env_across_shared_model_lookbacks(
 
 
 def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, local_serving_calendar,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, local_serving_calendar,
 ) -> None:
     from zservices.market_env import daily_facts_runtime as facts
     from zservices.training import rl_serving_runtime as mod
@@ -1980,6 +1983,7 @@ def test_rl_serving_reads_frozen_market_env_when_bound_start_is_weekend(
         ],
         format="%Y%m%d",
     )
+    install_replay_raw_index_sample(tmp_path, monkeypatch, pd.DatetimeIndex(dates))
     pd.DataFrame(
         {
             "trade_date": dates,
@@ -3786,6 +3790,70 @@ def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None
             trader_type="trend",
             registry_path=registry_path,
         )
+
+
+@pytest.mark.parametrize(
+    ("registry_quantity", "manifest_quantity"),
+    [
+        ("current", "current"),
+        ("obsolete", "obsolete"),
+        (None, None),
+        ("current", "obsolete"),
+    ],
+    ids=["current", "obsolete", "missing", "registry-manifest-mismatch"],
+)
+def test_load_serving_bundle_enforces_trend_v14_quantity_signature(
+    tmp_path: Path, registry_quantity: str | None, manifest_quantity: str | None,
+) -> None:
+    from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    from share.contracts.trading_signal_contracts import BUY_QUANTITY_CONTRACT_VERSION
+    from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
+    from zservices.training import rl_serving_runtime as runtime
+
+    schema = RL_OBSERVATION_SCHEMA_VERSION_EXECUTION_QUANTITY_CANDIDATE
+    signature = {
+        "observation_schema_version": schema,
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 8,
+    }
+    quantity_key = "buy_quantity_contract_version"
+    versions = {"current": BUY_QUANTITY_CONTRACT_VERSION, "obsolete": "obsolete_quantity_contract_v0"}
+    manifest_signature = dict(signature)
+    if manifest_quantity is not None:
+        manifest_signature[quantity_key] = versions[manifest_quantity]
+    registry_signature = dict(signature)
+    if registry_quantity is not None:
+        registry_signature[quantity_key] = versions[registry_quantity]
+
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({
+        "status": "completed",
+        "metadata": {"observation_schema_version": schema, "model_compatibility_signature": manifest_signature},
+    }), encoding="utf-8")
+    registry = tmp_path / "trader_rl_incumbent_registry.json"
+    artifact_id = "trend-v14-quantity-test"
+    artifact_dir = tmp_path / "artifacts"
+    registry.write_text(json.dumps({"incumbents": {"trend": {
+        "trader_type": "trend",
+        "artifact_id": artifact_id,
+        "model_artifact_store_base_dir": str(artifact_dir),
+        "manifest_path": str(manifest),
+        "signature": registry_signature,
+    }}}), encoding="utf-8")
+
+    if registry_quantity == manifest_quantity == "current":
+        store = FileSystemModelPersistence(base_dir=artifact_dir, auto_backup=False)
+        model = {"marker": artifact_id}
+        store.save_model(model, artifact_id, {"metadata_state": "final"})
+        bundle = runtime._load_serving_bundle(trader_type="trend", registry_path=registry)
+        assert bundle["model"] == model
+        summary = bundle["signature_summary"]
+        assert isinstance(summary, dict)
+        assert summary[quantity_key] == BUY_QUANTITY_CONTRACT_VERSION
+    else:
+        with pytest.raises(runtime.TraderRlServingRuntimeError, match="signature_mismatch:buy_quantity_contract_version"):
+            runtime._load_serving_bundle(trader_type="trend", registry_path=registry)
 
 
 def test_load_serving_bundle_fail_closed_on_non_current_formal_observation_schema(tmp_path) -> None:

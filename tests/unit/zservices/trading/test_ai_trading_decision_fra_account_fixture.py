@@ -2216,3 +2216,63 @@ def test_unified_a_shadow_recovers_snapshot_written_before_enrichment(
     assert repeated["status"] == "already_advanced"
     assert _dict(repeated["execution"])["rejected_order_count"] == 1
     assert _account_file_bytes(account_root) == before
+
+
+@pytest.mark.parametrize("quantities", [(), (100,)])
+def test_a_retry_after_latest_publish_interruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, quantities: tuple[int, ...],
+) -> None:
+    account, plan, market = _prepare_a_receipt_case(tmp_path, monkeypatch, quantities=quantities)
+    last = account / "account_snapshot_last.json"
+    history = account / "account_snapshot_history/2026-01-06_account_snapshot.json"
+    ledger = account / "account_events.jsonl"
+    before_last = last.read_bytes() if last.is_file() else None
+    replace = Path.replace
+
+    def fail_last(source: Path, target: Path) -> Path:
+        if target.resolve() == last.resolve():
+            raise OSError("latest publication interrupted")
+        return replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_last)
+        with pytest.raises(OSError, match="latest publication interrupted"):
+            _advance_a_receipt_case(account, plan, market)
+    assert (last.read_bytes() if last.is_file() else None) == before_last
+    assert history.is_file()
+    before_ledger = ledger.read_bytes()
+    receipt = account_timeline.load_unified_a_execution_receipt(
+        account_root=account, plan_root=plan, plan_date="2026-01-05", execution_date="2026-01-06"
+    )
+    assert receipt is not None and receipt["fill_count"] == len(quantities)
+
+    # Retry uses the same outer account reader, then the lane resolver. The sealed
+    # selection is provided by the fixture, with the original plan and real ledger.
+    build_account_config_from_rolling_snapshot(account_root=account, as_of_date="2026-01-06", lane_id="A")
+    selection = shadow_service._selection_path(research_root=tmp_path, execution_date="2026-01-06")
+    selection.parent.mkdir(parents=True)
+    selection.write_text(json.dumps({"selection_source": "validated", "execution_allowed": True}))
+    monkeypatch.setattr(shadow_service, "_load_sealed_selection_plan_root", lambda **kwargs: plan)
+    monkeypatch.setattr(shadow_service, "_ensure_selection_for_account_advance", lambda **kwargs: None)
+    monkeypatch.setattr(
+        account_timeline, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("Completed receipt must not be matched again"),
+    )
+    args = {
+        "project_root": tmp_path,
+        "research_root": tmp_path,
+        "seed_account_root": tmp_path / "seed",
+        "lane_id": "A",
+        "as_of_date": "2026-01-06",
+        "previous_as_of_date": "2026-01-05",
+        "execution_market_snapshot": market,
+    }
+    config, step = shadow_service._ensure_lane_account_for_day(**args)
+    assert step["status"] == "advanced"
+    assert step["execution"]["appended_fill_count"] == 0
+    assert config["as_of_date"] == json.loads(last.read_bytes())["as_of_date"] == "2026-01-06"
+    assert ledger.read_bytes() == before_ledger
+    snapshots = _account_file_bytes(account)
+    _, repeated = shadow_service._ensure_lane_account_for_day(**args)
+    assert repeated["status"] == "already_advanced"
+    assert _account_file_bytes(account) == snapshots

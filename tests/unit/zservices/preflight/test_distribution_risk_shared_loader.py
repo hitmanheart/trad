@@ -43,7 +43,7 @@ def test_resolve_runtime_latest_or_history_payload_prefers_same_day_history(tmp_
     _write_json(runtime_root / "distribution_risk_fact_last.json", {"status": "latest"})
     _write_json(
         runtime_root / "distribution_risk_fact_history" / "2026-05-29__demo.json",
-        {"status": "history"},
+        {"status": "history", "as_of_date": "2026-05-29"},
     )
 
     payload, path = resolve_runtime_latest_or_history_payload(
@@ -52,13 +52,15 @@ def test_resolve_runtime_latest_or_history_payload_prefers_same_day_history(tmp_
         as_of_date="2026-05-29",
     )
 
-    assert payload == {"status": "history"}
+    assert payload == {"status": "history", "as_of_date": "2026-05-29"}
     assert str(path or "").endswith("distribution_risk_fact_history/2026-05-29__demo.json")
 
 
-def test_resolve_runtime_latest_or_history_payload_falls_back_to_latest(tmp_path: Path) -> None:
+def test_resolve_runtime_latest_or_history_payload_checks_content_date(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
-    _write_json(runtime_root / "distribution_risk_fact_last.json", {"status": "latest"})
+    latest = {"status": "latest", "as_of_date": "2026-05-28"}
+    _write_json(runtime_root / "distribution_risk_fact_last.json", latest)
+    _write_json(runtime_root / "distribution_risk_fact_history/2026-05-29__demo.json", latest)
 
     payload, path = resolve_runtime_latest_or_history_payload(
         input_root=runtime_root,
@@ -66,7 +68,13 @@ def test_resolve_runtime_latest_or_history_payload_falls_back_to_latest(tmp_path
         as_of_date="2026-05-29",
     )
 
-    assert payload == {"status": "latest"}
+    assert (payload, path) == (None, None)
+    payload, path = resolve_runtime_latest_or_history_payload(
+        input_root=runtime_root,
+        stem="distribution_risk_fact",
+        as_of_date="2026-05-28",
+    )
+    assert payload == latest
     assert str(path or "").endswith("distribution_risk_fact_last.json")
 
 

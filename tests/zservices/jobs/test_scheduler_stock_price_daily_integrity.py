@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -49,6 +49,7 @@ class _StubWebService:
         data_types: list[Any] | None = None,
         force: bool = False,
         post_process_symbol: bool = True,
+        retry_original_data_types: list[DataType] | None = None,
         check_cancelled=None,
     ) -> dict[str, Any]:
         if check_cancelled is not None:
@@ -59,6 +60,7 @@ class _StubWebService:
                 "force": bool(force),
                 "post_process_symbol": bool(post_process_symbol),
                 "data_types": data_types,
+                **({"retry_original_data_types": retry_original_data_types} if retry_original_data_types else {}),
             }
         )
         return {"date": str(date), "status": "completed", "results": [{"status": "success"}]}
@@ -131,7 +133,7 @@ def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
 
     calls: list[dict[str, object]] = []
     converted: list[str] = []
-    terminal: list[str] = []
+    attempts: list[dict[str, object]] = []
 
     def forbidden(*args: object, **kwargs: object) -> None:
         pytest.fail("standalone request invoked unrelated daily work")
@@ -152,10 +154,10 @@ def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
     monkeypatch.setattr(svc, "calendar", _StubCalendar({"2026-08-25"}), raising=False)
     monkeypatch.setattr(svc, "status_manager", SimpleNamespace(
-        start_daily_update=lambda **kwargs: "isolated",
-        record_download_attempt=lambda **kwargs: None,
-        update_daily_progress=lambda *args, **kwargs: None,
-        complete_daily_update=lambda task_id, status: terminal.append(status),
+        start_daily_update=forbidden,
+        record_download_attempt=lambda **kwargs: attempts.append(kwargs),
+        update_daily_progress=forbidden,
+        complete_daily_update=forbidden,
     ), raising=False)
     monkeypatch.setattr(svc, "facade", SimpleNamespace(service=SimpleNamespace(core=SimpleNamespace(
         download_date_snapshot=snapshot, convert_date_snapshot_to_symbol_store=convert,
@@ -196,7 +198,9 @@ def test_standalone_cyq_request_uses_real_service_without_daily_side_effects(
         "check_cancelled": task.check_timeout,
     }] * 2
     assert converted == ([] if failed else ["20260825"] * 2)
-    assert terminal == ["failed" if failed else "completed"] * 2
+    assert [(row["date"], row["data_type"], row["status"]) for row in attempts] == [
+        ("2026-08-25", DataType.CYQ_PERF, "failed" if failed else "success"),
+    ] * 2
     for section in ("stock_daily_snapshot_gap_repair", "required_open_day_snapshot_gap_repair", "quarterly_refresh"):
         assert task.metadata[section] == {"status": "skipped", "reason": "standalone_targeted_request"}
 
@@ -689,18 +693,34 @@ def test_stock_price_handler_rejects_unknown_download_mode_before_service_resolu
     assert service_resolved is False
 
 
+@pytest.fixture
+def margin_retry_clock(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    before_publish = datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return before_publish.astimezone(tz) if tz is not None else before_publish.replace(tzinfo=None)
+
+    monkeypatch.setattr(web_mod, "datetime", FixedDatetime)
+    return before_publish
+
+
 @pytest.mark.parametrize("additional_failure", [None, "adj_factor", "ths_daily"])
 def test_daily_stock_price_margin_retry_is_independent_of_other_failures(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     additional_failure: str | None,
+    margin_retry_clock: datetime,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
 
     calls: list[dict[str, Any]] = []
-    today = date.today().isoformat()
-    next_day = (date.today() + timedelta(days=1)).isoformat()
+    today = margin_retry_clock.date().isoformat()
+    next_day = (margin_retry_clock.date() + timedelta(days=1)).isoformat()
     cal = _StubCalendar(trading_days={today, next_day})
 
     class _MarginOnlyFailWebService(_StubWebService):
@@ -907,13 +927,14 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     additional_failure: str | None,
     margin_error: str,
     retry_reason: str,
+    margin_retry_clock: datetime,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
 
     calls: list[dict[str, Any]] = []
-    today = date.today().isoformat()
-    next_day = (date.today() + timedelta(days=1)).isoformat()
+    today = margin_retry_clock.date().isoformat()
+    next_day = (margin_retry_clock.date() + timedelta(days=1)).isoformat()
     cal = _StubCalendar(trading_days={today, next_day})
 
     class _MarginRetryWebService(_StubWebService):
@@ -1225,7 +1246,7 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
         _Handlers,
         "_run_daily_snapshot_repairs",
         lambda self, **kwargs: repair_calls.append(set(kwargs["selected_daily_type_values"]))
-        or bool(kwargs["day_ok"]),
+        or True,
         raising=False,
     )
     quarterly_calls: list[dict[str, object]] = []
@@ -1310,6 +1331,11 @@ def test_targeted_non_margin_retry_runs_required_post_processing(
     assert task.metadata["quarterly_refresh"] == original_quarterly_result
     assert len(calls) == 2
     assert repair_calls == [expected_retry_types] * 2
+    expected_original_types = task.metadata.get("data_collection", {}).get("retry_original_data_types")
+    if expected_original_types:
+        assert all(call["retry_original_data_types"] == [DataType(kind) for kind in expected_original_types] for call in calls)
+    else:
+        assert all("retry_original_data_types" not in call for call in calls)
     assert behavior_calls == [today, today]
     assert index_calls == [today, today]
     dc = _require_mapping(task.metadata.get("data_collection"))

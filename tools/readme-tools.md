@@ -170,11 +170,11 @@
 
 - **训练/训练验收**
   - `tools/build_model_asset_retention_index.py`
-    - 用途：只读建立模型与研究资产保留分类，是物理清理的唯一分类 SSOT；同时读取 per-run manifest 与 MarketEnv/sector 顶层训练历史，避免历史引用被误判为可清理。
+    - 用途：只读建立模型与研究资产保留分类，是物理清理的唯一分类 SSOT。索引读取训练 manifest、MarketEnv/sector 训练历史及配对 RAW 请求。配对请求引用的研究账户种子和选股快照属于历史依赖，恢复时沿原路径核对。
   - `tools/cleanup_model_assets.py`
-    - 用途：只消费上述索引；默认 dry-run，`--apply` 前现场重建索引，任何候选状态漂移即整批拒绝。
-    - 边界：不修改 registry、latest/history/manifest，不自行按年龄或文档引用判断保留。
-    - 完成标准：apply 后重新生成索引；旧引用删除后若出现级联候选，继续复用同一 dry-run/apply 流程，直至 `unreferenced_cleanup_candidate=0`。
+    - 默认 dry-run。`--apply` 现场重建索引，发现原候选已被重新分类或不再是候选时，整批拒绝。
+    - 复扫和删除之间仍可能新增引用。执行 `--apply` 时应选模型登记、训练和回放均不会写入引用的维护时段。清理仅处理逐项确认并已验证可恢复的资产。
+    - 完成后重新生成索引，核对已批准的对象与实际删除回执。级联出现的新候选重新评估，已有保留决定的对象继续保留。
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
     - 已完成 run 的 OOS 补评也复用本入口：`--oos-run-dir <run目录> --oos-evaluation-end-date <YYYY-MM-DD>` 默认只读预检，追加 `--execute-oos-recheck` 才写 run 内隔离 sidecar 并执行；不触发训练或晋级。详见 `RL_TRAINING_GOVERNANCE.md`。
@@ -353,8 +353,8 @@
     - 退役记录：2026-08-31 已物理移除一批无消费者的空旧日志/失败尝试目录，以及超过 90 天的普通回执；受保护回执、正式结构特征和活动运行入口未纳入。旧路径不再是兼容入口，不应手工恢复。
   - `tools/create_backup_v2.py`
   - `tools/backfill_trader_plans.py`
-    - 用途：用正式计划主链补齐缺失 trader plan 历史工件
-    - 关键边界：只补缺口，不覆盖既有历史计划
+    - 用途：复用计划生成器补齐隔离研究目录的历史计划，只补缺口，保留原件
+    - 写入时用 `--plan-root` 指定隔离目录。正式计划目录仅供 `--dry-run` 盘点，正式缺口由 scheduler 的现有补洞入口处理
     - 账户上下文：需要时必须显式传 `--account-snapshot-root`，不再默认回落到 `runtime_data/accounting`
   - `tools/replay_weekly_stock_selection_history.py`
     - style-fit `production_current / research_challenger / off` 三臂只允许 `research-compare` 写入隔离目录；三臂统一使用正式 selector registry 当前 4-trader mixed 快照，可选 LGBM manifest 只做与 registry current 严格一致的证明。

@@ -245,12 +245,12 @@ class Container:
             key = self._get_key(interface, name)
             interface_name = getattr(interface, "__name__", str(interface))
 
-        # 检查循环依赖
-        if key in self._resolution_stack:
-            chain = " -> ".join(self._resolution_stack)
-            raise CircularDependencyError(f"检测到循环依赖: {chain} -> {interface_name}")
-
         with self._lock:
+            # The shared stack is valid only while this thread owns the resolution lock.
+            if key in self._resolution_stack:
+                chain = " -> ".join(self._resolution_stack)
+                raise CircularDependencyError(f"检测到循环依赖: {chain} -> {interface_name}")
+
             # 检查注册
             if key not in self._registrations:
                 # 对于字符串类型，尝试直接查找

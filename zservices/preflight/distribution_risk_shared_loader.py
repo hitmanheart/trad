@@ -93,14 +93,21 @@ def resolve_runtime_latest_or_history_payload(
     last_path = input_root / f"{stem}_last.json"
     hist_dir = input_root / f"{stem}_history"
     target_date = normalize_iso_date(as_of_date)
+
+    def matches_date(payload: JsonObject) -> bool:
+        if not target_date:
+            return True
+        source_day = normalize_iso_date(payload.get("source_trade_date"))
+        return normalize_iso_date(payload.get("as_of_date")) == target_date and source_day in ("", target_date)
+
     if target_date and hist_dir.exists():
-        candidates = sorted(hist_dir.glob(f"{target_date}__*.json"))
-        if candidates:
-            payload = try_read_json(candidates[-1])
-            if isinstance(payload, dict):
-                return payload, candidates[-1].as_posix()
+        candidates = sorted(hist_dir.glob(f"{target_date}_*.json"))
+        for candidate in reversed(candidates):
+            payload = try_read_json(candidate)
+            if payload is not None and matches_date(payload):
+                return payload, candidate.as_posix()
     payload = try_read_json(last_path)
-    if isinstance(payload, dict):
+    if payload is not None and matches_date(payload):
         return payload, last_path.as_posix()
     return None, None
 

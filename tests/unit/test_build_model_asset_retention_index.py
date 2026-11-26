@@ -87,6 +87,128 @@ def test_candidate_references_match_overlapping_candidates_and_ignore_replay_sel
     assert replay_root not in references
 
 
+def test_build_index_protects_inputs_referenced_only_by_paired_raw_requests(tmp_path: Path) -> None:
+    account_root = "runtime_data/research_accounts/old_account"
+    selector_root = "runtime_data/research_current_selector_snapshots/old_selector"
+    formal_run = "runtime_data/training_runs/old_formal_run"
+    requests = {
+        f"{formal_run}/policy_raw_compare/recheck/policy_raw_compare_request.json": {
+            "account_snapshot_root": f"/app/{account_root}",
+            "snapshot_root": f"{formal_run}/policy_raw_compare/local_snapshots",
+        },
+        "runtime_data/research/rl_training_batches/batch/trend/training_runs/run/"
+        "policy_raw_compare/policy_raw_compare_request.json": {
+            "snapshot_root": f"{selector_root}/selection_job",
+        },
+    }
+    for path, payload in requests.items():
+        _write_json(tmp_path / path, payload)
+
+    for root in (account_root, selector_root, formal_run):
+        directory = tmp_path / root
+        directory.mkdir(parents=True, exist_ok=True)
+        os.utime(directory, (1, 1))
+        for index in range(3):
+            (directory.parent / f"newer_{index}").mkdir()
+
+    families = build_index(tmp_path)["families"]
+    for family, path, request_path in zip(
+        ("research_accounts", "research_selector_snapshots"), (account_root, selector_root), requests, strict=True,
+    ):
+        asset = next(row for row in families[family]["assets"] if row["path"] == path)
+        assert asset["status"] == "historical_reference_rebuildable"
+        assert asset["references"] == [{"source_path": request_path, "source_type": "policy_raw_compare_request"}]
+
+    run = next(row for row in families["rl_training_runs"]["assets"] if row["path"] == formal_run)
+    assert run["status"] == "unreferenced_cleanup_candidate"
+
+
+def test_build_index_keeps_exact_market_env_facts_from_paired_raw_request(tmp_path: Path) -> None:
+    request_path = (
+        "runtime_data/training_runs/rl_trend_owner/policy_raw_compare/recheck/policy_raw_compare_request.json"
+    )
+    binding = {"index_symbol": "000001.SH", "model_version_id": "old_version"}
+    _write_json(tmp_path / request_path, {"bound_market_env": {
+        "incumbent": {"trend": binding},
+        "challenger": {"trend": binding, "stable": {"status": "disabled"}},
+    }})
+
+    facts_dir = tmp_path / "runtime_data/market_env_daily_facts"
+    facts_dir.mkdir(parents=True)
+    referenced = "market_env_daily_facts__000001.SH__old_version.csv"
+    unreferenced = "market_env_daily_facts__000300.SH__old_version.csv"
+    for name in (referenced, unreferenced, *(f"newer_{index}.csv" for index in range(8))):
+        (facts_dir / name).write_text("trade_date\n20260105\n", encoding="utf-8")
+    for name in (referenced, unreferenced):
+        os.utime(facts_dir / name, (1, 1))
+
+    assets = build_index(tmp_path)["families"]["market_env_daily_facts"]["assets"]
+    indexed = {Path(row["path"]).name: row for row in assets}
+    assert indexed[referenced]["status"] == "historical_reference_rebuildable"
+    assert indexed[referenced]["references"] == [
+        {"source_path": request_path, "source_type": "policy_raw_compare_request"}
+    ]
+    assert indexed[unreferenced]["status"] == "unreferenced_cleanup_candidate"
+
+
+def test_build_index_follows_paired_raw_registries_after_current_pointer_moves(
+    tmp_path: Path,
+) -> None:
+    run_root = "runtime_data/training_runs"
+    owner = f"{run_root}/rl_trend_owner"
+    challenger = f"{run_root}/rl_trend_challenger"
+    incumbent = f"{run_root}/rl_trend_incumbent"
+    unrelated = f"{run_root}/rl_trend_unrelated"
+    sidecar = f"{owner}/policy_raw_compare"
+    request = f"{sidecar}/policy_raw_compare_request.json"
+    challenger_registry = f"{sidecar}/challenger.json"
+    incumbent_registry = f"{sidecar}/incumbent.json"
+    _write_json(
+        tmp_path / challenger_registry,
+        {"incumbents": {
+            "trend": {"manifest_path": f"{owner}/manifest.json"},
+            "stable": {"manifest_path": f"{challenger}/manifest.json"},
+        }},
+    )
+    _write_json(
+        tmp_path / incumbent_registry,
+        {"incumbents": {"trend": {"manifest_path": f"/app/{incumbent}/manifest.json"}}},
+    )
+    _write_json(
+        tmp_path / sidecar / "unreferenced.json",
+        {"incumbents": {"trend": {"manifest_path": f"{unrelated}/manifest.json"}}},
+    )
+    for run in (owner, challenger, incumbent, unrelated):
+        _write_json(tmp_path / run / "manifest.json", {"status": "ready"})
+        os.utime(tmp_path / run, (1, 1))
+    current = f"{run_root}/rl_trend_current"
+    for run in (current, f"{run_root}/rl_trend_newer_a", f"{run_root}/rl_trend_newer_b"):
+        (tmp_path / run).mkdir()
+    _write_json(
+        tmp_path / "runtime_data/trader_rl_incumbent_registry.json",
+        {"incumbents": {"trend": {"manifest_path": f"{current}/manifest.json"}}},
+    )
+    _write_json(
+        tmp_path / request,
+        {
+            "trader_rl_serving_registry_override_path": challenger_registry,
+            "incumbent_trader_rl_serving_registry_override_path": f"/app/{incumbent_registry}",
+        },
+    )
+
+    assets = build_index(tmp_path)["families"]["rl_training_runs"]["assets"]
+    by_path = {asset["path"]: asset for asset in assets}
+    for run in (incumbent, challenger):
+        assert by_path[run]["status"] == "historical_reference_rebuildable"
+        assert {
+            "source_path": request,
+            "source_type": "policy_raw_compare_request",
+        } in by_path[run]["references"]
+    assert by_path[current]["status"] == "current_protected_reference"
+    for run in (owner, unrelated):
+        assert by_path[run]["status"] == "unreferenced_cleanup_candidate"
+
+
 def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Path) -> None:
     current_lgbm = tmp_path / "models" / "stock_selection_lgbm_ranker" / "stable__current.pkl"
     promotion_lgbm = tmp_path / "models" / "stock_selection_lgbm_ranker" / "stable__promotion.pkl"
@@ -531,6 +653,29 @@ def test_build_index_reverse_checks_cleanup_candidates_against_training_manifest
 
     assert status_by_name[referenced.name] == "historical_reference_rebuildable"
     assert status_by_name[unreferenced.name] == "unreferenced_cleanup_candidate"
+
+
+def test_build_index_protects_frozen_incumbents_before_a_sidecar_exists(tmp_path: Path) -> None:
+    runs = tmp_path / "runtime_data" / "training_runs"
+    protected = runs / "rl_explorer_prior"
+    unrelated = runs / "rl_explorer_unrelated"
+    batch = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    frozen = batch / "run_incumbent_registry_snapshot.json"
+    source = runs / "rl_opportunistic_owner" / "manifest.json"
+    _write_json(source, {"metadata": {"frozen_incumbent_registry_path": frozen.relative_to(tmp_path).as_posix()}})
+    _write_json(frozen, {"incumbents": {"explorer": {"manifest_path": "/app/runtime_data/training_runs/rl_explorer_prior/manifest.json"}}})
+    _write_json(batch / "unused_registry.json", {"incumbents": {"explorer": {"manifest_path": str(unrelated / "manifest.json")}}})
+    for path in (protected, unrelated):
+        _write_json(path / "manifest.json", {"status": "completed"})
+        os.utime(path, (1000, 1000))
+    for index in range(30):
+        (runs / f"rl_explorer_newer_{index}").mkdir()
+
+    rows = {row["path"]: row for row in build_index(tmp_path)["families"]["rl_training_runs"]["assets"]}
+    row = rows[protected.relative_to(tmp_path).as_posix()]
+    assert row["status"] == "historical_reference_rebuildable"
+    assert {"source_path": source.relative_to(tmp_path).as_posix(), "source_type": "training_manifest_candidate_reference"} in row["references"]
+    assert rows[unrelated.relative_to(tmp_path).as_posix()]["status"] == "unreferenced_cleanup_candidate"
 
 
 def test_build_index_reverse_checks_replay_history_and_research_jobs(tmp_path: Path) -> None:

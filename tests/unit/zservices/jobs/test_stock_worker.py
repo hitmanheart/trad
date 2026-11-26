@@ -1,6 +1,6 @@
 """文件路径：tests/unit/zservices/jobs/test_stock_worker.py
 文件名：test_stock_worker.py
-文件职责：验证股票价格任务在超时 worker 实际退出前不启动下一次写入。
+文件职责：验证行情下载与正式计划导出在工作线程退出前不重复派发。
 """
 
 from collections import deque
@@ -20,12 +20,19 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, T
 
 
 @pytest.mark.parametrize("arrives_with_first", [True, False])
-def test_wait_for_download_worker_even_after_timeout(arrives_with_first):
+@pytest.mark.parametrize(
+    ("task_type", "worker_name"),
+    [
+        (DataUpdateTaskType.STOCK_PRICE, "_stock_price_worker"),
+        (DataUpdateTaskType.TRADER_PLAN_EXPORT, "_formal_export_worker"),
+    ],
+)
+def test_wait_for_writer_worker_even_after_timeout(arrives_with_first, task_type, worker_name):
     def task(task_id, task_type):
         return DataUpdateTask(task_id=task_id, task_type=task_type, priority=TaskPriority.HIGH)
 
-    first = task("history", DataUpdateTaskType.STOCK_PRICE)
-    daily = task("daily", DataUpdateTaskType.STOCK_PRICE)
+    first = task("first", task_type)
+    daily = task("daily", task_type)
     read = task("unrelated", DataUpdateTaskType.NEWS_DATA)
     first_started = Event()
     release_first = Event()
@@ -50,7 +57,7 @@ def test_wait_for_download_worker_even_after_timeout(arrives_with_first):
     ), patch.object(runner, "write_alert_fact"):
         scheduler = SimpleNamespace(
             TaskStatus=TaskStatus, lock=Lock(), executor=executor,
-            _stock_price_worker=None, task_queues={TaskPriority.HIGH: queue},
+            _stock_price_worker=None, _formal_export_worker=None, task_queues={TaskPriority.HIGH: queue},
             config=SimpleNamespace(max_concurrent_tasks=3, task_timeout=60, enable_retry=False),
             get_task_handler=lambda _type: handler, persist_task_history=lambda _task: None,
             running_tasks={}, completed_tasks={}, task_callbacks={}, pending_workflow_tasks={},
@@ -73,11 +80,12 @@ def test_wait_for_download_worker_even_after_timeout(arrives_with_first):
             assert daily.status == TaskStatus.PENDING and list(queue) == [daily]
             assert not daily_started.is_set()
             release_first.set()
-            scheduler._stock_price_worker.result(timeout=2)
+            getattr(scheduler, worker_name).result(timeout=2)
             dispatch(scheduler)
             assert daily_started.wait(2)
-            scheduler._stock_price_worker.result(timeout=2)
+            getattr(scheduler, worker_name).result(timeout=2)
             assert daily.status == TaskStatus.COMPLETED
+            assert daily.retry_count == 0
             assert calls.count(daily.task_id) == 1
         finally:
             release_first.set()

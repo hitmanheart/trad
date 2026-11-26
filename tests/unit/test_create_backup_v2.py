@@ -387,6 +387,59 @@ def test_include_key_models_enables_dotenv_implicitly(tmp_path: Path) -> None:
     assert tool.include_dotenv is True
 
 
+@pytest.mark.parametrize(
+    ("uses_constraint", "tracks_constraint"), [(True, False), (True, True), (False, False)],
+)
+def test_code_backup_reports_missing_docker_constraint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uses_constraint: bool, tracks_constraint: bool,
+) -> None:
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text(
+        "FROM python:3.11\n"
+        + ("COPY constraints-reference.txt /tmp/constraints-reference.txt\n" if uses_constraint else ""),
+        encoding="utf-8",
+    )
+    constraint = tmp_path / "constraints-reference.txt"
+    constraint.write_bytes(b"numpy==1.26.4\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    tracked = [dockerfile.name, constraint.name] if tracks_constraint else [dockerfile.name]
+    subprocess.run(["git", "add", "--", *tracked], cwd=tmp_path, check=True)
+    monkeypatch.setattr(create_backup_v2, "__file__", str(tmp_path / "tools" / "create_backup_v2.py"))
+    monkeypatch.setattr(sys, "argv", ["create_backup_v2.py", "--code-only", "--auto"])
+
+    missing = uses_constraint and not tracks_constraint
+    assert create_backup_v2.main() == (2 if missing else 0)
+    (backup,) = (tmp_path / "backups").glob("*.zip")
+    with zipfile.ZipFile(backup) as archive:
+        manifest = json.loads(archive.read("BACKUP_MANIFEST.json"))
+        assert manifest["backup_status"] == ("incomplete" if missing else "complete")
+        assert manifest["missing_code_rebuild_files"] == ([constraint.name] if missing else [])
+        assert archive.read(dockerfile.name) == dockerfile.read_bytes()
+        if tracks_constraint:
+            archived = archive.read(constraint.name)
+            assert archived == constraint.read_bytes()
+            assert manifest["file_checksums"][constraint.name] == hashlib.sha256(archived).hexdigest()
+        else:
+            assert constraint.name not in archive.namelist()
+
+
+def test_get_git_tracked_files_does_not_scan_status_when_all_paths_exist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracked = tmp_path / "README.md"
+    tracked.write_text("demo\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "--", tracked.name], cwd=tmp_path, check=True)
+    tool = ProjectBackupV2(str(tmp_path))
+
+    def _unexpected_status() -> dict[str, str]:
+        pytest.fail("Git status is needed only to explain a missing tracked file")
+
+    monkeypatch.setattr(tool, "_get_porcelain_status", _unexpected_status)
+
+    assert tool._get_git_tracked_files() == [tracked]
+
+
 def test_get_git_tracked_files_skips_paths_marked_deleted_in_git_status(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

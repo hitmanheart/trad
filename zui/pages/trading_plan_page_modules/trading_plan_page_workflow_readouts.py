@@ -1166,13 +1166,13 @@ def _build_same_day_workflow_plan_compare_readout(
         if not symbol:
             continue
         covered_symbols.add(symbol)
-        key = ("下调持仓", symbol)
+        key = ("下调目标仓位", symbol)
         seen_keys.add(key)
         before = _to_float_or_none(row.get("before_target_position"))
         after = _to_float_or_none(row.get("after_target_position"))
         diff_rows.append(
             {
-                "变化类型": "下调持仓",
+                "变化类型": "下调目标仓位",
                 "symbol": symbol,
                 "调整前目标仓位": before,
                 "调整后目标仓位": after,

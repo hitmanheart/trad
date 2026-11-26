@@ -10,6 +10,7 @@
 
 - 组合根：只有 `bootstrap_app_services.py` 可跨层注册应用服务；它只装配，不包含业务规则。
 - 默认应用服务：通过类型接口从主容器解析，并由注册 scope 决定生命周期。
+- 主容器在同一把可重入锁内判断循环依赖并创建服务。并发获取同一 singleton 时，先完成创建，再向后续调用返回同一实例。构造过程内的循环依赖仍明确报错。
 - 版本化服务：调用方必须显式提供版本或路径，使用 provider/factory 创建 transient 实例；不得污染默认 singleton 的模型、配置或缓存。
 - 技术对象工厂：`BaseFactory` / `SingletonFactory` 只管理技术对象，不成为业务服务的第二生命周期 SSOT。
 - `ServiceGovernanceFactory` 只管理已登记的治理 adapter/registry；不得扩展为通用应用服务定位器。
@@ -102,6 +103,7 @@
 - Catalog/Integrity adapter 生命周期（P10）：组合根创建 `CatalogService` 与 `DataIntegrityService` 并显式传给对应 zservices adapter；adapter 不得在构造时自行创建底层服务。两个 adapter 仍随各自 container key 使用 singleton scope，且不改变目录扫描、完整性检查、错误降级或报告字段。Catalog 底层导入不可用时组合根保留现有 `None` 注册降级；本批不扫描目录、不执行完整性检查。回滚只恢复组合根到 adapter 的构造参数接线。
 - UI shared-resource 生命周期（P11）：`zui.services.shared_resources` 的 Catalog、Gap 与默认下载服务只能从 DI container 或对应 compatibility facade 取得，不得因 UI cache miss 新建第二实例。`CatalogUIDataService` 继续是 `streamlit` cache 内的展示读模型，显式接收 Catalog 服务且不主动扫描目录。未完成组合根初始化时应明确失败；本批不渲染 UI、不执行下载或目录扫描。回滚只恢复 UI provider 接线。
 - Catalog 主读口按 `CatalogSnapshot` 的 `total_files`、`total_size`、`created_at` 和条目 `modified_time` 生成既有 UI 摘要。底层目录服务兼容回退仍读旧快照的摘要和 `mtime`。两者沿用同一展示字段，只有显式刷新才允许扫描。
+- `zservices.adapters` 的公开导入名按需加载各自的实现模块。组合根解析目录服务时，独立的验证缓存适配器导入失败不会触发目录服务的兼容回退。
 - `ZServicesRegistration` shim（deprecated/retained）：正式 bootstrap 直接调用 `bootstrap_app_services.register_zservices_adapters`。旧 `zservices/bootstrap/service_registration.py` 仅作兼容转发。Docker 隔离验证正式装配无需旧入口。仓外调用核实后，可同步收口旧路径和专项 inventory 条目。
 - P12a locator 收敛：`StockSelector`、`MarketStateProvider` 与 `DataLoaderImpl` 不得自行解析 Container。正式 scheduler 选股显式传入既有 `market_env_judge`；Team Gate compare 与未注入的兼容入口保持 `None -> neutral/no_data`，不得隐式回填默认模型。`DataLoaderImpl` 未注入 cache manager 时保持无缓存降级，不得自行注册或解析。`zapi/endpoints/evolution.py` 的 DB adapter provider 在 `zapi.main` 调用注册函数时配置；endpoint 只消费该 provider，未配置时明确返回 500。回滚仅恢复 API provider 接线，不修改交易、数据或模型产物。
 - P13 运行时 locator 收敛：`BackgroundServiceManager` 与 `UnifiedQueueProcessor` 的唯一应用所有者是组合根。组合根只登记 lazy singleton；Web UI 在完成 bootstrap 后显式解析并传入启动逻辑。两个 zservices 模块中的兼容 resolver 只允许优先返回显式参数、owner 属性或组合根已配置 provider，禁止自行读取容器、注册或构造。Web UI 的后台服务只读 facade 由 `web_ui.initialize_web_di()` 显式配置，不再调用 zservices resolver；队列处理器由组合根以独立 `EventQueue` 创建，只有 Web UI 启动 worker，scheduler 不启动该 worker。退出条件是外部兼容 import surface 停用；回滚仅撤销这两个 provider/facade 接线，不影响 scheduler request、数据文件、模型或交易产物。

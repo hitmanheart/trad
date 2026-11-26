@@ -34,6 +34,7 @@ from zservices.trading.named_seat_order_execution import (
     NAMED_SEAT_EXECUTION_SEMANTICS,
     _normalise_execution_market_snapshot,
     execute_named_seat_orders_at_open,
+    frozen_suspension_valuation_close,
 )
 from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
@@ -1237,6 +1238,7 @@ def _build_official_order_based_paper_replay(
     required_preroll_plan_day: str = "",
     initial_account_snapshot: Mapping[str, object] | None = None,
     frozen_execution_market_snapshots: Mapping[str, Mapping[str, object]] | None = None,
+    allow_frozen_suspension_valuation: bool = False,
 ) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
@@ -1414,6 +1416,7 @@ def _build_official_order_based_paper_replay(
                 raise ValueError(f"official_order_replay_plan_day_missing:{day}")
             frozen_market = _normalise_execution_market_snapshot(
                 frozen_raw, required_symbols=[], plan_date=plan_day, execution_date=str(day),
+                require_consistent_suspension=allow_frozen_suspension_valuation,
             )
         if orders_rows:
             if not plan_day:
@@ -1498,14 +1501,24 @@ def _build_official_order_based_paper_replay(
 
         close_value = 0.0
         position_snapshot: dict[str, float] = {}
+        frozen_daily = _dict_or_empty(frozen_market.get("daily_by_symbol")) if frozen_market is not None else {}
+        frozen_suspended = (
+            {str(symbol) for symbol in _list_or_empty(frozen_market.get("suspended_symbols"))}
+            if frozen_market is not None and allow_frozen_suspension_valuation
+            else set()
+        )
         for symbol, qty in sorted(positions.items()):
             if qty <= 0.0:
                 continue
             if frozen_market is not None:
-                context = _dict_or_empty(_dict_or_empty(frozen_market.get("daily_by_symbol")).get(symbol))
-                if not context or context.get("suspended_without_bar"):
+                context = _dict_or_empty(frozen_daily.get(symbol))
+                px = (
+                    frozen_suspension_valuation_close(symbol=symbol, row=context, suspended_symbols=frozen_suspended)
+                    if context.get("suspended_without_bar")
+                    else _float_or_none(context.get("close"))
+                )
+                if px is None:
                     raise ValueError(f"official_order_replay_frozen_valuation_price_unavailable:{symbol}:{day}")
-                px = float(_float_or_none(context.get("close")) or 0.0)
                 position_snapshot[symbol] = float(qty)
                 close_value += float(qty) * px
                 continue

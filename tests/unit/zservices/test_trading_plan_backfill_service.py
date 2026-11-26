@@ -3,7 +3,7 @@
 文件名：test_trading_plan_backfill_service.py
 文件职责：
 - 回归保护：缺失 trader plan 的补链服务只补缺口，不覆盖既有历史计划；
-- 验证 scheduler/offline_eval 复用的正式补链服务口径稳定。
+- 验证研究补算与正式目录只读盘点的边界。
 """
 
 from __future__ import annotations
@@ -14,6 +14,61 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+
+@pytest.mark.parametrize("target_kind", ["root", "root_alias", "date_alias"])
+def test_backfill_refuses_formal_write_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target_kind: str,
+) -> None:
+    from zservices.trading import trading_plan_backfill_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    formal_root = tmp_path / "reports" / "trader_plans"
+    day = "2026-01-08"
+    formal_root.mkdir(parents=True)
+    plan_root = formal_root
+    if target_kind == "root_alias":
+        plan_root = tmp_path / "alias"
+        plan_root.symlink_to(formal_root, target_is_directory=True)
+    elif target_kind == "date_alias":
+        plan_root = tmp_path / "research"
+        plan_root.mkdir()
+        (plan_root / day).symlink_to(formal_root / day, target_is_directory=True)
+    monkeypatch.setattr(
+        svc, "get_calendar_service",
+        lambda: SimpleNamespace(get_trading_days=lambda **_: SimpleNamespace(trading_days=[day])),
+    )
+
+    with pytest.raises(ValueError, match="formal_plan_backfill_requires_scheduler"):
+        svc.backfill_missing_trader_plans(
+            plan_root=str(plan_root), snapshot_root="snapshots", account_snapshot_root=None,
+            start_date=day, end_date=day, horizon_trading_days=1, dry_run=False,
+        )
+    assert not (formal_root / day).exists()
+
+
+def test_backfill_formal_dry_run_does_not_create_missing_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading import trading_plan_backfill_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    day = "2026-01-08"
+    formal_root = Path("reports/trader_plans")
+    monkeypatch.setattr(
+        svc, "get_calendar_service",
+        lambda: SimpleNamespace(get_trading_days=lambda **_: SimpleNamespace(trading_days=[day])),
+    )
+
+    result = svc.backfill_missing_trader_plans(
+        plan_root=str(formal_root), snapshot_root="snapshots", account_snapshot_root=None,
+        start_date=day, end_date=day, horizon_trading_days=1, trader_types=["stable"], dry_run=True,
+    )
+    assert result.missing_files_total == 1
+    assert result.days_with_missing_snapshot == 1
+    assert not formal_root.exists()
 
 
 @pytest.mark.parametrize("with_replay_config", [False, True])

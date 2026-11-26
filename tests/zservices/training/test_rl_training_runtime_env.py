@@ -593,7 +593,7 @@ def test_frozen_training_tradability_survives_live_source_change_and_episode_res
     frame = build_env_market_frame(close=[10.0] * 60)
     snapshots = build_training_tradability_snapshots(symbol_maps=[{"000001.SZ": frame}])
     for day in ("20250121", "20250122"):
-        (suspend_dir / f"{day}_suspend.csv").write_text("ts_code\n000001.SZ\n", encoding="utf-8")
+        (suspend_dir / f"{day}_suspend.csv").write_text(f"ts_code,trade_date\n000001.SZ,{day}\n", encoding="utf-8")
         assert loaders.load_suspend_snapshot(day) == {"000001.SZ"}
     env = build_single_symbol_env(
         frame, action_space_family="continuous_target_position",
@@ -762,8 +762,8 @@ def test_training_tradability_producer_identity_tracks_only_date_relevant_source
     suspend_dir.mkdir(parents=True)
     limit_dir.mkdir(parents=True)
     suspend_path, limit_path = suspend_dir / "20250121_suspend.csv", limit_dir / "20250121_stk_limit.csv"
-    suspend_path.write_text("ts_code\n999999.SZ\n", encoding="utf-8")
-    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,11,9\n999999.SZ,22,18\n", encoding="utf-8")
+    suspend_path.write_text("ts_code,trade_date\n999999.SZ,20250121\n", encoding="utf-8")
+    limit_path.write_text("symbol,date,up_limit,down_limit\n000001.SZ,20250121,11,9\n999999.SZ,20250121,22,18\n", encoding="utf-8")
     frames = {
         "000001.SZ": pd.DataFrame({"date": pd.to_datetime(["2025-01-21"])}),
         "000002.SZ": pd.DataFrame({"date": pd.to_datetime(["2025-01-22"])}),
@@ -781,13 +781,16 @@ def test_training_tradability_producer_identity_tracks_only_date_relevant_source
     assert validate_training_tradability_identity(identity) == identity
     assert build_training_tradability_snapshots(symbol_maps=[frames]) == baseline
     assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) == identity
-    suspend_path.write_text("ts_code\n000002.SZ\n888888.SZ\n", encoding="utf-8")
-    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,11,9\n000002.SZ,99,1\n888888.SZ,3,1\n", encoding="utf-8")
+    suspend_path.write_text("ts_code,trade_date\n000002.SZ,20250121\n888888.SZ,20250121\n", encoding="utf-8")
+    limit_path.write_text(
+        "symbol,date,up_limit,down_limit\n000001.SZ,20250121,11,9\n000002.SZ,20250121,99,1\n888888.SZ,20250121,3,1\n",
+        encoding="utf-8",
+    )
     assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) == identity
-    suspend_path.write_text("ts_code\n000001.SZ\n", encoding="utf-8")
+    suspend_path.write_text("ts_code,trade_date\n000001.SZ,20250121\n", encoding="utf-8")
     assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) != identity
-    suspend_path.write_text("ts_code\n", encoding="utf-8")
-    limit_path.write_text("ts_code,up_limit,down_limit\n000001.SZ,12,9\n", encoding="utf-8")
+    suspend_path.write_text("ts_code,trade_date\n", encoding="utf-8")
+    limit_path.write_text("symbol,date,up_limit,down_limit\n000001.SZ,20250121,12,9\n", encoding="utf-8")
     assert build_training_tradability_identity(build_training_tradability_snapshots(symbol_maps=[frames])) != identity
 
 

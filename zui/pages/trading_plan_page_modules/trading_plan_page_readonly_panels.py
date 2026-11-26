@@ -902,7 +902,7 @@ def render_distribution_plan_adjustment_summary(
     if not bool(readout.get("available")):
         return
     st.markdown("### 🔁 盘前修订差异（T轨，只读）")
-    st.caption("这里只显示当天真正发生过的盘前修订；没有修订留痕，不代表当天计划有问题。")
+    st.caption("这里显示当天的计划修订记录。实际买卖以执行订单和成交记录为准。")
 
     col1, col2, col3, col4 = st.columns(4)
     with col1:
@@ -912,7 +912,7 @@ def render_distribution_plan_adjustment_summary(
     with col3:
         st.metric("新买阻断数", _int_or_zero(readout.get("blocked_count")))
     with col4:
-        st.metric("持仓下调数", _int_or_zero(readout.get("reduced_held_count")))
+        st.metric("目标仓位下调数", _int_or_zero(readout.get("reduced_held_count")))
 
     st.caption(f"生成时间：{readout.get('generated_at') or '生成时间缺失'}")
     st.caption(f"原因摘要：{readout.get('status_reason') or '无'}")
@@ -936,7 +936,7 @@ def render_distribution_plan_adjustment_summary(
         st.markdown("#### 被阻断的新买票")
         st.dataframe(blocked_rows, width="stretch")
     if reduced_rows:
-        st.markdown("#### 被下调的持仓票")
+        st.markdown("#### 目标仓位下调的持仓票")
         st.dataframe(reduced_rows, width="stretch")
     removed_order_symbols = _list_or_empty(readout.get("removed_order_symbols"))
     if removed_order_symbols:

@@ -12,6 +12,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, TypeGuard, get_type_hints
 
+import pytest
+
 from zservices.preflight.distribution_risk_fact_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
@@ -258,7 +260,7 @@ def test_generate_distribution_risk_fact_report_blends_dragon_tiger_and_market_c
         encoding="utf-8",
     )
     _write_json(
-        runtime_root / "market_breadth_daily_last.json",
+        runtime_root / "market_breadth_daily_history" / "2026-05-29_sample_market_breadth_daily.json",
         {
             "as_of_date": "2026-05-29",
             "breadth": 0.24,
@@ -267,7 +269,7 @@ def test_generate_distribution_risk_fact_report_blends_dragon_tiger_and_market_c
         },
     )
     _write_json(
-        runtime_root / "sector_resonance_daily_last.json",
+        runtime_root / "sector_resonance_daily_history" / "2026-05-29_sector_resonance_daily.json",
         {
             "as_of_date": "2026-05-29",
             "status": "ready",
@@ -296,6 +298,37 @@ def test_generate_distribution_risk_fact_report_blends_dragon_tiger_and_market_c
     assert fact["source_dates"]["market_trade_date"] == "2026-05-29"
     assert fact["metadata"]["fact_mode"] == "multi_source_research_only"
     assert fact["metadata"]["dragon_tiger_present"] is True
+
+
+@pytest.mark.parametrize("as_of_date", ["2026-05-29", None])
+def test_distribution_risk_fact_rejects_cross_date_market_inputs(tmp_path: Path, as_of_date: str | None) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(runtime_root / "distribution_risk_daily_snapshot_last.json", _snapshot_payload())
+    _write_json(
+        runtime_root / "market_breadth_daily_last.json",
+        {"as_of_date": "2026-06-01", "breadth": 0.24, "health_state": "deteriorating"},
+    )
+    _write_json(
+        runtime_root / "sector_resonance_daily_history" / "2026-05-29_sector_resonance_daily.json",
+        {
+            "as_of_date": "2026-05-29",
+            "source_trade_date": "2026-05-28",
+            "latest": {"sector_heat_resonance_score": -0.3, "sector_breadth_ratio": 0.18},
+        },
+    )
+
+    report = generate_distribution_risk_fact_report(
+        input_root=runtime_root,
+        as_of_date=as_of_date,
+        watch_list_symbols=["688347.SH"],
+        write=False,
+    )
+
+    assert report["status"] == "ready"
+    assert report["as_of_date"] == "2026-05-29"
+    assert report["input_sources"]["market_breadth_daily"] is None
+    assert report["input_sources"]["sector_resonance_daily"] is None
+    assert report["fact_map"]["688347.SH"]["market_confirmation_score"] is None
 
 
 def test_generate_distribution_risk_fact_report_retires_intraday_confirmation_from_index_minute_30m(

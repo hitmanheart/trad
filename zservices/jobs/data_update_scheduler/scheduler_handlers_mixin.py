@@ -118,6 +118,7 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         post_process_symbol: bool = True,
         *,
         post_process_daily: bool = True,
+        retry_original_data_types: list[DataType] | None = None,
         check_cancelled: Callable[[], None] | None = None,
     ) -> JsonDict: ...
 
@@ -277,6 +278,52 @@ def _blocking_failed_rows(
         if data_type == DataType.MARGIN.value and not _is_non_blocking_margin_failure(row):
             blocking.append(row)
     return blocking
+
+
+def _unrepaired_daily_download_failures(
+    rows: JsonRows, *, today: str, repair: JsonDict,
+) -> JsonRows:
+    from zservices.data.data_download_web_service import _is_empty_provider_failure
+
+    end_day = today.replace("-", "")
+    missing = repair.get("missing_required_end_day_keys")
+    audit_after = _as_dict(repair.get("audit_after"))
+    if (
+        repair.get("end_day") != end_day
+        or audit_after.get("status") != "success"
+        or not isinstance(missing, list)
+    ):
+        return rows
+
+    repaired: set[str] = set()
+    for attempt in _as_rows(repair.get("attempted_repairs")):
+        if attempt.get("day") != end_day or attempt.get("status") != "completed":
+            continue
+        projection = _as_dict(attempt.get("symbol_store_update"))
+        kind = attempt.get("data_type")
+        key = attempt.get("dataset_key")
+        if (
+            kind == DataType.CYQ_PERF.value
+            and key == "cyq_perf_snapshot"
+            and key not in missing
+            and projection.get("status") == "success"
+            and projection.get("trade_date") == end_day
+            and _int_or_default(projection.get("updated_symbols")) > 0
+        ):
+            repaired.add(DataType.CYQ_PERF.value)
+        elif (
+            kind == DataType.THS_DAILY.value
+            and key == "ths_daily_snapshot"
+            and key not in missing
+            and projection.get("status") == "skipped"
+            and projection.get("reason") == "not_dual_storage"
+        ):
+            repaired.add(DataType.THS_DAILY.value)
+
+    return [
+        row for row in rows
+        if str(row.get("data_type")) not in repaired or not _is_empty_provider_failure(row)
+    ]
 
 
 def _find_retryable_margin_failure(result: object) -> JsonDict | None:
@@ -1132,7 +1179,6 @@ class DataUpdateSchedulerHandlersMixin:
         trace_id: object | None,
         targeted_daily_retry: bool,
         selected_daily_type_values: set[str],
-        day_ok: bool,
     ) -> bool:
         # Margin-only follow-ups are deliberately isolated from the regular
         # snapshot repair chain.  Other targeted retries (for example a
@@ -1149,9 +1195,10 @@ class DataUpdateSchedulerHandlersMixin:
                 "status": "skipped",
                 "reason": "targeted_daily_retry",
             }
-            return day_ok
+            return True
 
         workflow_collection = bool(task.metadata.get("workflow_id"))
+        stock_snapshot_ok = True
         task.check_timeout()
         try:
             lookback_td = _int_or_default(task.metadata.get("auto_repair_stock_daily_lookback_trading_days"), 10)
@@ -1171,7 +1218,7 @@ class DataUpdateSchedulerHandlersMixin:
             )
             task.metadata["stock_daily_snapshot_gap_repair"] = gap_diag
             if enabled and str(today) in _string_set(_as_dict(gap_diag).get("still_missing_after")):
-                day_ok = False
+                stock_snapshot_ok = False
                 raise RuntimeError(f"stock_daily snapshot still missing for today={today}")
         except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
             task.metadata["stock_daily_snapshot_gap_repair"] = {"status": "failed", "error": str(exc)}
@@ -1201,7 +1248,7 @@ class DataUpdateSchedulerHandlersMixin:
             miss_keys = _string_set(req_diag.get("missing_required_end_day_keys"))
             if req_diag.get("status") == "failed" or miss_keys:
                 return False
-        return day_ok
+        return stock_snapshot_ok
 
     def _refresh_quarterly_snapshot_best_effort(
         self,
@@ -1432,6 +1479,15 @@ class DataUpdateSchedulerHandlersMixin:
                     post_process_daily=False,
                     check_cancelled=task.check_timeout,
                 )
+            elif retry_from_full_scope and selected_daily_type_values < original_retry_values:
+                r = svc.download_single_day(
+                    date=today,
+                    data_types=selected_daily_types,
+                    force=force_download,
+                    post_process_symbol=True,
+                    retry_original_data_types=_parse_scheduler_data_types(original_retry_types, mode_label="daily retry"),
+                    check_cancelled=task.check_timeout,
+                )
             else:
                 r = svc.download_single_day(
                     date=today,
@@ -1468,15 +1524,20 @@ class DataUpdateSchedulerHandlersMixin:
                 ):
                     task.metadata[section] = {"status": "skipped", "reason": "standalone_targeted_request"}
             else:
-                day_ok = self._run_daily_snapshot_repairs(
+                repairs_ok = self._run_daily_snapshot_repairs(
                     task=task,
                     svc=svc,
                     today=str(today),
                     trace_id=trace_id,
                     targeted_daily_retry=targeted_daily_retry,
                     selected_daily_type_values=selected_daily_type_values,
-                    day_ok=day_ok,
                 )
+                if task.metadata.get("workflow_id") and blocking_failed_rows:
+                    blocking_failed_rows = _unrepaired_daily_download_failures(
+                        blocking_failed_rows, today=today,
+                        repair=_as_dict(task.metadata.get("required_open_day_snapshot_gap_repair")),
+                    )
+                day_ok = repairs_ok and (day_ok or not blocking_failed_rows)
                 self._refresh_quarterly_snapshot_best_effort(
                     task=task,
                     svc=svc,

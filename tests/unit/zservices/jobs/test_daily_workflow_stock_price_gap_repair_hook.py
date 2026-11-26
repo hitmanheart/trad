@@ -74,7 +74,7 @@ def test_daily_snapshot_repair_stops_on_task_timeout(
     with pytest.raises(TimeoutError, match="scheduler_task_timeout:repair-timeout"):
         DataUpdateSchedulerHandlersMixin()._run_daily_snapshot_repairs(
             task=task, svc=service, today="2026-02-12", trace_id=None,
-            targeted_daily_retry=False, selected_daily_type_values=set(), day_ok=True,
+            targeted_daily_retry=False, selected_daily_type_values=set(),
         )
 
     assert calls == (["stock:20260211"] if phase == "stock" else ["stock_fundamental:20260212"])
@@ -316,6 +316,85 @@ def test_stock_price_handler_records_gap_repair_diagnostics(
         assert required_open_day_snapshot_gap_repair.get("missing_required_end_day_keys") == ["stock_daily_snapshot"]
     if repair_status == "failed":
         assert required_open_day_snapshot_gap_repair.get("error") == "audit_after_unavailable:calendar SSOT unavailable"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "remaining"),
+    [
+        ("ready", []),
+        ("partial", ["cyq_perf"]),
+        ("projection_failed", ["cyq_perf"]),
+        ("wrong_day", ["cyq_perf"]),
+        ("audit_failed", ["ths_daily", "cyq_perf"]),
+        ("permission_error", ["cyq_perf"]),
+    ],
+)
+def test_workflow_reconciles_only_verified_same_attempt_repairs(
+    monkeypatch: pytest.MonkeyPatch, scenario: str, remaining: list[str],
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_handlers_mixin as handlers
+    from zservices.jobs.data_update_scheduler.runner import _prepare_reliable_daily_retry_scope
+    from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+    from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+    day = "2026-02-13"
+    compact_day = day.replace("-", "")
+    types = ["ths_daily", "cyq_perf"]
+    rows = [
+        {"data_type": kind, "status": "failed", "error": "empty provider result"}
+        for kind in types
+    ]
+    if scenario == "permission_error":
+        rows[1]["error"] = "provider permission denied"
+    service = _DummyWebSvc()
+    monkeypatch.setattr(service, "download_single_day", lambda **_: {"results": rows})
+    monkeypatch.setattr(handlers, "_get_data_download_web_service", lambda: service)
+    audit_ok = scenario != "audit_failed"
+    cyq_missing = scenario == "partial"
+    monkeypatch.setattr(
+        service, "repair_recent_required_open_day_snapshot_gaps",
+        lambda **_: {
+            "status": "failed" if not audit_ok else ("partial" if cyq_missing else "success"),
+            "end_day": compact_day,
+            "audit_after": {"status": "success" if audit_ok else "failed"},
+            "missing_required_end_day_keys": ["cyq_perf_snapshot"] if cyq_missing else [],
+            "attempted_repairs": [
+                {
+                    "dataset_key": "ths_daily_snapshot", "data_type": "ths_daily",
+                    "day": compact_day, "status": "completed",
+                    "symbol_store_update": {"status": "skipped", "reason": "not_dual_storage"},
+                },
+                {
+                    "dataset_key": "cyq_perf_snapshot", "data_type": "cyq_perf",
+                    "day": "20260212" if scenario == "wrong_day" else compact_day,
+                    "status": "failed" if cyq_missing else "completed",
+                    "symbol_store_update": {
+                        "status": "failed" if scenario == "projection_failed" else "success",
+                        "trade_date": compact_day, "updated_symbols": 1,
+                    },
+                },
+            ],
+        },
+    )
+    task = DataUpdateTask(
+        task_id="daily_workflow_20260213_data_collection", task_type=DataUpdateTaskType.STOCK_PRICE,
+        metadata={"download_mode": "daily", "date": day, "workflow_id": "daily_workflow_20260213",
+                  "data_types": types},
+    )
+    context = TaskContext(task_id=task.task_id, metadata={"trace_id": task.task_id})
+    handler = handlers.DataUpdateSchedulerHandlersMixin()
+    if remaining:
+        with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+            handler._handle_stock_price_update(task, context)
+        assert _prepare_reliable_daily_retry_scope(task) == remaining
+    else:
+        handler._handle_stock_price_update(task, context)
+    collection = task.metadata["data_collection"]
+    assert isinstance(collection, dict)
+    assert collection["blocking_failed_types"] == remaining
+    assert collection["success"] is (not remaining)
+    assert ("stock_price_post_success" in context.metadata) is (not remaining)
+    assert all(row["status"] == "failed" for row in rows)
 
 
 def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.MonkeyPatch):

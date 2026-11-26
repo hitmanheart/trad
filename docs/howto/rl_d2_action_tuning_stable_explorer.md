@@ -56,8 +56,8 @@
 - 先跑 `smoke`，确认 4 个入口都能起跑、留痕、读板不坏。
 - 再按 `stable`、`explorer` 分别跑控制组和调优组 `formal`。
 - 调优组必须复用控制组选股结果，并写入 `compare_baseline_run_id`。
-- 每轮 `formal` 之后都走正式 `plan export -> offline_eval`，只认正式赚钱链路。
-- 若直接执行，优先用配套脚本 `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`，避免手工漏掉 selection reuse 或正式读板步骤。
+- 每轮 `formal` 后按批次 ID 读取训练摘要。收益对照须读取同批次、同冻结输入的 paired policy RAW 结果。
+- 若直接执行，优先用配套脚本 `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`，保留选股复用和基线 run ID。
 
 ## Pair-run 收口模板
 
@@ -71,9 +71,7 @@
     - `state.env`
     - `pair.log`
     - `closure_report.md`
-  - 每轮正式读板快照：
-    - `<label>.offline_eval_last.json`
-    - `<label>.promotion_evidence_last.json`
+  - 旧目录可能含 `<label>.offline_eval_last.json` 和 `<label>.promotion_evidence_last.json`，仅供历史追溯。新批次的收益证据应按 run ID 核对 paired policy RAW。
 - 生成方式
   - 夜间 pair-run 结束后自动生成：
     - `bash tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`
@@ -111,9 +109,7 @@
 - `explorer` 调优组 `formal`
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --schedule-path config/training_schedule_d2_action_tuning_stable_explorer.json --trader-types explorer_d2_cont_tune_v1 --mode formal --device cpu --as-of-date 2026-03-13 --reuse-selection-from-run-id explorer_d2_cont_tune_v1=<EXPLORER_CONTROL_RUN_ID> --compare-baseline-run-id explorer_d2_cont_tune_v1=<EXPLORER_CONTROL_RUN_ID>"`
 
-- 每轮 `formal` 之后都走正式验收链
-  - `docker compose exec -T app sh -lc "python tools/run_trader_plan_export_once.py --as-of-date 2026-03-13 --plan-mode force_regenerate"`
-  - 旧周末 offline-eval 已退役；需要判断 RL 模型强弱时使用冻结 fair25d 的 paired policy RAW compare，formal/downstream 只作独立归因。
+- 每轮 `formal` 后，用冻结 fair25d 的 paired policy RAW compare 判断模型表现。正式计划及下游结果用于独立归因。
 
 - 今晚一键执行
   - `bash tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`

@@ -417,6 +417,60 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
     assert accounting_health_gate["status"] == "fail"
 
 
+@pytest.mark.parametrize("have_final", [False, True])
+def test_read_only_export_does_not_create_plan_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    have_final: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    day = "2026-06-19"
+    plan = Path("reports/trader_plans") / day / "trading_plan_final.json"
+    if have_final:
+        plan.parent.mkdir(parents=True)
+        plan.write_text("{}", encoding="utf-8")
+    handoffs: list[Path] = []
+
+    def prepare(*, project_root: Path, formal_plan_path: str, **_: object) -> dict[str, str]:
+        source = project_root / formal_plan_path
+        assert source.read_text(encoding="utf-8") == "{}"
+        handoffs.append(source)
+        return {"status": "ready"}
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **_: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.ai_trading_decision_exchange_service.load_ai_trading_decision_policy",
+        lambda **_: {"enabled": True},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.ai_trading_decision_shadow_service.prepare_ai_trading_decision_shadow_day",
+        prepare,
+    )
+    task = DataUpdateTask(
+        task_id="read-only-plan-directory",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={"as_of_date": day, "plan_generation": {"mode": "read_only"}},
+    )
+
+    assert execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-read-only")
+
+    summary = task.metadata["trader_plan_summary"]
+    shadow = task.metadata["ai_trading_decision_shadow"]
+    assert isinstance(summary, dict)
+    assert isinstance(shadow, dict)
+    assert summary["has_plan"] is have_final
+    assert plan.parent.exists() is have_final
+    if have_final:
+        assert handoffs == [tmp_path / plan]
+        assert shadow["status"] == "ready"
+    else:
+        assert not handoffs
+        assert shadow["blockers"] == ["formal_plan_missing_or_invalid"]
+
+
 def test_execute_trader_plan_export_refreshes_read_only_paper_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

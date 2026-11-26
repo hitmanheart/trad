@@ -1835,7 +1835,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     write=True,
                     out_last=out_last,
                     datasets=specs,
-                    readiness_dataset_specs=list(DATASETS_DEFAULT),
+                    include_related_facts=False,
                 )
                 gate_summary = _summarize_trade_executability_snapshot_gate_report(
                     rep=rep if isinstance(rep, dict) else {},
@@ -1887,10 +1887,11 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     }
                 raise
 
-        # Now create output dir based on the final effective as_of_date.
+        # Resolve the date directory without reserving it for a read-only export.
         output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
         plan_dir = os.path.join(str(output_root), str(as_of_date))
-        os.makedirs(plan_dir, exist_ok=True)
+        if mode != "read_only":
+            os.makedirs(plan_dir, exist_ok=True)
 
         excluded_symbols: list[str] = []
         try:
@@ -2071,9 +2072,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     plan_files.append(p)
 
         if mode == "read_only":
-            # A read-only export is an inspection of existing artifacts only:
-            # no ledger, reports, governance snapshots, paper reports, or AI
-            # requests may be produced as a side effect.
+            # Report the existing plan paths and use the same A research handoff.
             task.metadata["trader_plan_summary"] = {
                 "read_only": True,
                 "has_plan": bool(plan_files),

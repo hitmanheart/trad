@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -448,6 +449,42 @@ def test_task_request_inbox_fair25d_baseline_refresh_uses_existing_scheduler_tas
     assert metadata["request_id"] == str(req["request_id"])
 
 
+def test_manual_plan_export_submits_exact_date_to_scheduler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from tools.run_trader_plan_export_once import main
+
+    monkeypatch.chdir(tmp_path)
+    snapshot = Path("runtime_data/stock_selection_history/2026-01-01_stock_selection_by_trader.json")
+    snapshot.parent.mkdir(parents=True)
+    newer = snapshot.with_name("2026-01-02_stock_selection_by_trader.json")
+    newer.write_text('{"as_of_date":"2026-01-02"}', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["plan_export", "--as-of-date", "2026-01-01"])
+    paths = TaskRequestPaths.default()
+    with pytest.raises(SystemExit, match="2"):
+        main()
+    assert not paths.inbox_dir.exists()
+    capsys.readouterr()
+
+    snapshot.write_text('{"as_of_date":"2026-01-01"}', encoding="utf-8")
+    assert main() == 0
+    result = _require_object(json.loads(capsys.readouterr().out))
+    assert result["status"] == "submitted"
+    assert not Path("reports/trader_plans").exists()
+    assert not Path("runtime_data/trading_plan_brief_last.json").exists()
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, dedupe_ttl_seconds=0)
+    assert summary["accepted"] == 1
+    [(task_type, _, metadata)] = scheduler.created
+    assert task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT
+    assert metadata["as_of_date"] == "2026-01-01"
+    assert metadata["stock_selection_snapshot_paths"] == {"runtime_history": snapshot.as_posix()}
+    assert metadata["plan_generation"] == {"mode": "generate_if_missing"}
+    receipt = try_read_task_request_receipt(request_id=str(result["request_id"]), paths=paths)
+    assert receipt and receipt["created_task_ids"] == ["task_1"]
+
+
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -630,6 +667,40 @@ def test_task_request_inbox_dedupes_margin_retry_by_date_and_attempt(
     skipped = next(receipt for receipt in receipts if receipt and receipt.get("status") == "skipped")
     assert skipped.get("reasons") == ["duplicate_margin_retry_attempt"]
     assert _require_object(skipped.get("resolved")).get("margin_retry_attempt") == 1
+
+
+def test_margin_retry_dedupe_uses_the_date_passed_to_the_task(tmp_path: Path) -> None:
+    paths = TaskRequestPaths(base_dir=tmp_path / "task_requests")
+    scheduler = _FakeScheduler()
+
+    receipts = []
+    for request_id, top_level_date, metadata_date, expected_date, expected_status in (
+        ("first", "2026-10-30", "2026-10-29", "2026-10-30", "accepted"),
+        ("other_day", "", "2026-10-29", "2026-10-29", "accepted"),
+        ("same_day", "", "20261030", "2026-10-30", "skipped"),
+    ):
+        payload: dict[str, object] = {
+            "download_mode": "daily",
+            "data_types": ["margin"],
+            "extra_metadata": {"date": metadata_date, "margin_retry_attempt": 1},
+        }
+        if top_level_date:
+            payload["date"] = top_level_date
+        submit_task_request(
+            request_type="data_download",
+            payload=payload,
+            source="scheduler:margin_retry",
+            request_id=request_id,
+            paths=paths,
+        )
+        process_task_request_inbox(scheduler=scheduler, paths=paths, dedupe_ttl_seconds=0)
+        receipt = try_read_task_request_receipt(request_id=request_id, paths=paths)
+        assert receipt is not None
+        assert receipt["status"] == expected_status
+        receipts.append((_require_object(receipt.get("resolved")), expected_date))
+
+    assert [metadata["date"] for _, _, metadata in scheduler.created] == ["2026-10-30", "2026-10-29"]
+    assert all(resolved.get("date") == date for resolved, date in receipts)
 
 
 def test_task_request_inbox_force_rerun_bypasses_recent_payload_dedupe(

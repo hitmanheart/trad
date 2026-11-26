@@ -137,8 +137,8 @@ def test_actual_snapshot_builder_reloads_revised_sources_and_keeps_frozen_execut
                 "volume": [100000.0], "pre_close": [9.9]}, index=pd.to_datetime([EXECUTION_DATE]))
 
     monkeypatch.setattr(execution, "get_local_unified_data_manager", lambda: Market())
-    limit.write_text(f"symbol,up_limit,down_limit\n{SYMBOL},10.89,8.91\n", encoding="utf8")
-    suspend.write_text("symbol\n", encoding="utf8")
+    limit.write_text(f"symbol,date,up_limit,down_limit\n{SYMBOL},{EXECUTION_DATE},10.89,8.91\n", encoding="utf8")
+    suspend.write_text("symbol,date\n", encoding="utf8")
     frozen = execution.build_named_seat_execution_market_snapshot(
         symbols=[SYMBOL], plan_date=PLAN_DATE, execution_date=EXECUTION_DATE,
     )
@@ -152,8 +152,8 @@ def test_actual_snapshot_builder_reloads_revised_sources_and_keeps_frozen_execut
             load_stk_limit_snapshot_fn=loader.load_stk_limit_snapshot, diagnostic_exceptions=(OSError, ValueError))
 
     assert training_bundle(old_env_cache)["suspended"] == set()
-    limit.write_text(f"symbol,up_limit,down_limit\n{SYMBOL},11.89,7.91\n", encoding="utf8")
-    suspend.write_text(f"symbol\n{SYMBOL}\n", encoding="utf8")
+    limit.write_text(f"symbol,date,up_limit,down_limit\n{SYMBOL},{EXECUTION_DATE},11.89,7.91\n", encoding="utf8")
+    suspend.write_text(f"symbol,date\n{SYMBOL},{EXECUTION_DATE}\n", encoding="utf8")
     revised = execution.build_named_seat_execution_market_snapshot(
         symbols=[SYMBOL], plan_date=PLAN_DATE, execution_date=EXECUTION_DATE,
     )

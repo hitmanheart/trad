@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import SupportsFloat, SupportsIndex
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -100,10 +101,14 @@ def _json_load(path: Path) -> object | None:
 
 def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    tmp.replace(path)
+    tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    stream = tmp.open("x", encoding="utf-8")
+    try:
+        with stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _load_account_epoch(base_dir: Path) -> JsonDict | None:
@@ -823,20 +828,16 @@ class AccountSnapshotService:
         failed["reasons"] = reasons
         return failed
 
-    def _should_update_snapshot_last(
-        self,
-        *,
-        candidate_snapshot: Mapping[str, object] | None,
-    ) -> bool:
-        candidate_day = _extract_snapshot_as_of_day(candidate_snapshot)
-        if candidate_day is None:
-            return True
-
+    def publish_latest_snapshot(self, *, snapshot: Mapping[str, object]) -> None:
+        """Publish an already validated snapshot without moving the latest date backward."""
         current_last = _json_load(self.paths.snapshot_last_path)
+        if current_last == snapshot:
+            return
+        candidate_day = _extract_snapshot_as_of_day(snapshot)
         current_day = _extract_snapshot_as_of_day(current_last if isinstance(current_last, dict) else None)
-        if current_day is None:
-            return True
-        return candidate_day >= current_day
+        if candidate_day is not None and current_day is not None and candidate_day < current_day:
+            return
+        _write_json_atomic(self.paths.snapshot_last_path, snapshot)
 
     def validate_snapshot_provenance(
         self,
@@ -958,8 +959,7 @@ class AccountSnapshotService:
             return None
 
         _write_json_atomic(self.paths.snapshot_history_path(as_of_date=str(as_of_date)), snap)
-        if self._should_update_snapshot_last(candidate_snapshot=snap):
-            _write_json_atomic(self.paths.snapshot_last_path, snap)
+        self.publish_latest_snapshot(snapshot=snap)
 
         return self.build_account_config_from_snapshot(snapshot=snap, as_of_date=str(as_of_date))
 

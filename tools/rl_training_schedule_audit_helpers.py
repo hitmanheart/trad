@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
+from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
     RL_RETIRED_NONCAUSAL_REWARD_PACK_IDS,
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
@@ -576,12 +577,16 @@ def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: st
     return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
 
 
-def _is_formal_trading_plan_root(plan_root: Path) -> bool:
-    """Training audit must never regenerate the scheduler-owned plan SSOT."""
-    try:
-        return plan_root.resolve() == (Path("reports") / "trader_plans").resolve()
-    except OSError:
-        return str(plan_root).replace("\\", "/").rstrip("/") == "reports/trader_plans"
+def _targets_formal_trading_plans(plan_root: Path, as_of_date: str) -> bool:
+    """Resolve both the input root and the directory the generator will write."""
+    formal_root = Path("reports/trader_plans")
+    protected_roots = (formal_root.resolve(), (get_path_manager().project_root / formal_root).resolve())
+    destinations = (plan_root.resolve(), (plan_root / as_of_date).resolve())
+    return any(
+        destination.is_relative_to(root)
+        for destination in destinations
+        for root in protected_roots
+    )
 
 
 def _clone_jsonable_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -645,7 +650,7 @@ def _refresh_training_plan_inputs_for_window_end(
     from zservices.trading.replay.index_service import backfill_missing_trader_plans
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
-    if _is_formal_trading_plan_root(plan_root):
+    if _targets_formal_trading_plans(plan_root, as_of_date):
         return {
             "status": "blocked",
             "reason": "formal_plan_refresh_requires_scheduler_export",

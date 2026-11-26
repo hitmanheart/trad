@@ -2,7 +2,7 @@
 文件路径：zservices/trading/trading_plan_backfill_service.py
 文件名：trading_plan_backfill_service.py
 文件职责：
-- 复用正式交易计划主链，为离线评估/周度证据补齐缺失的 trader plan SSOT；
+- 复用交易计划生成器补齐隔离研究计划，正式计划仅供只读盘点；
 - 只补缺口，不覆盖既有历史计划，避免破坏真实证据。
 """
 
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from config.path_manager import get_path_manager
 from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
@@ -120,6 +121,20 @@ def backfill_missing_trader_plans(
     plan_generation_config: TradingPlanGenerationConfig | None = None,
 ) -> BackfillResult:
     plan_root_path = Path(plan_root)
+    formal_path = Path("reports/trader_plans")
+    formal_roots = (
+        formal_path.resolve(),
+        (get_path_manager().project_root / formal_path).resolve(),
+    )
+
+    def require_isolated_write(path: Path) -> None:
+        if dry_run:
+            return
+        resolved = path.resolve()
+        if any(resolved.is_relative_to(root) for root in formal_roots):
+            raise ValueError("formal_plan_backfill_requires_scheduler: use --dry-run or an isolated plan root")
+
+    require_isolated_write(plan_root_path)
     snapshot_root_path = Path(snapshot_root)
     effective_traders = [
         str(trader_type).strip()
@@ -163,7 +178,7 @@ def backfill_missing_trader_plans(
     for trading_day in considered_days:
         day = _parse_iso_date(trading_day)
         day_dir = plan_root_path / day.isoformat()
-        day_dir.mkdir(parents=True, exist_ok=True)
+        require_isolated_write(day_dir)
 
         missing_traders: list[str] = []
         for trader_type in effective_traders:

@@ -632,7 +632,7 @@
 - 我们想做什么
   - 对 `trading_plan_generation_service_generate.py` 现存剩余块做只读边界复核，明确哪些对象已经不再属于低风险壳逻辑，后续不得为了降行数继续机械下沉。
 - 为什么要做
-  - 当前 `_generate.py` 剩余顶层函数白名单已收敛到 12 个，分别连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、ExitPolicy、seat holdings scope、order builder 与主生成流程。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
+  - `_generate.py` 的顶层函数白名单在 2026-11-24 共持标的逐席卖出接线后为 15 个，分别连接 risk hard limits、reentry governance、TradingPolicy、Position Sizing、ExitPolicy、seat holdings scope、order builder 与主生成流程。继续拆这些块会从“解释壳整理”进入“正式交易行为改动”，必须升级为高风险任务。
 - 当前暂停区
   - reentry governance 裁决本体：
     - `_apply_reentry_governance_to_risk_hard_limits`
@@ -657,6 +657,11 @@
     - `_build_canonical_order_builder_plan_inputs`
     - `generate_trading_plan_for_date` 内 canonical order builder、governed order builder、held_add experiment order builder 调用段。
     - 暂停原因：连接 seat state、单席持仓所有权、risk hard limits、订单一手规则、订单为空时的正式 reason；不属于低风险壳。`_resolve_order_builder_holdings_scope` 防止单 trader order builder 跨 seat 读取或卖出其他席位持仓，不得为了缩短主文件机械下沉或删除。
+  - 共持标的逐席卖出接线：
+    - `_policy_gross_exposure_cap` 从成功的 TradingPolicy 诊断读取有限区间内的总仓位上限。
+    - `_shared_exit_order_inputs` 把已生成的逐席退出目标和总仓位上限交给同一订单构建器。
+    - `_attach_shared_seat_sell_targets` 将逐席卖出目标写回对应计划信号，供 UI 和离线诊断读回。
+    - 暂停原因：三处接线共同约束订单输入和计划落盘，迁移前需核对逐席卖出数量、账户总仓位上限和产物字段的等价性。
   - 主函数主体：
     - `generate_trading_plan_for_date`
     - 暂停原因：当前仍承担正式计划分支编排、artifact 写盘顺序、diagnostics 聚合、governed/held_add 分支；若拆，需要先做生产者/消费者/产物路径/回滚方式完整影响面分析。

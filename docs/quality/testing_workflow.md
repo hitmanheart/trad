@@ -25,6 +25,7 @@
 - 不新增第二套测试语义
 - 不把宿主机结果当正式验收
 - 风险越高，测试范围越广
+- `docker-compose.test.yml` 的 `app-test` 内存上限为 4 GiB，且不使用容器交换空间。本地完整测试与正式日更、研究长跑错峰。镜像构建由 Docker BuildKit 执行，另看宿主提交内存余量。
 
 ## 3. 交易风险覆盖矩阵
 
@@ -39,9 +40,9 @@
 | 订单接受、整手、涨跌停、停牌、现金与部分成交 | `PaperTradingVenue` -> 执行诊断/账本 | `tests/unit/zcore/execution/test_paper_trading_venue_rules.py` | 属性测试证明任意合法边界输入不超现金、持仓和整手约束；决策表补齐接受/拒绝边界。 |
 | T+1 可卖数量与席位归属 | venue/reducer -> 计划与统一账户快照 | `test_paper_trading_venue_rules.py`、`tests/unit/zservices/accounting/test_account_snapshot_service.py` | 属性测试证明当日锁定量永不被出售；参数化覆盖单席、多席和席位归属边界。 |
 | 成交事实、费用、资金和持仓守恒 | `AccountLedger` -> `AccountSnapshotService` -> plan account config | `tests/unit/zservices/accounting/test_account_snapshot_service.py`、`tests/unit/zservices/test_offline_eval_execution_diagnostics_orders.py` | 属性测试证明重放后现金、持仓、费用自洽，重复物理成交不重复入账；真实本地持久化集成覆盖。 |
-| 请求去重、claim、回执和恢复 | `task_request_inbox` -> `scheduler` task -> 计划导出 | `tests/unit/zservices/test_task_request_inbox.py` | 真实临时目录集成验证重复请求、stale claim、已有回执和重启恢复的组合语义。 |
+| 请求去重、claim、回执和恢复 | `task_request_inbox` -> `scheduler` task -> 计划导出 | `tests/integration/test_trading_persistence_recovery.py` 和 `tests/unit/zservices/test_task_request_inbox.py` 使用真实临时收件目录和调度替身，覆盖请求去重、过期领取恢复和失败重试。 | 串接真实调度进程的重启恢复与计划导出。 |
 | 选股快照到正式计划和离线评估 | scheduler selection/export -> plan artifacts -> offline evaluation | `tests/e2e/test_formal_trading_day_pipeline.py` | 连接确定性 paper execution、成交回执、账本与快照，形成单日闭环。 |
-| 计划契约、执行诊断与账本快照 | plan artifact -> execution facts -> account snapshot | `tests/e2e/test_formal_trading_critical_path_smoke.py` | 将现有局部 smoke 扩展为同一隔离根目录的正常、拒单/部分成交、T+1、重复/恢复四路径 E2E。 |
+| 计划契约、执行诊断与账本快照 | plan artifact -> execution facts -> account snapshot | `tests/e2e/test_formal_trading_critical_path_smoke.py` 验证产物读口。`tests/e2e/test_formal_trading_execution_recovery_e2e.py` 覆盖成交、现金受限部分成交、全部拒单、并发和中断恢复。`tests/zservices/trading/test_trading_plan_generation_service_team_default.py` 用同一份生成的正式计划验证 T+1 逐席卖出，以及账本和快照的持仓归属。 | 将实际选股入口接入同一次测试。 |
 
 ### 3.2 分层测试选择
 

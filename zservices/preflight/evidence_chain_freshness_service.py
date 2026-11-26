@@ -250,9 +250,12 @@ def _build_next_action(assets: list[EvidenceChainAssetNode], latest_plan_date: s
 
     if not latest_plan_date:
         return {
-            "action": "restore_or_generate_trading_plan",
+            "action": "check_formal_plan_publication_state",
             "reason": "latest_trading_plan_missing",
-            "command_hint": "",
+            "command_hint": (
+                "先核对当前 F 账户纪元、重置归档、F 回执与 A 冻结请求。"
+                "已被引用的计划按原摘要恢复。确认从未发布后，才走正式导出。"
+            ),
         }
     if stale_or_missing("latest_trading_plan") or stale_or_missing("latest_stock_selection"):
         return {
@@ -318,7 +321,7 @@ def _build_post_adopt_freshness(
         '--granularity daily --overwrite"'
     )
     trader_plan_refresh_command = (
-        'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+        'docker compose exec -T app sh -lc "cd /app && '
         f'python tools/run_trader_plan_export_once.py --as-of-date {refresh_day} --plan-mode force_regenerate"'
     )
     validation_command = (
@@ -348,6 +351,7 @@ def _build_post_adopt_freshness(
             else [
                 "refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day",
                 "regenerate_trader_plans_from_matching_stock_selection_snapshot",
+                "confirm_trader_plan_export_task_completion_from_request_receipt",
                 "rerun_evidence_chain_freshness_before_claiming_post_adopt_money_effect",
             ]
         ),

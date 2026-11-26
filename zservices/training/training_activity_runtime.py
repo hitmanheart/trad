@@ -405,19 +405,16 @@ def reconcile_orphan_training_run_manifests(
                 current_run_ids.add(Path(raw).parent.name)
 
     manifest_run_ids: set[str] = set()
-    for manifest_path in manifest_paths:
-        manifest_run_ids.add(manifest_path.parent.name)
-        run_id = str(_read_json_dict(manifest_path).get("run_id") or "").strip()
-        if run_id:
-            manifest_run_ids.add(run_id)
-
     recovered: JsonRows = []
     skipped: JsonRows = []
     for manifest_path in sorted(manifest_paths):
         payload = _read_json_dict(manifest_path)
+        manifest_run_ids.add(manifest_path.parent.name)
+        run_id = str(payload.get("run_id") or manifest_path.parent.name).strip()
+        if run_id:
+            manifest_run_ids.add(run_id)
         if str(payload.get("status") or "").strip().lower() != "running":
             continue
-        run_id = str(payload.get("run_id") or manifest_path.parent.name).strip()
         trader_type = str(payload.get("trader_type") or "").strip()
         rel_manifest = manifest_path.as_posix().lstrip("./")
         created_at = _parse_utc_timestamp(payload.get("created_at_utc"))

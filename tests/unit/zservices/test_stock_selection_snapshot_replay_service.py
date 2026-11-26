@@ -1855,7 +1855,9 @@ def test_frozen_replay_identity_and_consumer_share_runtime_bindings(
     }
     result = m.replay_stock_selection_history_for_days(**kwargs)
     assert result["success"] is True, result.get("errors")
-    output = json.loads((root / "2026-08-25_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    snapshot_path = root / "2026-08-25_stock_selection_by_trader.json"
+    snapshot_bytes = snapshot_path.read_bytes()
+    output = json.loads(snapshot_bytes)
     assert output["replay"]["request_identity"] == identity
     assert bindings_seen and all(row == bindings for row in bindings_seen)
     assert m.replay_stock_selection_history_for_days(**kwargs)["resume_status"] == "completed_batch_reused"
@@ -1864,8 +1866,20 @@ def test_frozen_replay_identity_and_consumer_share_runtime_bindings(
         m.replay_stock_selection_history_for_days(**{**kwargs, "snapshot_out_dir": tmp_path / "changed-env", "progress_path": tmp_path / "changed-env" / "progress.json"})
     env_file.write_text("trade_date,value\n20260825,1\n", encoding="utf-8")
     model.write_bytes(b"changed-model")
+    changed_progress = tmp_path / "changed" / "progress.json"
     with pytest.raises(ValueError, match="replay_artifacts_changed_before_run"):
-        m.replay_stock_selection_history_for_days(**{**kwargs, "snapshot_out_dir": tmp_path / "changed", "progress_path": tmp_path / "changed" / "progress.json"})
+        m.replay_stock_selection_history_for_days(
+            **{**kwargs, "snapshot_out_dir": changed_progress.parent, "progress_path": changed_progress}
+        )
+    assert json.loads(changed_progress.read_bytes())["status"] == "failed"
+    progress = root / "progress.json"
+    completed_progress = progress.read_bytes()
+    with pytest.raises(ValueError, match="replay_artifacts_changed_before_run"):
+        m.replay_stock_selection_history_for_days(**kwargs)
+    assert progress.read_bytes() == completed_progress
+    assert snapshot_path.read_bytes() == snapshot_bytes
+    model.write_bytes(b"frozen-model")
+    assert m.replay_stock_selection_history_for_days(**kwargs)["resume_status"] == "completed_batch_reused"
 
 
 def test_formal_current_replay_preflight_does_not_bootstrap_selector_registry(

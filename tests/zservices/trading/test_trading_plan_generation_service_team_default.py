@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,8 +62,8 @@ def test_default_team_exit_only_sells_responsible_seat(
 
     from bootstrap_app_services import register_di_lifecycle_services
     from zinfra.di.container import Container
-    from zservices.trading import trade_gate_service, trading_plan_generation_service as tpg
-    from zservices.trading.formal_daily_execution_service import _validate_formal_orders
+    from zservices.accounting.account_ledger import AccountLedger
+    from zservices.trading import formal_daily_execution_service, named_seat_order_execution, trade_gate_service, trading_plan_generation_service as tpg
 
     monkeypatch.chdir(tmp_path)
     symbol, day = "600111.SH", "2026-11-12"
@@ -92,7 +94,7 @@ def test_default_team_exit_only_sells_responsible_seat(
         {"seat_id": seat, "shares_total": 200, "purchase_lots": [{"quantity": 200, "buy_date": "2026-11-11", "cost_price": 10.0}]}
         for seat in intentions
     ]
-    output = tmp_path / "plans"
+    output = tmp_path / "reports" / "trader_plans" / day
     generate_trading_plan_for_date(
         as_of_date=day,
         trader_types=None,
@@ -114,13 +116,65 @@ def test_default_team_exit_only_sells_responsible_seat(
         },
     )
 
-    plan = json.loads((output / "trading_plan_final.json").read_text(encoding="utf-8"))
-    orders = _validate_formal_orders(plan=plan, plan_date=day)
+    plan_path = output / "trading_plan_final.json"
+    plan_bytes = plan_path.read_bytes()
+    plan = json.loads(plan_bytes)
+    orders = formal_daily_execution_service._validate_formal_orders(plan=plan, plan_date=day)
     assert [(order["symbol"], order["seat_id"], order["action"], order["quantity"], order["policy_scope"]) for order in orders] == [
         (symbol, "stable", "sell", 200, "seat"),
     ]
     signal = next(row for row in plan["signals"] if row["symbol"] == symbol)
     assert signal["seat_sell_targets"] == {seat: target for seat, (action, target) in intentions.items() if action in {"sell", "reduce"}}
+
+    execution_day = "2026-11-13"
+    accounting = tmp_path / "runtime_data" / "accounting"
+    accounting.mkdir(parents=True, exist_ok=True)
+    (accounting / "account_epoch.json").write_text(
+        json.dumps({"epoch_id": "team-e2e", "reset_at": "2026-11-10", "initial_capital": 10_000.0}),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger()
+    ledger.append_events_atomically([
+        {
+            "event_id": f"seed-{seat}", "event_time": "2026-11-11T09:30:00+08:00", "type": "fill",
+            "payload": {
+                "symbol": symbol, "side": "buy", "quantity": 200, "price": 10.0, "fees_total": 0.0,
+                "owner_trader": seat, "seat_id": seat, "policy_scope": "seat",
+                "source_scope": "official_team_plan", "source_epoch_id": "team-e2e",
+                "source_plan_date": "2026-11-10", "source_execution_date": "2026-11-11",
+                "source_plan_sha256": "seed-plan", "source_plan_path": "seed-plan.json",
+            },
+        }
+        for seat in intentions
+    ])
+    prices = pd.DataFrame(
+        {"open": 10.0, "high": 10.0, "low": 10.0, "close": 10.0, "pre_close": 10.0, "volume": 100_000.0},
+        index=pd.to_datetime([day, execution_day]),
+    )
+    calendar = SimpleNamespace(get_trading_days=lambda *_: SimpleNamespace(trading_days=[day, execution_day]))
+    data_manager = SimpleNamespace(get_stock_data=lambda *_, **__: prices)
+    monkeypatch.setattr(formal_daily_execution_service, "get_calendar_service", lambda: calendar)
+    monkeypatch.setattr(named_seat_order_execution, "get_local_unified_data_manager", lambda: data_manager)
+    monkeypatch.setattr(named_seat_order_execution, "load_stk_limit_snapshot", lambda _: {symbol: {"up_limit": 11.0, "down_limit": 9.0}})
+    monkeypatch.setattr(named_seat_order_execution, "load_suspend_snapshot", lambda _: [])
+    monkeypatch.setattr("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", lambda: data_manager)
+
+    result = formal_daily_execution_service.execute_formal_plan_for_date(execution_date=execution_day)
+    assert result["status"] == "ok"
+    assert result["fill_count"] == 1
+    fill, = [
+        event["payload"] for event in ledger.load_events()
+        if event["type"] == "fill" and event["payload"]["source_execution_date"] == execution_day
+    ]
+    assert (fill["seat_id"], fill["side"], fill["quantity"]) == ("stable", "sell", 200)
+    assert fill["source_plan_sha256"] == sha256(plan_bytes).hexdigest()
+    snapshot = json.loads((accounting / "account_snapshot_last.json").read_bytes())
+    assert snapshot["as_of_date"] == execution_day
+    position = snapshot["positions"][symbol]
+    assert position["shares"] == 200
+    assert [(holding["seat_id"], holding["shares_total"]) for holding in position["seat_holdings"]] == [
+        ("trend", 200),
+    ]
 
 
 def test_load_team_phase25_verify_summary_handles_missing_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

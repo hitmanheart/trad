@@ -97,7 +97,7 @@ def test_raw_snapshot_coverage_audit_counts_required_only(tmp_path: Path) -> Non
     required_dir.mkdir(parents=True, exist_ok=True)
     (required_dir / "20260101_stock_daily.csv").write_text("x\n", encoding="utf-8")
     (required_dir / "20260102_stock_daily.csv").write_text("x\n", encoding="utf-8")
-    # 20260103 intentionally missing -> required missing=1
+    (required_dir / "20260103_stock_daily.csv").touch()
 
     optional_dir = tmp_path / "trad_data" / "unified" / "raw" / "dragon_tiger"
     optional_dir.mkdir(parents=True, exist_ok=True)
@@ -180,6 +180,31 @@ def test_raw_snapshot_coverage_audit_separates_historical_and_latest_gap(tmp_pat
     assert dataset["missing_days_if_small"] == ["20260101"]
     assert dataset["missing_latest_expected_open_day"] is False
     assert dataset["missing_trailing_open_days"] == ["20260101"]
+
+    gate_report = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260103",
+        lookback_years=0.0,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[
+            DatasetSpec(
+                key="stk_limit_snapshot",
+                rel_dir="trad_data/unified/raw/stock/stk_limit/daily",
+                filename_regex=r"^(\d{8})_stk_limit\.csv$",
+                required_each_open_day=True,
+                note="required",
+            )
+        ],
+        include_related_facts=False,
+    )
+    gate_summary = gate_report["summary"]
+    assert gate_summary["missing_required_total"] == 0
+    assert gate_summary["missing_required_latest_expected_total"] == 0
+    assert gate_summary["missing_required_tail5_total"] == 1
+    assert gate_report["datasets"][0]["missing_trailing_open_days"] == ["20260101"]
+    assert "rl_raw_env_facts_readiness" not in gate_report
+    assert "rl_raw_env_facts_readiness" in payload
 
 
 def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets() -> None:

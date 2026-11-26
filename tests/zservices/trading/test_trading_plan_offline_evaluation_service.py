@@ -193,7 +193,7 @@ def test_official_order_replay_matches_named_seat_t1_open_execution(
 
 
 @pytest.mark.parametrize("seat", ["stable", ""])
-@pytest.mark.parametrize("fault", ["none", "empty", "missing_day", "missing_symbol", "old_date", "old_schema", "nan", "bool", "suspended_held", "suspended_unheld", "missing_plan_day"])
+@pytest.mark.parametrize("fault", ["none", "empty", "missing_day", "missing_symbol", "old_date", "old_schema", "nan", "bool", "suspended_held", "suspended_unheld", "raw_suspended_held", "raw_suspension_unconfirmed", "missing_plan_day"])
 def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seat: str, fault: str,
 ) -> None:
@@ -239,9 +239,10 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
         market["schema_version"] = "retired"
     elif fault in {"nan", "bool"}:
         price["close"] = float("nan") if fault == "nan" else True
-    elif fault == "suspended_held":
-        price.update({"suspended_without_bar": True, "close": 1.0})
-        market["suspended_symbols"] = ["000001.SZ"]
+    elif fault in {"suspended_held", "raw_suspended_held", "raw_suspension_unconfirmed"}:
+        price.update({"suspended_without_bar": True, "close": 1.0, "volume": 0.0})
+        if fault != "raw_suspension_unconfirmed":
+            market["suspended_symbols"] = ["000001.SZ"]
     elif fault == "suspended_unheld":
         daily["000002.SZ"] = {**price, "symbol": "000002.SZ", "suspended_without_bar": True, "close": 1.0}
         market["suspended_symbols"] = ["000002.SZ"]
@@ -254,6 +255,8 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
         "seat_id": "stable", "owner_trader": "stable"}]
     metadata = {"2026-01-06": {"plan_day": "2026-01-05", "orders": orders},
         "2026-01-07": {"plan_day": "" if fault == "missing_plan_day" else "2026-01-06", "orders": []}}
+    if fault.startswith("raw_"):
+        metadata["2026-01-07"]["orders"] = [{**orders[0], "side": "sell"}]
     before = copy.deepcopy(frozen)
 
     def score() -> dict[str, object]:
@@ -261,10 +264,12 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
             execution_meta_by_date=metadata, days=["2026-01-06", "2026-01-07"], initial_capital=200000.0,
             commission=0.00012, slippage=0.0002, evaluation_seat_id=seat,
             required_preroll_plan_day="2026-01-05", frozen_execution_market_snapshots=frozen,
+            allow_frozen_suspension_valuation=fault.startswith("raw_"),
         )
 
-    if fault not in {"none", "suspended_unheld"}:
-        with pytest.raises(ValueError):
+    if fault not in {"none", "suspended_unheld", "raw_suspended_held"}:
+        reason = "suspension_unconfirmed" if fault == "raw_suspension_unconfirmed" else None
+        with pytest.raises(ValueError, match=reason):
             score()
         assert frozen == before
         return
@@ -277,9 +282,12 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
     portfolio = _require_json_rows(replay["portfolio_history"])
     seed = 50000.0 if seat else 200000.0
     assert portfolio[0]["portfolio_value"] == pytest.approx(seed + 19.68)
-    assert portfolio[1]["portfolio_value"] == pytest.approx(seed + 39.68)
+    assert portfolio[1]["portfolio_value"] == pytest.approx(seed + (19.68 if fault == "raw_suspended_held" else 39.68))
+    if fault == "raw_suspended_held":
+        assert len(_require_json_rows(replay["trade_history"])) == 1
+        assert len(_require_json_rows(replay["blocked_orders"])) == 1
     assert portfolio[1]["positions"] == {"000001.SZ": 100.0}
-    if seat or fault != "none":
+    if seat or fault not in {"none", "raw_suspended_held"}:
         return
     # Exercise the public report wrapper, real scorer, metric consumer and saved trajectory.
     from share.contracts.evaluation_contracts import EvaluationResult
@@ -318,7 +326,8 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
         frozen_execution_market_snapshots=frozen,
     )
     baseline_metrics = _require_json_path(unfrozen_report, "results", "stable__2", "candidate", "metrics")
-    assert baseline_metrics["total_return"] == pytest.approx(40.0 / 50000.0)
+    expected_value_gain = 20.0 if fault == "raw_suspended_held" else 40.0
+    assert baseline_metrics["total_return"] == pytest.approx(expected_value_gain / 50000.0)
     report = svc.generate_trading_plan_offline_evaluation_report(
         plan_root=str(plans), window_end="2026-01-07", trader_types=["stable"], horizons=[2],
         index_symbol=None, write=True,
@@ -328,10 +337,10 @@ def test_frozen_order_score_keeps_fills_and_held_values_on_same_input(
         trajectory_output_dir=str(tmp_path / "trajectory"),
     )
     candidate = _require_json_path(report, "results", "stable__2", "candidate")
-    assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx(39.68 / 50000.0)
+    assert _require_json_dict(candidate["metrics"])["total_return"] == pytest.approx((expected_value_gain - 0.32) / 50000.0)
     artifact = _require_json_dict(candidate["trajectory_artifact"])
     trajectory = json.loads(Path(str(artifact["path"])).read_text(encoding="utf-8"))
-    assert trajectory["portfolio_history"][-1]["portfolio_value"] == pytest.approx(50039.68)
+    assert trajectory["portfolio_history"][-1]["portfolio_value"] == pytest.approx(50000.0 + expected_value_gain - 0.32)
     assert trajectory["trade_history"][0]["executed_price"] == pytest.approx(10.002)
     assert trajectory["trade_history"][0]["fees"] == pytest.approx(0.12)
     assert _require_json_dict(report["config"])["cost_model_id"] == "frozen_fixture"

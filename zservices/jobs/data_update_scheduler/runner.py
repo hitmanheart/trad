@@ -296,13 +296,21 @@ def expire_timed_out_running_tasks(scheduler: _LegacySchedulerRunnerHost) -> lis
 
 
 def get_runnable_tasks(
-    scheduler: _LegacySchedulerRunnerHost, *, stock_price_worker_busy: bool = False
+    scheduler: _LegacySchedulerRunnerHost,
+    *,
+    stock_price_worker_busy: bool = False,
+    formal_export_worker_busy: bool = False,
 ) -> list[DataUpdateTask]:
     expire_timed_out_running_tasks(scheduler)
+    occupied_types: set[DataUpdateTaskType] = set()
+    if stock_price_worker_busy:
+        occupied_types.add(DataUpdateTaskType.STOCK_PRICE)
+    if formal_export_worker_busy:
+        occupied_types.add(DataUpdateTaskType.TRADER_PLAN_EXPORT)
     runnable_tasks: list[DataUpdateTask] = []
     for priority in scheduler.task_queues:
         queue = scheduler.task_queues[priority]
-        waiting_downloads: list[DataUpdateTask] = []
+        waiting_workers: list[DataUpdateTask] = []
         try:
             while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
                 task = queue.popleft()
@@ -312,18 +320,17 @@ def get_runnable_tasks(
                         continue
                     queue.append(task)
                     break
-                is_download = task.task_type == DataUpdateTaskType.STOCK_PRICE
-                if is_download and stock_price_worker_busy:
-                    waiting_downloads.append(task)
+                if task.task_type in occupied_types:
+                    waiting_workers.append(task)
                     continue
                 if not _are_dependencies_met(scheduler, task):
                     queue.append(task)
                     break
                 runnable_tasks.append(task)
-                if is_download:
-                    stock_price_worker_busy = True
+                if task.task_type in (DataUpdateTaskType.STOCK_PRICE, DataUpdateTaskType.TRADER_PLAN_EXPORT):
+                    occupied_types.add(task.task_type)
         finally:
-            for task in reversed(waiting_downloads):
+            for task in reversed(waiting_workers):
                 queue.appendleft(task)
     return runnable_tasks
 

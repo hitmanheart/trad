@@ -39,6 +39,22 @@ def install_market_env_test_calendar(
     return dates[open_mask]
 
 
+def install_replay_raw_index_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dates: pd.DatetimeIndex, *, symbol: str = "000001.SH",
+) -> Path:
+    """Seed the per-symbol input used by the real local manager in replay tests."""
+    from config.path_manager import PathManager
+
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "market_env_data"))
+    path = PathManager().get_data_dir("raw") / "index" / "daily" / f"{symbol}_daily.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({
+        "date": dates.strftime("%Y-%m-%d"),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000,
+    }).to_csv(path, index=False)
+    return path
+
+
 def write_market_env_index_daily_sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Write deterministic OHLCV with rising, falling and varying volatility periods."""
     dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2025-01-01", "2026-07-31")

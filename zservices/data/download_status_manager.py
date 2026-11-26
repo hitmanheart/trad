@@ -345,37 +345,25 @@ class DownloadStatusManager:
 
     def _build_raw_snapshot_coverage_status(self, date: str) -> JsonDict:
         ymd = self._to_yyyymmdd(date)
-        if len(ymd) != 8 or not ymd.isdigit():
+        target_day = self._to_yyyy_mm_dd(ymd)
+        if target_day is None:
             return {"checked": False, "error": f"invalid_date:{date}"}
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import (
-                generate_raw_snapshot_coverage_audit_report,
+                read_latest_required_snapshot_coverage,
             )
 
-            rep = generate_raw_snapshot_coverage_audit_report(
-                end_day=ymd,
-                lookback_years=0.02,
-                write=False,
-            )
-            summary = _as_dict(rep.get("summary"))
-            latest_expected = str(summary.get("latest_expected_open_day") or "")
-            missing_latest = _int_value(summary.get("missing_required_latest_expected_total"))
-            complete = (
-                str(rep.get("status") or "") == "success"
-                and latest_expected == ymd
-                and missing_latest == 0
-            )
+            latest_expected, missing = read_latest_required_snapshot_coverage(trade_date=target_day)
+            complete = latest_expected == ymd and not missing
             return {
                 "checked": True,
-                "status": str(rep.get("status") or ""),
-                "latest_expected_open_day": latest_expected or None,
+                "status": "success" if latest_expected else "error",
+                "latest_expected_open_day": latest_expected,
                 "latest_expected_open_date": self._to_yyyy_mm_dd(latest_expected),
-                "missing_required_latest_expected_total": missing_latest,
-                "datasets_missing_latest_expected": _json_list(
-                    summary.get("datasets_missing_latest_expected")
-                ),
-                "complete": bool(complete),
-                "complete_day": self._to_yyyy_mm_dd(ymd) if complete else None,
+                "missing_required_latest_expected_total": len(missing),
+                "datasets_missing_latest_expected": missing,
+                "complete": complete,
+                "complete_day": target_day if complete else None,
             }
         except (
             ImportError,
@@ -627,7 +615,9 @@ class DownloadStatusManager:
         self,
         date: str,
         trigger_type: str = 'manual',
-        data_types: list[DataType] | None = None
+        data_types: list[DataType] | None = None,
+        *,
+        retrying_types: list[DataType] | None = None,
     ) -> int:
         """开始当日数据更新
 
@@ -635,6 +625,7 @@ class DownloadStatusManager:
             date: 日期
             trigger_type: 触发类型（auto/manual）
             data_types: 数据类型列表
+            retrying_types: 缩窄重试实际下载的类型，其余类型恢复同日逐类状态。
 
         Returns:
             更新任务ID
@@ -644,18 +635,37 @@ class DownloadStatusManager:
 
         total_types = len(data_types) if data_types else 0
 
+        details: JsonRows = []
+        if retrying_types and data_types:
+            carried_types = {kind.value for kind in data_types if kind not in retrying_types}
+            cursor.execute("BEGIN IMMEDIATE")
+            rows = cursor.execute(
+                """
+                SELECT data_type, status, record_count, error_msg
+                FROM download_history WHERE date = ?
+                ORDER BY data_type
+                """,
+                (date,),
+            ).fetchall()
+            for data_type, status, records, error in rows:
+                if data_type in carried_types:
+                    details.append({"type": data_type, "status": status, "records": records, "error": error})
+
         cursor.execute("""
             INSERT OR REPLACE INTO daily_update_status
             (update_date, update_time, status, trigger_type,
-             total_types, success_types, failed_types, started_at)
-            VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+             total_types, success_types, failed_types, started_at, data_types_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             date,
             datetime.now().isoformat(),
             UpdateStatus.RUNNING.value,
             trigger_type,
             total_types,
-            datetime.now().isoformat()
+            sum(detail["status"] == "success" for detail in details),
+            sum(detail["status"] == "failed" for detail in details),
+            datetime.now().isoformat(),
+            json.dumps(details, ensure_ascii=False) if details else None,
         ))
 
         update_id = int(cursor.lastrowid or 0)

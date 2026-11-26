@@ -28,7 +28,10 @@ from share.types import TaskStatus
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
-from zservices.governance.version_control import fingerprint_python_release_tree
+from zservices.governance.version_control import (
+    PYTHON_RELEASE_TREE_FINGERPRINT_ALGORITHM,
+    fingerprint_python_release_tree,
+)
 from zservices.training.training_activity_runtime import reconcile_orphan_training_run_manifests
 
 from . import DataUpdateSchedulerConfig
@@ -317,7 +320,7 @@ def _write_scheduler_heartbeat(
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
-        "source_fingerprint_algorithm": "python_release_tree_content_sha256_v6",
+        "source_fingerprint_algorithm": PYTHON_RELEASE_TREE_FINGERPRINT_ALGORITHM,
         "loaded_source_root": str(_SCHEDULER_SOURCE_ROOT),
         "observed_source_root": str(observed_source_root),
         "loaded_source_fingerprint": str(loaded_source_fingerprint),
@@ -726,11 +729,11 @@ def _recover_missed_daily_workflow(
     prefix = f"daily_workflow_{current:%Y%m%d}"
     recovery_id = f"{prefix}_startup_recovery"
     completed_export = False
-    matching_completed_export = False
+    matched_exports: set[str] = set()
     recovery_already_created = False
-    normal_collection = None
+    completed_collections: dict[str, DataUpdateTask] = {}
     has_other_daily_history = False
-    downstream_history: dict[str, dict[str, object]] = {}
+    downstream_history: dict[str, dict[str, dict[str, object]]] = {prefix: {}, recovery_id: {}}
     if history_dir.is_dir():
         for path in history_dir.glob("*.json"):
             try:
@@ -747,25 +750,32 @@ def _recover_missed_daily_workflow(
             if not workflow_id.startswith(prefix):
                 continue
             task_id = str(payload.get("task_id") or "")
-            if workflow_id == prefix and path.stem == task_id:
-                if task_id == f"{prefix}_data_collection":
-                    normal_collection = _read_completed_daily_collection(payload=payload, workflow_id=prefix, day=day)
+            if workflow_id in downstream_history and path.stem == task_id:
+                if task_id == f"{workflow_id}_data_collection":
+                    collection = _read_completed_daily_collection(payload=payload, workflow_id=workflow_id, day=day)
+                    if collection is not None:
+                        completed_collections[workflow_id] = collection
                 else:
-                    downstream_history[task_id] = payload
+                    downstream_history[workflow_id][task_id] = payload
             else:
                 has_other_daily_history = True
             if task_id.endswith("_trader_plan_export") and str(payload.get("status") or "") == "completed":
                 completed_export = True
                 if (
-                    workflow_id == prefix
-                    and task_id == f"{prefix}_trader_plan_export"
+                    workflow_id in downstream_history
+                    and path.stem == task_id == f"{workflow_id}_trader_plan_export"
                     and payload.get("task_type") == "trader_plan_export"
                     and metadata_dict.get("as_of_date") == day
                 ):
-                    matching_completed_export = True
+                    matched_exports.add(workflow_id)
     if completed_export:
-        if matching_completed_export and normal_collection is not None:
-            sync = normal_collection.metadata.get("trad_data_snapshot_sync")
+        collection = next(
+            (completed_collections[key] for key in (prefix, recovery_id)
+             if key in matched_exports and key in completed_collections),
+            None,
+        )
+        if collection is not None:
+            sync = collection.metadata.get("trad_data_snapshot_sync")
             finished = (
                 isinstance(sync, dict)
                 and sync.get("status") in ("ready", "ready_after_refresh", "ready_after_wait")
@@ -773,16 +783,16 @@ def _recover_missed_daily_workflow(
             )
             if (
                 not finished
-                and normal_collection.task_id not in scheduler.completed_tasks
+                and collection.task_id not in scheduler.completed_tasks
                 and _daily_collection_inputs_still_ready(day)
             ):
                 with scheduler.lock:
-                    dispatch = normal_collection.task_id not in scheduler.completed_tasks
+                    dispatch = collection.task_id not in scheduler.completed_tasks
                     if dispatch:
-                        scheduler.completed_tasks[normal_collection.task_id] = normal_collection
+                        scheduler.completed_tasks[collection.task_id] = collection
                 if dispatch:
                     scheduler._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
-                        task=normal_collection, today=day,
+                        task=collection, today=day,
                     )
         return None
     if recovery_already_created and _has_active_workflow_tasks(
@@ -794,11 +804,13 @@ def _recover_missed_daily_workflow(
             recovery_id,
         )
         return None
-    if normal_collection is not None and not has_other_daily_history and _daily_collection_inputs_still_ready(day):
+    resume_id = recovery_id if recovery_already_created else prefix
+    collection = completed_collections.get(resume_id)
+    if collection is not None and not has_other_daily_history and _daily_collection_inputs_still_ready(day):
         try:
             return scheduler._get_workflow_factory().create_daily_workflow(
-                as_of_date=day, workflow_id=prefix, force=True,
-                completed_collection=normal_collection, downstream_history=downstream_history,
+                as_of_date=day, workflow_id=resume_id, force=True,
+                completed_collection=collection, downstream_history=downstream_history[resume_id],
             )
         except DailyWorkflowResumeHistoryInvalid as exc:
             logger.warning("daily workflow resume history invalid: %s", exc)

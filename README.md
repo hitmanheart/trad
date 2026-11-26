@@ -385,7 +385,8 @@
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 数据采集；完整 coverage 报告与 baseline 门禁由 CI 显式生成。小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - GitHub 主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑质量门禁，隔离测试数据与测试 Mongo/Redis；人工本地正式验收仍优先使用 Docker/app 口径，避免把测试容器误当正式业务入口。
-- 通用端到端用例由 `E2E_PIPELINE_ENTRY` 指定真实入口。未配置时，pytest 在全量结果中记录 `skip`，通用端到端验证状态为 `unavailable`。计划、执行和账本恢复分别由现有交易链测试覆盖，验证范围以各用例实际执行的链路为准。
+- Docker 以 requirements-dev.txt 的现有引用一次安装基础和开发依赖，使用 constraints-reference.txt 固定已验证的 Python 3.11 Linux amd64 包版本。最终镜像的 Python 包目录完整来自构建阶段，以免保留基础镜像中的旧包记录。升级依赖时同步更新约束，并通过干净的 app-test 构建和相关消费者验收。发布与恢复仍按实际镜像摘要识别。
+- 通用端到端用例由 `E2E_PIPELINE_ENTRY` 指定真实入口。未配置时，pytest 在全量结果中记录 `skip`，通用端到端验证状态为 `unavailable`。已配置入口必须在测试输出目录生成至少一个非空产物文件，可通过本地 Compose 环境变量或同名 GitHub Actions 仓库变量设置 `E2E_MIN_SAMPLES`，默认是 1，必须为正整数。计划、执行和账本恢复分别由现有交易链测试覆盖，验证范围以各用例实际执行的链路为准。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / next-day-plan / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈。`next-day-plan` 是次日计划核心回归，不替代 `pytest -q`；正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。

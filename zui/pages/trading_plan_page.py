@@ -2443,6 +2443,11 @@ class TradingPlanPage(ZBasePage):
                             metadata = _as_dict(task_history.get("metadata"))
                             reset_meta = _as_dict(metadata.get("trading_account_reset"))
                             export_meta = _as_dict(metadata.get("trading_account_reset_initial_export"))
+                            if reset_meta.get("status") == "ok" and reset_meta.get("epoch_id") and export_meta.get("status") == "error":
+                                st.warning(
+                                    "本次账户重置已完成，首批计划在该任务中导出失败。"
+                                    "请先核对正式计划是否已恢复。仍缺失时，请通过正式计划导出入口补齐。"
+                                )
                             if reset_meta:
                                 st.json(
                                     {

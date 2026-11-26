@@ -24,6 +24,11 @@ import pandas as pd
 from config.data_download_config import DEFAULT_INDEX_SYMBOLS
 from config.path_manager import PathManager
 from share.types import DataType
+from share.utils.tradability_snapshot_loaders import (
+    read_same_day_stock_symbols,
+    require_stk_limit_snapshot,
+    require_suspend_snapshot,
+)
 from trad_data.data_validation_utils import (
     filter_valid_index_daily_ohlcv_rows,
     sanitize_index_daily_ohlcv_frame,
@@ -709,6 +714,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     check_cancelled=check_cancelled,
                 )
 
+            limit_symbols: set[str] = set()
+            if data_type == DataType.STK_LIMIT:
+                stock_path = self.data_root / self._get_snapshot_rel_path(
+                    data_type=DataType.STOCK, trade_date=trade_date_yyyymmdd,
+                )
+                limit_symbols = read_same_day_stock_symbols(stock_path, trade_date_yyyymmdd)
+
             # Treat 0-byte and known-partial margin artifacts as missing.  A
             # previous partial response must be retried, otherwise the
             # scheduler would report a false success without contacting the
@@ -729,6 +741,20 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         valid_rows = filter_valid_index_daily_ohlcv_rows(existing_frame)
                         self._require_index_daily_snapshot_coverage(valid_rows, trade_date_yyyymmdd)
                         existing_reusable = len(valid_rows) == len(existing_frame)
+                except DOWNLOAD_RESULT_REPORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and not force and data_type == DataType.STK_LIMIT:
+                try:
+                    require_stk_limit_snapshot(
+                        pd.read_csv(full_path, dtype={"date": "string"}),
+                        trade_date_yyyymmdd,
+                        limit_symbols,
+                    )
+                except DOWNLOAD_RESULT_REPORT_EXCEPTIONS:
+                    existing_reusable = False
+            if existing_reusable and not force and data_type == DataType.SUSPEND:
+                try:
+                    require_suspend_snapshot(pd.read_csv(full_path, dtype="string"), trade_date_yyyymmdd)
                 except DOWNLOAD_RESULT_REPORT_EXCEPTIONS:
                     existing_reusable = False
             if existing_reusable and not force and data_type == DataType.DRAGON_TIGER_LIST:
@@ -862,6 +888,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             )
             if data_type == DataType.INDEX_DAILY:
                 self._require_index_daily_snapshot_coverage(df, trade_date_yyyymmdd)
+            if data_type == DataType.STK_LIMIT:
+                require_stk_limit_snapshot(df, trade_date_yyyymmdd, limit_symbols)
+            if data_type == DataType.SUSPEND:
+                require_suspend_snapshot(df, trade_date_yyyymmdd)
             if df is None or getattr(df, "empty", True) or len(getattr(df, "columns", [])) == 0:
                 # A nonempty provider response that failed normalization is invalid.
                 try:

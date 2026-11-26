@@ -80,7 +80,10 @@ from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model  # noqa: F401 - legacy monkeypatch surface
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
-from zservices.governance.version_control import fingerprint_python_release_tree
+from zservices.governance.version_control import (
+    PYTHON_RELEASE_TREE_FINGERPRINT_ALGORITHM,
+    fingerprint_python_release_tree,
+)
 from zservices.training import rl_training_runtime_data as _runtime_data_helpers
 from zservices.training.rl_training_runtime_broad_attach_helpers import (
     attach_broad_feature_layers as _helper_attach_broad_feature_layers,
@@ -1721,7 +1724,7 @@ def run_scheduled_trader_rl_training_job(
     )
     meta["runtime_code_identity"] = {
         "status": "ok" if runtime_source_file_count > 0 else "unavailable",
-        "algorithm": "python_release_tree_content_sha256_v6",
+        "algorithm": PYTHON_RELEASE_TREE_FINGERPRINT_ALGORITHM,
         "source_root": str(runtime_source_root),
         "sha256": runtime_source_fingerprint if runtime_source_file_count > 0 else "",
         "python_file_count": runtime_source_file_count,

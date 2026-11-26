@@ -506,29 +506,6 @@ def _build_skipped_l2_second_stage_candidate_evidence() -> JsonDict:
     }
 
 
-def _resolve_runtime_payload_allow_single_underscore(
-    *,
-    input_root: Path,
-    stem: str,
-    as_of_date: str | None,
-) -> tuple[JsonDict | None, str | None]:
-    target_date = normalize_iso_date(as_of_date)
-    hist_dir = input_root / f"{stem}_history"
-    last_path = input_root / f"{stem}_last.json"
-    if target_date and hist_dir.exists():
-        candidates: list[Path] = []
-        for pattern in (f"{target_date}__*.json", f"{target_date}_*.json"):
-            candidates.extend(sorted(hist_dir.glob(pattern)))
-        if candidates:
-            payload = try_read_json(candidates[-1])
-            if isinstance(payload, dict):
-                return payload, candidates[-1].as_posix()
-    payload = try_read_json(last_path)
-    if isinstance(payload, dict):
-        return payload, last_path.as_posix()
-    return None, None
-
-
 def _resolve_selection_snapshot(input_root: Path, as_of_date: str | None) -> JsonDict | None:
     target_date = normalize_iso_date(as_of_date)
     if target_date:
@@ -953,25 +930,26 @@ def generate_distribution_risk_fact_report(
         stem="distribution_risk_daily_snapshot",
         as_of_date=target_date,
     )
-    market_breadth_payload, market_breadth_path = _resolve_runtime_payload_allow_single_underscore(
+    snapshot_payload_dict = _safe_dict(snapshot_payload)
+    effective_date = target_date or normalize_iso_date(snapshot_payload_dict.get("as_of_date"))
+    market_breadth_payload, market_breadth_path = resolve_runtime_latest_or_history_payload(
         input_root=input_root_path,
         stem="market_breadth_daily",
-        as_of_date=target_date,
+        as_of_date=effective_date,
     )
-    sector_payload, sector_path = _resolve_runtime_payload_allow_single_underscore(
+    sector_payload, sector_path = resolve_runtime_latest_or_history_payload(
         input_root=input_root_path,
         stem="sector_resonance_daily",
-        as_of_date=target_date,
+        as_of_date=effective_date,
     )
     intraday_confirmation_component = _build_intraday_confirmation_component(
-        as_of_date=target_date or "",
+        as_of_date=effective_date,
         repo_root=repo_root_path,
     )
     dragon_tiger_rows, dragon_tiger_path = _resolve_dragon_tiger_rows(
         repo_root=repo_root_path,
-        as_of_date=target_date,
+        as_of_date=effective_date,
     )
-    snapshot_payload_dict = _safe_dict(snapshot_payload)
     snapshot_map = _safe_dict(snapshot_payload_dict.get("symbol_snapshot_map"))
     snapshot_symbols = [str(symbol) for symbol in snapshot_map if str(symbol or "").strip()]
     watch_mode, resolved_symbols = _resolve_watch_list(
@@ -999,10 +977,6 @@ def generate_distribution_risk_fact_report(
             intraday_confirmation_component=intraday_confirmation_component,
         )
 
-    effective_date = normalize_iso_date(
-        target_date
-        or snapshot_payload_dict.get("as_of_date")
-    )
     status = "ready" if fact_map else "missing_distribution_risk_daily_snapshot"
     payload: DistributionRiskFactReport = {
         "schema_version": SCHEMA_VERSION,

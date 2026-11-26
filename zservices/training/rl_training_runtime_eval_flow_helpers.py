@@ -127,6 +127,7 @@ from zservices.training.rl_training_runtime_training_setup_helpers import (
     build_replay_sector_calibration_identity,
     freeze_replay_bound_market_env_inputs,
     hold_training_snapshot_read_lease,
+    read_policy_raw_snapshot_input_receipt,
     resolve_policy_raw_sidecar_cost_model_snapshot,
     resolve_policy_raw_sidecar_lane_identity,
     resolve_policy_raw_sidecar_risk_snapshot,
@@ -1036,7 +1037,6 @@ def prepare_formal_repeat_recent_fair25d_window(
 
     from zservices.training.rl_training_runtime_training_setup_helpers import (
         _load_replay_serving_input_profile,
-        read_policy_raw_snapshot_input_receipt,
         resolve_replay_market_env_version,
     )
 
@@ -2741,7 +2741,12 @@ def build_policy_raw_oos_recheck_request(
            for seat in ("stable", "trend", "opportunistic", "explorer")):
         return _blocked("policy_raw_oos_frozen_incumbent_registry_missing_or_incomplete")
     request_path = sidecar_dir / "policy_raw_compare_request.json"
+    replay_days = _resolve_formal_reference_replay_trading_days(evaluation_trading_days=evaluation_days)
     try:
+        if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast":
+            if not replay_days:
+                return _blocked("formal_reference_preroll_trading_day_not_ready")
+            read_policy_raw_snapshot_input_receipt(start_date=replay_days[0], end_date=replay_days[-1])
         resolve_policy_raw_sidecar_snapshot_receipt(
             request_path=request_path, evaluation_days=evaluation_days, prior=None,
         )
@@ -2780,7 +2785,7 @@ def build_policy_raw_oos_recheck_request(
             "artifact_as_of_date": training_as_of_date, "training_as_of_date": training_as_of_date,
             "evaluation_end_date": evaluation_end, "evaluation_window_start": evaluation_days[0],
             "evaluation_window_end": evaluation_end, "evaluation_trading_days": evaluation_days,
-            "replay_trading_days": _resolve_formal_reference_replay_trading_days(evaluation_trading_days=evaluation_days),
+            "replay_trading_days": replay_days,
             "promotion_metric_scope": "post_training_oos", "evaluation_target_source": "policy_raw_seat_local",
             "monitoring_only": bool(monitoring_only),
             "evaluation_seat_allocation_mode": "equal_seat", "alignment_mode": "formal-current",

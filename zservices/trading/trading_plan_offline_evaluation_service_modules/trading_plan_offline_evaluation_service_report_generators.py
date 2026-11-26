@@ -2309,6 +2309,7 @@ def generate_trading_plan_offline_evaluation_report(
                         required_preroll_plan_day=str(replay_preroll_day_local),
                         initial_account_snapshot=initial_account_snapshot_local,
                         frozen_execution_market_snapshots=frozen_execution_market_snapshots,
+                        allow_frozen_suspension_valuation=(replay_mode == POLICY_RAW_ORDER_REPLAY_MODE),
                     )
                     portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
                     trade_history = _json_rows_or_empty(replay.get("trade_history"))

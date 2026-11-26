@@ -126,20 +126,27 @@ def test_download_status_manager_effective_status_keeps_db_failed_with_raw_compl
     manager.update_daily_progress(update_id, DataType.FUND_DATA, status="failed", error="date_index")
     manager.complete_daily_update(update_id, status="completed")
 
-    def _fake_audit(**_kwargs: object) -> dict[str, object]:
-        return {
-            "status": "success",
-            "summary": {
-                "latest_expected_open_day": "20260529",
-                "missing_required_latest_expected_total": 0,
-                "datasets_missing_latest_expected": [],
-            },
-        }
+    from zservices.preflight import raw_snapshot_coverage_audit_service as audit
 
-    monkeypatch.setattr(
-        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
-        _fake_audit,
-    )
+    monkeypatch.chdir(tmp_path)
+    calendar = tmp_path / audit.CALENDAR_SSOT_DEFAULT
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text("trade_date,is_open\n20260528,1\n20260529,1\n20260530,0\n", encoding="utf-8")
+    spec = next(spec for spec in audit.DATASETS_DEFAULT if spec.key == "stock_daily_snapshot")
+    monkeypatch.setattr(audit, "DATASETS_DEFAULT", [spec])
+    snapshots = tmp_path / spec.rel_dir
+    snapshots.mkdir(parents=True)
+    (snapshots / "20260528_stock_daily.csv").write_text("date\n20260528\n", encoding="utf-8")
+    current = snapshots / "20260529_stock_daily.csv"
+    current.touch()
+
+    missing = manager.get_today_status("2026-05-29", include_raw_audit=True)
+    assert missing["effective_data_status"] == "raw_incomplete"
+    missing_coverage = missing["raw_snapshot_coverage"]
+    assert isinstance(missing_coverage, dict)
+    assert missing_coverage["datasets_missing_latest_expected"] == [spec.key]
+    assert not audit.has_required_snapshot_coverage_for_day(trade_date="2026-05-29")
+    current.write_text("date\n20260529\n", encoding="utf-8")
 
     status = manager.get_today_status("2026-05-29", include_raw_audit=True)
     assert status["status"] == "completed"
@@ -148,3 +155,10 @@ def test_download_status_manager_effective_status_keeps_db_failed_with_raw_compl
     assert status["effective_updated"] is True
     assert status["db_status_overridden_by_raw_coverage"] is True
     assert status["raw_audit_complete_day"] == "2026-05-29"
+    assert audit.has_required_snapshot_coverage_for_day(trade_date="2026-05-29")
+    weekend = manager.get_today_status("2026-05-30", include_raw_audit=True)
+    weekend_coverage = weekend["raw_snapshot_coverage"]
+    assert isinstance(weekend_coverage, dict)
+    assert weekend_coverage["latest_expected_open_day"] == "20260529"
+    assert weekend["effective_updated"] is False
+    assert not audit.has_required_snapshot_coverage_for_day(trade_date="2026-05-30")

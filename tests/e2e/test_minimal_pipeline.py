@@ -48,12 +48,15 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     Minimum closed-loop goal (business-independent):
     - Fix random seed
     - Execute project-provided e2e entry function (specified via environment variable)
-    - Require generated files under output_dir, a measured sample count, and a matching trace_id
+    - Require at least one non-empty file under output_dir, a measured sample count, and a matching trace_id
     - Apply the configured sample threshold and check optional standard metrics
     """
     entry = _get_entry_from_env()
     if not entry:
         pytest.skip("E2E_PIPELINE_ENTRY is not configured; no real end-to-end entry is available")
+
+    min_samples = int(os.getenv("E2E_MIN_SAMPLES", "1"))
+    assert min_samples >= 1, "E2E_MIN_SAMPLES must be at least 1"
 
     seed = int(os.getenv("E2E_SEED", "1234"))
     _set_seed(seed)
@@ -82,6 +85,7 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     artifacts = result["artifacts"]
     assert isinstance(artifacts, list | tuple) and artifacts, "artifacts must list generated files"
     output_root = tmp_path.resolve()
+    has_nonempty_artifact = False
     for rel in artifacts:
         assert isinstance(rel, str) and rel and not Path(rel).is_absolute(), (
             f"artifact path must be relative to output_dir: {rel!r}"
@@ -90,6 +94,8 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         assert artifact_path.is_relative_to(output_root) and artifact_path.is_file(), (
             f"artifact must be a file under output_dir: {rel!r}"
         )
+        has_nonempty_artifact = has_nonempty_artifact or artifact_path.stat().st_size > 0
+    assert has_nonempty_artifact, "at least one artifact must be non-empty"
 
     metrics: dict[str, Any] = result["metrics"]
     assert isinstance(metrics, dict) and metrics, "metrics must be non-empty dictionary"
@@ -99,8 +105,6 @@ def test_minimal_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         if k in metrics:
             assert metrics[k] is not None, f"Metric {k} is empty"
 
-    # 7) Minimum threshold (configured via environment variable), default requires at least 1 sample
-    min_samples = int(os.getenv("E2E_MIN_SAMPLES", "1"))
     samples = metrics.get("samples")
     assert type(samples) is int, "metrics.samples must report a measured integer count"
     assert samples >= min_samples, f"samples={samples} is less than minimum threshold {min_samples}"

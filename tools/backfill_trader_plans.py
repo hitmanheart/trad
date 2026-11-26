@@ -1,10 +1,10 @@
 """
 文件路径：tools/backfill_trader_plans.py
 文件名：backfill_trader_plans.py
-主要功能/职责：回填缺失的 trader plan SSOT 文件（reports/trader_plans/<date>/trading_plan_{trader}.json）。
+主要功能/职责：补齐隔离目录中缺失的历史计划，或盘点正式计划缺口。
 
 设计原则（长期/干净/可回滚）：
-- 只补缺口：已存在的计划文件不覆盖，避免破坏历史产物；
+- 写入仅限隔离目录，只补缺口并保留已有文件。正式计划缺口由 scheduler 补齐；
 - 不引入未来数据：对每个 as_of_date 只读取 <= as_of_date 的本地 OHLCV；
 - 依赖输入 SSOT：优先使用 runtime_data/stock_selection_history/<date>_stock_selection_by_trader.json；
 - 纯本地：不访问外网。
@@ -18,12 +18,18 @@ from __future__ import annotations
 import argparse
 
 from share.utils.utc_time import utc_now
+from zinfra.di.bootstrap import get_container
+from zinfra.di.service_bootstrap import bootstrap_services
 from zservices.trading.replay.index_service import run_replay_tool
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--plan-root", default="reports/trader_plans")
+    parser.add_argument(
+        "--plan-root",
+        default="reports/trader_plans",
+        help="写入时指定隔离计划根目录。默认正式目录仅用于 --dry-run 盘点。",
+    )
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     parser.add_argument(
         "--account-snapshot-root",
@@ -46,6 +52,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    bootstrap_services(get_container())
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
     started_at = utc_now().isoformat(timespec="seconds") + "Z"
     res = run_replay_tool(

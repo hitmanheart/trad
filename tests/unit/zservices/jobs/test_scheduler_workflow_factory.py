@@ -119,6 +119,7 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
         task for task in pending.values() if task.task_type == DataUpdateTaskType.SIGNAL_GENERATION
     )
     assert trader_plan.depends_on
+    assert _json_object(trader_plan.metadata, "plan_generation")["mode"] == "generate_if_missing"
     assert d1d2.depends_on == [trader_plan.task_id]
     assert signal.depends_on == [d1d2.task_id]
     assert market_env_daily_facts.metadata["index_universe"] == [
@@ -185,6 +186,12 @@ def test_workflow_factory_daily_workflow_force_allows_explicit_rerun() -> None:
     assert rerun == "daily_workflow_20260601_recovery"
     assert len(host.queued) == 2
     assert len(host.pending_workflow_tasks) == 16
+    plan_modes = {
+        task.metadata["workflow_id"]: _json_object(task.metadata, "plan_generation")["mode"]
+        for task in host.pending_workflow_tasks.values()
+        if task.task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT
+    }
+    assert plan_modes == {first: "generate_if_missing", rerun: "force_regenerate"}
 
 
 @pytest.mark.parametrize("location", ["queued", "running", "pending"])

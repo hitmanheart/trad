@@ -22,13 +22,14 @@ jobs:
         $CI_COMPOSE build "$CI_APP_SERVICE"
 
     - name: 导入守则检查（容器内，唯一官方路径）
+      id: import_contracts
       run: |
         $CI_COMPOSE run --rm --no-deps "$CI_APP_SERVICE" sh -lc 'lint-imports --config pyproject.toml'
 
     - name: 检查结果
-      if: failure()
+      if: failure() && steps.import_contracts.outcome == 'failure'
       run: |
-        echo "❌ 发现导入守则（Import Linter）违规，请修复后重新提交"
+        echo "导入守则检查未通过，请查看该步骤日志"
         echo "💡 本仓库权威口径：pyproject.toml 的 [tool.importlinter]"
         echo "💡 本地复现（推荐）：make governance"
         echo "💡 等价命令（容器内）：docker compose exec app sh -lc \"cd /app && lint-imports --config pyproject.toml\""

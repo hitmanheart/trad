@@ -3,6 +3,10 @@
 文件职责: 保护 ServiceBootstrap 组合根/占位符注册边界，避免真实实现被 None 占位符覆盖。
 """
 
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
 from typing import Any, Protocol, cast
 from unittest.mock import Mock, patch
 
@@ -112,6 +116,47 @@ def test_register_all_services_propagates_composition_root_failure() -> None:
     ):
         with pytest.raises(RuntimeError, match="composition-root-probe"):
             bootstrap.register_all_services()
+
+
+def test_catalog_resolves_when_validation_cache_adapter_import_fails(tmp_path: Path) -> None:
+    script = dedent("""
+        import sys
+        from importlib.abc import MetaPathFinder
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from bootstrap_app_services import register_zservices_adapters
+        from share.interfaces import CatalogSnapshot, ICatalogService
+        from zinfra.di.container import Container
+
+        class MissingValidationCacheAdapter(MetaPathFinder):
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "zservices.adapters.validation_cache_manager_impl":
+                    raise ImportError("validation cache adapter unavailable")
+                return None
+
+        sys.meta_path.insert(0, MissingValidationCacheAdapter())
+        root = Path(sys.argv[1])
+        data = root / "data"
+        data.mkdir()
+        (data / "example.txt").write_bytes(b"snapshot")
+        container = Container()
+        register_zservices_adapters(container)
+
+        with patch.object(Path, "home", return_value=root):
+            catalog = container.resolve(ICatalogService)
+        assert isinstance(catalog, ICatalogService)
+        snapshot = catalog.create_snapshot(data)
+        assert isinstance(snapshot, CatalogSnapshot)
+        assert snapshot.total_files == 1 and snapshot.total_size == 8
+        assert container.resolve("IValidationCacheManager") is None
+        assert container.resolve(ICatalogService) is catalog
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_business_services_no_longer_repeat_data_placeholder_registrations() -> None:

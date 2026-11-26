@@ -458,8 +458,9 @@ def test_recover_missed_daily_workflow_rebuilds_same_id_after_restart_without_ac
 
 
 @pytest.mark.parametrize("inputs_ready", [True, False])
+@pytest.mark.parametrize("suffix", ["", "_startup_recovery"])
 def test_startup_reuses_completed_collection_only_when_same_day_inputs_are_ready(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs_ready: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs_ready: bool, suffix: str,
 ) -> None:
     from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, runner
 
@@ -468,7 +469,9 @@ def test_startup_reuses_completed_collection_only_when_same_day_inputs_are_ready
     config = DataUpdateSchedulerConfig(history_dir=str(history))
     producer = DataUpdateScheduler(config=config)
     day = "2026-09-02"
-    workflow_id = producer.create_daily_workflow(as_of_date=day)
+    normal_workflow_id = "daily_workflow_20260902"
+    recovery_workflow_id = f"{normal_workflow_id}_startup_recovery"
+    workflow_id = producer.create_daily_workflow(as_of_date=day, workflow_id=normal_workflow_id + suffix)
     collection, = runner.get_runnable_tasks(producer)
     collection.status = TaskStatus.COMPLETED
     collection.started_at = collection.completed_at = datetime.datetime(2026, 9, 2, 18)
@@ -489,17 +492,64 @@ def test_startup_reuses_completed_collection_only_when_same_day_inputs_are_ready
     now = datetime.datetime(2026, 9, 2, 20)
     result = _recover_missed_daily_workflow(scheduler=recovered, history_dir=history, now=now)
     _recover_missed_daily_workflow(scheduler=recovered, history_dir=history, now=now)
-    assert receipt.read_bytes() == original
+    if inputs_ready or not suffix:
+        assert receipt.read_bytes() == original
     if inputs_ready:
         assert result == workflow_id
         assert collection.task_id in recovered.completed_tasks
         assert sync_calls == [(collection.task_id, day)]
         expected = f"{workflow_id}_market_env_daily_facts"
     else:
-        assert result == f"{workflow_id}_startup_recovery"
+        assert result == recovery_workflow_id
         assert not sync_calls
         expected = f"{result}_data_collection"
     assert [task.task_id for task in runner.get_runnable_tasks(recovered)] == [expected]
+
+
+@pytest.mark.parametrize("sync_finished", [True, False])
+def test_startup_finishes_snapshot_sync_after_recovered_plan_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_finished: bool,
+) -> None:
+    from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, runner
+
+    monkeypatch.chdir(tmp_path)
+    history = tmp_path / "history"
+    config = DataUpdateSchedulerConfig(history_dir=str(history))
+    day = "2026-09-02"
+    workflow_id = "daily_workflow_20260902_startup_recovery"
+    producer = DataUpdateScheduler(config=config)
+    producer.create_daily_workflow(as_of_date=day, workflow_id=workflow_id)
+    collection, = runner.get_runnable_tasks(producer)
+    collection.status = TaskStatus.COMPLETED
+    collection.started_at = collection.completed_at = datetime.datetime(2026, 9, 2, 18)
+    collection.metadata["data_collection"] = {"success": True, "date": day}
+    if sync_finished:
+        collection.metadata["trad_data_snapshot_sync"] = {"status": "ready", "required_end_date": day}
+    producer.persist_task_history(collection)
+    export_id = f"{workflow_id}_trader_plan_export"
+    _write_history(history / f"{export_id}.json", {
+        "task_id": export_id,
+        "task_type": "trader_plan_export",
+        "status": "completed",
+        "metadata": {"workflow_id": workflow_id, "as_of_date": day},
+    })
+    before = {path.name: path.read_bytes() for path in history.glob("*.json")}
+
+    recovered = DataUpdateScheduler(config=config)
+    sync_calls: list[tuple[str, str]] = []
+
+    def track_sync(*, task: DataUpdateTask, today: str) -> None:
+        sync_calls.append((task.task_id, today))
+
+    monkeypatch.setattr(scheduler_main, "_daily_collection_inputs_still_ready", lambda day: True)
+    monkeypatch.setattr(recovered, "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update", track_sync)
+    now = datetime.datetime(2026, 9, 2, 20)
+    for _ in range(2):
+        assert _recover_missed_daily_workflow(scheduler=recovered, history_dir=history, now=now) is None
+    assert sync_calls == ([] if sync_finished else [(collection.task_id, day)])
+    assert not recovered.pending_workflow_tasks
+    assert not runner.get_runnable_tasks(recovered)
+    assert before == {path.name: path.read_bytes() for path in history.glob("*.json")}
 
 
 def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_export(
@@ -645,7 +695,7 @@ def test_scheduler_heartbeat_fingerprints_complete_release_tree(
     assert payload["status"] == "reload_required"
     assert payload["reload_required"] is True
     assert payload["source_file_count"] == 2
-    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v6"
+    assert payload["source_fingerprint_algorithm"] == "python_release_tree_content_sha256_v7"
 
 
 @pytest.mark.parametrize("change", ["add", "modify", "delete"])
@@ -664,6 +714,8 @@ def test_scheduler_heartbeat_ignores_non_runtime_trees_but_detects_source_change
         "tmp",
         "temp",
         "backups/retired",
+        "reports/generated",
+        ".git/local",
         "tests",
         "__pycache__",
     ):
@@ -719,3 +771,64 @@ def test_scheduler_import_contract_fails_closed_on_import_error(
     monkeypatch.setattr(scheduler_main.importlib, "import_module", _raise)
     with pytest.raises(RuntimeError, match="scheduler_import_contract_failed"):
         scheduler_main._validate_scheduler_import_contract()
+
+
+def test_startup_reuses_collection_only_with_complete_limit_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data import stock_behavior_runtime
+    from zservices.preflight import raw_snapshot_coverage_audit_service as audit
+
+    day = "2026-09-02"
+    ymd = "20260902"
+    monkeypatch.chdir(tmp_path)
+    calendar = tmp_path / audit.CALENDAR_SSOT_DEFAULT
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text(f"cal_date,is_open\n{ymd},1\n", encoding="utf-8")
+    stock = tmp_path / "trad_data/unified/raw/stock/stock_daily/daily" / f"{ymd}_stock_daily.csv"
+    limit = tmp_path / "trad_data/unified/raw/stock/stk_limit/daily" / f"{ymd}_stk_limit.csv"
+    stock.parent.mkdir(parents=True)
+    limit.parent.mkdir(parents=True)
+    stock.write_text(f"trade_date,symbol\n{ymd},000001.SZ\n{ymd},920001.BJ\n", encoding="utf-8")
+    monkeypatch.setattr(
+        audit, "DATASETS_DEFAULT",
+        [spec for spec in audit.DATASETS_DEFAULT if spec.key in {"stock_daily_snapshot", "stk_limit_snapshot"}],
+    )
+    monkeypatch.setattr(stock_behavior_runtime, "ensure_stock_behavior_ready", lambda **_kwargs: {"success": True})
+
+    partial = f"date,symbol,up_limit,down_limit\n{ymd},000001.SZ,11,9\n"
+    limit.write_text(partial, encoding="utf-8")
+    assert scheduler_main._daily_collection_inputs_still_ready(day) is False
+    assert limit.read_text(encoding="utf-8") == partial
+
+    complete = partial + f"{ymd},920001.BJ,100000,0\n"
+    limit.write_text(complete, encoding="utf-8")
+    assert scheduler_main._daily_collection_inputs_still_ready(day) is True
+    assert limit.read_text(encoding="utf-8") == complete
+
+
+def test_startup_validates_exact_day_suspend_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.data import stock_behavior_runtime
+    from zservices.preflight import raw_snapshot_coverage_audit_service as audit
+
+    day = "2026-09-02"
+    ymd = "20260902"
+    monkeypatch.chdir(tmp_path)
+    calendar = tmp_path / audit.CALENDAR_SSOT_DEFAULT
+    calendar.parent.mkdir(parents=True)
+    calendar.write_text(f"cal_date,is_open\n{ymd},1\n", encoding="utf-8")
+    spec = next(spec for spec in audit.DATASETS_DEFAULT if spec.key == "suspend_snapshot")
+    monkeypatch.setattr(audit, "DATASETS_DEFAULT", [spec])
+    monkeypatch.setattr(stock_behavior_runtime, "ensure_stock_behavior_ready", lambda **_kwargs: {"success": True})
+    path = tmp_path / spec.rel_dir / f"{ymd}_suspend.csv"
+    path.parent.mkdir(parents=True)
+
+    wrong_day = "symbol,date\n000001.SZ,20260901\n"
+    path.write_text(wrong_day, encoding="utf-8")
+    assert scheduler_main._daily_collection_inputs_still_ready(day) is False
+    assert path.read_text(encoding="utf-8") == wrong_day
+
+    path.write_text(f"symbol,date\n000001.SZ,{ymd}\n", encoding="utf-8")
+    assert scheduler_main._daily_collection_inputs_still_ready(day) is True
