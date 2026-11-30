@@ -404,11 +404,24 @@ def test_new_scorecard_content_identity_round_trip_and_tamper_detection() -> Non
     )
 
 
-def test_replay_scorecard_provenance_projects_parent_identity() -> None:
+def test_replay_scorecard_provenance_projects_parent_identity(tmp_path: Path) -> None:
     from zservices.trading.offline_eval_history_source_policy import (
+        build_report_provenance,
         stamp_offline_eval_artifact_identity,
         validate_report_provenance,
     )
+    from zservices.trading.production_aligned_replay_service import (
+        _load_current_incumbents_snapshot_override,
+    )
+
+    snapshot_path = tmp_path / "frozen.json"
+    snapshot_path.write_text(
+        '{"rl_incumbents":{"stable":{"run_id":"稳健模型"}}}', encoding="utf-8"
+    )
+    snapshot, snapshot_diag = _load_current_incumbents_snapshot_override(
+        override_path=str(snapshot_path), runtime_channel="research_current_incumbents_policy_raw_fair25d",
+    )
+    assert snapshot is not None
 
     parent = {
         "run_id": "parent-run",
@@ -416,6 +429,8 @@ def test_replay_scorecard_provenance_projects_parent_identity() -> None:
         "request_fingerprint": "parent-fingerprint",
         "runtime_channel": "research_current_incumbents_policy_raw_fair25d",
         "alignment_mode": "formal-current",
+        "generated_at": "2026-11-03T23:12:35Z",
+        "artifacts": {"report_content_identity": {"content_digest": "parent-content"}},
         "request": {
             "evaluation_target_source": "policy_raw_seat_local",
             "runtime_channel": "research_current_incumbents_policy_raw_fair25d",
@@ -424,7 +439,7 @@ def test_replay_scorecard_provenance_projects_parent_identity() -> None:
             "account_seed_content_digest": "account-digest",
             "account_seed_contract_version": "seed-v2",
             "trader_rl_serving_registry_override_digest": "policy-digest",
-            "current_incumbents_snapshot_override_digest": "model-digest",
+            "current_incumbents_snapshot_override_digest": snapshot_diag["content_digest"],
             "shared_execution_condition_identity": {
                 "execution_semantics": "named_seat_t1_open_paper_venue_v1",
                 "commission": 0.0003,
@@ -434,7 +449,7 @@ def test_replay_scorecard_provenance_projects_parent_identity() -> None:
             },
         },
         "results": {
-            "current_incumbents_snapshot": {"rl_incumbents": {"stable": {"run_id": "model"}}},
+            "current_incumbents_snapshot": snapshot,
             "lane_comparability_evidence": {
                 "actual_execution_alignment": {
                     "execution_semantics": "named_seat_t1_open_paper_venue_v1",
@@ -443,6 +458,13 @@ def test_replay_scorecard_provenance_projects_parent_identity() -> None:
             }
         },
     }
+    parent_provenance = build_report_provenance(parent)
+    assert validate_report_provenance({**parent, "report_provenance": parent_provenance})["status"] == "ok"
+    assert validate_report_provenance({
+        **parent,
+        "results": {**parent["results"], "current_incumbents_snapshot": {"rl_incumbents": {}}},
+        "report_provenance": parent_provenance,
+    })["reason"] == "report_provenance_model_content_digest_mismatch"
     scorecard = stamp_offline_eval_artifact_identity(
         {
             "run_id": "scorecard-run",
@@ -464,6 +486,7 @@ def test_replay_scorecard_provenance_projects_parent_identity() -> None:
     assert provenance["status"] == "ok"
     assert provenance["lane"] == "policy_raw_seat_local"
     assert provenance["request_fingerprint"] == "parent-fingerprint"
+    assert provenance["model_content_digest"] == parent_provenance["model_content_digest"]
     assert provenance["execution_identity"]["execution_identity_scopes"] == [
         "named_seat_execution_input_sha256_v2"
     ]

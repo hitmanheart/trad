@@ -1096,7 +1096,11 @@ def _selection_rows(
             history_root = research_root / "history" / plan_day / outbox_request_id
             manifest = _read_json(history_root / "manifest.json")
             validator_receipt = _read_json(research_root / "inbox" / outbox_request_id / "validator_receipt.json")
-            validator_status = str(validator_receipt.get("status") or "") if validator_receipt is not None else ""
+            validator_receipt_valid = (
+                validator_receipt is not None
+                and validator_receipt.get("status") == "validated"
+                and validator_receipt.get("request_id") == outbox_request_id
+            )
             manifest_payload = _dict_or_empty(manifest)
             manifest_timing = str(manifest_payload.get("decision_timing") or "")
             decision_timing = (
@@ -1121,10 +1125,8 @@ def _selection_rows(
                 and str(runner.get("model") or "") == str(identity["model"])
                 and str(runner.get("reasoning_effort") or "") == str(identity["reasoning_effort"])
             )
-            # The current validator receipt is authoritative. Historical
-            # manifests without a receipt remain audit-only and cannot count
-            # as validated AI calls.
-            if validator_status != "validated" and manifest_identity_valid:
+            # Only the current validator receipt for this selection can qualify the AI call.
+            if not validator_receipt_valid and manifest_identity_valid:
                 ai_call_valid = False
             elif not manifest_identity_valid or str(manifest_payload.get("status") or "") != "validated":
                 raise ValueError(f"ai_forward_evaluation_manifest_identity_mismatch:{outcome_day}")

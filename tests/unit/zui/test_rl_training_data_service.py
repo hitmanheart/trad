@@ -12,8 +12,8 @@ from zui.services.rl_training_data_service import (
     _build_offline_eval_rows,
     _build_rl_root_cause_rows,
     _build_rl_trader_hint_rows,
-    _load_latest_trader_rl_training_entries,
     build_rl_training_workspace_view_model,
+    load_latest_trader_rl_training_entries,
 )
 
 
@@ -109,7 +109,7 @@ def test_training_history_lifecycle_is_resolved_per_trader(tmp_path: Path) -> No
         ],
     )
 
-    entries = _load_latest_trader_rl_training_entries(runtime_root)
+    entries = load_latest_trader_rl_training_entries(runtime_root)
     trend_meta = entries["trend"]["metadata"]
     stable_meta = entries["stable"]["metadata"]
 

@@ -31,6 +31,7 @@ from zui.services.promotion_review_read_model import (
     OUT_LAST,
     describe_execution_sanity_scope_caption,
     humanize_rejection_reason_category,
+    render_promotion_report_scope,
 )
 
 JsonDict = dict[str, object]
@@ -148,7 +149,7 @@ def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
 
 
 def _resolve_current_fair25d_window_end() -> str:
-    """读取当前 fair25d 终点，仅用于把历史晋升证据标成历史。"""
+    """读取当前四席能力报告的窗口终点。"""
     try:
         from zui.services.trading_plan_operations import resolve_current_fair25d_evidence
 
@@ -870,27 +871,16 @@ class PromotionReviewPage(ZBasePage):
 
         # Contract: keep item_id generation aligned with zservices consumers.
         item_id = promotion_evidence_item_id(payload)
-        evidence_window_end = str(
-            payload.get("window_end")
-            or _dict_field(payload, "inputs").get("offline_eval_window_end")
-            or ""
-        ).strip()
-        current_window_end = _resolve_current_fair25d_window_end()
-        if evidence_window_end and current_window_end and evidence_window_end != current_window_end:
-            st.warning(
-                "当前晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
-                f"证据窗口终点={evidence_window_end}；当前 F25D 终点={current_window_end}。"
-                "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
-            )
-        elif evidence_window_end and current_window_end:
-            st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（与当前 F25D 终点一致）")
-        elif evidence_window_end:
-            st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
+        evidence_window_end = render_promotion_report_scope(
+            st=st,
+            promotion_evidence=payload,
+            current_fair25d_window_end=_resolve_current_fair25d_window_end(),
+        )
         st.subheader("摘要（只读）")
         cols = st.columns(3)
         rec = _dict_field(payload, "recommendation")
-        cols[0].metric("晋升建议", _text_or_dash(rec.get("decision")))
-        cols[1].metric("晋升状态", _status_text(rec.get("status")))
+        cols[0].metric("报告内的晋升建议", _text_or_dash(rec.get("decision")))
+        cols[1].metric("报告内的建议状态", _status_text(rec.get("status")))
         cols[2].metric("生成时间（UTC）", _text_or_dash(payload.get("generated_at")))
 
         if rec.get("reason"):

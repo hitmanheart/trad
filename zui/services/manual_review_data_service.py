@@ -223,6 +223,8 @@ def load_ai_trading_retro_review(item: ManualReviewItem) -> tuple[JsonDict, Json
         or period.get("key") != relative.parts[1]
         or review.get("period_kind") != period.get("kind")
         or review.get("period_key") != period.get("key")
+        or review.get("status") != "ready"
+        or _dict_or_empty(evidence.get("forward_evaluation")).get("status") != "ready"
         or any(obj.get("evidence_sha256") != digest for obj in (review, evidence, manifest))
     ):
         return None
@@ -560,7 +562,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             count = len(proposals) if isinstance(proposals, list) else 0
             if count <= 0:
                 continue
-            items.append(ManualReviewItem(
+            item = ManualReviewItem(
                 item_id=f"ai_trading_retro:{path.parent.name}",
                 title="AI 交易规则候选（只读审核）",
                 status="pending",
@@ -569,7 +571,10 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 page_key="manual_review",
                 summary=f"performance-retro 已验证候选 {count} 条；请查看证据、反例和回滚条件后决定。",
                 detail_hint=str(path).replace("\\", "/"),
-            ))
+            )
+            loaded = load_ai_trading_retro_review(item)
+            if loaded is not None and loaded[0] == payload:
+                items.append(item)
 
     return items
 

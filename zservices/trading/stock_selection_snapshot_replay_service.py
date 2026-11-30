@@ -576,22 +576,15 @@ def build_stock_selection_replay_input_receipt(
         resolve_global_versioned_file,
     )
 
-    ths_index_path = resolve_global_versioned_file(
-        unified_root / "raw" / "sector" / "ths_index",
-        prefix="ths_index",
-    )
+    ths_root = unified_root / "raw" / "sector"
     ths_paths: set[tuple[str, Path]] = set()
-    if ths_index_path is not None:
-        ths_paths.add(("ths_index", ths_index_path))
-    ths_member_root = unified_root / "raw" / "sector" / "ths_member"
-    for ymd in day_ymds:
-        ths_member_path = resolve_global_versioned_file(
-            ths_member_root,
-            prefix="ths_member",
-            date_upper=ymd,
-        )
-        if ths_member_path is not None:
-            ths_paths.add(("ths_member", ths_member_path))
+    for family in ("ths_index", "ths_member"):
+        for ymd in day_ymds:
+            snapshot_path = resolve_global_versioned_file(
+                ths_root / family, prefix=family, date_upper=ymd,
+            )
+            if snapshot_path is not None:
+                ths_paths.add((family, snapshot_path))
     for family, path in sorted(ths_paths, key=lambda item: (item[0], item[1].name)):
         requirements.append(
             SnapshotInputFileRequirement(

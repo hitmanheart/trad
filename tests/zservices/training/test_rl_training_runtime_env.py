@@ -5046,6 +5046,41 @@ def test_continuous_buy_preserves_and_blocks_each_sub_lot_intent() -> None:
     assert int(buy_summary.get("buy_reallocation_fill_count") or 0) == 0
 
 
+@pytest.mark.parametrize(
+    ("side", "price", "blocked"),
+    [("buy", 3.11, True), ("buy", 3.10, False), ("sell", 4.57, True), ("sell", 4.58, False)],
+)
+def test_seat_step_respects_source_precision_at_price_limits(
+    monkeypatch: pytest.MonkeyPatch, side: str, price: float, blocked: bool,
+) -> None:
+    symbol = "000001.SZ"
+    close = np.full(60, 4.5)
+    opening = close.copy()
+    opening[20] = price
+    frame = build_env_market_frame(close=close, open_=opening, symbol=symbol)
+    limits = {"up_limit": 3.11, "down_limit": 2.55} if side == "buy" else {"up_limit": 5.59, "down_limit": 4.57}
+    monkeypatch.setattr(rl_runtime, "load_suspend_snapshot", lambda _trade_date: set())
+    monkeypatch.setattr(rl_runtime, "load_stk_limit_snapshot", lambda _trade_date: {symbol: limits})
+    env = build_single_symbol_env(
+        frame, symbol=symbol, action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.8},
+    )
+    env.reset(seed=42, options={"fixed_active_symbols": [symbol]})
+    if side == "sell":
+        env._positions[symbol] = 300.0
+        env._avg_costs[symbol] = 4.5
+        env._purchase_dates[symbol] = [(pd.Timestamp("2025-01-02"), 300.0)]
+    action = np.asarray([0.8 if side == "buy" else 0.0], dtype=np.float32)
+    _obs, _reward, _terminated, _truncated, info = env.step(action)
+    trade, = [row for row in _as_list(info.get("trades")) if row.get("action") == side]
+    assert bool(trade["executed"]) is not blocked
+    if blocked:
+        reason = "limit_up_block_buy" if side == "buy" else "limit_down_block_sell"
+        assert trade["reason"] == reason
+    else:
+        assert trade["price"] == price
+
+
 def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
     import numpy as np
 

@@ -10,7 +10,7 @@
 
 - 本文件固化周期任务/训练任务的正式容器路由、可写性边界、验证口径与迁移方向。
 - 正式规则：
-  - 会写正式数据的任务统一走 `scheduler`
+  - 更新正式行情或派生数据的任务统一走 `scheduler`
   - 只读长跑、重 I/O 任务优先走 `scheduler_iofast`
   - `snapshotter` 只负责快照生成
   - `app / api` 只做 UI / 服务接口，不作为正式训练验收口径
@@ -23,11 +23,11 @@
     - 角色：唯一正式调度器 + 正式可写数据容器。
     - 特点：可写 `trad_data/unified`，负责数据更新、正式周期任务、当前 `LGBM` 正式训练主链。
   - `scheduler_iofast`
-    - 角色：长跑 / 长测 / 重 I/O 的推荐 runner；带 `execution_lane=research_iofast` 的 scheduler task 只能通过显式 research runner 领取，不能直接消费正式 request inbox。
-    - 特点：`/app/trad_data/unified` 挂载为只读快照，读稳定、I/O 更友好，但不负责正式写数据。
+    - 角色：长跑 / 长测 / 重 I/O 的推荐 runner；带 `execution_lane=research_iofast` 的 scheduler task 只能通过显式 research runner 领取。该角色调用正式调度器的模块启动入口时，在任务历史恢复、队列启动及正式收件前退出。
+    - 特点：`/app/trad_data/unified` 挂载为只读快照。常驻容器的 `/app` 可写，正式 `runtime_data` 中的模型登记和产物仍可写。
   - `snapshotter`
     - 角色：把正式 `unified` 数据复制到快照卷。
-    - 特点：只负责快照生成，不负责业务训练语义。
+    - 特点：从正式调度发布镜像加载同一刷新代码，以只读方式挂载宿主 `unified`。一次性复制使用 1 核、2 GiB 内存上限及零容器交换。发布覆盖文件用同一个 YAML 镜像值设置 `scheduler` 和 `snapshotter`，共用一个已发布快照卷映射。
   - `app` / `api`
     - 角色：UI / 服务接口。
     - 特点：不是正式训练/周期任务的默认容器；当前 `app` 也不保证具备 `lightgbm` 运行依赖，不能拿来做 `LGBM` 正式 smoke。
@@ -51,6 +51,7 @@
   - `app` / `api` 不能作为正式训练结果的验收口径。
 
 - RL 调度、OOS 复核和并行批次从调用方所在的源码树启动统一 CLI。发布镜像使用 `/opt/trad_release` 中的脚本，配置、数据及产物仍按原运行目录解析。
+  常规候选优先从冻结的完整源码用仓库 Dockerfile 构建。需要在现役镜像上增量打包时，同一次打包带上调用方和它新增的源码依赖，并在各自成品镜像中执行受影响的原调用路径。
 
 - 判断规则
   - 会"补数据 / 刷数据 / 落正式派生文件"的任务走 `scheduler`
@@ -66,7 +67,7 @@
 | `LGBM` 当前正式训练主链 | `scheduler` | 是（训练前置阶段） | 当前入口先做 `stock_behavior` preflight，仍需可写正式派生层；正式周训成功后还会自动更新 `stock_selector_registry` | 日志进入 `shared_dataset_build`/`model_fit_start`，产出 manifest，并生成 `auto_promotion` 快照 |
 | `LGBM` 正式选股 smoke / manifest adopt 后验证 | `scheduler` | 是（会写正式选股快照） | 需要真实加载 `lightgbm` 模型并写 `runtime_data/stock_selection_by_trader.json`，当前不能用 `app` 冒充正式口径 | `stock_selector_version_id` 命中正式 version + `diagnostics.mode=lgbm_ranker` |
 | `LGBM` 未来纯 fit 阶段（目标态） | `scheduler_iofast` | 否 | 当前未完全拆分；未来若前置准备已完成，可迁入只读快照 runner | 训练只读快照 + manifest 标记同一批快照/参数 |
-| `RL` 正式长训练 / 手工正式训练兼容外壳 | `scheduler_iofast` | 否 | 长跑、重 I/O、以稳定读取为主 | 训练 batch / handoff / summary 正常产出 |
+| `RL` 正式长训练 / 手工正式训练兼容外壳 | `scheduler_iofast` | 行情快盘只读。正式批次末轮经既有晋级门可写模型登记 | 长跑读取稳定快照，输出由批次身份和实际挂载决定 | 批次清单、配对评估与既有晋级门结果 |
 | 长窗 compare / 回测 / 研究请求提交 | `scheduler_iofast`（提交/执行环境） | 否 | 推荐的长跑环境；正式收件人仍是 `scheduler` | inbox receipt + 结果报告产出 |
 | `snapshotter` 快照生成 | `snapshotter` | 写快照卷，不写业务正式目录 | 只负责生成只读快照 | 快照检查脚本通过 |
 | UI 页面/一次性只读诊断 | `app` 或 `scheduler_iofast` | 否 | 仅用于查看，不作为正式训练验收口径 | 读到稳定报告/指针文件 |
@@ -95,7 +96,7 @@
     - `runtime_data/stock_behavior_last.json`
   - 而 `scheduler_iofast` 当前的 `trad_data/unified` 是只读快照，所以它不适合承接这条"先写后训"的完整主链。
 
-- `scheduler_iofast` 为什么不能直接改成正式可写容器
+- 为什么 `scheduler_iofast` 的行情快盘必须保持只读
   - 这样会破坏"只读快照 = 稳定输入"的核心约束。
   - 长期容易造成宿主机正式目录、快照卷、训练时视图三者混乱，影响收益证据可信度。
 
@@ -126,6 +127,8 @@
 
 - `RL` / 长跑训练
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <RL正式命令>"`
+  - 完整验证正式双 seed、但仅收集证据时，复用同一入口和只读快盘，将模型登记及产物放在与正式目录物理隔离的容器目录。批次配置中的 `registry_write_enabled=false` 可能在末轮被重新计算。仅研究时使用显式 `research_only`。详见 [RL 训练治理](RL_TRAINING_GOVERNANCE.md)。
+  - 隔离容器使用在用快盘执行长跑时，保留 `SCHEDULER_EXECUTION_LANE=research_iofast`，并将 `/app/runtime_data/tmp/locks` 单独绑定到快盘发布者使用的同一锁目录。这样发布者能看到贯穿双轮的读租约，模型登记和训练产物继续保存在隔离目录。
 
 - 快照新鲜度检查
   - 刷新前、复制后和研究读口统一检查截止日股票与指数文件，两份都必须是非空普通文件。窗口覆盖和内容校验仍由原消费者负责。

@@ -148,6 +148,14 @@ def _is_non_blocking_margin_failure(row: JsonDict) -> bool:
     )
 
 
+def is_non_blocking_daily_download_failure(row: JsonDict, *, non_blocking_values: set[str]) -> bool:
+    """Classify a failed source within the caller's permitted daily scope."""
+    data_type = str(row.get("data_type") or "").strip().lower()
+    return data_type in non_blocking_values and (
+        data_type == DataType.DRAGON_TIGER_LIST.value or _is_non_blocking_margin_failure(row)
+    )
+
+
 def _normalize_alert_level(value: object) -> AlertLevel:
     if value == "error":
         return "error"
@@ -1682,14 +1690,16 @@ class DataDownloadWebService:
             default_daily_request = requested_data_types is None or is_full_daily_download_scope(
                 selected_values, default_daily_values,
             )
+            original_values = {dt.value for dt in retry_original_data_types or []}
+            narrowed_retry = is_full_daily_download_scope(
+                original_values, default_daily_values,
+            ) and selected_values < original_values
+            if not default_daily_request or narrowed_retry:
+                non_blocking_values.discard(DataType.DRAGON_TIGER_LIST.value)
             non_blocking_failed_rows = [
                 row
                 for row in failed_rows
-                if str(row.get("data_type") or "").strip().lower() in non_blocking_values
-                and (
-                    _is_empty_provider_failure(row)
-                    or _is_non_blocking_margin_failure(row)
-                )
+                if is_non_blocking_daily_download_failure(row, non_blocking_values=non_blocking_values)
             ]
             blocking_failed_rows = [
                 row for row in failed_rows if row not in non_blocking_failed_rows

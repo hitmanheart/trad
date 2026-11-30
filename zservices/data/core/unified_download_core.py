@@ -487,7 +487,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             publication_fields = (
                 {"snapshot_publication": publication} if publication is not None else {}
             )
-            # best-effort: refresh global_versioned metadata (macro/stock_basic) for UI and governance.
+            # Board publication needs the CSV and its corresponding metadata on disk.
             try:
                 file_size_kb = (
                     round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
@@ -503,9 +503,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     downloaded=True,
                     **publication_fields,
                 )
-                self.metadata_manager.save(data_type)
-            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
-                pass
+                if publication is not None:
+                    self.metadata_manager.save(data_type, raise_on_error=True)
+                else:
+                    self.metadata_manager.save(data_type)
+            except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as exc:
+                if publication is not None:
+                    raise RuntimeError(f"board snapshot publication metadata save failed: {rel_path}") from exc
             return DownloadResult(
                 status=DownloadStatus.COMPLETED,
                 data_type=data_type.value,

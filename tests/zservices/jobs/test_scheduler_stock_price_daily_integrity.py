@@ -855,9 +855,20 @@ def test_daily_stock_price_default_daily_excludes_index_minute_30m(
     assert dc.get("non_blocking_failed_types") == []
 
 
-def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
+@pytest.mark.parametrize(
+    ("failed_type", "targeted", "blocking"),
+    [
+        (DataType.ADJ_FACTOR, False, True),
+        (DataType.DRAGON_TIGER_LIST, False, False),
+        (DataType.DRAGON_TIGER_LIST, True, True),
+    ],
+)
+def test_daily_stock_price_only_waives_optional_snapshot_failure_for_full_daily(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failed_type: DataType,
+    targeted: bool,
+    blocking: bool,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
@@ -865,7 +876,7 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
     calls: list[dict[str, Any]] = []
     cal = _StubCalendar(trading_days={"2026-04-08"})
 
-    class _AdjFactorFailWebService(_StubWebService):
+    class _SnapshotFailWebService(_StubWebService):
         def download_single_day(
             self,
             *,
@@ -890,14 +901,14 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
                 "status": "failed",
                 "results": [
                     {
-                        "data_type": "adj_factor",
+                        "data_type": failed_type.value,
                         "status": "failed",
                         "error": "provider failed",
                     }
                 ],
             }
 
-    svc = _AdjFactorFailWebService(calendar=cal, calls=calls)
+    svc = _SnapshotFailWebService(calendar=cal, calls=calls)
 
     import zservices.data.download_status_manager as status_mod
     import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
@@ -906,13 +917,18 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
 
     task = _make_task(mode="daily", date="2026-04-08")
-    with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+    if targeted:
+        task.metadata["data_types"] = [failed_type.value]
+    if blocking:
+        with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+            _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+    else:
         _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     dc = _require_mapping(task.metadata.get("data_collection"))
-    assert dc.get("success") is False
-    assert dc.get("non_blocking_failed_types") == []
-    assert dc.get("blocking_failed_types") == ["adj_factor"]
+    assert dc.get("success") is (not blocking)
+    assert dc.get("non_blocking_failed_types") == ([] if blocking else [failed_type.value])
+    assert dc.get("blocking_failed_types") == ([failed_type.value] if blocking else [])
 
 
 @pytest.mark.parametrize("additional_failure", [None, "adj_factor"])

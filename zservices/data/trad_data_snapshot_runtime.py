@@ -37,6 +37,7 @@ SNAPSHOT_STATUS_LAST_PATH = Path("runtime_data/tmp/trad_data_snapshot_status_las
 SNAPSHOT_REFRESH_LOCK_PATH = "runtime_data/tmp/locks/trad_data_unified_snapshot_refresh.lock"
 SNAPSHOT_READER_LOCK_DIR = Path("runtime_data/tmp/locks/trad_data_unified_snapshot_readers")
 SNAPSHOT_GENERATION_MARKER_NAME = ".trad_snapshot_generation.json"
+_SNAPSHOT_SLOTS_DIR = ".trad_snapshot"
 DEFAULT_WAIT_TIMEOUT_SECONDS = 15 * 60
 DEFAULT_WAIT_POLL_SECONDS = 3.0
 JsonDict = dict[str, object]
@@ -687,6 +688,52 @@ def _active_snapshot_reader_locks() -> list[str]:
     return active
 
 
+def _snapshot_copy_target(*, source_root: Path, snapshot_root: Path) -> tuple[Path, Path | None]:
+    slots = snapshot_root / _SNAPSHOT_SLOTS_DIR
+    if not os.path.lexists(slots):
+        return snapshot_root, None
+
+    pointer = slots / "current"
+    if slots.is_symlink() or not pointer.is_symlink():
+        raise ValueError("snapshot_layout_invalid")
+    active = pointer.readlink()
+    if active not in {Path("a"), Path("b")}:
+        raise ValueError("snapshot_layout_invalid")
+    inactive = slots / ("b" if active == Path("a") else "a")
+    if any(slot.is_symlink() or not slot.is_dir() for slot in (slots / active, inactive)):
+        raise ValueError("snapshot_layout_invalid")
+
+    expected = {path.name for path in source_root.iterdir()} | {SNAPSHOT_GENERATION_MARKER_NAME}
+    entries = {path.name: path for path in snapshot_root.iterdir() if path != slots}
+    if entries.keys() != expected or any(
+        not entry.is_symlink() or entry.readlink() != Path(_SNAPSHOT_SLOTS_DIR, "current", name)
+        for name, entry in entries.items()
+    ):
+        raise ValueError("snapshot_layout_mismatch")
+    return inactive, pointer
+
+
+def _publish_prepared_snapshot(*, copy_target: Path, pointer: Path) -> JsonDict:
+    barrier = try_acquire_process_lock(path=SNAPSHOT_REFRESH_LOCK_PATH)
+    if barrier is None:
+        return {"status": "refresh_lock_busy"}
+    try:
+        active_readers = _active_snapshot_reader_locks()
+        if active_readers:
+            return {
+                "status": "snapshot_in_use",
+                "active_reader_count": len(active_readers),
+                "active_reader_locks": active_readers[:10],
+            }
+        pending = pointer.with_name("next")
+        pending.unlink(missing_ok=True)
+        pending.symlink_to(copy_target.name, target_is_directory=True)
+        pending.replace(pointer)
+        return {"status": "ready_after_refresh"}
+    finally:
+        barrier.release()
+
+
 @contextmanager
 def hold_unified_snapshot_read_lease(
     *,
@@ -694,7 +741,7 @@ def hold_unified_snapshot_read_lease(
     wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
     wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
 ) -> Iterator[JsonDict]:
-    """Prevent an in-place snapshot refresh while a long reader is active."""
+    """Keep the published view fixed while a long reader is active."""
     deadline = time.time() + max(int(wait_timeout_seconds), 1)
     refresh_barrier = None
     while time.time() < deadline:
@@ -826,19 +873,24 @@ def refresh_unified_snapshot(
     )
 
     started = time.time()
-    generation_marker = snapshot_root / SNAPSHOT_GENERATION_MARKER_NAME
+    copy_target, pointer = _snapshot_copy_target(source_root=source_root, snapshot_root=snapshot_root)
+    generation_marker = copy_target / SNAPSHOT_GENERATION_MARKER_NAME
     # Only this publisher may create the destination's generation marker.
     source_entries = sorted(
         path.as_posix() for path in source_root.iterdir() if path.name != SNAPSHOT_GENERATION_MARKER_NAME
     )
-    # Revoke the old identity before the first mutation, including a partial wipe.
+    # In a staged layout the current marker and data are outside the copy target.
     generation_marker.unlink(missing_ok=True)
-    wipe_diag = _wipe_dir_contents(snapshot_root)
-    subprocess.run(["cp", "-a", "--", *source_entries, snapshot_root.as_posix()], check=True)
+    wipe_diag = _wipe_dir_contents(copy_target)
+    subprocess.run(["cp", "-a", "--", *source_entries, copy_target.as_posix()], check=True)
+    if pointer is not None and _snapshot_copy_target(source_root=source_root, snapshot_root=snapshot_root) != (
+        copy_target, pointer,
+    ):
+        raise ValueError("snapshot_layout_changed_during_copy")
     elapsed = float(time.time() - started)
     post_status = build_snapshot_status(
         host_root=source_root,
-        snapshot_root=snapshot_root,
+        snapshot_root=copy_target,
         required_end_date=required_end_date,
         refresh_reason=refresh_reason,
     )
@@ -873,14 +925,24 @@ def refresh_unified_snapshot(
                 "facts_only": True,
             },
         )
+    publication: JsonDict = {"status": "ready_after_refresh" if snapshot_ready else "stale_after_refresh"}
+    if pointer is not None:
+        if snapshot_ready:
+            publication = _publish_prepared_snapshot(copy_target=copy_target, pointer=pointer)
+        post_status = build_snapshot_status(
+            host_root=source_root,
+            snapshot_root=snapshot_root,
+            required_end_date=required_end_date,
+            refresh_reason=refresh_reason,
+        )
     out = {
-        **dict(post_status),
-        "status": "ready_after_refresh" if snapshot_ready else "stale_after_refresh",
+        **post_status,
+        **publication,
         "receipt_id": receipt_id,
         "elapsed_sec": round(elapsed, 3),
         "wipe": dict(wipe_diag),
     }
-    if snapshot_ready:
+    if publication["status"] == "ready_after_refresh":
         out["generation_id"] = receipt_id
     _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
     best_effort_write_run_receipt(
@@ -964,7 +1026,9 @@ def ensure_snapshot_ready(
         _write_json(SNAPSHOT_STATUS_LAST_PATH, out)
         return out
 
-    lock = try_acquire_process_lock(path=SNAPSHOT_REFRESH_LOCK_PATH)
+    staged = os.path.lexists(snapshot_root / _SNAPSHOT_SLOTS_DIR)
+    lock_path = f"{SNAPSHOT_REFRESH_LOCK_PATH}.prepare" if staged else SNAPSHOT_REFRESH_LOCK_PATH
+    lock = try_acquire_process_lock(path=lock_path)
     if lock is None:
         if force_refresh:
             # The current marker cannot prove a forced refresh copied new content.
@@ -994,7 +1058,7 @@ def ensure_snapshot_ready(
         return out
 
     try:
-        active_readers = _active_snapshot_reader_locks()
+        active_readers = [] if staged else _active_snapshot_reader_locks()
         if active_readers:
             out = {
                 **dict(status),

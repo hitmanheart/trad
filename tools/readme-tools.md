@@ -286,9 +286,9 @@
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.sector_env_validation`
     - 参考文档：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`README.md`
   - `tools/diagnostics/archive_sector_snapshot_once.py`
-    - 状态为 deprecated/retained，旧脚本保留供追溯。
+    - 已包含退役改动的版本运行时提示正式入口并以退出码 2 结束。旧镜像中的命令仍会直接调用下载服务，维护时统一从下列调度入口操作。历史实现保留在 Git 中。
     - 定时归档沿用正式 scheduler 的 `weekly_sector_snapshot_update`。获准手工刷新时，在数据管理的初始下载中仅选 `ths_index` 和 `ths_member`，由正式 scheduler 受理并下载当前版本的两类全量快照。
-    - 数据管理页的收件回执可用于定位调度任务。以任务终态中 `data_collection.global_results` 列表里两类数据各自成功、对应日期的版本文件可读为准。旧脚本的摘要无法解析这份列表。
+    - 数据管理页的收件回执可用于定位调度任务。以任务终态中 `data_collection.global_results` 列表里两类数据各自成功、对应日期的版本文件可读为准。
   - `tools/diagnostics/build_market_env_rootcause_report.py`
     - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答"为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音"
     - 推荐容器：`scheduler_iofast`

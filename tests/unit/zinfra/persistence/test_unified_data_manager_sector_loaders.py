@@ -159,6 +159,10 @@ def test_unified_data_manager_loads_ths_sector_snapshots(
     assert not idx.empty
     assert set(["ts_code", "name"]).issubset(set(idx.columns))
 
+    assert udm.load_sector_index(date="2026-02-27").empty
+    assert udm.load_sector_index(date="2026-02-30").empty
+    assert udm.load_sector_index(date="2026-02-28").equals(idx)
+
     # member: pick latest <= 20260215 -> 20260201
     mem_old = udm.load_sector_member(date="20260215")
     assert not mem_old.empty

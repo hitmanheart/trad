@@ -718,7 +718,17 @@ MUTATION_PROFILES: tuple[MutationProfile, ...] = (
     MutationProfile(
         name="formal_trading_contracts",
         paths_to_mutate=("zservices/trading/contracts/trading_plan_contracts.py",),
-        runner="pytest -q tests/unit/zservices/trading/test_trading_plan_artifact_contracts.py",
+        runner=(
+            "pytest -q tests/unit/zservices/trading/test_trading_plan_artifact_contracts.py "
+            "tests/unit/zservices/test_phaseA_seat_contracts.py"
+            "::test_phaseC_signal_contract_rejects_invalid_current_symbol_position_numeric_fields "
+            "tests/unit/zservices/test_phaseA_seat_contracts.py"
+            "::test_phaseC_signal_contract_accepts_formal_seat_action_modes "
+            "tests/unit/zservices/test_phaseA_seat_contracts.py"
+            "::test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields "
+            "tests/unit/zservices/test_phaseA_seat_contracts.py"
+            "::test_phaseC_signal_contract_rejects_current_symbol_position_symbol_mismatch"
+        ),
         intent="正式交易计划 artifact 最小契约 profile；保护 signals/orders/diagnostics 关键 schema 不被弱测试放过。",
         timeout_seconds=180,
     ),

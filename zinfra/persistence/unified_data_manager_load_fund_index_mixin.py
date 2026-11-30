@@ -590,8 +590,16 @@ class UnifiedDataManagerLoadFundIndexMixin:
             date_upper=date_upper,
         )
 
-    def load_sector_index(self) -> pd.DataFrame:
-        """Load latest THS sector index snapshot (ths_index, global_versioned)."""
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
+        """Load the latest THS sector index snapshot at or before date, if supplied."""
+        upper = self._normalize_yyyymmdd(date)
+        if date is not None:
+            if upper is None:
+                return pd.DataFrame()
+            try:
+                datetime.strptime(upper, "%Y%m%d")
+            except ValueError:
+                return pd.DataFrame()
         from config.path_manager import PathManager
         from share.contracts.unified_storage_layout import get_raw_subdir
         from share.types import DataType
@@ -600,7 +608,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         raw_root = pm.get_data_dir("raw")
         subdir = get_raw_subdir(DataType.THS_INDEX)
         dir_path = raw_root / subdir
-        fp = self._pick_global_versioned_file(dir_path, prefix=DataType.THS_INDEX.value)
+        fp = self._pick_global_versioned_file(dir_path, prefix=DataType.THS_INDEX.value, date_upper=upper)
         if fp is None:
             return pd.DataFrame()
         try:

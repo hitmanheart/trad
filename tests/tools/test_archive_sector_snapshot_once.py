@@ -1,42 +1,20 @@
 """
 文件路径：tests/tools/test_archive_sector_snapshot_once.py
 文件名：test_archive_sector_snapshot_once.py
-文件职责：验证板块快照归档工具复用正式下载主链，不私造第二套下载逻辑。
+文件职责：验证退役命令以失败状态指向正式刷新入口。
 """
 
 from __future__ import annotations
 
-import importlib
-import sys
-from collections.abc import Iterable
-from typing import cast
-
 import pytest
 
+from tools.diagnostics.archive_sector_snapshot_once import main
 
-def test_archive_sector_snapshot_once_uses_web_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = importlib.import_module("tools.diagnostics.archive_sector_snapshot_once")
 
-    captured: dict[str, object] = {}
+def test_retired_archive_command_points_to_scheduler(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main() == 2
 
-    class _FakeService:
-        def download_initial_data(self, *, years: float, data_types: Iterable[object]) -> dict[str, object]:
-            captured["years"] = years
-            captured["data_types"] = data_types
-            return {
-                "status": "success",
-                "global_results": {
-                    "ths_index": {"status": "completed"},
-                    "ths_member": {"status": "completed"},
-                },
-            }
-
-    monkeypatch.setattr(module, "DataDownloadWebService", lambda: _FakeService())
-    monkeypatch.setattr(sys, "argv", ["archive_sector_snapshot_once.py"])
-
-    rc = module.main()
-
-    assert rc == 0
-    assert float(cast(float, captured["years"])) == 0.01
-    values = [getattr(item, "value", str(item)) for item in cast(Iterable[object], captured["data_types"])]
-    assert values == ["ths_index", "ths_member"]
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "正式 scheduler" in captured.err
+    assert "ths_index 和 ths_member" in captured.err

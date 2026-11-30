@@ -30,15 +30,18 @@ def test_format_ack_status_caption_acked_is_only_acknowledged_not_effective() ->
     assert "ack_at=2026-03-09T00:00:00Z" in out
 
 
-def _retro_fixture(root: Path, *, key: str, has_proposals: bool) -> Path:
+def _retro_fixture(
+    root: Path, *, key: str, has_proposals: bool, evidence_status: str = "ready",
+) -> Path:
     period = {"kind": "weekly", "key": key}
-    evidence = {"period": period, "forward_evaluation": {"status": "ready", "outcome_dates": ["2026-09-30"]}}
+    evidence = {"period": period, "forward_evaluation": {"status": evidence_status, "outcome_dates": ["2026-09-30"]}}
     digest = hashlib.sha256(
         json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     evidence["evidence_sha256"] = digest
     review = {
         "period_kind": "weekly", "period_key": key, "evidence_sha256": digest,
+        "status": "ready" if has_proposals else "insufficient_evidence",
         "summary": "proposal summary", "findings": [], "proposals": [{
             "proposal_id": "candidate-test", "target": "trading-decision", "proposal_status": "trial",
             "observed_trigger": "trigger evidence", "counterexamples": ["contrary case"],
@@ -93,3 +96,31 @@ def test_retro_detail_rejects_unavailable_or_mismatched_sources(
         payload["evidence_sha256" if problem == "digest" else "period_key"] = "incorrect"
         path.write_text(json.dumps(payload), encoding="utf-8")
     assert load_ai_trading_retro_review(item) is None
+
+
+@pytest.mark.parametrize("problem", ["evidence_unavailable", "review_insufficient", "evidence_digest"])
+def test_retro_pending_list_and_detail_require_matching_mature_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str,
+) -> None:
+    from dataclasses import replace
+
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path / "ai_trading/runtime/retro/weekly"
+    _retro_fixture(root / "2026-W36", key="2026-W36", has_proposals=True)
+    valid_item, = [item for item in list_pending_manual_reviews() if item.item_id.startswith("ai_trading_retro:")]
+    path = _retro_fixture(
+        root / "2026-W48", key="2026-W48", has_proposals=True,
+        evidence_status="unavailable" if problem == "evidence_unavailable" else "ready",
+    )
+    if problem != "evidence_unavailable":
+        review = json.loads(path.read_bytes())
+        if problem == "review_insufficient":
+            review["status"] = "insufficient_evidence"
+        else:
+            review["evidence_sha256"] = "0" * 64
+        path.write_text(json.dumps(review), encoding="utf-8")
+
+    items = [item.item_id for item in list_pending_manual_reviews() if item.item_id.startswith("ai_trading_retro:")]
+    forced_item = replace(valid_item, item_id="ai_trading_retro:2026-W48", detail_hint=str(path))
+    assert items == ["ai_trading_retro:2026-W36"]
+    assert load_ai_trading_retro_review(forced_item) is None

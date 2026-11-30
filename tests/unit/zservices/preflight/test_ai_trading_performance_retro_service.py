@@ -252,7 +252,35 @@ def test_validate_updates_deterministic_report_status(
     assert "AI review is not validated" not in text
 
 
-def test_prepare_skips_drift_for_period_before_current_a_epoch(
+def test_prepare_skips_unsealed_period_before_current_a_epoch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calendar = tmp_path / "calendar.csv"
+    _write_calendar(calendar)
+    research = tmp_path / "ai_trading/test/retro"
+    epoch = research / "accounts/A/account_epoch.json"
+    epoch.parent.mkdir(parents=True)
+    epoch.write_text(json.dumps({"seed_as_of_date": "2026-08-29"}), encoding="utf-8")
+
+    def reject_evaluation(**_: object) -> dict[str, object]:
+        pytest.fail("A historical period should not request current-account evaluation")
+
+    monkeypatch.setattr(service, "build_ai_trading_decision_forward_evaluation", reject_evaluation)
+    skipped = service.prepare_ai_trading_performance_retro(
+        period_kind="weekly",
+        reference_date="2026-08-29",
+        project_root=tmp_path,
+        research_root=research,
+        calendar_path=calendar,
+    )
+
+    assert skipped["status"] == "skipped"
+    assert skipped["reason"] == "period_before_current_a_epoch"
+    assert skipped["write_performed"] is False
+    assert not (research / "retro").exists()
+
+
+def test_prepare_skips_sealed_period_before_current_a_epoch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "project"
@@ -262,7 +290,7 @@ def test_prepare_skips_drift_for_period_before_current_a_epoch(
     research = project / "ai_trading/test/retro"
     epoch = research / "accounts/A/account_epoch.json"
     epoch.parent.mkdir(parents=True, exist_ok=True)
-    epoch.write_text(json.dumps({"seed_as_of_date": "2026-08-29"}), encoding="utf-8")
+    epoch.write_text(json.dumps({"seed_as_of_date": "2026-08-28"}), encoding="utf-8")
     formal = project / "formal"
     monkeypatch.setattr(
         service,
@@ -291,11 +319,7 @@ def test_prepare_skips_drift_for_period_before_current_a_epoch(
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(
-        service,
-        "build_ai_trading_decision_forward_evaluation",
-        lambda **_: _evaluation(outcome_count=21),
-    )
+    epoch.write_text(json.dumps({"seed_as_of_date": "2026-08-29"}), encoding="utf-8")
     skipped = service.prepare_ai_trading_performance_retro(
         period_kind="weekly",
         reference_date="2026-08-29",

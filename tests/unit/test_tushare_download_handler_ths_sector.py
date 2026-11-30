@@ -420,9 +420,9 @@ def test_member_malformed_response_preserves_snapshot_and_recovers(
             self.updates.append(dict(kwargs))
             super().update_metadata(data_type, key, **kwargs)
 
-        def save(self, data_type: DataType) -> None:
+        def save(self, data_type: DataType, *, raise_on_error: bool = False) -> None:
             self.saves += 1
-            super().save(data_type)
+            super().save(data_type, raise_on_error=raise_on_error)
 
     metadata = Metadata()
     MetadataManager.update_metadata(metadata, DataType.THS_MEMBER, "20260201", record_count=1)

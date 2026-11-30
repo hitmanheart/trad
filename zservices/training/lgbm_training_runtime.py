@@ -2013,7 +2013,6 @@ def build_prequential_weekly_oos_evidence(
 
     runner: Callable[..., JsonDict] = _run_with_bound_market_env_facts
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
-    evidence_root.mkdir(parents=True, exist_ok=True)
     binding_digest = str(market_env_identity.get("content_sha256") or "")
     snapshot_generation = _read_prequential_snapshot_generation_identity()
     checkpoint_identity: JsonDict = {

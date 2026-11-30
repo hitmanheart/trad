@@ -49,6 +49,19 @@ def _input_text(inputs: Mapping[str, object], key: str) -> str:
     return str(inputs.get(key) or "").strip().lower()
 
 
+def build_incumbent_snapshot_override_digest(snapshot: Mapping[str, object]) -> str:
+    """Preserve the digest already used by replay requests and their fingerprints."""
+    encoded = json.dumps(dict(snapshot), ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def _embedded_model_snapshot_digest(snapshot: Mapping[str, object]) -> str:
+    encoded = json.dumps(
+        dict(snapshot), ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _text_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -313,16 +326,6 @@ def build_report_provenance(
                 return text
         return ""
 
-    def _payload_digest(value: object) -> str:
-        encoded = json.dumps(
-            value,
-            ensure_ascii=True,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
-
     target_source = _first_text(
         evaluation_target_source,
         report.get("evaluation_target_source"),
@@ -380,7 +383,7 @@ def build_report_provenance(
         if not isinstance(model_snapshot, Mapping):
             model_snapshot = context_results.get("current_incumbents_snapshot")
         if isinstance(model_snapshot, Mapping):
-            model_digest = _payload_digest(model_snapshot)
+            model_digest = _embedded_model_snapshot_digest(model_snapshot)
     cost_profile = {
         "commission": shared.get("commission"),
         "slippage": shared.get("slippage"),
@@ -488,15 +491,16 @@ def validate_report_provenance(payload: Mapping[str, object]) -> JsonDict:
         ).strip(),
     }
     model_snapshot = results.get("current_incumbents_snapshot")
-    if isinstance(model_snapshot, Mapping):
-        encoded = json.dumps(
-            model_snapshot,
-            ensure_ascii=True,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        expected_projection["model_content_digest"] = hashlib.sha256(encoded).hexdigest()
+    override_digest = str(request.get("current_incumbents_snapshot_override_digest") or "").strip()
+    if override_digest:
+        if (
+            isinstance(model_snapshot, Mapping)
+            and build_incumbent_snapshot_override_digest(model_snapshot) != override_digest
+        ):
+            return {"status": "invalid", "reason": "report_provenance_model_content_digest_mismatch", "facts_only": True}
+        expected_projection["model_content_digest"] = override_digest
+    elif isinstance(model_snapshot, Mapping):
+        expected_projection["model_content_digest"] = _embedded_model_snapshot_digest(model_snapshot)
     expected_execution = {
         "execution_semantics": str(
             shared.get("execution_semantics") or alignment.get("execution_semantics") or ""
@@ -621,6 +625,7 @@ __all__ = [
     "REPORT_PROVENANCE_SCHEMA_VERSION",
     "OFFLINE_EVAL_SCORECARD_CONTENT_IDENTITY_SCOPE",
     "OFFLINE_EVAL_SCORECARD_CONTENT_REVISION",
+    "build_incumbent_snapshot_override_digest",
     "build_report_provenance",
     "filter_formal_artifact_reports",
     "get_offline_eval_plan_root",

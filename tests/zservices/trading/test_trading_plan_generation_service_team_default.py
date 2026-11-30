@@ -67,6 +67,11 @@ def test_default_team_exit_only_sells_responsible_seat(
 
     monkeypatch.chdir(tmp_path)
     symbol, day = "600111.SH", "2026-11-12"
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service_modules."
+        "trading_plan_generation_service_generate._utc_now_iso",
+        lambda: "2026-11-12T10:00:00+00:00",
+    )
     intentions = {"stable": ("sell", 0.0), "trend": (trend_action, trend_target)}
 
     def trader_signals(_snapshot: object, *, trader_type: str, **_kwargs: object) -> tuple[dict[str, dict[str, object]], dict[str, object]]:

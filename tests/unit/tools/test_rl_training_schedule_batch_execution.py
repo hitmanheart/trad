@@ -133,7 +133,14 @@ def _bind_temporal_compare_fixture(compare, *, cutoff="2026-06-10") -> None:
     }
     compare["promotion_metric_scope_facts"] = recent_facts
     fairness = _apply_temporal_oos_qualification(
-        fairness_window_qualification={"required_for_replace_decision": True, "can_be_used_for_replace_decision": True},
+        fairness_window_qualification={
+            "facts_source": "replay_window_coverage_facts",
+            "required_for_replace_decision": True,
+            "can_be_used_for_replace_decision": True,
+            "expected_trading_days": 25,
+            "complete_trading_days": 25,
+            "missing_days_union_count": 0,
+        },
         challenger_training_as_of_date=cutoff,
         compare_window_start=compare["compare_window_start"], compare_window_end=compare["compare_window_end"],
     )
@@ -185,6 +192,7 @@ def _bind_temporal_result_fixture(result, tmp_path: Path, *, cutoff="2026-06-10"
         ("scheduler", "execution_v1"),
         ("scheduler", "execution_mixed"),
         ("scheduler", "execution_missing"),
+        ("scheduler", "equal"),
         ("scheduler", "after"),
         ("scheduler", "created_on_first_plan_day"),
         ("scheduler", "created_on_first_plan_day_bjt"),
@@ -223,7 +231,8 @@ def test_seed2_dispatch_requires_valid_market_env_registry_cutoff(
         "equal": "2026-06-11",
         "invalid_date": "invalid",
     }.get(market_env_case, "2026-06-12")
-    created_at = datetime(2026, 6, 9, 20) if market_env_case == "before" else datetime(2026, 6, 12)
+    # The contradictory metadata in "equal" isolates the fit cutoff from the creation-date check.
+    created_at = datetime(2026, 6, 9, 20) if market_env_case in ("before", "equal") else datetime(2026, 6, 12)
     if market_env_case == "created_on_first_plan_day":
         created_at = datetime(2026, 6, 10, 10)
     if market_env_case == "created_on_first_plan_day_bjt":
@@ -966,12 +975,16 @@ def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_
     "cli:frozen_optuna_summary_path", "cli:max_broad_symbols", "cli:research_algorithm_seed",
     "lane", "schedule:research_only", "schedule:diagnostic_only", "date_semantics_missing", "date_semantics_old", "date_semantics_v1",
     "execution_missing", "execution_unstamped", "execution_bad_hash", "recent_valid", "recent_end_mismatch", "post_training_oos",
+    "recent_overlap_valid", "recent_overlap_unmarked",
     "missing_replay_days", "shifted_first_plan_day",
     "same_snapshot_generation", "changed_snapshot_generation", "missing_snapshot_end_stock",
     "conflicting_snapshot_receipt", "missing_request_snapshot_receipt",
     "missing_cost_snapshot", "commission_drift", "slippage_drift", "cost_model_drift",
     "sector_result_drift", "sector_request_missing", "market_request_drift", "market_request_missing",
-    "report_identity_missing", "report_content_changed"])
+    "report_identity_missing", "report_content_changed",
+    "finalized_report_original", "finalized_report_replaced", "finalized_report_other_path",
+    "finalized_report_binding_missing",
+])
 def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(tmp_path: Path, monkeypatch, tamper: str) -> None:
     from datetime import date, timedelta
 
@@ -1005,9 +1018,11 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         ),
         encoding="utf-8",
     )
-    days = [str(date(2026, 8, 17) + timedelta(days=i)) for i in range(33)
-            if (date(2026, 8, 17) + timedelta(days=i)).weekday() < 5]
-    replay_days = ["2026-08-14", *days]
+    recent_overlap = tamper in {"recent_overlap_valid", "recent_overlap_unmarked"}
+    first_execution_day = date(2026, 8, 13) if recent_overlap else date(2026, 8, 17)
+    days = [str(first_execution_day + timedelta(days=i)) for i in range(35)
+            if (first_execution_day + timedelta(days=i)).weekday() < 5]
+    replay_days = ["2026-08-12" if recent_overlap else "2026-08-14", *days]
     monkeypatch.setattr(
         evaluation, "_resolve_formal_reference_trading_days",
         lambda *, as_of_date, horizon_days: replay_days[-horizon_days:] if as_of_date == days[-1] else [],
@@ -1153,6 +1168,12 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         result["request_sha256"] = helpers._json_sha256(request)
         request_path.write_text(json.dumps(request), encoding="utf-8")
     _bind_temporal_compare_fixture(result, cutoff="2026-08-14")
+    if recent_overlap:
+        if tamper == "recent_overlap_valid":
+            result["promotion_metric_scope_facts"]["temporal_status"] = "research_current_overlap"
+        request["promotion_metric_scope_facts"] = result["promotion_metric_scope_facts"]
+        result["request_sha256"] = helpers._json_sha256(request)
+        request_path.write_text(json.dumps(request), encoding="utf-8")
     result_path = compare_dir / "policy_raw_compare_result.json"
     if tamper == "date_semantics_missing":
         result.pop("rl_serving_date_semantics")
@@ -1172,6 +1193,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "compare_window_end": "2026-08-14",
     }
     _bind_temporal_compare_fixture(original_compare, cutoff="2026-08-14")
+    seed1_market_env_version = "seed1-bound-market-env"
     metadata = {
         "schedule_mode": "formal",
         "as_of_date": "2026-08-14",
@@ -1192,6 +1214,10 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         "compare_summary": original_compare["compare_summary"],
         "repeat_seed_stride": 1,
         "stage1_timesteps": 1234,
+        "market_env_model_version_id": seed1_market_env_version,
+        "prepared_training_data_identity": {
+            "market_env_bound_input": {"model_version_id": seed1_market_env_version},
+        },
         "training_policy_config_snapshot": _training_policy_snapshot(),
         "training_risk_config_snapshot": _shared_execution_identity()["evaluation_risk_config_snapshot"],
         "formal_candidate_snapshot_binding": {"status": "required", "candidate_snapshot_path": "frozen-candidate.json", "expected_stock_selector_version_id": "frozen-selector", "source_snapshot_root": "frozen-history"},
@@ -1260,8 +1286,26 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         result["request_sha256"] = helpers._json_sha256(request)
         request_path.write_text(json.dumps(request), encoding="utf-8")
         result_path.write_text(json.dumps(result), encoding="utf-8")
-    # Match the actual recheck writer before mutating an already written result.
-    evaluation._persist_policy_raw_compare_result(request_path=request_path, outcome=result)
+    # Persist the comparison through the same writer used when seed 1 completes.
+    written_compare = evaluation._persist_policy_raw_compare_result(request_path=request_path, outcome=result)
+    if tamper != "finalized_report_binding_missing":
+        manifest_path = run_dir / "manifest.json"
+        finished = json.loads(manifest_path.read_text(encoding="utf-8"))
+        finished["metadata"]["promotion_decision"]["policy_raw_compare"] = written_compare
+        manifest_path.write_text(json.dumps(finished), encoding="utf-8")
+    if tamper == "finalized_report_replaced":
+        replacement = evaluation._persist_policy_raw_compare_result(
+            request_path=request_path, outcome={**result, "compare_reason": "different evaluation"},
+        )
+        assert replacement["report_content_digest"] != written_compare["report_content_digest"]
+        replaced = json.loads(result_path.read_text(encoding="utf-8"))
+        assert evaluation._validate_policy_raw_compare_report_identity(replaced)["status"] == "ok"
+    elif tamper == "finalized_report_other_path":
+        copy_dir = compare_dir.parent / "another_result"
+        copy_dir.mkdir()
+        same_report = result_path.read_bytes()
+        result_path = copy_dir / result_path.name
+        result_path.write_bytes(same_report)
     if tamper in {"digest", "report_identity_missing", "report_content_changed"}:
         written_result = json.loads(result_path.read_text(encoding="utf-8"))
         if tamper == "digest":
@@ -1271,7 +1315,18 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         else:
             written_result["profitability_after_fee"] = 0.12345
         result_path.write_text(json.dumps(written_result), encoding="utf-8")
-    args = _build_args(
+    if tamper.startswith("finalized_report_"):
+        from tools.run_rl_training_from_schedule import _build_parser
+
+        args = _build_parser().parse_args([
+            "--mode", "formal",
+            "--trader-types", "trend",
+            "--seed", "42",
+            "--resume-formal-repeat-run-id", run_id,
+            "--resume-formal-repeat-policy-raw-result-path", result_path.as_posix(),
+        ])
+    else:
+        args = _build_args(
             resume_formal_repeat_run_id=run_id,
             resume_formal_repeat_policy_raw_result_path=result_path.as_posix(),
             mode="formal", max_parallel_traders=1,
@@ -1280,6 +1335,17 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         field = tamper.removeprefix("cli:")
         setattr(args, field, True if field in {"force_disable_fundamental", "new_standard_precheck"} else "changed")
     before = {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+    if tamper == "recent_overlap_unmarked":
+        with pytest.raises(ValueError, match="formal_repeat_resume_recent_fair25d_freshness_invalid"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
+    if tamper in {"finalized_report_replaced", "finalized_report_other_path", "finalized_report_binding_missing"}:
+        reason = "binding_missing" if tamper == "finalized_report_binding_missing" else "changed"
+        with pytest.raises(ValueError, match=f"formal_repeat_resume_finalized_report_{reason}"):
+            helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
+        assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before
+        return
     if tamper in {"report_identity_missing", "report_content_changed"}:
         with pytest.raises(ValueError, match="formal_repeat_resume_report_identity_invalid"):
             helpers._load_formal_repeat_resume_context(args=args, mode="formal", traders=["trend"])
@@ -1345,14 +1411,22 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
         return {}, None
     monkeypatch.setattr(helpers, "_build_training_preflight_or_blocked", capture_preflight)
     args.as_of_date = ""
+    current_schedule = {
+        "trend": {
+            "formal_repeat_runs": 2,
+            "stage1_timesteps": 9999,
+            "market_env_model_version_id": "newer-market-env",
+        },
+    }
     helpers._resolve_batch_input_context(
-        args=args, sched={"trend": {"stage1_timesteps": 9999}}, sched_path=Path("schedule.json"),
+        args=args, sched=current_schedule, sched_path=Path("schedule.json"),
         traders=["trend"], batch_id="new-resume",
     )
     assert preflight_inputs["sched"]["trend"]["stage1_timesteps"] == 1234
+    assert preflight_inputs["sched"]["trend"]["market_env_model_version_id"] == seed1_market_env_version
     assert preflight_inputs["as_of_date"] == "2026-08-14"
     contexts = _prepare_trader_plan_contexts(
-        sched={"trend": {"formal_repeat_runs": 2, "stage1_timesteps": 9999}}, args=args,
+        sched=current_schedule, args=args,
         mode="formal", bid="new-resume", as_of_date="2026-08-14",
         traders=["trend"], reuse_selection_map={}, compare_baseline_map={}, results=results,
     )
@@ -1400,7 +1474,11 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     assert seed2["repeat_group_id"] == "old-batch:trend:formal"
     assert seed2["selection_artifact_path"] == str(selection_path)
     assert seed2["stage1_timesteps"] == 1234
+    assert seed2["market_env_model_version_id"] == seed1_market_env_version
     from zservices.training.rl_training_runtime_schedule import _resolve_formal_temporal_oos_status
+    from zservices.training.rl_training_runtime_training_flow_helpers import resolve_formal_repeat_market_env_version
+
+    assert resolve_formal_repeat_market_env_version(meta=seed2) == seed1_market_env_version
 
     prior = _as_str_object_dict(seed2["relative_cross_seed_prior"])
     persisted_prior = _as_str_object_dict(json.loads(json.dumps(prior)))
@@ -1409,7 +1487,7 @@ def test_formal_repeat_resume_loads_verified_seed1_without_mutating_source_run(t
     assert prior_summary == result["compare_summary"]
     assert _resolve_formal_temporal_oos_status(
         prior_summary, training_as_of_date="2026-08-14", policy_raw_compare=prior_compare,
-    ) == "ok"
+    ) == ("research_current_overlap" if recent_overlap else "ok")
     assert contexts["trend"]["meta"]["formal_candidate_snapshot_binding"] == metadata["formal_candidate_snapshot_binding"]
     assert contexts["trend"]["planned"]["meta"]["candidate_snapshot_path"] == "frozen-candidate.json"
     assert {p: p.read_bytes() for p in run_dir.rglob("*") if p.is_file()} == before

@@ -28,7 +28,9 @@ from zservices.trading.named_seat_order_execution import (
     _normalise_execution_market_snapshot,
     build_named_seat_execution_market_snapshot,
     execute_named_seat_orders_at_open,
+    formal_open_timing_reason,
     missing_execution_order_limits,
+    validate_formal_settlement_only_receipt,
 )
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
@@ -349,6 +351,17 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
     orders = _validate_formal_orders(
         plan=plan, plan_date=plan_date, buy_quantity_contract_version=quantity_version,
     )
+    settlement_reason = ""
+    if receipt is not None and "settlement_only_reason" in receipt:
+        settlement_reason = formal_open_timing_reason(plan=plan, execution_date=str(execution_date))
+        validate_formal_settlement_only_receipt(
+            receipt=receipt, timing_reason=settlement_reason, has_plan_orders=bool(orders),
+        )
+    elif receipt is None and orders:
+        settlement_reason = formal_open_timing_reason(plan=plan, execution_date=str(execution_date))
+    if settlement_reason:
+        orders = []
+    settlement_fields = {"settlement_only_reason": settlement_reason} if settlement_reason else {}
     snapshot_paths = AccountSnapshotPaths.default()
     if snapshot_paths.snapshot_last_path.exists():
         latest_snapshot = _read_json(snapshot_paths.snapshot_last_path)
@@ -395,6 +408,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                 "account_config": snapshot_service.build_account_config_from_snapshot(
                     snapshot=completed, as_of_date=str(execution_date),
                 ),
+                **settlement_fields,
                 "facts_only": True,
             }
         if not isinstance(receipt.get("execution_market_snapshot"), dict):
@@ -465,17 +479,21 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
             "plan_path": plan_path.as_posix(), "plan_sha256": plan_sha256,
             "order_count": receipt["order_count"], "fill_count": receipt["fill_count"],
             "rejected_count": receipt["rejected_count"], "account_config": restored,
+            **settlement_fields,
             "facts_only": True,
         }
-    execution = execute_named_seat_orders_at_open(
-        prior_snapshot=prior_snapshot,
-        orders=orders,
-        plan_date=plan_date,
-        execution_date=str(execution_date),
-        commission=commission,
-        slippage=slippage,
-        execution_market_snapshot=market,
-    )
+    if settlement_reason:
+        execution: JsonDict = {"execution_semantics": NAMED_SEAT_EXECUTION_SEMANTICS, "fills": [], "orders": []}
+    else:
+        execution = execute_named_seat_orders_at_open(
+            prior_snapshot=prior_snapshot,
+            orders=orders,
+            plan_date=plan_date,
+            execution_date=str(execution_date),
+            commission=commission,
+            slippage=slippage,
+            execution_market_snapshot=market,
+        )
     fills_raw = execution.get("fills")
     order_results_raw = execution.get("orders")
     fills = [dict(row) for row in fills_raw if isinstance(row, dict)] if isinstance(fills_raw, list) else []
@@ -553,6 +571,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
                 "order_count": len(order_results),
                 "fill_count": len(fills),
                 "rejected_count": rejected_count,
+                **settlement_fields,
             },
         }
     )
@@ -576,6 +595,7 @@ def execute_formal_plan_for_date(*, execution_date: str) -> JsonDict:
         "fill_count": len(fills),
         "rejected_count": rejected_count,
         "account_config": account_config,
+        **settlement_fields,
         "facts_only": True,
     }
 

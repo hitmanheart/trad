@@ -74,6 +74,7 @@ def _prepare_formal_case(
         {
             "plan_metadata": {
                 "as_of_date": "2026-01-02",
+                "generated_at": "2026-01-02T18:00:00+08:00",
                 "trader_type": "default",
                 "cost_model": {"model_id": "cn_a_stock_v0", "commission": commission, "slippage": 0.0},
             },
@@ -389,6 +390,35 @@ def test_formal_freeze_covers_holdings_and_nonfilled_slots(
     monkeypatch.setattr(formal_execution, "execute_named_seat_orders_at_open", lambda **kwargs: pytest.fail("Nonfilled completed slot must not execute again"))
     assert execute_formal_plan_for_date(execution_date="2026-01-05")["status"] == "ok"
     assert _account_bytes(tmp_path) == before
+
+
+@pytest.mark.parametrize("stamp", ["2026-01-05T01:30:00+00:00", None])
+def test_nonempty_plan_without_preopen_time_only_settles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stamp: str | None,
+) -> None:
+    market = _prepare_formal_case(tmp_path, monkeypatch, unchanged_holding=True)
+    path = tmp_path / "reports/trader_plans/2026-01-02/trading_plan_final.json"
+    plan = json.loads(path.read_bytes())
+    plan["plan_metadata"]["generated_at"] = stamp
+    _write_json(path, plan)
+    before = path.read_bytes()
+    monkeypatch.setattr(
+        formal_execution, "execute_named_seat_orders_at_open",
+        lambda **kwargs: pytest.fail("A settlement-only plan must never enter matching"),
+    )
+    _fail_snapshot_once(monkeypatch)
+    ledger = AccountLedger().load_events()
+    receipt = next(row["payload"] for row in ledger if row["type"] == "execution_receipt")
+    reason = "plan_not_ready_before_open" if stamp else "plan_generation_time_unavailable"
+    assert receipt["settlement_only_reason"] == reason
+    assert receipt["order_count"] == receipt["fill_count"] == receipt["rejected_count"] == 0
+    assert set(receipt["execution_market_snapshot"]["daily_by_symbol"]) == {"000002.SZ"}
+    market.unavailable = True
+    result = execute_formal_plan_for_date(execution_date="2026-01-05")
+    assert result["settlement_only_reason"] == reason
+    assert _snapshot(tmp_path)["evidence"]["prices_used"] == {"000002.SZ": 11.0}
+    assert AccountLedger().load_events() == ledger
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("confirmed_suspension", [False, True])

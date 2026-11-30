@@ -146,6 +146,16 @@ def test_scheduler_cli_exits_before_startup_for_help_or_unknown_args(
     assert exc_info.value.code == exit_code
 
 
+def test_scheduler_rejects_iofast_before_formal_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
+
+    def _unexpected_startup() -> tuple[str, int]:
+        raise AssertionError("formal scheduler startup must not run on iofast")
+
+    monkeypatch.setattr(scheduler_main, "_scheduler_source_fingerprint", _unexpected_startup)
+    assert scheduler_main.main([]) == 2
+
+
 def test_recover_interrupted_task_histories_only_closes_formal_running_tasks(tmp_path: Path) -> None:
     formal = tmp_path / "formal_running.json"
     iofast = tmp_path / "iofast_running.json"
@@ -506,10 +516,162 @@ def test_startup_reuses_completed_collection_only_when_same_day_inputs_are_ready
     assert [task.task_id for task in runner.get_runnable_tasks(recovered)] == [expected]
 
 
-@pytest.mark.parametrize("sync_finished", [True, False])
-def test_startup_finishes_snapshot_sync_after_recovered_plan_export(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_finished: bool,
+@pytest.mark.parametrize(
+    ("delay_seconds", "snapshot_date"),
+    [(0, "2026-09-02"), (1200, "2026-09-02"), (1200, "2026-09-01")],
+)
+def test_startup_reattaches_daily_plan_export_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay_seconds: int, snapshot_date: str,
 ) -> None:
+    from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, runner
+
+    monkeypatch.chdir(tmp_path)
+    history = tmp_path / "history"
+    config = DataUpdateSchedulerConfig(history_dir=str(history))
+    producer = DataUpdateScheduler(config=config)
+    day = "2026-09-02"
+    now = datetime.datetime.fromisoformat(f"{day}T20:00:00+08:00")
+    workflow = producer.create_daily_workflow(as_of_date=day)
+    export_id = f"{workflow}_trader_plan_export"
+    snapshot = tmp_path / "selection_history.json"
+    _write_history(snapshot, {"as_of_date": snapshot_date})
+
+    export: DataUpdateTask | None = None
+    while export is None:
+        runnable = runner.get_runnable_tasks(producer)
+        assert runnable
+        for task in runnable:
+            if task.task_id == export_id:
+                export = task
+                continue
+            if task.task_id.endswith("_data_collection"):
+                task.metadata["data_collection"] = {"success": True, "date": day}
+            if task.task_id.endswith("_selection"):
+                task.metadata.update(
+                    as_of_date_effective=day, stock_selection_snapshot_paths={"runtime_history": str(snapshot)},
+                )
+            task.status = TaskStatus.COMPLETED
+            task.started_at = task.completed_at = now
+            producer.completed_tasks[task.task_id] = task
+            producer.persist_task_history(task)
+            runner._process_dependent_tasks(producer, task)
+
+    export.retry_count = 1
+    export.metadata.update(
+        retry_scheduled=True, next_retry_at=(now + datetime.timedelta(seconds=delay_seconds)).isoformat(),
+        plan_generation={"mode": "force_regenerate"},
+    )
+    producer.persist_task_history(export)
+    recovered = DataUpdateScheduler(config=config)
+    timers: list[threading.Timer] = []
+    monkeypatch.setattr(scheduler_main, "_daily_collection_inputs_still_ready", lambda day: True)
+    monkeypatch.setattr(recovered, "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update", lambda **_: {})
+    monkeypatch.setattr(threading.Timer, "start", lambda timer: timers.append(timer))
+
+    good_snapshot = snapshot_date == day
+    assert _recover_scheduled_task_retries(scheduler=recovered, history_dir=history, now=now) == int(good_snapshot)
+    resumed = _recover_missed_daily_workflow(scheduler=recovered, history_dir=history, now=now)
+    assert _recover_scheduled_task_retries(scheduler=recovered, history_dir=history, now=now) == 0
+    if not good_snapshot:
+        assert resumed == f"{workflow}_startup_recovery"
+        assert not timers
+        assert [task.task_id for task in runner.get_runnable_tasks(recovered)] == [f"{resumed}_data_collection"]
+        return
+    assert resumed == workflow
+    if delay_seconds:
+        assert not runner.get_runnable_tasks(recovered)
+        waiting_export = recovered.pending_workflow_tasks[export_id]
+        timer, = timers
+        assert timer.interval == delay_seconds
+        timer.function(*timer.args, **timer.kwargs)
+        assert sum(task is waiting_export for queue in recovered.task_queues.values() for task in queue) == 1
+    else:
+        assert not timers
+    retried, = runner.get_runnable_tasks(recovered)
+    assert retried.task_id == export_id and retried.retry_count == 1
+    assert retried.metadata["plan_generation"] == {"mode": "generate_if_missing"}
+    assert export_id not in recovered.pending_workflow_tasks
+    retried.status = TaskStatus.COMPLETED
+    recovered.completed_tasks[export_id] = retried
+    runner._process_dependent_tasks(recovered, retried)
+    runner._process_dependent_tasks(recovered, retried)
+    assert {item.task_id for item in runner.get_runnable_tasks(recovered)} == {
+        f"{workflow}_trading_plan_briefing", f"{workflow}_d1d2_evidence_check",
+    }
+
+
+@pytest.mark.parametrize(
+    ("suffix", "delay_seconds", "facts_only"),
+    [("", 0, True), ("", 1200, True), ("_startup_recovery", 1200, True), ("", 0, False)],
+)
+def test_startup_reattaches_only_daily_market_env_facts_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str, delay_seconds: int, facts_only: bool,
+) -> None:
+    from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, runner
+
+    monkeypatch.chdir(tmp_path)
+    config = DataUpdateSchedulerConfig(history_dir=str(tmp_path))
+    producer = DataUpdateScheduler(config=config)
+    day = "2026-09-02"
+    now = datetime.datetime.fromisoformat(f"{day}T20:00:00+08:00")
+    workflow = producer.create_daily_workflow(as_of_date=day, workflow_id=f"daily_workflow_20260902{suffix}")
+    collection, = runner.get_runnable_tasks(producer)
+    collection.status = TaskStatus.COMPLETED
+    collection.started_at = collection.completed_at = now
+    collection.metadata["data_collection"] = {"success": True, "date": day}
+    producer.completed_tasks[collection.task_id] = collection
+    producer.persist_task_history(collection)
+    runner._process_dependent_tasks(producer, collection)
+    facts, = runner.get_runnable_tasks(producer)
+    facts.retry_count = 1
+    facts.metadata.update(
+        facts_refresh_only=facts_only, retry_scheduled=True,
+        next_retry_at=(now + datetime.timedelta(seconds=delay_seconds)).isoformat(),
+    )
+    producer.persist_task_history(facts)
+
+    recovered = DataUpdateScheduler(config=config)
+    timers: list[threading.Timer] = []
+    monkeypatch.setattr(scheduler_main, "_daily_collection_inputs_still_ready", lambda _: True)
+    monkeypatch.setattr(recovered, "_schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update", lambda **_: {})
+    monkeypatch.setattr(threading.Timer, "start", lambda timer: timers.append(timer))
+    assert _recover_scheduled_task_retries(scheduler=recovered, history_dir=tmp_path, now=now) == int(facts_only)
+    resumed = _recover_missed_daily_workflow(scheduler=recovered, history_dir=tmp_path, now=now)
+    if not facts_only:
+        assert not timers
+        fallback, = runner.get_runnable_tasks(recovered)
+        assert fallback.task_id == "daily_workflow_20260902_startup_recovery_data_collection"
+        return
+
+    assert resumed in (None, workflow)
+    assert collection.task_id in recovered.completed_tasks
+    assert _recover_scheduled_task_retries(scheduler=recovered, history_dir=tmp_path, now=now) == 0
+    if delay_seconds:
+        assert not runner.get_runnable_tasks(recovered)
+        timer, = timers
+        assert timer.interval == delay_seconds
+        timer.function(*timer.args, **timer.kwargs)
+    else:
+        assert not timers
+    retried, = runner.get_runnable_tasks(recovered)
+    assert (retried.task_id, retried.retry_count) == (facts.task_id, facts.retry_count)
+    retried.status = TaskStatus.COMPLETED
+    recovered.completed_tasks[retried.task_id] = retried
+    runner._process_dependent_tasks(recovered, retried)
+    runner._process_dependent_tasks(recovered, retried)
+    assert {task.task_id for task in runner.get_runnable_tasks(recovered)} == {
+        f"{workflow}_stock_pool", f"{workflow}_market_env_regime_similarity",
+    }
+
+
+@pytest.mark.parametrize(
+    ("sync_finished", "volume_published"),
+    [(False, False), (True, False), (True, True)],
+)
+def test_startup_finishes_snapshot_sync_after_recovered_plan_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_finished: bool, volume_published: bool,
+) -> None:
+    from zservices.data import trad_data_snapshot_runtime as snapshot
     from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, runner
 
     monkeypatch.chdir(tmp_path)
@@ -535,6 +697,21 @@ def test_startup_finishes_snapshot_sync_after_recovered_plan_export(
     })
     before = {path.name: path.read_bytes() for path in history.glob("*.json")}
 
+    volume = tmp_path / "snapshot"
+    volume.mkdir()
+    monkeypatch.setattr(snapshot, "SNAPSHOT_UNIFIED_ROOT", volume)
+    monkeypatch.setattr(
+        snapshot, "build_snapshot_status",
+        lambda **_: {"snapshot_ready": True, "required_end_ymd": "20260902"},
+    )
+    if volume_published:
+        _write_history(volume / snapshot.SNAPSHOT_GENERATION_MARKER_NAME, {
+            "schema_version": "trad_data_snapshot_generation_v1",
+            "status": "ready",
+            "required_end_ymd": "20260902",
+            "generation_id": "current-generation",
+        })
+
     recovered = DataUpdateScheduler(config=config)
     sync_calls: list[tuple[str, str]] = []
 
@@ -546,14 +723,15 @@ def test_startup_finishes_snapshot_sync_after_recovered_plan_export(
     now = datetime.datetime(2026, 9, 2, 20)
     for _ in range(2):
         assert _recover_missed_daily_workflow(scheduler=recovered, history_dir=history, now=now) is None
-    assert sync_calls == ([] if sync_finished else [(collection.task_id, day)])
+    assert sync_calls == ([] if volume_published else [(collection.task_id, day)])
     assert not recovered.pending_workflow_tasks
     assert not runner.get_runnable_tasks(recovered)
     assert before == {path.name: path.read_bytes() for path in history.glob("*.json")}
 
 
-def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_export(
-    tmp_path: Path,
+@pytest.mark.parametrize("export_as_of_date", ["2026-09-02", "2026-09-01", None])
+def test_recover_missed_daily_workflow_requires_same_day_completed_export(
+    tmp_path: Path, export_as_of_date: str | None,
 ) -> None:
     scheduler = _DailyWorkflowSchedulerStub()
     assert _recover_missed_daily_workflow(
@@ -561,22 +739,33 @@ def test_recover_missed_daily_workflow_skips_before_slot_and_after_completed_exp
         history_dir=tmp_path,
         now=datetime.datetime(2026, 9, 2, 17, 29),
     ) is None
-    (tmp_path / "export.json").write_text(
+    workflow_id = "daily_workflow_20260902_173000"
+    task_id = f"{workflow_id}_trader_plan_export"
+    metadata = {"workflow_id": workflow_id}
+    if export_as_of_date is not None:
+        metadata["as_of_date"] = export_as_of_date
+    (tmp_path / f"{task_id}.json").write_text(
         json.dumps(
             {
                 "status": "completed",
-                "task_id": "daily_workflow_20260902_173000_trader_plan_export",
-                "metadata": {"workflow_id": "daily_workflow_20260902_173000"},
+                "task_id": task_id,
+                "task_type": "trader_plan_export",
+                "metadata": metadata,
             }
         ),
         encoding="utf-8",
     )
-    assert _recover_missed_daily_workflow(
+    created = _recover_missed_daily_workflow(
         scheduler=scheduler,  # type: ignore[arg-type]
         history_dir=tmp_path,
         now=datetime.datetime(2026, 9, 2, 18, 0),
-    ) is None
-    assert scheduler.created == []
+    )
+    if export_as_of_date == "2026-09-02":
+        assert created is None
+        assert scheduler.created == []
+    else:
+        assert created == "daily_workflow_20260902_startup_recovery"
+        assert scheduler.created == [{"as_of_date": "2026-09-02", "workflow_id": created}]
 
 
 def test_recover_missed_trading_calendar_update_is_idempotent_and_uses_existing_handler(

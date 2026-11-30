@@ -259,25 +259,12 @@ def _blocking_failed_rows(
     *,
     non_blocking_values: set[str],
 ) -> JsonRows:
-    # Keep the scheduler's terminal-status classification aligned with the
-    # canonical web download service.  ``margin`` is configured as a
-    # non-blocking data type only for supplier-lag/empty/partial-coverage
-    # responses.  Permission, API, disk, or other provider failures must
-    # remain blocking so a failed margin download cannot be reported as a
-    # successful daily task.
-    from zservices.data.data_download_web_service import (
-        _is_non_blocking_margin_failure,
-    )
+    from zservices.data.data_download_web_service import is_non_blocking_daily_download_failure
 
-    blocking: JsonRows = []
-    for row in rows:
-        data_type = str(row.get("data_type") or "").strip().lower()
-        if data_type not in non_blocking_values:
-            blocking.append(row)
-            continue
-        if data_type == DataType.MARGIN.value and not _is_non_blocking_margin_failure(row):
-            blocking.append(row)
-    return blocking
+    return [
+        row for row in rows
+        if not is_non_blocking_daily_download_failure(row, non_blocking_values=non_blocking_values)
+    ]
 
 
 def _unrepaired_daily_download_failures(
@@ -1502,6 +1489,7 @@ class DataUpdateSchedulerHandlersMixin:
                 failed_rows,
                 non_blocking_values=non_blocking_daily_type_values,
             )
+            non_blocking_failed_rows = [row for row in failed_rows if row not in blocking_failed_rows]
             day_ok = not blocking_failed_rows
             trace_id = self._context_trace_id(context)
             day_ok, margin_retry = self._apply_margin_retry_policy(
@@ -1561,9 +1549,7 @@ class DataUpdateSchedulerHandlersMixin:
                     "margin_delayed_retry": margin_retry,
                     "non_blocking_failed_types": [
                         str(row.get("data_type") or "")
-                        for row in failed_rows
-                        if str(row.get("data_type") or "").strip().lower()
-                        in non_blocking_daily_type_values
+                        for row in non_blocking_failed_rows
                     ],
                     "blocking_failed_types": [
                         str(row.get("data_type") or "")

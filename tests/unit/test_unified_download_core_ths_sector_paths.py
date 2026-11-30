@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 from datetime import UTC, datetime as _real_datetime
 from hashlib import file_digest
 from pathlib import Path
@@ -107,3 +108,47 @@ def test_board_publication_matches_persisted_csv_and_survives_reuse(
     assert reused is not None
     assert reused["snapshot_publication"] == publication
     assert provider.download.call_count == 1
+
+
+@pytest.mark.parametrize("kind", [DataType.THS_INDEX, DataType.THS_MEMBER])
+def test_board_publication_failure_reaches_download_retry(
+    kind: DataType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    version = "20260228"
+    rel_path = f"sector/{kind.value}/{kind.value}_{version}.csv"
+    metadata_root = tmp_path / "metadata"
+    metadata_path = metadata_root / f"{kind.value}.meta.json"
+    core = object.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(str(metadata_root))
+    provider = Mock()
+    provider.download.return_value = pd.DataFrame([{"ts_code": "885001.TI", "con_code": "000001.SZ"}])
+    core.tushare_handler = provider
+    core._get_global_versioned_rel_path = Mock(return_value=rel_path)
+    replace = os.replace
+
+    def fail_metadata_replace(source: Path, destination: Path) -> None:
+        if destination == metadata_path:
+            raise PermissionError("metadata storage temporarily unavailable")
+        replace(source, destination)
+
+    with monkeypatch.context() as injection:
+        injection.setattr(os, "replace", fail_metadata_replace)
+        failed = core.download_global_versioned(kind, force=True)
+    assert failed.status.value == "failed"
+    assert "publication metadata save failed" in str(failed.error_message)
+    assert (tmp_path / rel_path).is_file()
+    assert not metadata_path.exists()
+
+    assert core.download_global_versioned(kind).status.value == "completed"
+    reused = MetadataManager(str(metadata_root)).get_metadata(kind, version)
+    assert reused is not None
+    assert "snapshot_publication" not in reused
+
+    assert core.download_global_versioned(kind, force=True).status.value == "completed"
+    saved = MetadataManager(str(metadata_root)).get_metadata(kind, version)
+    assert saved is not None
+    assert saved["file_path"] == rel_path
+    with (tmp_path / rel_path).open("rb") as csv_file:
+        assert saved["snapshot_publication"]["sha256"] == file_digest(csv_file, "sha256").hexdigest()
+    assert provider.download.call_count == 2

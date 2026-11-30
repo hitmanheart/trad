@@ -122,7 +122,7 @@ class IUnifiedDataManager(ABC):
         """Load index bars from the manager's configured source, without indicators by default."""
 
     @abstractmethod
-    def load_sector_index(self) -> pd.DataFrame:
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
         """加载同花顺板块列表（ths_index，global_versioned 最新快照）。"""
 
     @abstractmethod

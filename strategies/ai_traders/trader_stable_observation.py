@@ -602,7 +602,8 @@ def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> SymbolPriceDateF
         date_values = None
     try:
         if "open" in getattr(frame, "columns", []):
-            open_values = np.asarray(frame["open"], dtype=np.float32).reshape(-1)
+            # The T+1 venue check needs the original open, including exact limit prices.
+            open_values = np.array(frame["open"], dtype=np.float64, copy=True).reshape(-1)
     except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         open_values = None
     try:

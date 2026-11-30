@@ -10,8 +10,9 @@ import hashlib
 import json
 import math
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Protocol, cast
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -678,6 +679,32 @@ def missing_execution_order_limits(
         _dict_or_empty(market_snapshot.get("limits")),
         _list_of_strings(market_snapshot.get("suspended_symbols")),
     ))
+
+
+def formal_open_timing_reason(*, plan: Mapping[str, object], execution_date: str) -> str:
+    """Check the formal F plan cutoff without settling or matching any orders."""
+    metadata = _dict_or_empty(plan.get("plan_metadata"))
+    try:
+        generated_at = datetime.fromisoformat(str(metadata.get("generated_at") or ""))
+        market_open = datetime.combine(date.fromisoformat(execution_date), time(9, 30), ZoneInfo("Asia/Shanghai"))
+        if generated_at.utcoffset() is None:
+            return "plan_generation_time_unavailable"
+    except (ValueError, OverflowError):
+        return "plan_generation_time_unavailable"
+    return "plan_not_ready_before_open" if generated_at >= market_open else ""
+
+
+def validate_formal_settlement_only_receipt(
+    *, receipt: Mapping[str, object], timing_reason: str, has_plan_orders: bool,
+) -> None:
+    """Validate the formal F receipt for a nonempty plan that missed the cutoff."""
+    if (
+        not timing_reason or not has_plan_orders
+        or receipt.get("settlement_only_reason") != timing_reason
+        or any(type(receipt.get(key)) is not int or receipt.get(key) != 0
+               for key in ("order_count", "fill_count", "rejected_count"))
+    ):
+        raise RuntimeError("formal_daily_execution_settlement_receipt_invalid")
 
 
 def execute_named_seat_orders_at_open(

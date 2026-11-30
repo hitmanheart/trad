@@ -52,6 +52,7 @@ from tests.zservices.rl_training_runtime_test_support import (
 from tests.zservices.training import rl_training_runtime_runs_extracted_tests as extracted_tests
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_TRAINING_STEP_TIMING_SEMANTICS,
     get_formal_rl_observation_schema_version,
 )
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
@@ -2132,11 +2133,13 @@ def test_post_eval_digest_tracks_full_warmup_and_each_actual_static_slice(
     assert long_identity["row_count"] > recent_identity["row_count"]
     assert manifest["metrics"]["eval"]["prepared_training_data_identity"] == long_identity
     expected_identity_keys = {
-        "contract_version", "stage1_broad", "stage2_fine", "execution_facts", "promotion_authority"
+        "contract_version", "stage1_broad", "stage2_fine", "execution_facts", "promotion_authority",
+        "training_step_timing_semantics",
     }
     if bool(metadata.get("enable_market_env_features")):
         expected_identity_keys.add("market_env_bound_input")
-    assert set(_manifest_metadata(manifest)["prepared_training_data_identity"]) == expected_identity_keys
+    assert set(prepared) == expected_identity_keys
+    assert prepared["training_step_timing_semantics"] == RL_TRAINING_STEP_TIMING_SEMANTICS
     repeated = run_eval(**long_kwargs)
     assert repeated == long_result
     full_map = long_kwargs["eval_symbol_map"]
@@ -5343,13 +5346,15 @@ def test_training_step_timing_mismatch_is_compare_only_compatible() -> None:
         "trader_type": "trend",
         "observation_schema_version": "observation_v11",
         "action_space_family": "continuous_target_position",
+        "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
     }
     current_signature = {
         **old_signature,
-        "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v3",
+        "training_step_timing_semantics": "observation_t_close_trade_t_plus_1_open_mtm_t_plus_1_close_v4",
     }
 
     assert _is_training_step_timing_only_mismatch(old_signature, current_signature) is True
+    assert _is_training_step_timing_only_mismatch(current_signature, old_signature) is True
     assert _is_training_step_timing_only_mismatch(current_signature, current_signature) is False
 
 
@@ -6373,7 +6378,7 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     assert "algorithm_seed" not in signature_c
 
 
-@pytest.mark.parametrize("scenario", ["same", "changed", "missing", "research", "risk_source_changed", "risk_prior_missing", "risk_prior_bad_hash", "policy_source_changed", "policy_prior_missing", "policy_prior_bad_hash", "execution_source_changed", "execution_prior_missing", "execution_prior_bad_hash", "market_env_source_changed"])
+@pytest.mark.parametrize("scenario", ["same", "changed", "missing", "research", "risk_source_changed", "risk_prior_missing", "risk_prior_bad_hash", "policy_source_changed", "policy_prior_missing", "policy_prior_bad_hash", "execution_source_changed", "execution_prior_missing", "execution_prior_bad_hash", "price_same", "price_prior_legacy", "market_env_source_changed"])
 def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pytestconfig: pytest.Config, scenario: str,
 ) -> None:
@@ -6397,7 +6402,7 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
         "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
         lambda: list(symbols),
     )
-    if scenario.startswith(("risk_", "policy_", "execution_")):
+    if scenario.startswith(("risk_", "policy_", "execution_", "price_")):
         _install_fast_training_stub(monkeypatch)
     if scenario.startswith("execution_"):
         from share.utils import tradability_snapshot_loaders as loaders
@@ -6423,7 +6428,7 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
         monkeypatch.setattr(policy, "SSOT_POLICY_CONFIG_PATH", policy_path)
     first, first_path, first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
         trader_type="stable", runtime_dir=runtime_dir, data_root=data_root,
-        universe_symbols=symbols, seed=123,
+        universe_symbols=symbols, seed=123, include_manifest_path=True,
     )
     first_bytes = first_path.read_bytes()
     registry_bytes = registry_path.read_bytes()
@@ -6436,7 +6441,10 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     }}}), encoding="utf-8")
     frozen_registry = tmp_path / "frozen_incumbent_registry.json"
     frozen_registry.write_text(json.dumps({"incumbents": {
-        seat: {"manifest_path": str(first_path if seat == "stable" else disabled_manifest)}
+        seat: (
+            _load_incumbent_registry_row(registry_path, "stable") if seat == "stable"
+            else {"manifest_path": str(disabled_manifest)}
+        )
         for seat in ("stable", "trend", "opportunistic", "explorer")
     }}), encoding="utf-8")
     monkeypatch.setattr(
@@ -6495,9 +6503,14 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
             "promotion_metric_scope_facts": facts,
         },
     )
-    prior = {"identity": {"selection_identity": build_training_selection_identity(meta=first_meta)}}
+    prior = {"identity": {
+        "incumbent_artifact_id": _load_incumbent_registry_row(registry_path, "stable")["artifact_id"],
+        "selection_identity": build_training_selection_identity(meta=first_meta),
+    }}
     prior = json.loads(json.dumps(prior, allow_nan=False))
     prior["policy_raw_compare"] = compare
+    if scenario == "price_prior_legacy":
+        prior["identity"]["selection_identity"]["prepared_training_data_identity"].pop("training_step_timing_semantics", None)
     if scenario == "market_env_source_changed":
         monkeypatch.setattr(runtime, "_resolve_active_market_env_version_id", lambda **_kwargs: "newer_pit_version")
     if scenario == "execution_source_changed":
@@ -6535,7 +6548,10 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
     second_meta = dict(plan[1]["extra_metadata"])
     second_meta["registry_write_enabled"] = False
     if scenario == "missing":
-        second_meta["relative_cross_seed_prior"] = {"policy_raw_compare": compare}
+        second_meta["relative_cross_seed_prior"] = {
+            "identity": {"incumbent_artifact_id": prior["identity"]["incumbent_artifact_id"]},
+            "policy_raw_compare": compare,
+        }
     elif scenario == "research":
         second_meta["relative_cross_seed_prior"] = {}
     elif scenario == "changed":
@@ -6605,9 +6621,9 @@ def test_repeat_prepared_data_identity_is_checked_before_model_initialization(
             assert result["success"] is False
             assert manifest["error"] == "formal_repeat_training_risk_snapshot_invalid:prior"
             assert not env_risk_configs
-        elif scenario in {"changed", "missing"}:
+        elif scenario in {"changed", "missing", "price_prior_legacy"}:
             reason = (
-                "formal_repeat_prepared_data_identity_mismatch" if scenario == "changed"
+                "formal_repeat_prepared_data_identity_mismatch" if scenario in {"changed", "price_prior_legacy"}
                 else "formal_repeat_prepared_data_identity_missing_or_invalid:prior"
             )
             assert result["success"] is False

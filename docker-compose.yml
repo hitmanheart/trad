@@ -146,6 +146,8 @@ services:
     profiles: ["tools"]
     # 复用现有镜像，避免每次 docker compose run 触发一次 `巨大的 build context 传输`。
     image: trad-scheduler:latest
+    mem_limit: 10g
+    memswap_limit: 10g
     command: ["sh", "-lc", "sleep infinity"]
     logging: *logging_defaults
     volumes:
@@ -248,19 +250,24 @@ services:
   snapshotter:
     # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d snapshotter`
     profiles: ["tools"]
-    # 同上：复用现有镜像，避免反复 build。
+    # 发布覆盖文件使用与 scheduler 相同的镜像值。
     image: trad-scheduler:latest
+    cpus: 1.0
+    mem_limit: 2g
+    memswap_limit: 2g
     command: ["sh", "-lc", "sleep infinity"]
     logging: *logging_defaults
     volumes:
       - .:/app
+      - ./trad_data/unified:/app/trad_data/unified:ro
       - trad_data_unified_snapshot:/snapshot_unified
     env_file:
       - .env
     environment:
       - PYTHONDONTWRITEBYTECODE=1
       - PYTHONUNBUFFERED=1
-      - PYTHONPATH=/app
+      - PYTHONPATH=/opt/trad_release
+      - PYTHONSAFEPATH=1
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8

@@ -102,6 +102,7 @@ trad_data/unified/
 trad_data/backup/
 
 # 本地产物与诊断缓存（不参与镜像运行）
+strategies/strategy_registry.json
 serving_model_snapshots/
 test_models/
 hpo_results/

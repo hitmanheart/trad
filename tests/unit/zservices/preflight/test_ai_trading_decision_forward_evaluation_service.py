@@ -1936,6 +1936,34 @@ def test_rejected_revalidation_is_structured_unavailable_not_traceback(
     assert result["selection_evidence"][0]["ai_call_valid"] is False
 
 
+@pytest.mark.parametrize("receipt_request_id", [None, "atd_ffffffffffffffffffffffffffffffff"])
+def test_validator_receipt_must_identify_the_selected_request(
+    tmp_path: Path,
+    receipt_request_id: str | None,
+) -> None:
+    project, research, formal = _fixture_roots(tmp_path)
+    _seed_days(
+        research=research,
+        formal=formal,
+        outcome_count=1,
+        lane_values={lane: _flat_values(1) for lane in ("F", "R", "A")},
+    )
+    selection_path = research / "execution_selections/A/2026-01-06.json"
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    assert _resolve(project, research, formal)["ai_call_valid_day_count"] == 1
+    receipt = {"status": "validated"}
+    if receipt_request_id is not None:
+        receipt["request_id"] = receipt_request_id
+    _write_json(research / "inbox" / selection["request_id"] / "validator_receipt.json", receipt)
+
+    result = _resolve(project, research, formal)
+
+    assert result["status"] == "unavailable"
+    assert result["reasons"] == ["validated_ai_artifact_not_currently_validated:2026-01-06"]
+    assert result["ai_call_valid_day_count"] == 0
+    assert result["technical_valid_day_count"] == 0
+
+
 def test_anonymous_fallback_keeps_unselected_same_day_outboxes_audit_only(
     tmp_path: Path,
 ) -> None:

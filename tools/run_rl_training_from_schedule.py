@@ -1807,7 +1807,7 @@ def _add_training_schedule_contract_args(ap: argparse.ArgumentParser) -> None:
         "--resume-formal-repeat-policy-raw-result-path",
         type=str,
         default="",
-        help="与 --resume-formal-repeat-run-id 成对使用；必须是该 run 内独立 recheck 的严格胜出结果。",
+        help="与 --resume-formal-repeat-run-id 成对使用。指定 seed1 完成清单绑定的原 recent F25D 胜出报告。",
     )
     ap.add_argument(
         "--observation-schema-version",

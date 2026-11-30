@@ -13,6 +13,8 @@ from typing import Protocol, cast
 
 import pandas as pd
 
+from zui.services.promotion_review_read_model import render_promotion_report_scope
+
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 JsonList = list[object]
@@ -146,32 +148,16 @@ def _render_promotion_evidence_window_alignment(
 ) -> None:
     """在只读页面统一标注晋升证据与当前 F25D 的窗口关系。"""
 
-    evidence_window_end = str(
-        promotion_evidence.get("window_end")
-        or _dict_or_empty(promotion_evidence.get("inputs")).get("offline_eval_window_end")
-        or ""
-    ).strip()
+    render_promotion_report_scope(
+        st=st,
+        promotion_evidence=promotion_evidence,
+        current_fair25d_window_end=current_fair25d_window_end,
+    )
     evidence_generated_at = str(
         promotion_evidence.get("generated_at")
         or promotion_evidence.get("generated_at_utc")
         or ""
     ).strip()
-    current_window_end = str(current_fair25d_window_end or "").strip()
-    if evidence_window_end and current_window_end and evidence_window_end != current_window_end:
-        st.warning(
-            "当前展示的晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
-            f"证据窗口终点={evidence_window_end}；当前 F25D 终点={current_window_end}。"
-            "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
-        )
-    elif current_window_end and not evidence_window_end:
-        st.warning(
-            "当前晋升证据未提供可核对的窗口终点，不能当作当前 F25D 晋级结论；"
-            f"当前 F25D 终点={current_window_end}。"
-        )
-    elif evidence_window_end and current_window_end:
-        st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（与当前 F25D 终点一致）")
-    elif evidence_window_end:
-        st.caption(f"晋升证据窗口终点：`{evidence_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
     if evidence_generated_at:
         st.caption(f"晋升证据生成时间：`{evidence_generated_at}`（仅作证据新鲜度参考）")
 
@@ -409,9 +395,9 @@ def render_promotion_and_paper_auto_section(
         rec = _dict_or_empty(promotion_evidence.get("recommendation"))
         c1, c2 = st.columns(2)
         with c1:
-            st.metric("晋升建议(主线)", text_or_dash(rec.get("decision")))
+            st.metric("报告内的晋升建议", text_or_dash(rec.get("decision")))
         with c2:
-            st.metric("晋升状态", status_text(rec.get("status")))
+            st.metric("报告内的建议状态", status_text(rec.get("status")))
 
         blockers = _list_or_empty(rec.get("blockers"))
         if blockers:

@@ -152,7 +152,7 @@ V28 修正每日方法传递：当日 outbox 的三个 skill 和四份参考/个
 
 ## 5. 学习闭环
 
-截止封存规则补充：截止处理先解析同日已通过 validator 的 validated 计划；只有没有可用 validated 结果时，才封存不可执行的失败审计。历史 selection_source=fallback 与内部 RAW 模板目录保留原身份，但页面主状态统一为 no_ai_plan，不展示模板订单，也不把失败解释成 AI 主动持有。同日请求摘要核验通过且执行日封存文件尚未出现时，页面为 prepared_unsealed（结果待封存）。执行日封存文件已存在但无法验证时，页面显示 unavailable（计划不可用）。
+截止封存规则补充：截止处理先解析同日已通过 validator 的 validated 计划；只有没有可用 validated 结果时，才封存不可执行的失败审计。历史 selection_source=fallback 与内部 RAW 模板目录保留原身份，但页面主状态统一为 no_ai_plan，不展示模板订单，也不把失败解释成 AI 主动持有。同日请求摘要核验通过、该请求绑定的 F 计划通过 validator 共用的来源摘要检查，且执行日封存文件尚未出现时，页面为 prepared_unsealed（结果待封存）。F 计划来源不可验证或摘要已变时，未封存页面显示 unavailable（计划不可用），保留旧请求供审计。执行日封存文件已存在但无法验证时，页面显示 unavailable（计划不可用）。
 
 无计划日的连续性由既有账户 reducer 和账本维护，不依赖 RAW 模板订单：现金、持股、成本和批次不因缺计划改变，不追加成交；持仓按当日有效行情更新市值，行情缺失时等待。页面精确日期快照缺失时，必须把“账本可确认的最近持股/现金”和“今日估值/成交是否就绪”分开展示：允许读取请求日前最近一份经过来源校验的 A 账户快照作为持仓连续性参考，明确标注参考快照日期；不得把其中旧市值冒充今日市值、不得显示为今日可卖数量或今日完成账户。页面按精确日期读取账户时，文件名与 JSON 内的字符串 `as_of_date` 必须同时匹配请求日期；内容日期缺失、类型非法或不一致时沿用 `invalid`，不修改快照，也不回退无日期约束的 latest。恢复后从连续账户继续，禁止补记过去成交。内部 fallback 文件仍供冻结请求输入、validated 编译模板和 RAW 对照审计使用，不是 A 轨正式交易计划。失败审计独立列出精确计划日及执行日的全部可核验请求和各自 runner/validator 结果；匿名 selection 不猜测唯一请求，回执身份不闭合或缺失时明确未知。
 
@@ -166,6 +166,7 @@ V28 修正每日方法传递：当日 outbox 的三个 skill 和四份参考/个
 - 影响业务语义、安全边界或输入/输出契约的 skill bundle 变更必须升级 policy version；仅技术性 bundle 内容变化由 request 的 bundle SHA 自动形成新的身份和评价段，不强制为了避免技术阻断而同步升 policy。新 policy 起窗后原则上冻结至 20 个有效 outcome 日，除非发现事实正确性、安全或执行缺陷，避免频繁升版使评价窗口永远不成熟。v21 属于账户目标语义和 F/A 数据边界修复，必须开启独立评价段；旧版本保持只读，不与 v21 混算。
 - v30 的板块内部地位动态比较和板块轮动读法属于业务方法变更，必须与 `ai_trading_decision_p1_20261018_v30_sector_peer_methods_gpt6astra` 同时生效。v29 及更早 request、selection、response、history 保持只读；旧 outbox 不得因升版被改写或重新领取。A 纪元恢复使用现有 snapshot-seed 语义：旧 `accounts/A`、旧 fallback、未完成 finalizer inbox 先归档并保留摘要，再从正式账户指定 exact-date 快照建立新的 research-only A epoch；F 账户、正式计划和历史产物不改写。新纪元首日只作预滚动，收益结论仍须从其后真实 outcome 累积。
 - 恢复入口为 `tools/recover_ai_trading_decision_epoch.py` 的 `plan` 和 `apply`，仅用于已授权的一次性维护；执行前必须确认 Windows host runner 没有活动请求，prepare 锁不覆盖主机写 inbox。每次尝试使用独立恢复编号，失败归档和已完成归档均保留；新事件出现后不得覆盖新账户。
+- 恢复预演的 `ready` 表示正式种子和归档源已就绪。切换纪元会使绑定旧账户的盘前请求在 finalizer 返回 `input_unavailable`，旧 outbox 保留供审计。若需要让已发请求继续有效，在其自然结转后再核对下一交接日。
 
 市场状态由 `market-research` 综合趋势、广度、板块、资金、波动和隔夜/政策证据形成判断。Python `MarketEnv` 只提供可审计事实和历史标签，不单独决定策略是否启用；AI 必须记录状态依据、适用规则和不确定性。
 
@@ -227,7 +228,7 @@ allowlist v10 修正板块归属预览：`ths_index.type` 只取 `I` 行业与 `
   - 新的统一 A 前瞻执行复用同一账本的 `execution_receipt`，绑定 epoch、精确日期、final 内容、执行输入与成交/拒单计数；合法全拒单可据此证明执行完成。回执已写而快照未完成时沿原结果恢复，不再次撮合；旧历史不补造回执，旧非空零成交仍不可用。首次新事件入账后回滚必须使用兼容读取器，不能删除事件或重置 epoch。
   - fallback 日只能以无成交结转作为有效账户 outcome，不能因 RAW 审计计划含订单而要求或接受成交。若该日有任何 A fill，或 validated 日混入来源路径为 fallback 的 fill，现有执行证据返回 `fallback_fill_observed`，该日及其后的连续收益证据不可用；同一账户 epoch 内不能通过 policy、模型身份换段或授权补跑预滚动消除此前异常。不可执行的 validated 计划出现成交同样处理。保留真实 validator 调用事实，不静默过滤成交来伪造收益，也不改写账本、历史快照或已封存计划；具体执行许可和评价边界以 PROJECT_CONTRACTS.md 的“A 轨执行边界补充”为准。
 - 关注股维护：`tools/run_ai_stock_watch_maintenance.py`（已并入日级 prepare，不单独注册任务）
-- 周/月复盘：`tools/run_ai_trading_performance_retro.py`。如果完整周期早于当前 A 账户纪元，prepare 会保留该周期的历史封存证据并返回 `period_before_current_a_epoch` 的只读跳过，不重写证据、不调用云端复盘；只有当前 A 纪元内的证据漂移才继续 fail-closed。
+- 周/月复盘：`tools/run_ai_trading_performance_retro.py`。如果周期最后一个交易日早于当前 A 账户的种子日，prepare 返回 `period_before_current_a_epoch`，保留既有封存证据。没有封存证据时，定时任务只写跳过回执，不生成该周期的评价材料。跳过时不调用云端复盘。其他周期继续执行原有的封存证据一致性检查。
 - 周/月 Windows 任务注册：`tools/windows/register_ai_trading_performance_retro_tasks.ps1`。注册器必须像日级任务一样解析稳定 `codex.cmd`、核对 policy 冻结的 CLI 版本并在输出中记录命令和版本；禁止把 Codex Desktop 的版本化安装目录固化为长期任务 action。月度任务使用每周六触发器只是为了兼容 Windows `ScheduledTasks` 模块，实际由 `previous_complete_month` 幂等护栏保证每个完整月份只处理一次。
 - 数据健康任务注册：`tools/windows/register_ai_data_health_tasks.ps1`
 - 数据健康主机 runner：`tools/windows/run_ai_data_health_host.ps1`。与日级 AI runner 一样，注册任务显式传根目录，直接运行时可省略 `-ProjectRoot` 并按脚本位置解析；业务执行仍统一进入 Docker/app，不允许以宿主机结果替代正式验收。
@@ -244,7 +245,7 @@ allowlist v10 修正板块归属预览：`ths_index.type` 只取 `I` 行业与 `
 
 新窗口不得根据历史回执或文件存在推断当前任务可用。必须实时查询 Windows 任务、policy、最新 runner/validator receipt、validated manifest 和前瞻评价状态。主机任务不存在、当前 policy version 没有真实 validated 样本或成熟 outcome 不足时，只能表述为对应能力尚未完成运行验收。
 
-前瞻评价中，`inbox/<request_id>/validator_receipt.json` 的 `status` 是当前有效性的权威依据；即使旧 `history/<date>/<request_id>/manifest.json` 仍写着 `validated`，只要当前 validator receipt 为 `rejected` 或缺失，该日只能标记为无效/不可用，不能进入 AI 有效样本、A-F 账户评价、A-R 动作归因或规则晋级。
+前瞻评价须读取当前 `inbox/<request_id>/validator_receipt.json`，确认 `status=validated` 且回执内的 `request_id` 与封存请求一致。回执缺失、校验失败或请求身份不符时，即使历史 manifest 仍写着 `validated`，该日也标记为无效或不可用，不能进入 AI 有效样本、A-F 账户评价、A-R 动作归因或规则晋级。
 
 `policy_version` 用于人类识别重大策略发布；每个 request 还冻结 policy 内容、transport/provider/model/reasoning 和 skill/reference/schema bundle 的完整摘要。内容变化会自然形成新 request，producer 不因忘记同步升级 `policy_version` 阻断当天调用；前瞻评价按完整身份摘要自动开始新连续段，不混算、不改写旧段。人工授权补跑只能复用同一冻结本地输入，外部证据截止仍为原执行日 `09:10`，且固定 `alpha_eligible=false`。
 

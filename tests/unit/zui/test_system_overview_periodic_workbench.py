@@ -316,8 +316,8 @@ def test_promotion_and_paper_auto_section_surfaces_blockers_and_risk_limit() -> 
         status_text=lambda value: str(value or "-"),
     )
 
-    assert ("晋升建议(主线)", "hold") in fake_st.metrics
-    assert ("晋升状态", "blocked") in fake_st.metrics
+    assert ("报告内的晋升建议", "hold") in fake_st.metrics
+    assert ("报告内的建议状态", "blocked") in fake_st.metrics
     assert fake_st.errors == ["存在阻塞项（建议先排查，再谈晋升/自动化）： cash_guard、drawdown_guard"]
     assert "原因: 等待更多证据" in fake_st.writes
     assert "最大仓位上限（max_position_size）： 0.08" in fake_st.writes
@@ -339,7 +339,7 @@ def test_promotion_and_paper_auto_section_marks_window_mismatch_as_historical() 
         current_fair25d_window_end="2026-09-29",
     )
 
-    assert any("属于历史窗口" in item for item in fake_st.warnings)
+    assert any("两份报告日期不同" in item for item in fake_st.warnings)
     assert any("2026-08-14" in item and "2026-09-29" in item for item in fake_st.warnings)
 
 
@@ -363,7 +363,8 @@ def test_promotion_and_paper_auto_section_marks_missing_window_as_not_current() 
     assert any("2026-08-15T18:40:26Z" in item for item in fake_st.captions)
 
 
-def test_promotion_and_paper_auto_section_does_not_claim_alignment_without_current_window() -> None:
+@pytest.mark.parametrize("current_window", [None, "2026-09-29"])
+def test_promotion_and_paper_auto_section_limits_dates_to_report_scope(current_window: str | None) -> None:
     fake_st = _RecordingStreamlit()
 
     render_promotion_and_paper_auto_section(
@@ -373,10 +374,11 @@ def test_promotion_and_paper_auto_section_does_not_claim_alignment_without_curre
         paper_risk_promotion={},
         text_or_dash=lambda value: str(value or "-"),
         status_text=lambda value: str(value or "-"),
-        current_fair25d_window_end=None,
+        current_fair25d_window_end=current_window,
     )
 
-    assert any("尚未确认对齐" in item for item in fake_st.captions)
+    assert any("日期只用于标明报告范围" in item for item in fake_st.captions)
+    assert any("正式双 seed 配对结果" in item for item in fake_st.captions)
     assert not any("与当前 F25D 终点一致" in item for item in fake_st.captions)
 
 
@@ -638,7 +640,7 @@ def test_promotion_evidence_summary_marks_window_mismatch_as_historical() -> Non
         current_fair25d_window_end="2026-09-29",
     )
 
-    assert any("属于历史窗口" in item for item in fake_st.warnings)
+    assert any("两份报告日期不同" in item for item in fake_st.warnings)
     assert any("2026-08-14" in item and "2026-09-29" in item for item in fake_st.warnings)
 
 
@@ -1079,8 +1081,7 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
         },
     )
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
-    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_environment_training_history_entry", lambda _file_name: {})
     monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
@@ -1130,8 +1131,7 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
             }
         ],
     )
-    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_environment_training_history_entry", lambda _file_name: {})
     monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
@@ -1157,16 +1157,15 @@ def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(mon
     monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
-    monkeypatch.setattr(
-        page,
-        "_load_latest_market_env_training_history_entry",
-        lambda: {"status": "completed", "window_days": 180, "model_version_id": "market_env_train_v1"},
-    )
-    monkeypatch.setattr(
-        page,
-        "_load_latest_sector_env_training_history_entry",
-        lambda: {"status": "completed", "window_days": 120, "model_version_id": "sector_env_train_v1"},
-    )
+    training_history = {
+        "market_env_training_history.json": {
+            "status": "completed", "window_days": 180, "model_version_id": "market_env_train_v1",
+        },
+        "sector_env_training_history.json": {
+            "status": "completed", "window_days": 120, "model_version_id": "sector_env_train_v1",
+        },
+    }
+    monkeypatch.setattr(page, "_load_latest_environment_training_history_entry", training_history.__getitem__)
     monkeypatch.setattr(
         page,
         "_load_market_env_daily_facts_pointer",
@@ -1594,8 +1593,7 @@ def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> 
     monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
-    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_environment_training_history_entry", lambda _file_name: {})
     monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})

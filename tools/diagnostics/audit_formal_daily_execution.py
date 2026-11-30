@@ -25,7 +25,9 @@ from zservices.trading.named_seat_order_execution import (
     _normalise_execution_market_snapshot,
     _parse_execution_orders,
     execute_named_seat_orders_at_open,
+    formal_open_timing_reason,
     interpret_execution_input_identity,
+    validate_formal_settlement_only_receipt,
 )
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
@@ -391,7 +393,15 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
                 continue
         snapshot_path = account_root / "account_snapshot_history" / f"{plan_date}_account_snapshot.json"
         v1_reconstructed_identity = None
+        settlement_reason = ""
         try:
+            if frozen_receipt is not None and "settlement_only_reason" in frozen_receipt:
+                settlement_reason = formal_open_timing_reason(plan=plan, execution_date=execution_date)
+                validate_formal_settlement_only_receipt(
+                    receipt=frozen_receipt, timing_reason=settlement_reason, has_plan_orders=bool(orders),
+                )
+                if fill_events or v2_receipt is None:
+                    raise RuntimeError("formal_daily_execution_settlement_receipt_invalid")
             snapshot = _read(snapshot_path)
             if str(snapshot.get("status") or "").lower() != "ok":
                 raise RuntimeError("snapshot_not_ok")
@@ -409,7 +419,7 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
                 daily.append(row)
                 continue
             commission, slippage = _cost(plan)
-            order_rows = [dict(item) for item in orders if isinstance(item, dict)]
+            order_rows = [] if settlement_reason else [dict(item) for item in orders if isinstance(item, dict)]
             if identity_scope == NAMED_SEAT_EXECUTION_INPUT_IDENTITY_SCOPE_V1 and frozen_market is not None:
                 parsed_orders = _parse_execution_orders(order_rows)
                 frozen_market = _normalise_execution_market_snapshot(
@@ -593,6 +603,9 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
             "repair_eligibility_reason": repair_reason,
             "order_count": len(orders),
         })
+        if status == "matched" and settlement_reason:
+            row["status"] = "settled_without_execution"
+            row["settlement_only_reason"] = settlement_reason
         if status == "matched" and v2_receipt is not None and isinstance(replay_orders, list):
             replayed_rejections = [
                 {
@@ -620,6 +633,7 @@ def audit(*, start_date: str, end_date: str, plan_root: Path, account_root: Path
         "daily": daily,
         "summary": {
             "matched": sum(row.get("status") == "matched" for row in daily),
+            "settled_without_execution": sum(row.get("status") == "settled_without_execution" for row in daily),
             "mismatch": sum(row.get("status") == "mismatch" for row in daily),
             "unverifiable": sum(row.get("status") == "unverifiable" for row in daily),
             "blocked": sum(row.get("status") == "blocked" for row in daily),

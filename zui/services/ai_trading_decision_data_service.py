@@ -17,6 +17,7 @@ from pathlib import Path
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.preflight.ai_trading_decision_exchange_service import (
     build_ai_trading_decision_policy_identity,
+    current_formal_plan_source_errors,
 )
 from zservices.preflight.ai_trading_decision_selection_contract import (
     validate_ai_execution_selection_open_timing,
@@ -637,6 +638,7 @@ def _resolve_unsealed_fallback_status(
     as_of_date: str,
     research_root: Path,
     current_policy_identity: Mapping[str, object],
+    project_root: Path,
 ) -> JsonDict | None:
     """Expose a prepared fallback without presenting it as an executable plan."""
     fallback_root = research_root / "plans" / "A" / "fallback" / as_of_date
@@ -722,6 +724,14 @@ def _resolve_unsealed_fallback_status(
                 as_of_date=as_of_date,
                 blockers=["ai_execution_selection_missing_or_invalid"],
             ),
+            "execution_date": execution_date,
+        }
+    source_errors = current_formal_plan_source_errors(
+        request=compact, project_root=project_root,
+    )
+    if source_errors:
+        return {
+            **_unavailable(as_of_date=as_of_date, blockers=source_errors),
             "execution_date": execution_date,
         }
     outbox_audit = [
@@ -1082,6 +1092,7 @@ def resolve_ai_trading_decision_research_view_for_date(
     formal_plan: Mapping[str, object],
     policy_path: str | Path = DEFAULT_AI_POLICY_PATH,
     research_root: str | Path = DEFAULT_AI_RESEARCH_ROOT,
+    project_root: str | Path = Path("."),
 ) -> JsonDict:
     """Resolve one exact-date validated A view; never use a latest or cross-date fallback."""
     requested_date = str(as_of_date or "").strip()
@@ -1110,6 +1121,7 @@ def resolve_ai_trading_decision_research_view_for_date(
         as_of_date=requested_date,
         research_root=root,
         current_policy_identity=current_policy_identity,
+        project_root=Path(project_root),
     )
     date_root = root / "history" / requested_date
     if not date_root.is_dir():

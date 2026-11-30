@@ -105,6 +105,26 @@ def freeze_training_incumbent_registry(
     return frozen
 
 
+def frozen_training_incumbent_matches_current(
+    *,
+    frozen_path: Path | None,
+    current_path: Path,
+    trader_type: str,
+    expected_artifact_id: str,
+) -> bool:
+    """Compare the target seat only, against the incumbent that seed 1 evaluated."""
+    if not expected_artifact_id or frozen_path is None or frozen_path.resolve() == current_path.resolve():
+        return False
+    frozen = _load_incumbent_registry_payload(frozen_path)
+    current = _load_incumbent_registry_payload(current_path)
+    frozen_entry = _safe_dict(_safe_dict(frozen.get("incumbents")).get(trader_type))
+    current_entry = _safe_dict(_safe_dict(current.get("incumbents")).get(trader_type))
+    return (
+        str(frozen_entry.get("artifact_id") or "") == expected_artifact_id
+        and json.dumps(frozen_entry, sort_keys=True) == json.dumps(current_entry, sort_keys=True)
+    )
+
+
 def _write_incumbent_registry(path: Path, payload: Mapping[str, object]) -> None:
     _write_registry_json_atomic(path, payload)
 

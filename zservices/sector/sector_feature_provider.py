@@ -46,15 +46,12 @@ def _resolve_sector_feature_provider_cache_root() -> Path:
             root = get_path_manager().get_cache_dir("sector_feature_provider")
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             root = Path("cache") / "sector_feature_provider"
-    root.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def _get_sector_feature_provider_cache_dir(kind: str) -> Path:
     root = _resolve_sector_feature_provider_cache_root()
-    out = root / str(kind or "default").strip().replace("\\", "/").strip("/")
-    out.mkdir(parents=True, exist_ok=True)
-    return out
+    return root / str(kind or "default").strip().replace("\\", "/").strip("/")
 
 
 def _build_sector_feature_provider_cache_path(
@@ -64,7 +61,6 @@ def _build_sector_feature_provider_cache_path(
     cache_root: Path | None = None,
 ) -> Path:
     root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir(kind)
-    root.mkdir(parents=True, exist_ok=True)
     key = hashlib.md5(
         json.dumps(
             {
@@ -79,9 +75,11 @@ def _build_sector_feature_provider_cache_path(
 
 
 def _try_read_cached_frame(path: Path | None) -> pd.DataFrame | None:
-    if path is None or not path.exists():
+    if path is None:
         return None
     try:
+        if not path.exists():
+            return None
         obj = pd.read_pickle(path)
     except (OSError, ValueError, TypeError, AttributeError):
         return None
@@ -623,7 +621,7 @@ def _mean_metric(sector_codes: list[str], metrics: dict[str, dict[str, float]], 
 
 
 class SectorFeatureDataManagerLike(Protocol):
-    def load_sector_index(self) -> pd.DataFrame: ...
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame: ...
 
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame: ...
 
@@ -648,7 +646,6 @@ class SectorFeatureProvider:
             }}})
             self._effective_thresholds = (binding["heat_strength_high"], binding["heat_strength_low"])
         self._cache_root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir("default")
-        self._cache_root.mkdir(parents=True, exist_ok=True)
         # Per-day caches
         self._cached_day: str | None = None
         self._stock_to_sectors: dict[str, list[str]] = {}
@@ -769,7 +766,7 @@ class SectorFeatureProvider:
                 logger.debug("warmup_day build stock_to_sectors failed: %s", exc)
 
         try:
-            sector_index = self._udm.load_sector_index()
+            sector_index = self._udm.load_sector_index(date=day)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("warmup_day load_sector_index failed: %s", exc)
             sector_index = pd.DataFrame()
@@ -855,7 +852,7 @@ class SectorFeatureProvider:
             self._daily_df = pd.DataFrame()
 
         try:
-            self._sector_index_df = self._udm.load_sector_index()
+            self._sector_index_df = self._udm.load_sector_index(date=md)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("prepare_range load_sector_index failed: %s", exc)
             self._sector_index_df = pd.DataFrame()

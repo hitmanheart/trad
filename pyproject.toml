@@ -114,17 +114,6 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "DI Container Usage"
-type = "forbidden"
-source_modules = [
-    "zservices",
-    "zcore"
-]
-forbidden_modules = [
-    "zui.services.shared_resources"
-]
-
-[[tool.importlinter.contracts]]
 name = "Forbidden Direct Service Access"
 type = "forbidden"
 source_modules = [

@@ -301,6 +301,7 @@ class SchedulerWorkflowFactory:
         completed_collection: DataUpdateTask | None = None,
         downstream_history: Mapping[str, JsonDict] | None = None,
         retry_collection: DataUpdateTask | None = None,
+        retry_downstream: DataUpdateTask | None = None,
     ) -> str:
         parsed_date = self._parse_workflow_date(as_of_date) if as_of_date else datetime.date.today()
         if parsed_date is None:
@@ -335,6 +336,7 @@ class SchedulerWorkflowFactory:
                 completed_collection=completed_collection,
                 downstream_history=downstream_history,
                 retry_collection=retry_collection,
+                retry_downstream=retry_downstream,
             )
         finally:
             if lock is not None:
@@ -349,6 +351,7 @@ class SchedulerWorkflowFactory:
         completed_collection: DataUpdateTask | None = None,
         downstream_history: Mapping[str, JsonDict] | None = None,
         retry_collection: DataUpdateTask | None = None,
+        retry_downstream: DataUpdateTask | None = None,
     ) -> str:
         logger.info("=" * 60)
         logger.info("创建每日工作流DAG任务链")
@@ -597,9 +600,37 @@ class SchedulerWorkflowFactory:
             )
             if completed_collection is not None else {}
         )
+        if retry_downstream is not None:
+            expected = {
+                task_trader_plan.task_id: task_trader_plan,
+                task_market_env_daily_facts.task_id: task_market_env_daily_facts,
+            }.get(retry_downstream.task_id)
+            if (
+                expected is None
+                or retry_downstream.task_type != expected.task_type
+                or retry_downstream.status != TaskStatus.PENDING
+                or retry_downstream.retry_count <= 0
+                or retry_downstream.metadata.get("workflow_id") != workflow_id
+                or retry_downstream.metadata.get("as_of_date") != effective_as_of_date
+                or retry_downstream.depends_on != expected.depends_on
+                or retry_downstream.dependent_tasks != expected.dependent_tasks
+                or not all(task_id in restored for task_id in expected.depends_on)
+            ):
+                raise DailyWorkflowResumeHistoryInvalid(retry_downstream.task_id)
+            if expected is task_trader_plan:
+                retry_downstream.metadata["plan_generation"] = expected.metadata["plan_generation"]
+            elif retry_downstream.metadata.get("facts_refresh_only") is not True or any(
+                retry_downstream.metadata.get(key) != expected.metadata[key]
+                for key in ("market_env_lookback_days", "index_universe", "training_chain_source")
+            ):
+                raise DailyWorkflowResumeHistoryInvalid(retry_downstream.task_id)
+        waiting_id = retry_downstream.task_id if retry_downstream is not None else None
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
-            pending.update({task.task_id: task for task in children if task.task_id not in restored})
+            pending.update({
+                task.task_id: task for task in children
+                if task.task_id not in restored and task.task_id != waiting_id
+            })
 
         if retry_collection is not None:
             # The persisted retry owns the root and its original delay. Only rebuild its children.
@@ -614,6 +645,9 @@ class SchedulerWorkflowFactory:
                 self._host.completed_tasks.update(restored)
                 for completed_task in restored.values():
                     _process_dependent_tasks(self._host, completed_task)
+                if retry_downstream is not None:
+                    # The retry timer owns dispatch. Register it only after processing restored completions.
+                    pending[retry_downstream.task_id] = retry_downstream
             self._host._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
                 task=completed_collection, today=effective_as_of_date,
             )

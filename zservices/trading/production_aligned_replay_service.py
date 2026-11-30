@@ -49,6 +49,7 @@ from zservices.trading.named_seat_order_execution import (
     interpret_execution_input_identity,
 )
 from zservices.trading.offline_eval_history_source_policy import (
+    build_incumbent_snapshot_override_digest,
     build_report_provenance,
     resolve_offline_eval_artifact_path,
     stamp_offline_eval_artifact_identity,
@@ -2236,9 +2237,7 @@ def _load_current_incumbents_snapshot_override(
         raise ValueError(
             "current_incumbents_snapshot_override_selector_model_path_alias_conflict"
         )
-    digest = hashlib.sha256(
-        json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:16]
+    digest = build_incumbent_snapshot_override_digest(snapshot)
     return dict(snapshot), {
         "status": "loaded",
         "runtime_channel": channel,

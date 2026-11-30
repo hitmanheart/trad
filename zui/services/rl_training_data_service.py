@@ -162,7 +162,8 @@ def _derive_manual_training_status(
     return raw_status, ""
 
 
-def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, JsonDict]:
+def load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, JsonDict]:
+    """Read the latest recorded training facts by trader for both UI pages."""
     path = runtime_root / "training_history.json"
     items = [item for item in _read_json_list(path) if str(item.get("trainer") or "") == "trader_rl_runtime"]
     latest: dict[str, JsonDict] = {}
@@ -501,7 +502,7 @@ def _build_workspace_status(
 def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_data") -> JsonDict:
     runtime_root_path = Path(runtime_root)
     incumbent_registry = _read_json_dict(runtime_root_path / "trader_rl_incumbent_registry.json")
-    latest_training_entries = _load_latest_trader_rl_training_entries(runtime_root_path)
+    latest_training_entries = load_latest_trader_rl_training_entries(runtime_root_path)
     latest_batch = _load_latest_rl_training_batch(runtime_root_path) or {}
     latest_batch_payload = _as_dict(latest_batch)
     active_training_tasks = list_active_training_tasks()

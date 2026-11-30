@@ -1184,7 +1184,10 @@ def refresh_market_env_daily_facts_for_model(
             _validate_market_env_trade_date_coverage(
                 frame["trade_date"],
                 required_start_date=str(frame["trade_date"].iloc[0]),
-                required_end_date=str(frame["trade_date"].iloc[-1]),
+                required_end_date=(
+                    max(str(pd.Timestamp(actual_trade_date_max).date()), str(pd.Timestamp(as_of_date).date()))
+                    if as_of_date else actual_trade_date_max
+                ),
             )
             if validate_trade_date_coverage
             else {"status": "unchecked_by_compatibility_caller"}
@@ -1245,7 +1248,8 @@ def refresh_market_env_daily_facts_for_model(
         "preserved_index_symbols": list(preserved_index_symbols),
         "files_by_index_symbol": files_by_index_symbol,
     }
-    if update_pointer:
+    pointer_updated = bool(update_pointer and (overall_ready or not validate_trade_date_coverage))
+    if pointer_updated:
         AtomicFileWriter.write_text(
             resolved_pointer_path,
             json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
@@ -1256,8 +1260,8 @@ def refresh_market_env_daily_facts_for_model(
         "success": bool(overall_ready),
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
         "pointer_path": str(resolved_pointer_path).replace("\\", "/") if update_pointer else "",
-        "pointer_updated": bool(update_pointer),
-        "pointer_generated_at": generated_at_utc if update_pointer else None,
+        "pointer_updated": pointer_updated,
+        "pointer_generated_at": generated_at_utc if pointer_updated else None,
         "model_version_id": str(model_version_id),
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),
@@ -1293,6 +1297,7 @@ def ensure_market_env_daily_facts_ready_for_model_version(
         ),
         model_feature_count=_coerce_int(context.get("model_feature_count"), 0),
         update_pointer=False,
+        validate_trade_date_coverage=True,
     )
     return {
         **context,

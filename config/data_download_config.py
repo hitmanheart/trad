@@ -59,6 +59,7 @@ def is_full_daily_download_scope(selected: Set[str], default: Set[str]) -> bool:
 # 也不进入 RL observation 或正式 Team Gate。正式特征口径变更必须先有 research-only 对照证据。
 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = [
     DataType.MARGIN,
+    DataType.DRAGON_TIGER_LIST,  # T 轨单独核验所需快照，缺证沿用基线。
 ]
 
 # 月度更新数据类型（2种）

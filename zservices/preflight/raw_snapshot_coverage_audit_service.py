@@ -290,7 +290,7 @@ DATASETS_DEFAULT: list[DatasetSpec] = [
         rel_dir="trad_data/unified/raw/dragon_tiger",
         filename_regex=r"^(\d{8})_dragon_tiger\.csv$",
         required_each_open_day=False,
-        note="龙虎榜 top_list（并非每个交易日必然有上榜；缺失可视作 no_data）",
+        note="龙虎榜 top_list（成功空表表示无上榜，缺失表示数据不可用，默认日更可继续）",
     ),
     DatasetSpec(
         key="institutional_flow_snapshot",

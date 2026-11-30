@@ -168,6 +168,7 @@ if ([string]$prepared.status -eq "skipped") {
     # receipt would incorrectly describe the latest unattended run.
     $periodKey = [string]$prepared.period.key
     $periodRoot = Join-Path $resolvedResearchRoot ("retro\{0}\{1}" -f $PeriodKind, $periodKey)
+    [void][System.IO.Directory]::CreateDirectory($periodRoot)
     $receiptPath = Join-Path $periodRoot "runner_receipt.json"
     $skipReceipt = [ordered]@{
         status = "skipped"

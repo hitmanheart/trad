@@ -122,6 +122,10 @@ def _humanize_ai_research_blocker(value: object) -> str:
         "ai_fallback_prepared_selection_unsealed": (
             "A 轨请求已准备，结果尚未封存，不能作为可执行订单"
         ),
+        "current_formal_plan_digest_mismatch": "A 轨请求绑定的 F 计划已变化，需等待新请求",
+        "current_formal_plan_path_missing": "无法核对 A 轨请求所绑定的 F 计划",
+        "current_formal_plan_digest_invalid": "无法核对 A 轨请求所绑定的 F 计划",
+        "current_formal_plan_source_missing_or_invalid": "无法核对 A 轨请求所绑定的 F 计划",
         "ai_exact_date_validated_target_missing": "该计划日没有通过校验的 AI 目标组合",
         "ai_policy_missing_or_invalid": "AI 决策规则缺失或格式无效",
         "ai_policy_disabled": "AI 决策规则当前未启用",

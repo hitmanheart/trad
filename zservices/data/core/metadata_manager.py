@@ -266,11 +266,12 @@ class MetadataManager:
 
     # ========== 持久化接口 ==========
 
-    def save(self, data_type: DataType) -> None:
+    def save(self, data_type: DataType, *, raise_on_error: bool = False) -> None:
         """保存元数据到磁盘
 
         Args:
             data_type: 数据类型
+            raise_on_error: 保存失败时丢弃未提交的缓存并报告错误
         """
         if data_type.value not in self._cache:
             return
@@ -299,6 +300,10 @@ class MetadataManager:
                     tmp_path.unlink()
             except OSError:
                 pass
+            if raise_on_error:
+                self._cache.pop(data_type.value, None)
+                self._cache_timestamps.pop(data_type.value, None)
+                raise
 
     def load(self, data_type: DataType, force_reload: bool = False) -> None:
         """从磁盘加载元数据

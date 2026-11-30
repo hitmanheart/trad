@@ -12,10 +12,13 @@ import pandas as pd
 import streamlit as st
 
 from zui.base import ZBasePage
+from zui.services.promotion_review_read_model import render_promotion_report_scope
 from zui.services.rl_training_data_service import build_rl_training_workspace_view_model
 
 _STATUS_LABELS = {
     "ok": "正常",
+    "ready": "资料齐备",
+    "partial": "部分资料可读",
     "success": "成功",
     "completed": "已完成",
     "running": "运行中",
@@ -75,7 +78,7 @@ class RlTrainingPage(ZBasePage):
             "RL归因只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
-        st.write(f"- **当前页面状态**：`{_status_text(view.get('status'))}`")
+        st.write(f"- **页面资料状态**：`{_status_text(view.get('status'))}`")
         st.write(f"- **正式冠军注册表文件**：`{_path_text(view.get('incumbent_registry_path'))}`")
         st.write(f"- **注册表更新时间**：`{_text_or_dash(view.get('incumbent_registry_updated_at'))}`")
         st.caption(
@@ -145,24 +148,17 @@ class RlTrainingPage(ZBasePage):
             st.info("当前没有可展示的 offline_eval Trader 摘要。")
         promotion_summary = _dict_or_empty(view.get("promotion_summary"))
         st.write(f"- **晋升证据文件**：`{_path_text(promotion_summary.get('path'))}`")
-        promotion_window_end = str(promotion_summary.get("window_end") or "").strip()
-        current_fair25d_window_end = str(promotion_summary.get("current_fair25d_window_end") or "").strip()
-        if promotion_window_end and current_fair25d_window_end and promotion_window_end != current_fair25d_window_end:
-            st.warning(
-                "当前晋升证据属于历史窗口，不能当作当前 F25D 晋级结论："
-                f"证据窗口终点={promotion_window_end}；当前 F25D 终点={current_fair25d_window_end}。"
-                "请等待正式晋升证据按当前窗口刷新后再作晋级判断。"
-            )
-        elif promotion_window_end and current_fair25d_window_end:
-            st.caption(f"晋升证据窗口终点：`{promotion_window_end}`（与当前 F25D 终点一致）")
-        elif promotion_window_end:
-            st.caption(f"晋升证据窗口终点：`{promotion_window_end}`（当前 F25D 窗口不可用，尚未确认对齐）")
-        st.write(f"- **当前晋升建议**：`{_text_or_dash(promotion_summary.get('decision'))}`")
-        st.write(f"- **当前建议状态**：`{_status_text(promotion_summary.get('status'))}`")
+        render_promotion_report_scope(
+            st=st,
+            promotion_evidence=promotion_summary,
+            current_fair25d_window_end=str(promotion_summary.get("current_fair25d_window_end") or ""),
+        )
+        st.write(f"- **报告内的晋升建议**：`{_text_or_dash(promotion_summary.get('decision'))}`")
+        st.write(f"- **报告内的建议状态**：`{_status_text(promotion_summary.get('status'))}`")
         st.write(f"- **建议原因**：`{_text_or_dash(promotion_summary.get('reason'))}`")
         blockers = _list_or_empty(promotion_summary.get("blockers"))
         if blockers:
-            st.warning("当前阻塞项： " + "、".join(str(item) for item in blockers if str(item).strip()))
+            st.warning("报告记录的阻塞项： " + "、".join(str(item) for item in blockers if str(item).strip()))
 
         st.markdown("### RL归因（本地只读，不是云端意见）")
         st.write("这里只决定先查哪里，不替代正式赚钱结论。")

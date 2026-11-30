@@ -18,7 +18,10 @@ from tools.rl_training_schedule_audit_helpers import (
     _host_path_from_container_path,
     _validate_selected_schedule_entries_for_mode,
 )
-from zservices.training.rl_training_runtime_registry import freeze_training_incumbent_registry
+from zservices.training.rl_training_runtime_registry import (
+    freeze_training_incumbent_registry,
+    frozen_training_incumbent_matches_current,
+)
 from zservices.training.rl_training_runtime_schedule import (
     _resolve_recent_fair25d_freshness_status,
     build_relative_cross_seed_prior,
@@ -108,7 +111,7 @@ def _load_formal_repeat_resume_context(
     mode: str,
     traders: list[str],
 ) -> dict[str, Any]:
-    """Load an immutable seed-1 recheck for a seed-2-only repeat recovery."""
+    """Load the finalized first seed's recent F25D result to recover only seed 2."""
     run_id = str(getattr(args, "resume_formal_repeat_run_id", "") or "").strip()
     result_raw = str(
         getattr(args, "resume_formal_repeat_policy_raw_result_path", "") or ""
@@ -277,23 +280,11 @@ def _load_formal_repeat_resume_context(
     frozen_path = _host_path_from_container_path(
         str(metadata.get("frozen_incumbent_registry_path") or "")
     )
-    frozen = _read_json(frozen_path) if frozen_path.is_file() else {}
-    current_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
-    current = _read_json(current_path) if current_path.is_file() else {}
-    frozen_incumbents = frozen.get("incumbents") if isinstance(frozen, dict) else {}
-    current_incumbents = current.get("incumbents") if isinstance(current, dict) else {}
-    frozen_node = (
-        frozen_incumbents.get(trader_type) if isinstance(frozen_incumbents, dict) else None
-    )
-    current_node = (
-        current_incumbents.get(trader_type) if isinstance(current_incumbents, dict) else None
-    )
-    if (
-        not isinstance(frozen_node, dict)
-        or not isinstance(current_node, dict)
-        or _json_sha256(frozen_node) != _json_sha256(current_node)
-        or str(frozen_node.get("artifact_id") or "")
-        != str(result.get("incumbent_artifact_id") or "")
+    if not frozen_training_incumbent_matches_current(
+        frozen_path=frozen_path,
+        current_path=Path("runtime_data") / "trader_rl_incumbent_registry.json",
+        trader_type=trader_type,
+        expected_artifact_id=str(result.get("incumbent_artifact_id") or ""),
     ):
         raise ValueError("formal_repeat_resume_frozen_incumbent_changed")
 
@@ -316,6 +307,18 @@ def _load_formal_repeat_resume_context(
 
     promotion = metadata.get("promotion_decision")
     promotion = dict(promotion) if isinstance(promotion, dict) else {}
+    finalized_compare = promotion.get("policy_raw_compare")
+    if not isinstance(finalized_compare, Mapping):
+        raise ValueError("formal_repeat_resume_finalized_report_binding_missing")
+    finalized_path = str(finalized_compare.get("result_path") or "").strip()
+    finalized_digest = str(finalized_compare.get("report_content_digest") or "").strip()
+    if not finalized_path or not finalized_digest:
+        raise ValueError("formal_repeat_resume_finalized_report_binding_missing")
+    if (
+        _host_path_from_container_path(finalized_path).resolve() != result_path.resolve()
+        or finalized_digest != result_identity.get("report_content_digest")
+    ):
+        raise ValueError("formal_repeat_resume_finalized_report_changed")
     promotion["policy_raw_compare"] = dict(result)
     promotion["incumbent_artifact_id"] = str(result.get("incumbent_artifact_id") or "")
     primary_result = {

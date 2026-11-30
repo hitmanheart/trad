@@ -19,7 +19,6 @@ import pandas as pd
 import streamlit as st
 from pymongo.errors import PyMongoError
 
-from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle_for_trader
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
 from zui.pages.stock_selection_info_loaders import (
@@ -75,6 +74,7 @@ from zui.services.manual_review_data_service import (
     is_acknowledged,
 )
 from zui.services.promotion_review_read_model import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
+from zui.services.rl_training_data_service import load_latest_trader_rl_training_entries
 from zui.services.system_tools_data_service import (
     get_background_services_status,
     get_data_update_history_entries,
@@ -230,10 +230,23 @@ def _text_or_dash(value: object) -> str:
     return text or "-"
 
 
-def _humanize_task_history_dataframe(df: pd.DataFrame) -> pd.DataFrame:
-    view = df.copy()
+def _task_history_status_text(entry: Mapping[str, object]) -> str:
+    status = entry.get("status")
+    if status == "completed" and entry.get("task_type") == "stock_price":
+        metadata = _history_metadata(entry)
+        collection = _dict_or_empty(metadata.get("data_collection"))
+        retry = _dict_or_empty(collection.get("margin_delayed_retry"))
+        if collection.get("success") is False and retry.get("scheduled") is True:
+            return "本次未采到，已安排补采"
+    return _status_text(status)
+
+
+def _humanize_task_history_dataframe(history: JsonRows) -> pd.DataFrame:
+    df = pd.DataFrame(history)
+    columns = ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"]
+    view = df[[col for col in columns if col in df.columns]].copy()
     if "status" in view.columns:
-        view["status"] = view["status"].apply(_status_text)
+        view["status"] = [_task_history_status_text(entry) for entry in history]
     for col in ["_file", "task_type", "created_at", "started_at", "completed_at", "error", "error_message"]:
         if col in view.columns:
             view[col] = view[col].apply(_text_or_dash)
@@ -414,38 +427,7 @@ def _load_latest_stock_selection_snapshot() -> JsonDict | None:
 
 
 def _load_latest_trader_rl_training_entries() -> dict[str, JsonDict]:
-    """Load latest Trader RL training facts grouped by trader_type (facts-only)."""
-    path = Path("runtime_data") / "training_history.json"
-    try:
-        if not path.exists():
-            return {}
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, list) or not raw:
-            return {}
-        items = [x for x in raw if isinstance(x, dict) and x.get("trainer") == "trader_rl_runtime"]
-        latest: dict[str, JsonDict] = {}
-        for item in items:
-            enriched = dict(item)
-            metadata = _dict_or_empty(enriched.get("metadata"))
-            schema_version = str(metadata.get("observation_schema_version") or "").strip() or None
-            trader_type = str(item.get("trader_type") or "").strip().lower()
-            lifecycle = get_rl_observation_schema_lifecycle_for_trader(schema_version, trader_type=trader_type)
-            metadata = dict(metadata)
-            metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
-            metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
-            enriched["metadata"] = metadata
-            tt = trader_type
-            if not tt:
-                continue
-            prev = latest.get(tt)
-            if prev is None:
-                latest[tt] = enriched
-                continue
-            if str(item.get("timestamp") or "") >= str(prev.get("timestamp") or ""):
-                latest[tt] = enriched
-        return latest
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-        return {}
+    return load_latest_trader_rl_training_entries(Path("runtime_data"))
 
 
 def _batch_request_purposes(batch_obj: JsonDict | None) -> set[str]:
@@ -570,32 +552,16 @@ def _load_active_training_tasks() -> JsonRows:
     return _dict_rows_or_empty(list_active_training_tasks())
 
 
-def _load_latest_market_env_training_history_entry() -> JsonDict | None:
-    path = Path("runtime_data") / "market_env_training_history.json"
+def _load_latest_environment_training_history_entry(file_name: str) -> JsonDict | None:
+    path = Path("runtime_data") / file_name
     try:
-        if not path.exists():
-            return None
         raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, list) or not raw:
-            return None
-        items = [_dict_or_empty(x) for x in raw if isinstance(x, dict)]
-        return items[-1] if items else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
-
-
-def _load_latest_sector_env_training_history_entry() -> JsonDict | None:
-    path = Path("runtime_data") / "sector_env_training_history.json"
-    try:
-        if not path.exists():
-            return None
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, list) or not raw:
-            return None
-        items = [_dict_or_empty(x) for x in raw if isinstance(x, dict)]
-        return items[-1] if items else None
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
-        return None
+    for entry in reversed(_list_or_empty(raw)):
+        if isinstance(entry, dict):
+            return _dict_or_empty(entry)
+    return None
 
 
 def _load_market_env_daily_facts_pointer() -> JsonDict | None:
@@ -845,8 +811,8 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
         manual_training_report=_load_latest_rl_manual_compat_training_report() or {},
         manual_training_progress=_load_latest_rl_manual_compat_training_progress() or {},
         active_training_tasks=_load_active_training_tasks(),
-        market_env_last=_load_latest_market_env_training_history_entry() or {},
-        sector_env_last=_load_latest_sector_env_training_history_entry() or {},
+        market_env_last=_load_latest_environment_training_history_entry("market_env_training_history.json") or {},
+        sector_env_last=_load_latest_environment_training_history_entry("sector_env_training_history.json") or {},
         market_env_pointer=_load_market_env_daily_facts_pointer() or {},
         sector_env_snapshot=_load_sector_env_calibration_snapshot() or {},
         weekly_governance=_try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {},
@@ -1145,9 +1111,7 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("🧾 最近任务历史（落盘）")
         history = get_data_update_history_entries(limit=30)
         if history:
-            dfh = pd.DataFrame(history)
-            show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
-            view = _humanize_task_history_dataframe(dfh[show_cols]).rename(columns=_TASK_HISTORY_COLUMN_LABELS)
+            view = _humanize_task_history_dataframe(history).rename(columns=_TASK_HISTORY_COLUMN_LABELS)
             st.dataframe(view, width="stretch", hide_index=True)
         else:
             st.info("暂无任务历史文件。")

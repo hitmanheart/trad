@@ -317,6 +317,36 @@ def prepare_ai_trading_performance_retro(
         reference_date=reference_date,
         calendar_path=calendar,
     )
+    period_root = research / "retro" / period_kind / str(period["key"])
+    evidence_path = period_root / "evidence.json"
+    current_a_seed = _current_a_seed_date(research)
+    period_end = date.fromisoformat(str(period["trading_date_end"]))
+    if current_a_seed is not None and period_end < current_a_seed:
+        # The current account cannot supply evidence for an earlier period.
+        if evidence_path.is_file():
+            existing_evidence = _read_json(evidence_path)
+            evidence_digest = str(existing_evidence.get("evidence_sha256") or "")
+            validated_present = (period_root / "review.validated.json").is_file()
+            _sync_existing_deterministic_report(
+                period_root,
+                existing_evidence,
+                ai_status="validated" if validated_present else "pending",
+            )
+        else:
+            evidence_digest = ""
+            validated_present = False
+        return {
+            "status": "skipped",
+            "reason": "period_before_current_a_epoch",
+            "period": period,
+            "period_root": period_root.as_posix(),
+            "evidence_path": evidence_path.as_posix(),
+            "evidence_sha256": evidence_digest,
+            "existing_evidence_sha256": evidence_digest,
+            "candidate_evidence_sha256": "",
+            "validated_review_present": validated_present,
+            "write_performed": False,
+        }
     evaluation = build_ai_trading_decision_forward_evaluation(
         project_root=project,
         research_root=research,
@@ -332,38 +362,9 @@ def prepare_ai_trading_performance_retro(
         "forward_evaluation": evaluation,
     }
     evidence: JsonDict = {**base, "evidence_sha256": _digest(base)}
-    period_root = research / "retro" / period_kind / str(period["key"])
-    evidence_path = period_root / "evidence.json"
     if evidence_path.is_file():
         existing_evidence = _read_json(evidence_path)
         if _canonical_json(existing_evidence) != _canonical_json(evidence):
-            current_a_seed = _current_a_seed_date(research)
-            period_end = date.fromisoformat(str(period["trading_date_end"]))
-            if current_a_seed is not None and period_end < current_a_seed:
-                # An epoch reset can naturally change the unavailable reason
-                # or digest for an older period, but it cannot create a valid
-                # current F/A/R comparison. Preserve the sealed historical
-                # evidence and let unattended callers finish visibly.
-                validated_present = (period_root / "review.validated.json").is_file()
-                # Evidence and manifest are immutable identity artifacts; only
-                # repair the derived markdown status for an intentionally skipped period.
-                _sync_existing_deterministic_report(
-                    period_root,
-                    existing_evidence,
-                    ai_status=("validated" if validated_present else "pending"),
-                )
-                return {
-                    "status": "skipped",
-                    "reason": "period_before_current_a_epoch",
-                    "period": period,
-                    "period_root": period_root.as_posix(),
-                    "evidence_path": evidence_path.as_posix(),
-                    "evidence_sha256": str(existing_evidence.get("evidence_sha256") or ""),
-                    "existing_evidence_sha256": str(existing_evidence.get("evidence_sha256") or ""),
-                    "candidate_evidence_sha256": str(evidence["evidence_sha256"]),
-                    "validated_review_present": validated_present,
-                    "write_performed": False,
-                }
             return {
                 "status": "drift",
                 "reason": "ai_performance_retro_period_evidence_drift",

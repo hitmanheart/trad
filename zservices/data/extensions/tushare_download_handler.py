@@ -633,7 +633,8 @@ class TushareDownloadHandler:
                 wait=wait,
                 log_label=f"top_list {trade_date}",
             )
-            return df if df is not None and not df.empty else None
+            # A successful empty table is valid input for the daily snapshot producer.
+            return df if isinstance(df, pd.DataFrame) else None
         except TUSHARE_OPTIONAL_DOWNLOAD_EXCEPTIONS as e:
             logger.warning(f"Download dragon tiger failed for {trade_date}: {e}")
             return None

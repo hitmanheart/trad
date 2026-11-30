@@ -611,6 +611,20 @@ def _recover_scheduled_task_retries(
                 continue
             if restored_workflow_id != workflow_id:
                 continue
+        is_daily_downstream_retry = (
+            task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT
+            and task_id == f"{workflow_id}_trader_plan_export"
+        ) or (
+            task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
+            and task_id == f"{workflow_id}_market_env_daily_facts"
+        )
+        if is_daily_downstream_retry and workflow_id in (daily_prefix, f"{daily_prefix}_startup_recovery"):
+            _recover_missed_daily_workflow(
+                scheduler=scheduler, history_dir=history_dir,
+                now=current.astimezone(ZoneInfo("Asia/Shanghai")), retry_downstream=task,
+            )
+            if scheduler.pending_workflow_tasks.get(task_id) is not task:
+                continue
         delay_seconds = max(0.0, (retry_at - current).total_seconds())
         if delay_seconds == 0:
             _retry_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
@@ -707,15 +721,16 @@ def _recover_missed_daily_workflow(
     scheduler: DataUpdateScheduler,
     history_dir: Path,
     now: datetime | None = None,
+    retry_downstream: DataUpdateTask | None = None,
 ) -> str | None:
     """Create one deterministic same-day workflow when startup missed 17:30.
 
     APScheduler's misfire grace period intentionally stays short for ordinary
     cron jitter.  A container restart can nevertheless happen hours later;
     in that case the daily workflow must not silently disappear.  This helper
-    only acts after the normal 17:30 slot, on weekdays, and only when no
-    completed trader-plan export exists for the date.  The deterministic
-    recovery id makes repeated restarts idempotent through persisted history.
+    only acts after the normal 17:30 slot on weekdays. After a completed
+    export, recovery is limited to the corresponding snapshot publication.
+    The deterministic recovery id makes repeated restarts idempotent.
     """
     schedule = getattr(getattr(scheduler, "config", None), "schedule_config", {})
     if not isinstance(schedule, dict) or not str(schedule.get("daily_workflow") or "").strip():
@@ -759,16 +774,18 @@ def _recover_missed_daily_workflow(
                     downstream_history[workflow_id][task_id] = payload
             else:
                 has_other_daily_history = True
-            if task_id.endswith("_trader_plan_export") and str(payload.get("status") or "") == "completed":
+            if (
+                path.stem == task_id == f"{workflow_id}_trader_plan_export"
+                and payload.get("task_type") == "trader_plan_export"
+                and payload.get("status") == "completed"
+                and metadata_dict.get("as_of_date") == day
+            ):
                 completed_export = True
-                if (
-                    workflow_id in downstream_history
-                    and path.stem == task_id == f"{workflow_id}_trader_plan_export"
-                    and payload.get("task_type") == "trader_plan_export"
-                    and metadata_dict.get("as_of_date") == day
-                ):
+                if workflow_id in downstream_history:
                     matched_exports.add(workflow_id)
     if completed_export:
+        if retry_downstream is not None:
+            return None
         collection = next(
             (completed_collections[key] for key in (prefix, recovery_id)
              if key in matched_exports and key in completed_collections),
@@ -781,6 +798,19 @@ def _recover_missed_daily_workflow(
                 and sync.get("status") in ("ready", "ready_after_refresh", "ready_after_wait")
                 and sync.get("required_end_date") == day
             )
+            if finished:
+                from zservices.data.trad_data_snapshot_runtime import (
+                    SNAPSHOT_UNIFIED_ROOT,
+                    build_snapshot_status,
+                    published_snapshot_covers,
+                )
+
+                finished = published_snapshot_covers(
+                    snapshot_root=SNAPSHOT_UNIFIED_ROOT,
+                    status=build_snapshot_status(
+                        required_end_date=day, refresh_reason="daily_workflow_startup_recovery",
+                    ),
+                )
             if (
                 not finished
                 and collection.task_id not in scheduler.completed_tasks
@@ -805,15 +835,26 @@ def _recover_missed_daily_workflow(
         )
         return None
     resume_id = recovery_id if recovery_already_created else prefix
+    if retry_downstream is not None and retry_downstream.metadata.get("workflow_id") != resume_id:
+        return None
     collection = completed_collections.get(resume_id)
     if collection is not None and not has_other_daily_history and _daily_collection_inputs_still_ready(day):
         try:
+            history = downstream_history[resume_id]
+            if retry_downstream is not None:
+                if history.get(retry_downstream.task_id, {}).get("status") != TaskStatus.PENDING.value:
+                    return None
+                history = {
+                    task_id: record for task_id, record in history.items() if task_id != retry_downstream.task_id
+                }
             return scheduler._get_workflow_factory().create_daily_workflow(
                 as_of_date=day, workflow_id=resume_id, force=True,
-                completed_collection=collection, downstream_history=downstream_history[resume_id],
+                completed_collection=collection, downstream_history=history, retry_downstream=retry_downstream,
             )
         except DailyWorkflowResumeHistoryInvalid as exc:
             logger.warning("daily workflow resume history invalid: %s", exc)
+    if retry_downstream is not None:
+        return None  # The ordinary startup recovery can rebuild from scratch.
     created = scheduler.create_daily_workflow(
         as_of_date=day,
         workflow_id=recovery_id,
@@ -828,6 +869,9 @@ def _recover_missed_daily_workflow(
 
 def main(argv: Sequence[str] | None = None) -> int:
     _parse_cli_args(argv)
+    if str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "").strip() == "research_iofast":
+        logger.error("scheduler_formal_entrypoint_unavailable_on_research_iofast")
+        return 2
     loaded_source_fingerprint, _ = _scheduler_source_fingerprint()
     _validate_scheduler_import_contract()
     from bootstrap_app_services import build_data_update_scheduler

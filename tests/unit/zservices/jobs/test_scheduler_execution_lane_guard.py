@@ -47,6 +47,7 @@ class _Scheduler:
         self.config = SimpleNamespace(max_concurrent_tasks=1, enable_retry=False)
         self.running_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         self.lock = Lock()
         self.task_callbacks: dict[str, list[object]] = {
             "on_task_start": [],

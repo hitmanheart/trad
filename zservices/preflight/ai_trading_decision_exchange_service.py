@@ -156,11 +156,12 @@ def _project_file(*, project_root: Path, relative_path: object) -> Path:
     return resolved
 
 
-def _current_formal_plan_source_errors(
+def current_formal_plan_source_errors(
     *,
     request: Mapping[str, object],
     project_root: Path,
 ) -> list[str]:
+    """Check that the request still identifies the on-disk formal plan."""
     source_paths_raw = request.get("source_paths")
     source_paths = (
         dict(source_paths_raw) if isinstance(source_paths_raw, Mapping) else {}
@@ -178,9 +179,10 @@ def _current_formal_plan_source_errors(
             project_root=project_root,
             relative_path=formal_plan_path,
         )
-    except ValueError:
+        current_digest = _file_digest(current_path)
+    except (OSError, ValueError):
         return ["current_formal_plan_source_missing_or_invalid"]
-    if _file_digest(current_path) != expected_digest:
+    if current_digest != expected_digest:
         return ["current_formal_plan_digest_mismatch"]
     return []
 
@@ -1318,7 +1320,7 @@ def validate_and_publish_ai_trading_decision_response(
         errors.append("compact_request_digest_mismatch")
     errors.extend(_compact_request_errors(compact))
     errors.extend(
-        _current_formal_plan_source_errors(
+        current_formal_plan_source_errors(
             request=compact,
             project_root=root,
         )
@@ -1647,6 +1649,7 @@ __all__ = [
     "AI_TEST_ROOT",
     "build_ai_trading_decision_outbox_envelope",
     "build_ai_trading_decision_policy_identity",
+    "current_formal_plan_source_errors",
     "load_ai_trading_decision_policy",
     "publish_ai_trading_decision_outbox",
     "validate_and_publish_ai_trading_decision_response",

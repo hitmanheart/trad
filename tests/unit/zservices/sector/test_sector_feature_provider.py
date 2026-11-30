@@ -31,7 +31,7 @@ def _float_cell(frame: pd.DataFrame, index: pd.Timestamp, column: str) -> float:
 
 
 class _FakeUdm:
-    def load_sector_index(self) -> pd.DataFrame:
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
         return pd.DataFrame(
             [
                 {"ts_code": "885001.TI", "type": "I"},
@@ -131,7 +131,7 @@ class _FakeUdm:
 class _FakeUdmMemberFallback:
     """模拟真实环境：只有"最新 member 快照"可用，按 date_upper 取不到 <= 日期的版本。"""
 
-    def load_sector_index(self) -> pd.DataFrame:
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
         return pd.DataFrame()
 
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:  # noqa: ANN001
@@ -334,7 +334,7 @@ class _MutableSectorUdm(_FakeUdm):
             raise OSError("source unavailable")
         return self.frames[source].copy(deep=True)
 
-    def load_sector_index(self) -> pd.DataFrame:
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
         return self._load("index")
 
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:
@@ -533,7 +533,7 @@ def test_sector_feature_provider_member_snapshot_missing_does_not_use_latest() -
 class _FakeUdmMemberEarliestAnchor:
     """模拟真实环境：请求日早于本地最早快照，只能锚定到最早版本。"""
 
-    def load_sector_index(self) -> pd.DataFrame:
+    def load_sector_index(self, date: str | None = None) -> pd.DataFrame:
         return pd.DataFrame()
 
     def get_sector_member_snapshot_dates(self) -> list[str]:
@@ -875,7 +875,21 @@ def test_sector_feature_provider_cache_root_prefers_env_override(tmp_path: Path,
     monkeypatch.setenv(sector_feature_provider_module.SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV, str(override_root))
     out = sector_feature_provider_module._get_sector_feature_provider_cache_dir("default")
     assert out == override_root / "default"
-    assert out.exists()
+    assert not out.exists()
+
+
+def test_sector_features_are_computed_when_cache_directory_cannot_be_created(tmp_path: Path) -> None:
+    cache_file = tmp_path / "blocked"
+    cache_file.write_text("cache path occupied", encoding="utf-8")
+    expected = _build_cached_stock(SectorFeatureProvider(_FakeUdm(), cache_root=tmp_path / "cache"))
+
+    provider = SectorFeatureProvider(_FakeUdm(), cache_root=cache_file)
+    actual = _build_cached_stock(provider)
+
+    assert not expected.empty
+    pd.testing.assert_frame_equal(actual, expected)
+    pd.testing.assert_frame_equal(_build_cached_stock(provider), expected)
+    assert cache_file.read_text(encoding="utf-8") == "cache path occupied"
 
 
 def test_sector_feature_provider_cache_root_fallback_stays_in_cache(monkeypatch, tmp_path: Path) -> None:

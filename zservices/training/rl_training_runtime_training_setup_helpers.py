@@ -18,6 +18,7 @@ from typing import Literal, Protocol, SupportsFloat, SupportsIndex, SupportsInt,
 
 import pandas as pd
 
+from share.contracts.model_version_contracts import RL_TRAINING_STEP_TIMING_SEMANTICS
 from zservices.data.trad_data_snapshot_runtime import hold_unified_snapshot_read_lease
 from zservices.sector.sector_feature_provider import freeze_sector_env_calibration_snapshot
 from zservices.training.rl_training_runtime_tradability_helpers import (
@@ -1037,6 +1038,7 @@ def build_training_setup_context(
     prepared_identity: JsonDict = {
         "contract_version": _PREPARED_FRAME_DIGEST_CONTRACT_VERSION,
         "execution_facts": execution_facts,
+        "training_step_timing_semantics": RL_TRAINING_STEP_TIMING_SEMANTICS,
         "stage1_broad": _build_symbol_frame_map_content_digest(
             broad_train_map_effective,
             stage="stage1_broad",

@@ -275,13 +275,14 @@ from zservices.training.rl_training_runtime_registry import (
     _build_bootstrap_incumbent_registry_lock_path,  # noqa: F401 - indirectly passed via runtime_context
     _build_bootstrap_incumbent_registry_path,  # noqa: F401 - indirectly passed via runtime_context
     _build_incumbent_registry_lock_path,  # noqa: F401 - indirectly passed via runtime_context
-    _build_incumbent_registry_path,  # noqa: F401 - indirectly passed via runtime_context
+    _build_incumbent_registry_path,
     _emit_registry_write_gate_audit as _registry_emit_registry_write_gate_audit,
     _load_bootstrap_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
     _load_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
     _publish_completed_incumbent_and_serving_snapshots as _registry_publish_completed_incumbent_and_serving_snapshots,  # noqa: F401 - indirectly passed via runtime_context
     _write_bootstrap_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
     _write_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
+    frozen_training_incumbent_matches_current,
 )
 from zservices.training.rl_training_runtime_run_context_helpers import (
     collect_strategy_snapshot as _helper_collect_strategy_snapshot,
@@ -1354,6 +1355,26 @@ def run_scheduled_trader_rl_training_job(
             "as_of_date": str(as_of_date),
             "metadata": dict(meta),
         }
+
+    if (
+        normalize_training_schedule_mode(meta.get("schedule_mode") or meta.get("mode")) == "formal"
+        and meta.get("formal_repeat_confirmation_required") is True
+        and str(meta.get("repeat_index") or "") == "2"
+        and str(meta.get("training_release_lane") or "").strip().lower() == "formal_challenger"
+        and not meta.get("research_only")
+        and not meta.get("diagnostic_only")
+    ):
+        prior = meta.get("relative_cross_seed_prior")
+        identity = prior.get("identity") if isinstance(prior, Mapping) else None
+        expected_artifact_id = str(identity.get("incumbent_artifact_id") or "") if isinstance(identity, Mapping) else ""
+        frozen_path = str(meta.get("frozen_incumbent_registry_path") or "").strip()
+        if not frozen_training_incumbent_matches_current(
+            frozen_path=Path(frozen_path) if frozen_path else None,
+            current_path=_build_incumbent_registry_path(runtime_dir),
+            trader_type=tt,
+            expected_artifact_id=expected_artifact_id,
+        ):
+            return preflight_failure("formal_repeat_frozen_incumbent_changed")
 
     candidate_snapshot_alignment = _build_formal_candidate_snapshot_alignment(
         meta=meta,

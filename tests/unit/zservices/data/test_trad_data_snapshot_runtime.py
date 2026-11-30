@@ -86,6 +86,68 @@ def _write_sector_snapshot(path: Path, name: str) -> None:
     (path / name).write_text("ts_code,type\n886110.TI,N\n", encoding="utf-8")
 
 
+def test_staged_snapshot_keeps_old_generation_until_copy_and_reader_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    stock = Path("raw/stock/stock_daily/daily")
+    index = Path("raw/index/daily")
+    _write_daily_file(host / stock, "20261126_stock_daily.csv")
+    _write_daily_file(host / index, "20261126_index_daily.csv")
+    _write_trading_calendar(host / "trading_calendar.csv", ["2026-11-26", "2026-11-27"])
+
+    snapshot = tmp_path / "snapshot"
+    slots = snapshot / ".trad_snapshot"
+    old_slot = slots / "a"
+    old_slot.mkdir(parents=True)
+    (slots / "b").mkdir()
+    old = ensure_snapshot_ready(
+        host_root=host, snapshot_root=old_slot, required_end_date="2026-11-26", refresh_reason="test",
+    )
+    assert old["status"] == "ready_after_refresh"
+    pointer = slots / "current"
+    pointer.symlink_to("a", target_is_directory=True)
+    for child in old_slot.iterdir():
+        (snapshot / child.name).symlink_to(Path(".trad_snapshot", "current", child.name))
+
+    _write_daily_file(host / stock, "20261127_stock_daily.csv")
+    _write_daily_file(host / index, "20261127_index_daily.csv")
+
+    def refresh() -> dict[str, object]:
+        return ensure_snapshot_ready(
+            host_root=host, snapshot_root=snapshot, required_end_date="2026-11-27", refresh_reason="test",
+        )
+
+    def assert_old_view() -> None:
+        assert snapshot_runtime.read_snapshot_generation_marker(unified_root=snapshot)["generation_id"] == old["generation_id"]
+        assert (snapshot / stock / "20261126_stock_daily.csv").read_text() == "x\n"
+        assert not (snapshot / stock / "20261127_stock_daily.csv").exists()
+
+    def interrupt_copy(args: list[str], *, check: bool) -> None:
+        assert Path(args[-1]) == slots / "b"
+        (slots / "b" / "partial").touch()
+        raise OSError("interrupted copy")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(snapshot_runtime.subprocess, "run", interrupt_copy)
+        assert refresh()["status"] == "failed_after_refresh"
+    assert_old_view()
+
+    with hold_unified_snapshot_read_lease(purpose="existing-reader"):
+        assert refresh()["status"] == "snapshot_in_use"
+        assert not (slots / "b" / "partial").exists()
+        assert_old_view()
+
+    new = refresh()
+    assert new["status"] == "ready_after_refresh"
+    assert snapshot_runtime.read_snapshot_generation_marker(unified_root=snapshot)["generation_id"] == new["generation_id"]
+    assert (snapshot / stock / "20261127_stock_daily.csv").is_file()
+    assert snapshot_runtime.read_snapshot_generation_marker(unified_root=old_slot)["generation_id"] == old["generation_id"]
+    assert ensure_snapshot_ready(
+        host_root=host, snapshot_root=snapshot, required_end_date="2026-11-27", refresh_reason="test",
+    )["generation_id"] == new["generation_id"]
+
+
 def test_snapshot_status_writes_do_not_share_a_fixed_temporary_path(tmp_path: Path) -> None:
     status_path = tmp_path / "trad_data_snapshot_status_last.json"
     payloads = [{"writer": index} for index in range(32)]

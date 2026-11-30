@@ -185,6 +185,58 @@ def _isolate_training_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     }}), encoding="utf-8")
 
 
+@pytest.mark.parametrize("changed_seat", ["stable", "trend"])
+def test_formal_second_seed_rechecks_target_before_feature_preparation(
+    monkeypatch: pytest.MonkeyPatch, changed_seat: str,
+) -> None:
+    from zservices.training import rl_training_runtime as runtime
+
+    registry = Path("runtime_data/trader_rl_incumbent_registry.json")
+    frozen = registry.with_name("frozen_registry.json")
+    frozen.write_bytes(registry.read_bytes())
+    registry_data = json.loads(frozen.read_bytes())
+    registry_data["incumbents"][changed_seat]["artifact_id"] = "replacement"
+    registry.write_text(json.dumps(registry_data), encoding="utf-8")
+    frozen_bytes = frozen.read_bytes()
+    registry_bytes = registry.read_bytes()
+
+    class ReachedFeaturePreparation(Exception):
+        pass
+
+    def stop_before_feature_preparation(**kwargs: object) -> None:
+        raise ReachedFeaturePreparation
+
+    monkeypatch.setattr(runtime, "_build_formal_candidate_snapshot_alignment", lambda **kwargs: {"status": "ready"})
+    monkeypatch.setattr(runtime, "validate_explicit_formal_reference_selector_snapshot", lambda **kwargs: None)
+    monkeypatch.setattr(runtime, "_metadata_initialize_fundamental_runtime", stop_before_feature_preparation)
+
+    def run_second_seed() -> dict[str, object]:
+        return runtime.run_scheduled_trader_rl_training_job(
+            trader_type="trend",
+            as_of_date="2026-11-27",
+            extra_metadata={
+                "runtime_dir": str(registry.parent),
+                "schedule_mode": "formal",
+                "observation_profile": get_formal_rl_observation_schema_version("trend"),
+                "training_release_lane": "formal_challenger",
+                "formal_repeat_confirmation_required": True,
+                "repeat_index": 2,
+                "relative_cross_seed_prior": {"identity": {"incumbent_artifact_id": "trend_original"}},
+                "frozen_incumbent_registry_path": str(frozen),
+            },
+        )
+
+    if changed_seat == "trend":
+        result = run_second_seed()
+        assert result["success"] is False
+        assert result["error"] == "formal_repeat_frozen_incumbent_changed"
+    else:
+        with pytest.raises(ReachedFeaturePreparation):
+            run_second_seed()
+    assert frozen.read_bytes() == frozen_bytes
+    assert registry.read_bytes() == registry_bytes
+
+
 def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.MonkeyPatch) -> None:
 
     from zservices.sector.sector_feature_provider import resolve_rl_sector_calibration_binding

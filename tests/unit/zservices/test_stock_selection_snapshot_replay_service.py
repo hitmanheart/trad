@@ -1585,9 +1585,15 @@ def test_selector_replay_receipt_uses_the_formal_ths_file_resolver(
 
     assert receipt["status"] == "ready"
     assert selected == {
-        "ths_index": "raw/sector/ths_index/ths_index_20260830.csv",
+        "ths_index": "raw/sector/ths_index/ths_index_20260820.csv",
         "ths_member": "raw/sector/ths_member/ths_member_20260820.csv",
     }
+    (ths_index_root / "ths_index_20260830.csv").write_text("ts_code,type\n881002.TI,I\n", encoding="utf-8")
+    repeated = m.build_stock_selection_replay_input_receipt(unified_root=tmp_path, trading_days=["2026-08-25"])
+    assert repeated["content_digest"] == receipt["content_digest"]
+    (ths_index_root / "ths_index_20260820.csv").write_text("ts_code,type\n881001.TI,I\n", encoding="utf-8")
+    changed = m.build_stock_selection_replay_input_receipt(unified_root=tmp_path, trading_days=["2026-08-25"])
+    assert changed["content_digest"] != receipt["content_digest"]
 
 
 @pytest.mark.parametrize(

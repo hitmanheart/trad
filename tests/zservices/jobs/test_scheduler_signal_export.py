@@ -91,6 +91,7 @@ def _write_distribution_fact(runtime_root: Path) -> None:
         json.dumps(
             {
                 "status": "ready",
+                "as_of_date": "2026-05-29",
                 "fact_map": {
                     "688347.SH": {
                         "schema_version": "distribution_risk_fact_v1",

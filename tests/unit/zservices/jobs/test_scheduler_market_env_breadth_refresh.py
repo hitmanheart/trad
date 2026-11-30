@@ -6,9 +6,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
+import pandas as pd
 import pytest
 
+from tests.unit.zservices.market_env_training_runtime_test_helpers import (
+    install_market_env_test_calendar,
+    market_env_probability_json,
+)
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
@@ -317,6 +323,76 @@ def test_bound_market_env_refresh_includes_rl_incumbent_manifest_binding(
     assert out["rl_bound_model_version_ids"] == ["rl_v2"]
     assert out["bound_model_version_ids"] == ["rl_v2", "selector_v1"]
     assert [item["model_version_id"] for item in calls] == ["rl_v2", "selector_v1"]
+
+
+def test_bound_market_env_refresh_waits_for_requested_open_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_market_env_training as scheduler,
+    )
+    from zservices.market_env import daily_facts_runtime as facts
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
+    from zservices.market_env.model_feature_contract import MARKET_ENV_MODEL_FEATURE_NAMES
+
+    monkeypatch.chdir(tmp_path)
+    dates = install_market_env_test_calendar(tmp_path, monkeypatch, "2026-11-26", "2026-11-29")
+    context = {"status": "ready", "model_version_id": "bound_v1", "model_path": "unused.pkl"}
+    monkeypatch.setattr(facts, "resolve_market_env_model_context", lambda _: context)
+    monkeypatch.setattr(scheduler, "_load_bound_market_env_version_ids", lambda: ([], ["bound_v1"], ["bound_v1"]))
+
+    class _LoadedModel:
+        def load_model(self, *_args: object, **_kwargs: object) -> bool:
+            return True
+
+    monkeypatch.setattr(MarketEnvJudgeFactory, "create_market_env_judge", lambda *_args, **_kwargs: _LoadedModel())
+
+    def build_frame(*, index_df: pd.DataFrame, model_version_id: str, **_kwargs: object) -> pd.DataFrame:
+        return pd.DataFrame({
+            "trade_date": index_df["date"].dt.strftime("%Y-%m-%d"),
+            "market_env_model_version_id": model_version_id,
+            "market_env_confidence_semantics": "two_axis_combined",
+            "market_env_legacy_cross_axis_confidence": 0.65,
+            "market_env_axis_combined_confidence": 0.65,
+            "market_env_axis_combined_margin": 0.55,
+            "market_env_prediction_source": "model_predict_proba",
+            "market_env_probability_distribution_json": market_env_probability_json(),
+            **dict.fromkeys(MARKET_ENV_MODEL_FEATURE_NAMES, 0.5),
+        })
+
+    monkeypatch.setattr(facts, "build_market_env_daily_facts_frame", build_frame)
+    index_path = tmp_path / "trad_data/unified/raw/index/daily/000001.SH_daily.csv"
+    index_path.parent.mkdir(parents=True)
+    index = pd.DataFrame({
+        "date": dates, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000,
+    })
+    index.iloc[:1].to_csv(index_path, index=False)
+
+    def refresh(as_of_date: str) -> dict[str, object]:
+        return scheduler._refresh_bound_market_env_daily_facts(
+            active_model_version_id="active_v2", index_symbols=["000001.SH"],
+            as_of_date=as_of_date, lookback_days=120,
+        )
+
+    assert refresh("2026-11-26")["success"] is True
+    facts_path = facts.MARKET_ENV_DAILY_FACTS_DIR / "market_env_daily_facts__000001.SH__bound_v1.csv"
+    previous = facts_path.read_bytes()
+    stale = refresh("2026-11-27")
+    assert stale["success"] is False
+    assert stale["failed_model_version_ids"] == ["bound_v1"]
+    assert facts_path.read_bytes() == previous
+
+    index.to_csv(index_path, index=False)
+    assert refresh("2026-11-27")["success"] is True
+    assert refresh("2026-11-29")["success"] is True
+    assert refresh("2026-11-26")["success"] is True
+    result, diag = facts.load_bound_market_env_daily_facts_frame(
+        index_symbol="000001.SH", model_version_id="bound_v1",
+        required_start_date="2026-11-26", required_end_date="2026-11-27",
+        validate_trade_date_coverage=True,
+    )
+    assert diag["status"] == "ready"
+    assert len(result) == 2
 
 
 def test_selector_bound_market_env_refresh_blocks_when_active_refresh_fails(

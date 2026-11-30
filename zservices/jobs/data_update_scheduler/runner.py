@@ -596,6 +596,8 @@ def _handle_task_retry(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTa
 
 def _retry_task(scheduler: _LegacySchedulerRunnerHost, task: DataUpdateTask) -> None:
     with scheduler.lock:
+        if scheduler.pending_workflow_tasks.get(task.task_id) is task:
+            scheduler.pending_workflow_tasks.pop(task.task_id)
         task.status = scheduler.TaskStatus.PENDING
         task.error_message = None
         task.metadata["retry_scheduled"] = False

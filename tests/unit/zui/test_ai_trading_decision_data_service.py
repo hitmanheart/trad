@@ -51,6 +51,18 @@ def _digest(value: object) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def _write_formal_source(tmp_path: Path) -> dict[str, object]:
+    relative_path = Path("reports/trader_plans") / AS_OF_DATE / "trading_plan_final.json"
+    source_path = tmp_path / relative_path
+    _write_json(source_path, _formal_plan())
+    return {
+        "source_paths": {"formal_plan": relative_path.as_posix()},
+        "upstream_identity_refs": {
+            "formal_plan_content_digest": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+        },
+    }
+
+
 def _plan_root_digest(plan_root: Path) -> str:
     files = sorted(path for path in plan_root.glob("trading_plan_*.json") if path.is_file())
     return _digest(
@@ -328,6 +340,7 @@ def _resolve(tmp_path: Path, *, as_of_date: str = AS_OF_DATE) -> dict[str, objec
         formal_plan=_formal_plan(as_of_date),
         policy_path=policy_path,
         research_root=research_root,
+        project_root=tmp_path,
     )
 
 
@@ -814,9 +827,12 @@ def test_resolver_never_uses_previous_date_history(tmp_path: Path) -> None:
     assert result["blockers"] == ["ai_exact_date_history_missing"]
 
 
-@pytest.mark.parametrize("unreadable_selection_date", [None, "2026-08-26", "2026-08-27"])
+@pytest.mark.parametrize(
+    ("unreadable_selection_date", "formal_plan_revised"),
+    [(None, False), ("2026-08-26", False), ("2026-08-27", False), (None, True)],
+)
 def test_resolver_reports_prepared_but_unsealed_fallback(
-    tmp_path: Path, unreadable_selection_date: str | None,
+    tmp_path: Path, unreadable_selection_date: str | None, formal_plan_revised: bool,
 ) -> None:
     policy_path = tmp_path / "config" / "ai_trading_decision_policy.json"
     research_root = tmp_path / "runtime_data" / "research" / "ai_trading_decision"
@@ -857,6 +873,7 @@ def test_resolver_reports_prepared_but_unsealed_fallback(
         "policy": frozen_policy,
         "policy_sha256": _digest(frozen_policy),
         "compact_request": {
+            **_write_formal_source(tmp_path),
             "decision_clock": {
                 "as_of_date": AS_OF_DATE,
                 "execution_date": "2026-08-27",
@@ -872,6 +889,9 @@ def test_resolver_reports_prepared_but_unsealed_fallback(
         selection = research_root / "execution_selections" / "A" / f"{unreadable_selection_date}.json"
         selection.parent.mkdir(parents=True)
         selection.write_text("{", encoding="utf-8")
+    if formal_plan_revised:
+        source_path = tmp_path / "reports" / "trader_plans" / AS_OF_DATE / "trading_plan_final.json"
+        _write_json(source_path, {**_formal_plan(), "revision": 2})
 
     result = _resolve(tmp_path)
 
@@ -880,6 +900,9 @@ def test_resolver_reports_prepared_but_unsealed_fallback(
     if unreadable_selection_date == "2026-08-27":
         assert result["status"] == "unavailable"
         assert result["blockers"] == ["ai_execution_selection_missing_or_invalid"]
+    elif formal_plan_revised:
+        assert result["status"] == "unavailable"
+        assert result["blockers"] == ["current_formal_plan_digest_mismatch"]
     else:
         assert result["status"] == "prepared_unsealed"
         assert result["blockers"] == ["ai_fallback_prepared_selection_unsealed"]
@@ -951,6 +974,7 @@ def test_resolver_uses_latest_same_day_outbox_for_unsealed_fallback(
         "policy": frozen_policy,
         "policy_sha256": _digest(frozen_policy),
         "compact_request": {
+            **_write_formal_source(tmp_path),
             "decision_clock": {
                 "as_of_date": AS_OF_DATE,
                 "execution_date": "2026-08-27",

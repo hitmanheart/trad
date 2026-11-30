@@ -1350,23 +1350,31 @@ def test_download_single_day_continues_after_single_type_exception(monkeypatch) 
 
 
 @pytest.mark.parametrize("old_explicit_scope", [False, True])
-def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypatch, old_explicit_scope: bool) -> None:
+@pytest.mark.parametrize(
+    ("kind", "error"),
+    [
+        (DataType.MARGIN, "empty provider result for trade_date snapshot: margin/20260615"),
+        (DataType.DRAGON_TIGER_LIST, "provider unavailable"),
+    ],
+)
+def test_download_single_day_keeps_optional_failure_in_default_daily(
+    monkeypatch, old_explicit_scope: bool, kind: DataType, error: str,
+) -> None:
     import zservices.data.data_download_web_service as web_mod
 
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     _stub_raw_snapshot_coverage_success(monkeypatch)
-    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
-    monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, kind])
 
-    class _MarginEmptyCore(_DummyCore):
+    class _FailedSnapshotCore(_DummyCore):
         def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
             self.calls.append((data_type.value, trade_date))
-            if data_type == DataType.MARGIN:
-                return _FailedDummyResult("empty provider result for trade_date snapshot: margin/20260615")
+            if data_type == kind:
+                return _FailedDummyResult(error)
             return _DummyResult()
 
     status = _RecordingStatusManager()
-    core = _MarginEmptyCore()
+    core = _FailedSnapshotCore()
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
     svc.calendar = _DummyCalendar()
     svc.status_manager = status
@@ -1377,37 +1385,43 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
     out = DataDownloadWebService.download_single_day(
         svc,
         date="2026-06-15",
-        data_types=[DataType.STOCK, DataType.MARGIN, DataType.STOCK_TECHNICAL] if old_explicit_scope else None,
+        data_types=[DataType.STOCK, kind, DataType.STOCK_TECHNICAL] if old_explicit_scope else None,
         force=False,
         post_process_symbol=False,
     )
 
     assert out["status"] == "completed"
     assert status.completed == [{"update_id": "task-1", "status": "completed"}]
-    assert out["non_blocking_failed_types"] == ["margin"]
+    assert out["non_blocking_failed_types"] == [kind.value]
     assert out["blocking_failed_types"] == []
     results = _require_mapping_rows(out["results"])
-    assert results[1]["data_type"] == "margin"
+    assert results[1]["data_type"] == kind.value
     assert results[1]["status"] == "failed"
     assert (("stock_technical_symbol", "000001.SZ") in core.calls) is old_explicit_scope
     assert asset_index_calls == ["2026-06-15"]
 
 
-def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("kind", "error", "non_blocking"),
+    [
+        (DataType.MARGIN, "empty provider result for trade_date snapshot: margin/20260615", True),
+        (DataType.DRAGON_TIGER_LIST, "provider unavailable", False),
+    ],
+)
+def test_download_single_day_keeps_targeted_snapshot_failure_visible(monkeypatch, kind, error, non_blocking) -> None:
     import zservices.data.data_download_web_service as web_mod
 
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     _stub_raw_snapshot_coverage_success(monkeypatch)
-    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, DataType.MARGIN])
-    monkeypatch.setattr(web_mod, "DAILY_UPDATE_NON_BLOCKING_DATA_TYPES", [DataType.MARGIN])
+    monkeypatch.setattr(web_mod, "DAILY_UPDATE_DATA_TYPES", [DataType.STOCK, kind])
 
-    class _MarginEmptyCore(_DummyCore):
+    class _FailedSnapshotCore(_DummyCore):
         def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002
             self.calls.append((data_type.value, trade_date))
-            return _FailedDummyResult("empty provider result for trade_date snapshot: margin/20260615")
+            return _FailedDummyResult(error)
 
     status = _RecordingStatusManager()
-    core = _MarginEmptyCore()
+    core = _FailedSnapshotCore()
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
     svc.calendar = _DummyCalendar()
     svc.status_manager = status
@@ -1417,15 +1431,15 @@ def test_download_single_day_keeps_targeted_margin_empty_failed(monkeypatch) -> 
     out = DataDownloadWebService.download_single_day(
         svc,
         date="2026-06-15",
-        data_types=[DataType.MARGIN],
+        data_types=[kind],
         force=False,
         post_process_symbol=False,
     )
 
     assert out["status"] == "failed"
     assert status.completed == [{"update_id": "task-1", "status": "failed"}]
-    assert out["non_blocking_failed_types"] == ["margin"]
-    assert out["blocking_failed_types"] == []
+    assert out["non_blocking_failed_types"] == ([kind.value] if non_blocking else [])
+    assert out["blocking_failed_types"] == ([] if non_blocking else [kind.value])
     assert asset_index_calls == []
     asset_index_refresh = _require_mapping(out["trad_data_asset_index_refresh"])
     assert asset_index_refresh["status"] == "skipped"

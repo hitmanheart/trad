@@ -109,7 +109,7 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
         ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler"),
         ("tools/run_research_iofast_runner.py", "zservices.jobs.data_update_scheduler.research_iofast_runner"),
         ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler.task_defs"),
-        ("tools/run_trader_plan_export_once.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/run_trader_plan_export_once.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("tools/submit_offline_compare_request_common.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("tools/submit_trading_policy_tuning_batch_request.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
         ("zui/services/data_management_operations.py", "zservices.jobs.data_update_scheduler.task_request_inbox"),
